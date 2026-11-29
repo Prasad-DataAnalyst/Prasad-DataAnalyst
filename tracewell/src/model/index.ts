@@ -17,6 +17,8 @@ export type * from './project';
 export type * from './dto';
 export type * from './templates';
 export type * from './recipes';
+export type * from './compare';
+export { MAX_COMPARE_ROWS, MAX_DIFFERENCES, ROW_COUNT_COLUMN } from './compare';
 export type { Operation, SignOff, SignOffStatus } from './review';
 export {
   ASSIGNEE_MAX_LENGTH,
@@ -39,7 +41,7 @@ export type {
   Position,
   RawField,
 } from './values';
-export { isBelowDetectionLimit, isDateCell, isDateTimeCell, isGeometryCell, rawToText } from './values';
+export { isBelowDetectionLimit, isDateCell, isDateTimeCell, isDateTimeText, isGeometryCell, rawToText } from './values';
 
 export { canonicalCell, canonicalJson, canonicalNumber, utf8 } from './canonical';
 

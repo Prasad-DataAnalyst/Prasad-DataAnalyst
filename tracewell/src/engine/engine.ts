@@ -40,6 +40,7 @@ import {
   type DatasetHealth,
   type DatasetId,
   type DatasetSummary,
+  type CompareRequest,
   type Decision,
   type Operation,
   type SignOff,
@@ -130,6 +131,7 @@ import { explainCell } from './lineage';
 import { datasetDigests, openJournal, openProjectBytes, projectBytes } from './project-io';
 import { datasetHealth, listIssues, listOccurrences, listUnits } from './queries';
 import { applyEntry, checkDrafts, checkPacksOf, overrideOutcome, type Prepared } from './reducer';
+import { compareDatasets } from './compare';
 import { emptyProject, type DatasetState, type ProjectState } from './state';
 import { outputView, viewFor, workingView } from './views';
 import { columnStats, invalid, requireBox, requireCount, requireStage, rowWindow } from './windows';
@@ -1129,6 +1131,22 @@ export class LocalEngine implements EngineImpl {
 
   // -------------------------------------------------------------------------------------------
   // Export
+
+  /**
+   * Compares two datasets, two stages of one or two periods (FR-AUD-05): read-only, for every role.
+   * Result: Comparison.
+   */
+  async compareDatasets(req: CompareRequest): Promise<JobHandle> {
+    this.project();
+    return this.jobs.start('compare', (ctx) =>
+      this.exclusive(async () => {
+        ctx.progress({ phase: 'Comparing', done: 0, total: 1, unit: 'items' });
+        const result = compareDatasets(this.project(), req, ctx);
+        ctx.progress({ phase: 'Comparing', done: 1, total: 1, unit: 'items' });
+        return result;
+      }),
+    );
+  }
 
   async listExportProfiles(datasetId: DatasetId): Promise<ExportProfileStatus[]> {
     const ds = this.dataset(datasetId);

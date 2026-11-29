@@ -92,7 +92,7 @@ impl Dataset {
     }
 
     /// Rows in the working view: all but the excluded ones.
-    fn visible_rows(&self) -> u64 {
+    pub(crate) fn visible_rows(&self) -> u64 {
         self.row_count - self.excluded.count()
     }
 
@@ -146,7 +146,7 @@ impl Dataset {
     }
 
     /// The working and output views' columns after the steps.
-    fn stages(&self) -> Result<Stages> {
+    pub(crate) fn stages(&self) -> Result<Stages> {
         crate::steps::build(&self.base_columns(), &self.steps, &Places::of(&self.spec))
     }
 
@@ -158,7 +158,7 @@ impl Dataset {
     }
 
     /// The view of the output stage: the working view less the rows the filters drop.
-    fn out_view(&self) -> String {
+    pub(crate) fn out_view(&self) -> String {
         format!("{}__out", self.view)
     }
 }
@@ -592,7 +592,7 @@ impl Engine {
         override_outcome(&self.conn, p, &e, reverted, &env, p.log.head().0 + 1).map(Some)
     }
 
-    fn project(&self) -> Result<&Project> {
+    pub(crate) fn project(&self) -> Result<&Project> {
         self.project.as_ref().ok_or_else(|| {
             EngineError::not_found(
                 "No project is open.",
@@ -635,7 +635,7 @@ impl Engine {
         Ok(p)
     }
 
-    fn dataset(&self, id: &Value) -> Result<&Dataset> {
+    pub(crate) fn dataset(&self, id: &Value) -> Result<&Dataset> {
         let id = id.as_str().unwrap_or("");
         self.project()?
             .datasets
@@ -811,7 +811,7 @@ impl Engine {
         }))
     }
 
-    fn cell(row: &duckdb::Row, i: usize, kind: Kind) -> Result<Value> {
+    pub(crate) fn cell(row: &duckdb::Row, i: usize, kind: Kind) -> Result<Value> {
         Ok(match kind {
             Kind::String => row
                 .get::<_, Option<String>>(i)?
@@ -4631,6 +4631,30 @@ pub fn decide(shared: &Arc<Shared>, d: &Value) -> Result<Value> {
     Ok(json!([entry]))
 }
 
+/// Compares two datasets, two stages of one or two periods as a job (compareDatasets, FR-AUD-05):
+/// read-only, for every role. Result: Comparison.
+pub fn compare_datasets(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
+    let mut engine = shared
+        .engine
+        .lock()
+        .map_err(|_| EngineError::internal("The engine lock is poisoned."))?;
+    engine.project()?;
+    let (job, cancel) = engine.start_job();
+    drop(engine);
+    let shared = shared.clone();
+    let req = req.clone();
+    let job_id = job.clone();
+    std::thread::spawn(move || {
+        let outcome = shared
+            .engine
+            .lock()
+            .map_err(|_| EngineError::internal("The engine lock is poisoned."))
+            .and_then(|engine| crate::compare::compare(&engine, &req, &cancel));
+        finish_job(&shared, &job_id, outcome, &[], "");
+    });
+    Ok(json!({ "jobId": job, "kind": "compare" }))
+}
+
 /// Sets who is working from now on (setProfile, FR-AUD-03): later entries are recorded as theirs,
 /// and their role says what they may do. Protocol 0.12.
 pub fn set_profile(shared: &Arc<Shared>, profile: &Value) -> Result<Value> {
@@ -5379,11 +5403,14 @@ fn finish_job(
             );
             drop(engine);
             shared.event(json!({ "type": "job.done", "jobId": job_id }));
-            let mut event = json!({ "type": "project.changed", "what": changed });
-            if !dataset_id.is_empty() {
-                event["datasetId"] = json!(dataset_id);
+            // A job that changed nothing, such as a comparison, says so by not saying anything.
+            if !changed.is_empty() {
+                let mut event = json!({ "type": "project.changed", "what": changed });
+                if !dataset_id.is_empty() {
+                    event["datasetId"] = json!(dataset_id);
+                }
+                shared.event(event);
             }
-            shared.event(event);
         }
         Err(e) if e.code == "CANCELLED" => {
             engine

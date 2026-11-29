@@ -115,4 +115,5 @@ const WHAT: Record<JobHandle['kind'], string> = {
   save: 'save',
   open: 'project opening',
   recipe: 'recipe run',
+  compare: 'comparison',
 };

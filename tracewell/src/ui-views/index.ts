@@ -2,6 +2,7 @@
 // the workbench (data grid, import preview, issues register, export centre, mapping templates, recipes,
 // map, properties and the bottom panels), the dialogs, the concrete command list and the stable test hooks.
 import type { ShellViews } from '@tw/ui-shell';
+import { CompareView } from './CompareView';
 import { DataGridView } from './DataGridView';
 import { ExportCentreView } from './ExportCentreView';
 import { ImportPreviewView } from './ImportPreviewView';
@@ -13,6 +14,7 @@ import { RecipesView } from './RecipesView';
 import { TemplatesView } from './TemplatesView';
 import './views.css';
 
+export { CompareView } from './CompareView';
 export { DataGridView } from './DataGridView';
 export { ImportPreviewView } from './ImportPreviewView';
 export { IssuesPanel, IssuesView } from './IssuesView';
@@ -46,6 +48,7 @@ export const SHELL_VIEWS: ShellViews = {
     templates: TemplatesView,
     recipes: RecipesView,
     map: MapView,
+    compare: CompareView,
   },
   properties: PropertiesPane,
   issuesPanel: IssuesPanel,

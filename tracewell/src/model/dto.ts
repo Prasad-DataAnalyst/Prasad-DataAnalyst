@@ -249,7 +249,7 @@ export interface StepResult {
 
 export interface JobHandle {
   jobId: JobId;
-  kind: 'import' | 'check' | 'step' | 'export' | 'save' | 'open' | 'recipe';
+  kind: 'import' | 'check' | 'step' | 'export' | 'save' | 'open' | 'recipe' | 'compare';
 }
 
 export interface JobProgress {

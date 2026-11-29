@@ -45,6 +45,8 @@ import {
   type MappingTemplate,
   type ProjectManifest,
   type Decision,
+  type Comparison,
+  type CompareRequest,
   type Recipe,
   type RecipePlan,
   type RecipeRun,
@@ -3439,6 +3441,137 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       } finally {
         stopNative(opened);
         opener.close();
+      }
+    } finally {
+      stopNative(nat);
+      lite.close();
+    }
+  }, 120_000);
+
+  it('compares datasets, stages and periods as the TypeScript engine does', async () => {
+    const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
+    const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+    const both = async <T>(what: string, run: (e: EngineClient) => Promise<T>): Promise<[T, T]> => {
+      const [x, y] = [await settled(() => run(nat.client)), await settled(() => run(lite))];
+      expect(x, what).toEqual(y);
+      return [x as T, y as T];
+    };
+    const compare = (req: unknown) => async (e: EngineClient) =>
+      e.awaitJob<Comparison>(await e.compareDatasets(req as CompareRequest));
+    try {
+      for (const e of [nat.client, lite]) await e.newProject({ name: 'Compare', profile: { ...PROFILE } });
+      const golden = { kind: 'path' as const, path: fixturePath('csv_well_daily_golden.csv') };
+      const [a] = await both('first import', async (e) => e.awaitJob<DatasetSummary>(await e.importFile(golden)));
+      const [b] = await both('second import', async (e) => e.awaitJob<DatasetSummary>(await e.importFile(golden)));
+      const schema = await lite.getSchema(b.id);
+      const col = (name: string) => schema.columns.find((c) => c.name === name)?.id ?? '';
+      await both('an edit', async (e) =>
+        (
+          await e.decide({
+            kind: 'edit_cell',
+            datasetId: b.id,
+            rowId: 0,
+            columnId: col('Pressure'),
+            value: { text: '1860.5' },
+            reason: 'Gauge "re-read" on site',
+          })
+        ).map(content),
+      );
+      const working = (id: string) => ({ datasetId: id, stage: 'working' });
+      const [byPosition] = await both('by position', compare({ left: working(a.id), right: working(b.id), key: [] }));
+      expect(byPosition.changedCells).toBe(1);
+      await both(
+        'refuses a key that repeats',
+        compare({ left: working(a.id), right: working(b.id), key: ['well_id', 'date'] }),
+      );
+      await both(
+        'totals per well',
+        compare({ left: working(a.id), right: working(b.id), key: ['well_id'], totals: true }),
+      );
+      await both('totals of each side', compare({ left: working(a.id), right: working(b.id), key: [], totals: true }));
+
+      // One dataset: its working stage against its output, after a filter and a selection.
+      // A step's result carries its entry, whose time is each engine's clock's; its description is not.
+      await both('a filter', async (e) => {
+        const r = await e.awaitJob<StepResult>(
+          await e.applyStep(
+            a.id,
+            { kind: 'filter', predicate: { column: col('well_id'), op: 'eq', value: 'NS-A01' } },
+            'One well',
+          ),
+        );
+        return r.description;
+      });
+      const keep = schema.columns.filter((c) => c.name !== 'Water cut').map((c) => c.id);
+      await both('a selection', async (e) => {
+        const r = await e.awaitJob<StepResult>(
+          await e.applyStep(a.id, { kind: 'select_columns', columnIds: keep }, 'No water cut'),
+        );
+        return r.description;
+      });
+      const [stages] = await both(
+        'working against output',
+        compare({ left: working(a.id), right: { datasetId: a.id, stage: 'output' }, key: [] }),
+      );
+      expect(stages.differences[0]?.why).toEqual(['Left out of the output by its filters.']);
+      const december = { from: '2025-12-01T00:00:00.000Z', to: '2026-01-01T00:00:00.000Z' };
+      const january = { from: '2026-01-01T00:00:00.000Z', to: '2026-02-01T00:00:00.000Z' };
+      await both(
+        'two months per well',
+        compare({
+          left: { ...working(b.id), period: december },
+          right: { ...working(b.id), period: january },
+          key: ['well_id'],
+          totals: true,
+        }),
+      );
+      await both(
+        'two months as rows',
+        compare({
+          left: { ...working(b.id), period: december },
+          right: { ...working(b.id), period: january },
+          key: [],
+        }),
+      );
+      await both(
+        'output by key against another dataset',
+        compare({ left: { datasetId: a.id, stage: 'output' }, right: working(b.id), key: [], totals: false }),
+      );
+      for (const [what, req] of [
+        ['a key that is no list', { left: working(a.id), right: working(b.id), key: 'well_id' }],
+        ['a key named twice', { left: working(a.id), right: working(b.id), key: ['well_id', 'well_id'] }],
+        ['totals that are no boolean', { left: working(a.id), right: working(b.id), key: [], totals: 1 }],
+        ['an unknown dataset', { left: working('d9'), right: working(b.id), key: [] }],
+        ['a missing dataset', { left: { stage: 'working' }, right: working(b.id), key: [] }],
+        ['an unknown stage', { left: { datasetId: a.id, stage: 'raw' }, right: working(b.id), key: [] }],
+        [
+          'a period of dates',
+          {
+            left: working(a.id),
+            right: { ...working(b.id), period: { from: '2026-01-01', to: '2026-02-01' } },
+            key: [],
+          },
+        ],
+        [
+          'a period of an impossible day',
+          {
+            left: { ...working(a.id), period: { from: '2026-02-29T00:00:00.000Z', to: january.to } },
+            right: working(b.id),
+            key: [],
+          },
+        ],
+        [
+          'a period that ends first',
+          { left: working(a.id), right: { ...working(b.id), period: { from: january.to, to: january.from } }, key: [] },
+        ],
+        ['a key column on neither side', { left: working(a.id), right: working(b.id), key: ['Choke'] }],
+        [
+          'a key column only on the left',
+          { left: working(b.id), right: { datasetId: a.id, stage: 'output' }, key: ['Water cut'] },
+        ],
+        ['no request', null],
+      ] as const) {
+        await both(`refuses ${what}`, compare(req));
       }
     } finally {
       stopNative(nat);

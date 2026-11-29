@@ -162,7 +162,22 @@ export function defaultCommands(): Command[] {
       run: () => openDialog({ kind: 'profile' }),
     },
 
-    // Review (FR-AUD-04)
+    // Review (FR-AUD-04, FR-AUD-05)
+    {
+      id: 'review.compare',
+      label: 'Compare…',
+      menu: 'review',
+      enabled: anyData,
+      run: (ctx) => {
+        const id = activeDataset(ctx.store);
+        ctx.store.openTab({
+          id: 'compare',
+          kind: 'compare',
+          title: 'Compare',
+          ...(id === null ? {} : { datasetId: id }),
+        });
+      },
+    },
     {
       id: 'review.signoff',
       label: 'Sign off dataset…',

@@ -19,6 +19,7 @@
 mod audit;
 mod canonical;
 mod checks;
+mod compare;
 mod conventions;
 mod csv;
 mod detect;
@@ -261,6 +262,9 @@ fn call(shared: &Arc<Shared>, msg: &Incoming, method: &str, params: &[Value]) ->
     }
     if method == "recoverProject" {
         return engine::recover_project(shared);
+    }
+    if method == "compareDatasets" {
+        return engine::compare_datasets(shared, param(params, 0));
     }
     if method == "setProfile" {
         return engine::set_profile(shared, param(params, 0));

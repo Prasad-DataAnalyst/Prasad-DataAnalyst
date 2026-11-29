@@ -20,6 +20,7 @@ import {
   type ColumnId,
   type ColumnOverride,
   type ColumnStats,
+  type CompareRequest,
   type DatasetHealth,
   type DatasetId,
   type DatasetSummary,
@@ -463,6 +464,15 @@ class StubEngine implements EngineImpl {
 
   async listRulePacks(): Promise<RulePack[]> {
     return structuredClone(this.project.rulePacks());
+  }
+
+  /** The stub does not compare datasets. */
+  async compareDatasets(_req: CompareRequest): Promise<JobHandle> {
+    throw new EngineError(
+      'INVALID_INPUT',
+      'The stub engine does not compare datasets.',
+      'Use the Lite or the desktop engine to compare datasets.',
+    );
   }
 
   async listExportProfiles(datasetId: DatasetId): Promise<ExportProfileStatus[]> {

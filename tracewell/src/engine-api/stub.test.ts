@@ -197,6 +197,11 @@ const SHAPES: Record<keyof EngineApi, (c: EngineClient) => Promise<void>> = {
       'import',
     ]);
   },
+  compareDatasets: async (c) => {
+    await expect(c.compareDatasets({ left: {}, right: {}, key: [] } as never)).rejects.toMatchObject({
+      message: 'The stub engine does not compare datasets.',
+    });
+  },
   setProfile: async (c) => {
     await c.setProfile({ id: 'u_jane', name: ' Jane ', role: 'Reviewer' });
     expect((await c.getProject()).user).toEqual({ id: 'u_jane', name: 'Jane', role: 'Reviewer' });

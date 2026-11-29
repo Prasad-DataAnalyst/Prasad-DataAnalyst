@@ -4,6 +4,7 @@ import {
   type AuditEntry,
   type AuditQuery,
   type CellLineage,
+  type CompareRequest,
   type PlacesRequest,
   type PlacesWindow,
   type DensityGrid,
@@ -192,6 +193,10 @@ export class EngineClient implements EngineApi {
 
   listCrs(): Promise<CrsInfo[]> {
     return this.invoke('listCrs');
+  }
+
+  compareDatasets(req: CompareRequest): Promise<JobHandle> {
+    return this.invoke('compareDatasets', req);
   }
 
   listExportProfiles(datasetId: DatasetId): Promise<ExportProfileStatus[]> {

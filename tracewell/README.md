@@ -102,6 +102,11 @@ data; a Reviewer reads a project, comments on issues, assigns them and signs dat
 and the audit log records each change under the profile that made it. A sign-off stamp shows
 whether the dataset changed after it, and an export states the latest one.
 
+Review › Compare… sets two datasets, two stages of one dataset or two periods side by side (SAD
+decision D-19): rows match by key columns, as the same rows or by position, or as totals per key,
+and each difference says why where the project knows (an edit and its reason, the output's filters,
+a period). Comparing records nothing, so every profile may.
+
 Data › Install rule-pack… installs a signed `.twrules` rule-pack whose rules then run with the
 built-in checks. A file installs only when its publisher's key is in the administrator's policy
 file, and the policy can lock a pack to one version (SAD decision D-17); without a policy, nothing

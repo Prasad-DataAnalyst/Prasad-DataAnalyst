@@ -941,3 +941,28 @@ li.tw-health-poor strong {
   border-bottom: 1px solid var(--tw-border);
   background: var(--tw-surface);
 }
+
+/* Comparison (FR-AUD-05) */
+.tw-compare-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+  padding: 8px var(--tw-pad);
+}
+.tw-compare-side {
+  margin: 0;
+  border: 1px solid var(--tw-border);
+  border-radius: var(--tw-radius);
+  min-width: 0;
+}
+.tw-compare-period {
+  display: flex;
+  gap: 6px;
+}
+.tw-compare-result {
+  padding: 0 var(--tw-pad) 12px;
+}
+.tw-compare-summary {
+  margin: 4px 0 8px;
+  padding-left: 18px;
+}
