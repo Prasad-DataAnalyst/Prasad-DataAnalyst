@@ -305,6 +305,12 @@ function guardCompatible(from: StubUnit, to: StubUnit): void {
 export function validateStep(ds: StubDataset, s: StepInput): void {
   const view = workingView(ds);
   switch (s.kind) {
+    case 'resample':
+      throw new EngineError(
+        'INVALID_INPUT',
+        'The stub engine does not resample.',
+        'Use the Lite or the desktop engine to resample a time series.',
+      );
     case 'convert_unit': {
       conversionMethod(findColumn(view, s.columnId).schema, s.toUnit);
       const target = derivedId(s.columnId, s.toUnit);
@@ -370,6 +376,8 @@ export function stepColumns(s: StepInput): ColumnId[] {
       return predicateColumns(s.predicate);
     case 'select_columns':
       return [...s.columnIds];
+    case 'resample':
+      return [s.time, ...s.by, ...s.aggregations.map((a) => a.column)];
   }
 }
 

@@ -228,6 +228,8 @@ function actorName(e: AuditEntry | undefined): string {
 function editReasons(state: ProjectState, sides: [Side, Side], rows: [RowId, RowId], column: string): string[] {
   const why: string[] = [];
   sides.forEach((side, i) => {
+    // A resampled output's rows are periods, not rows of the dataset: no edit is theirs.
+    if (side.view.dataset !== side.ds.dataset) return;
     const c = side.byName.get(column) as Column;
     const edit = side.ds.overlay.get(rows[i] as RowId, c.id);
     if (edit === undefined) return;
@@ -325,7 +327,7 @@ export function compareDatasets(state: ProjectState, req: CompareRequest, ctx?: 
       : 'total'
     : key.length > 0
       ? 'key'
-      : left.ds.id === right.ds.id
+      : left.ds.id === right.ds.id && left.view.dataset === left.ds.dataset && right.view.dataset === right.ds.dataset
         ? 'row'
         : 'position';
 

@@ -385,6 +385,16 @@ export function defaultCommands(): Command[] {
       },
     },
     {
+      id: 'data.resample',
+      label: 'Resample…',
+      menu: 'data',
+      enabled: hasData,
+      run: (ctx) => {
+        const id = activeDataset(ctx.store);
+        if (id !== null) openDialog({ kind: 'resample', datasetId: id });
+      },
+    },
+    {
       id: 'data.exclude',
       label: 'Exclude rows…',
       menu: 'data',

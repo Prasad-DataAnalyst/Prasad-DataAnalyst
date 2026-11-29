@@ -20,6 +20,7 @@ export type DialogRequest =
   | { kind: 'transform'; datasetId: DatasetId }
   | { kind: 'filter'; datasetId: DatasetId }
   | { kind: 'columns'; datasetId: DatasetId }
+  | { kind: 'resample'; datasetId: DatasetId }
   | { kind: 'override'; datasetId: DatasetId; columnId?: ColumnId }
   | { kind: 'area' }
   | { kind: 'conventions' }

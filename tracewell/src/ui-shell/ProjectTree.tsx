@@ -79,6 +79,8 @@ function stepLabel(s: ProjectSummary['datasets'][number]['steps'][number]): stri
       return s.label ?? 'Filter rows';
     case 'select_columns':
       return `Keep ${s.columnIds.length} columns`;
+    case 'resample':
+      return `Resample by ${s.interval}`;
   }
 }
 

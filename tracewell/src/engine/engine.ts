@@ -108,6 +108,7 @@ import {
   placesOf,
   previewStep,
   requireNextStepBuilds,
+  requireNothingAfterResample,
   validateStep,
 } from '@tw/steps';
 import { REGISTRY_JSON, REGISTRY_VERSION } from '@tw/units';
@@ -1319,12 +1320,19 @@ export class LocalEngine implements EngineImpl {
 
   private validStep(ds: DatasetState, s: StepInput): { input: StepInput; schema: TableSchema } {
     const kind = (s as { kind?: unknown } | undefined)?.kind;
-    if (kind !== 'convert_unit' && kind !== 'transform_crs' && kind !== 'filter' && kind !== 'select_columns') {
+    if (
+      kind !== 'convert_unit' &&
+      kind !== 'transform_crs' &&
+      kind !== 'filter' &&
+      kind !== 'select_columns' &&
+      kind !== 'resample'
+    ) {
       throw invalid(
         `The step kind ${String(kind)} does not exist.`,
-        'Choose a unit conversion, a coordinate transformation, a filter or a column selection.',
+        'Choose a unit conversion, a coordinate transformation, a filter, a column selection or a resample.',
       );
     }
+    requireNothingAfterResample(ds.steps);
     const input = roundTrip(s);
     // A conversion or transformation reads the working view (every column); filters and selections
     // the output so far.

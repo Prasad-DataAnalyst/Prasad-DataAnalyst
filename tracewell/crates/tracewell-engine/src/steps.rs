@@ -28,11 +28,11 @@ impl StageColumn {
         self.schema["id"].as_str().unwrap_or_default()
     }
 
-    fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         self.schema["name"].as_str().unwrap_or_default()
     }
 
-    fn typ(&self) -> &str {
+    pub(crate) fn typ(&self) -> &str {
         self.schema["type"]["value"].as_str().unwrap_or_default()
     }
 
@@ -926,8 +926,31 @@ pub struct Stages {
     pub output: Vec<StageColumn>,
     /// The filters' conditions, in step order.
     pub filters: Vec<String>,
-    /// The places of the working view, which the output view shares.
+    /// The places of the working view, which the output view shares unless it is resampled.
     pub places: Places,
+    /// The resample that makes the output, when the last step is one (D-20).
+    pub resample: Option<Resampled>,
+}
+
+/// A resample of the output: the step, and the columns of the output before it, which it reads.
+#[derive(Clone, Debug)]
+pub struct Resampled {
+    pub step: Value,
+    pub reads: Vec<StageColumn>,
+}
+
+impl Stages {
+    /// The places of the output view: the working view's, or none once it is resampled, as the
+    /// periods of a resample have no place (resampledView).
+    pub fn output_places(&self) -> Places {
+        match self.resample {
+            Some(_) => Places {
+                crs: Value::Null,
+                geometry_column: None,
+            },
+            None => self.places.clone(),
+        }
+    }
 }
 
 /// Steps that read and change the working view, before any filter or selection (isWorkingStep).
@@ -949,6 +972,11 @@ pub fn seen<'s>(step: &Value, stages: &'s Stages) -> &'s [StageColumn] {
 }
 
 fn user_detection(value: &str, seq: &Value) -> Value {
+    user_detection_of(json!(value), seq)
+}
+
+/// A property the user set by the step recorded in entry `seq` (userDetection).
+pub(crate) fn user_detection_of(value: Value, seq: &Value) -> Value {
     json!({
         "value": value,
         "confidence": "high",
@@ -1055,8 +1083,19 @@ pub fn build(base: &[StageColumn], steps: &[Value], places: &Places) -> Result<S
     }
     let mut output = working.clone();
     let mut filters = Vec::new();
+    let mut resample: Option<Resampled> = None;
     for step in steps {
+        if let Some(r) = &resample {
+            crate::resample::require_nothing_after(std::slice::from_ref(&r.step))?;
+        }
         match step["kind"].as_str() {
+            Some("resample") => {
+                let made = crate::resample::columns(step, &output)?;
+                resample = Some(Resampled {
+                    step: step.clone(),
+                    reads: std::mem::replace(&mut output, made),
+                });
+            }
             Some("filter") => filters.push(predicate_sql(&step["predicate"], &output)?),
             Some("select_columns") => {
                 let ids: Vec<&str> = step["columnIds"]
@@ -1083,11 +1122,12 @@ pub fn build(base: &[StageColumn], steps: &[Value], places: &Places) -> Result<S
         output,
         filters,
         places,
+        resample,
     })
 }
 
 /// The step as it would be recorded next, for building the views with it.
-fn next_step_of(steps: &[Value], s: &Value) -> Value {
+pub(crate) fn next_step_of(steps: &[Value], s: &Value) -> Value {
     let mut next = s.clone();
     next["id"] = json!(format!("s{}", steps.len() + 1));
     next["seq"] = json!(9_007_199_254_740_991u64);
@@ -1103,6 +1143,13 @@ pub fn require_next_step_builds(
     places: &Places,
     s: &Value,
 ) -> Result<()> {
+    // A resample is last and reads the output so far, so it breaks no earlier step: what fails is
+    // its own.
+    if s["kind"] == "resample" {
+        let mut all = steps.to_vec();
+        all.push(next_step_of(steps, s));
+        return build(base, &all, places).map(|_| ());
+    }
     let builds = |upto: &[Value]| {
         let mut all = upto.to_vec();
         all.push(next_step_of(steps, s));
@@ -1152,6 +1199,7 @@ pub fn validate(step: &Value, stages: &Stages) -> Result<()> {
         Some("filter") => {
             predicate_sql(&step["predicate"], &stages.output)?;
         }
+        Some("resample") => crate::resample::validate(step, &stages.output)?,
         Some("select_columns") => {
             let ids: Vec<&Value> = step["columnIds"].as_array().into_iter().flatten().collect();
             if ids.is_empty() {
@@ -1177,7 +1225,7 @@ pub fn validate(step: &Value, stages: &Stages) -> Result<()> {
                     "The step kind {} does not exist.",
                     other.unwrap_or("undefined")
                 ),
-                "Choose a unit conversion, a coordinate transformation, a filter or a column selection.",
+                "Choose a unit conversion, a coordinate transformation, a filter, a column selection or a resample.",
             ));
         }
     }
@@ -1260,6 +1308,7 @@ pub fn describe(step: &Value, stages: &Stages) -> String {
             },
             String::from,
         ),
+        Some("resample") => crate::resample::describe(step, cols),
         _ => {
             let names: Vec<String> = step["columnIds"]
                 .as_array()

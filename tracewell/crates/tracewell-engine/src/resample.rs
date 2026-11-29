@@ -1,0 +1,783 @@
+//! Time-series resampling (FR-PRC-03, SAD decision D-20), as the TypeScript src/steps/resample.ts:
+//! the output becomes one row per period of each series, with the values the step asks for.
+//! Periods start in UTC and a week on Monday; empty periods between a series' first and last are
+//! listed with no values and marked, or left out, and never filled in. The checks run in the same
+//! order with the same messages, and the values are the same: sums are added in row order.
+
+use crate::canonical::{canonical_cell, canonical_json, canonical_number, stringify};
+use crate::error::{EngineError, Result};
+use crate::parse::Kind;
+use crate::steps::{StageColumn, user_detection_of};
+use crate::time::{MS_PER_DAY, civil_from_days, date_text, iso_from_millis};
+use serde_json::{Map, Value, json};
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+/// The most rows a resample makes (MAX_RESAMPLE_ROWS).
+pub const MAX_RESAMPLE_ROWS: u64 = 1_000_000;
+
+const INTERVALS: [&str; 6] = ["hour", "day", "week", "month", "quarter", "year"];
+const METHODS: [&str; 7] = ["sum", "mean", "min", "max", "first", "last", "count"];
+const MS_PER_HOUR: i64 = 3_600_000;
+
+fn invalid(message: impl Into<String>, fix: &str) -> EngineError {
+    EngineError::invalid(message, fix)
+}
+
+/// A value as a JavaScript template literal writes it, as the TypeScript messages do.
+fn js_text(v: Option<&Value>) -> String {
+    match v {
+        None => "undefined".into(),
+        Some(Value::Null) => "null".into(),
+        Some(Value::Bool(b)) => b.to_string(),
+        Some(Value::Number(n)) => canonical_number(n.as_f64().unwrap_or(0.0)),
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|x| {
+                if x.is_null() {
+                    String::new()
+                } else {
+                    js_text(Some(x))
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(","),
+        Some(Value::Object(_)) => "[object Object]".into(),
+    }
+}
+
+/// A value as JavaScript's JSON.stringify writes it in a message: `undefined` when it is missing.
+fn js_json(v: Option<&Value>) -> String {
+    v.map_or_else(|| "undefined".into(), stringify)
+}
+
+fn find<'a>(cols: &'a [StageColumn], id: Option<&Value>) -> Result<&'a StageColumn> {
+    id.and_then(Value::as_str)
+        .and_then(|id| cols.iter().find(|c| c.id() == id))
+        .ok_or_else(|| {
+            EngineError::not_found(
+                format!("There is no column {} at this step.", js_text(id)),
+                "Choose a listed column.",
+            )
+        })
+}
+
+fn numeric(t: &str) -> bool {
+    t == "number" || t == "integer"
+}
+
+fn orderable(t: &str) -> bool {
+    numeric(t) || t == "date" || t == "datetime"
+}
+
+/// The name of an aggregated column: its source's name and the method.
+fn aggregate_name(source: &StageColumn, method: &str) -> String {
+    format!("{} ({method})", source.name())
+}
+
+fn list<'a>(s: &'a Value, key: &str) -> &'a [Value] {
+    s[key].as_array().map_or(&[], Vec::as_slice)
+}
+
+/// Checks a resample against the output so far (validateResample).
+pub fn validate(s: &Value, cols: &[StageColumn]) -> Result<()> {
+    let time = find(cols, s.get("time"))?;
+    if time.typ() != "date" && time.typ() != "datetime" {
+        return Err(invalid(
+            format!(
+                "{} is not a date or date-time column, so it cannot be resampled.",
+                time.name()
+            ),
+            "Choose a date or date-time column.",
+        ));
+    }
+    let Some(interval) = s
+        .get("interval")
+        .and_then(Value::as_str)
+        .filter(|i| INTERVALS.contains(i))
+    else {
+        return Err(invalid(
+            format!(
+                "The interval {} is not hour, day, week, month, quarter or year.",
+                js_json(s.get("interval"))
+            ),
+            "Choose an interval.",
+        ));
+    };
+    if interval == "hour" && time.typ() == "date" {
+        return Err(invalid(
+            format!(
+                "{} holds dates without a time of day, which cannot be resampled by the hour.",
+                time.name()
+            ),
+            "Choose a day or a longer interval.",
+        ));
+    }
+    let by = match s.get("by").and_then(Value::as_array) {
+        Some(items) if items.iter().all(Value::is_string) => items,
+        _ => {
+            return Err(invalid(
+                "The series columns are not a list of column IDs.",
+                "Give the columns that tell series apart, or none.",
+            ));
+        }
+    };
+    let mut series = HashSet::new();
+    for id in by {
+        let c = find(cols, Some(id))?;
+        if c.id() == time.id() {
+            return Err(invalid(
+                format!(
+                    "{} is the time column, so it cannot also tell series apart.",
+                    c.name()
+                ),
+                "Choose other series columns.",
+            ));
+        }
+        if !series.insert(c.id()) {
+            return Err(invalid(
+                format!("{} is named twice as a series column.", c.name()),
+                "Name each series column once.",
+            ));
+        }
+    }
+    let Some(aggregations) = s.get("aggregations").and_then(Value::as_array) else {
+        return Err(invalid(
+            "The aggregations are not a list.",
+            "Give each value to aggregate as a column and a method.",
+        ));
+    };
+    if aggregations.is_empty() {
+        return Err(invalid(
+            "Choose at least one value to aggregate.",
+            "Add a column and a method.",
+        ));
+    }
+    let mut chosen = HashSet::new();
+    for a in aggregations {
+        let method = a.get("method");
+        let Some(m) = method
+            .and_then(Value::as_str)
+            .filter(|m| METHODS.contains(m))
+        else {
+            return Err(invalid(
+                format!(
+                    "The method {} is not sum, mean, min, max, first, last or count.",
+                    js_json(method)
+                ),
+                "Choose a method.",
+            ));
+        };
+        let empty = json!("");
+        let c = find(
+            cols,
+            Some(a.get("column").filter(|c| c.is_string()).unwrap_or(&empty)),
+        )?;
+        if (m == "sum" || m == "mean") && !numeric(c.typ()) {
+            return Err(invalid(
+                format!("{} is not a number column, so it has no {m}.", c.name()),
+                "Choose min, max, first, last or count for it.",
+            ));
+        }
+        if (m == "min" || m == "max") && !orderable(c.typ()) {
+            return Err(invalid(
+                format!("{} holds {} values, which have no {m}.", c.name(), c.typ()),
+                "Choose first, last or count for it.",
+            ));
+        }
+        if m == "sum"
+            && c.schema["quantity"]
+                .as_str()
+                .unwrap_or_default()
+                .ends_with("_rate")
+        {
+            return Err(invalid(
+                format!(
+                    "{} is a rate, and a sum of rates over time is not an amount.",
+                    c.name()
+                ),
+                "Choose mean for the average rate, or convert the rate to an amount first.",
+            ));
+        }
+        if !chosen.insert((c.id(), m)) {
+            return Err(invalid(
+                format!("{} is chosen twice.", aggregate_name(c, m)),
+                "Choose each value once.",
+            ));
+        }
+    }
+    let gaps = s.get("gaps");
+    if !matches!(gaps.and_then(Value::as_str), Some("mark" | "omit")) {
+        return Err(invalid(
+            format!("The gaps {} are not mark or omit.", js_json(gaps)),
+            "Mark the empty periods, or leave them out.",
+        ));
+    }
+    let mut names: Vec<String> = Vec::new();
+    for id in by {
+        names.push(find(cols, Some(id))?.name().to_string());
+    }
+    names.push("Period".into());
+    for a in aggregations {
+        let c = find(cols, a.get("column"))?;
+        names.push(aggregate_name(c, a["method"].as_str().unwrap_or_default()));
+    }
+    names.push("Rows".into());
+    if s["gaps"] == "mark" {
+        names.push("Gap".into());
+    }
+    if let Some(twice) = names
+        .iter()
+        .enumerate()
+        .find(|(i, n)| names[..*i].contains(n))
+        .map(|(_, n)| n)
+    {
+        return Err(invalid(
+            format!("The resampled output would have two columns named {twice}."),
+            "Rename one of the columns before resampling.",
+        ));
+    }
+    Ok(())
+}
+
+/// A column the resample makes, derived from one it reads.
+struct Made<'a> {
+    id: String,
+    name: String,
+    typ: &'a str,
+    kind: Kind,
+    role: Value,
+    unit: Value,
+    /// None when the source has no quantity member, as the TypeScript copies it.
+    quantity: Option<Value>,
+    from: &'a StageColumn,
+}
+
+fn made(m: Made, step: &Value, seq: &Value) -> StageColumn {
+    let mut schema = Map::new();
+    schema.insert("id".into(), json!(m.id));
+    schema.insert("name".into(), json!(m.name));
+    schema.insert("sourceHeader".into(), json!([]));
+    schema.insert("sourceIndex".into(), m.from.schema["sourceIndex"].clone());
+    schema.insert("type".into(), user_detection_of(json!(m.typ), seq));
+    schema.insert("role".into(), user_detection_of(m.role, seq));
+    schema.insert("unit".into(), user_detection_of(m.unit, seq));
+    if let Some(q) = m.quantity {
+        schema.insert("quantity".into(), q);
+    }
+    schema.insert("nullMarkers".into(), user_detection_of(json!([]), seq));
+    schema.insert(
+        "derivedFrom".into(),
+        json!({ "column": m.from.id(), "step": step }),
+    );
+    StageColumn {
+        schema: Value::Object(schema),
+        kind: m.kind,
+    }
+}
+
+/// The output's columns (resampleColumns): the series columns, the period, each aggregation, the
+/// rows and the gap mark. A made column's ID is its source's with an `~agg-` suffix, which no unit
+/// code has.
+pub fn columns(s: &Value, cols: &[StageColumn]) -> Result<Vec<StageColumn>> {
+    let (step, seq) = (&s["id"], &s["seq"]);
+    let time = find(cols, s.get("time"))?;
+    let hourly = s["interval"] == "hour";
+    let mut out = Vec::new();
+    for id in list(s, "by") {
+        out.push(find(cols, Some(id))?.clone());
+    }
+    let plain = |id: String, name: &str, typ: &'static str, kind: Kind, role: &str| Made {
+        id,
+        name: name.into(),
+        typ,
+        kind,
+        role: json!(role),
+        unit: Value::Null,
+        quantity: Some(Value::Null),
+        from: time,
+    };
+    out.push(made(
+        plain(
+            format!("{}~agg-period", time.id()),
+            "Period",
+            if hourly { "datetime" } else { "date" },
+            if hourly { Kind::DateTime } else { Kind::Date },
+            "time",
+        ),
+        step,
+        seq,
+    ));
+    for a in list(s, "aggregations") {
+        let c = find(cols, a.get("column"))?;
+        let m = a["method"].as_str().unwrap_or_default();
+        let count = m == "count";
+        let total = matches!(m, "sum" | "mean" | "count");
+        let (typ, kind) = match m {
+            "count" => ("integer", Kind::Integer),
+            "sum" | "mean" => ("number", Kind::Number),
+            _ => (c.typ(), c.kind),
+        };
+        out.push(made(
+            Made {
+                id: format!("{}~agg-{m}", c.id()),
+                name: aggregate_name(c, m),
+                typ,
+                kind,
+                role: if total {
+                    json!("measure")
+                } else {
+                    c.schema["role"]["value"].clone()
+                },
+                unit: if count {
+                    Value::Null
+                } else {
+                    c.schema["unit"]["value"].clone()
+                },
+                quantity: if count {
+                    Some(Value::Null)
+                } else {
+                    c.schema.get("quantity").cloned()
+                },
+                from: c,
+            },
+            step,
+            seq,
+        ));
+    }
+    out.push(made(
+        plain(
+            format!("{}~agg-rows", time.id()),
+            "Rows",
+            "integer",
+            Kind::Integer,
+            "measure",
+        ),
+        step,
+        seq,
+    ));
+    if s["gaps"] == "mark" {
+        out.push(made(
+            plain(
+                format!("{}~agg-gap", time.id()),
+                "Gap",
+                "boolean",
+                Kind::Boolean,
+                "text",
+            ),
+            step,
+            seq,
+        ));
+    }
+    Ok(out)
+}
+
+fn plural(interval: &str) -> &'static str {
+    match interval {
+        "hour" => "hours",
+        "day" => "days",
+        "week" => "weeks",
+        "month" => "months",
+        "quarter" => "quarters",
+        _ => "years",
+    }
+}
+
+/// A resample in plain language (describeResample).
+pub fn describe(s: &Value, cols: &[StageColumn]) -> String {
+    let name = |v: &Value| {
+        let id = v.as_str().unwrap_or_default();
+        cols.iter()
+            .find(|c| c.id() == id)
+            .map_or_else(|| id.to_string(), |c| c.name().to_string())
+    };
+    let by: Vec<String> = list(s, "by").iter().map(name).collect();
+    let per = if by.is_empty() {
+        String::new()
+    } else {
+        format!(" per {}", by.join(", "))
+    };
+    let values: Vec<String> = list(s, "aggregations")
+        .iter()
+        .map(|a| {
+            format!(
+                "{} ({})",
+                name(&a["column"]),
+                a["method"].as_str().unwrap_or_default()
+            )
+        })
+        .collect();
+    let interval = s["interval"].as_str().unwrap_or_default();
+    let gaps = if s["gaps"] == "mark" {
+        "marked"
+    } else {
+        "left out"
+    };
+    format!(
+        "Resample by {interval}{per}: {}; empty {} {gaps}",
+        values.join(", "),
+        plural(interval)
+    )
+}
+
+/// A resample is the last step: no step comes after it (requireNothingAfterResample).
+pub fn require_nothing_after(steps: &[Value]) -> Result<()> {
+    match steps.iter().find(|x| x["kind"] == "resample") {
+        Some(r) => {
+            let id = r["id"].as_str().unwrap_or_default();
+            Err(EngineError::invalid(
+                format!("The output is resampled by step {id}, which is the last step."),
+                format!("Remove step {id} first, then add this step and resample again."),
+            ))
+        }
+        None => Ok(()),
+    }
+}
+
+/// The period an instant falls in, as a whole number of the interval's units.
+fn period_of(interval: &str, ms: i64) -> i64 {
+    let days = ms.div_euclid(MS_PER_DAY);
+    match interval {
+        "hour" => ms.div_euclid(MS_PER_HOUR),
+        "day" => days,
+        // 1970-01-01 was a Thursday: day -3 is the Monday that starts week 0.
+        "week" => (days + 3).div_euclid(7),
+        "month" => {
+            let (y, m, _) = civil_from_days(days);
+            (y - 1970) * 12 + (m - 1)
+        }
+        "quarter" => {
+            let (y, m, _) = civil_from_days(days);
+            (y - 1970) * 4 + (m - 1) / 3
+        }
+        _ => civil_from_days(days).0 - 1970,
+    }
+}
+
+/// The cell a period starts at: a date-time for an hour, a date for longer periods.
+fn period_start(interval: &str, p: i64) -> Value {
+    let monthly = |months: i64| json!({ "date": format!("{:04}-{:02}-01", 1970 + months.div_euclid(12), months.rem_euclid(12) + 1) });
+    match interval {
+        "hour" => json!({ "datetime": iso_from_millis(p * MS_PER_HOUR) }),
+        "day" => json!({ "date": date_text(p) }),
+        "week" => json!({ "date": date_text(p * 7 - 3) }),
+        "month" => monthly(p),
+        "quarter" => monthly(p * 3),
+        _ => json!({ "date": format!("{:04}-01-01", 1970 + p) }),
+    }
+}
+
+/// What a period has seen of one aggregation.
+#[derive(Clone)]
+struct Tally {
+    n: u64,
+    sum: f64,
+    best: Value,
+    best_at: i64,
+}
+
+/// Numbers by value, dates and date-times by their text, which sorts as time does.
+fn ordered(a: &Value, b: &Value) -> Ordering {
+    if let (Some(x), Some(y)) = (a.as_f64(), b.as_f64()) {
+        return x.partial_cmp(&y).unwrap_or(Ordering::Equal);
+    }
+    let text = |v: &Value| {
+        v.get("date")
+            .or_else(|| v.get("datetime"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    text(a).cmp(&text(b))
+}
+
+fn tally(t: &mut Tally, method: &str, v: &Value, at: i64) {
+    match method {
+        "sum" | "mean" => {
+            if let Some(x) = v.as_f64() {
+                t.n += 1;
+                t.sum += x;
+            }
+        }
+        "count" => {
+            if !v.is_null() {
+                t.n += 1;
+            }
+        }
+        "min" | "max" => {
+            if v.is_null() {
+                return;
+            }
+            let wanted = if method == "min" {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            };
+            if t.n == 0 || ordered(v, &t.best) == wanted {
+                t.best = v.clone();
+            }
+            t.n += 1;
+        }
+        "first" => {
+            // Rows come in row order, so an earlier row wins a tie in time.
+            if v.is_null() {
+                return;
+            }
+            if t.n == 0 || at < t.best_at {
+                t.best = v.clone();
+                t.best_at = at;
+            }
+            t.n += 1;
+        }
+        _ => {
+            if v.is_null() {
+                return;
+            }
+            if t.n == 0 || at >= t.best_at {
+                t.best = v.clone();
+                t.best_at = at;
+            }
+            t.n += 1;
+        }
+    }
+}
+
+fn result(t: Option<&Tally>, method: &str) -> Value {
+    if method == "count" {
+        return json!(t.map_or(0, |t| t.n));
+    }
+    match t {
+        Some(t) if t.n > 0 => match method {
+            "sum" => json!(t.sum),
+            "mean" => json!(t.sum / t.n as f64),
+            _ => t.best.clone(),
+        },
+        _ => Value::Null,
+    }
+}
+
+struct Period {
+    rows: u64,
+    tallies: Vec<Tally>,
+}
+
+struct Series {
+    key: Vec<Value>,
+    periods: BTreeMap<i64, Period>,
+}
+
+/// The resampled rows of the output before a resample (resampleRows), fed its rows in row order:
+/// each series in the order its first row comes, its periods in time order, empty ones between
+/// its first and last marked or left out. Rows with no time are left out.
+pub struct Resampler {
+    interval: String,
+    methods: Vec<String>,
+    mark: bool,
+    series: Vec<Series>,
+    index: HashMap<String, usize>,
+}
+
+impl Resampler {
+    pub fn new(s: &Value) -> Resampler {
+        Resampler {
+            interval: s["interval"].as_str().unwrap_or_default().to_string(),
+            methods: list(s, "aggregations")
+                .iter()
+                .map(|a| a["method"].as_str().unwrap_or_default().to_string())
+                .collect(),
+            mark: s["gaps"] == "mark",
+            series: Vec::new(),
+            index: HashMap::new(),
+        }
+    }
+
+    /// One row: its time in milliseconds since the epoch, its series key and the values it
+    /// aggregates, in the step's order.
+    pub fn push(&mut self, at: Option<i64>, key: Vec<Value>, values: &[Value]) {
+        let Some(at) = at else {
+            return;
+        };
+        let k = canonical_json(&Value::Array(
+            key.iter()
+                .map(|v| Value::String(canonical_cell(v)))
+                .collect(),
+        ));
+        let i = match self.index.get(&k) {
+            Some(&i) => i,
+            None => {
+                self.series.push(Series {
+                    key,
+                    periods: BTreeMap::new(),
+                });
+                self.index.insert(k, self.series.len() - 1);
+                self.series.len() - 1
+            }
+        };
+        let fresh = Tally {
+            n: 0,
+            sum: 0.0,
+            best: Value::Null,
+            best_at: 0,
+        };
+        let count = self.methods.len();
+        let period = self.series[i]
+            .periods
+            .entry(period_of(&self.interval, at))
+            .or_insert_with(|| Period {
+                rows: 0,
+                tallies: vec![fresh; count],
+            });
+        period.rows += 1;
+        for ((t, m), v) in period.tallies.iter_mut().zip(&self.methods).zip(values) {
+            tally(t, m, v, at);
+        }
+    }
+
+    /// The rows the resample makes, counting each marked empty period.
+    pub fn total(&self) -> u64 {
+        self.series
+            .iter()
+            .map(
+                |one| match (one.periods.keys().next(), one.periods.keys().last()) {
+                    (Some(lo), Some(hi)) if self.mark => (hi - lo + 1) as u64,
+                    _ => one.periods.len() as u64,
+                },
+            )
+            .sum()
+    }
+
+    /// Refuses a resample that would make more rows than it can.
+    pub fn require_size(&self) -> Result<u64> {
+        let total = self.total();
+        if total > MAX_RESAMPLE_ROWS {
+            return Err(invalid(
+                format!(
+                    "The resample would make {total} rows, more than the {MAX_RESAMPLE_ROWS} it can make."
+                ),
+                "Choose a longer interval, or filter out times far from the others.",
+            ));
+        }
+        Ok(total)
+    }
+
+    /// The rows, each the series key, the period, the aggregated values, the rows and the gap.
+    pub fn rows(self) -> Result<Vec<Vec<Value>>> {
+        self.require_size()?;
+        let mut rows = Vec::new();
+        for one in &self.series {
+            let (Some(&from), Some(&to)) = (one.periods.keys().next(), one.periods.keys().last())
+            else {
+                continue;
+            };
+            let each: Vec<i64> = if self.mark {
+                (from..=to).collect()
+            } else {
+                one.periods.keys().copied().collect()
+            };
+            for p in each {
+                let period = one.periods.get(&p);
+                let mut row = one.key.clone();
+                row.push(period_start(&self.interval, p));
+                for (i, m) in self.methods.iter().enumerate() {
+                    row.push(result(period.map(|x| &x.tallies[i]), m));
+                }
+                row.push(json!(period.map_or(0, |x| x.rows)));
+                if self.mark {
+                    row.push(json!(period.is_none()));
+                }
+                rows.push(row);
+            }
+        }
+        Ok(rows)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn periods_start_in_utc_and_weeks_on_monday() {
+        // 2025-12-03 was a Wednesday; its week starts on Monday 2025-12-01.
+        let wednesday = crate::time::days_from_civil(2025, 12, 3) * MS_PER_DAY + 5 * MS_PER_HOUR;
+        let week = period_of("week", wednesday);
+        assert_eq!(period_start("week", week), json!({ "date": "2025-12-01" }));
+        let quarter = period_of("quarter", wednesday);
+        assert_eq!(
+            period_start("quarter", quarter),
+            json!({ "date": "2025-10-01" })
+        );
+        let hour = period_of("hour", wednesday);
+        assert_eq!(
+            period_start("hour", hour),
+            json!({ "datetime": "2025-12-03T05:00:00.000Z" })
+        );
+        // Before the epoch too.
+        let old = crate::time::days_from_civil(1969, 12, 31) * MS_PER_DAY;
+        assert_eq!(
+            period_start("month", period_of("month", old)),
+            json!({ "date": "1969-12-01" })
+        );
+        assert_eq!(
+            period_start("week", period_of("week", old)),
+            json!({ "date": "1969-12-29" })
+        );
+    }
+
+    #[test]
+    fn empty_periods_are_marked_or_left_out_and_never_filled() {
+        let step = |gaps: &str| {
+            json!({ "interval": "day", "by": [], "gaps": gaps, "aggregations": [
+                { "column": "c1", "method": "sum" },
+                { "column": "c1", "method": "count" },
+                { "column": "c1", "method": "last" },
+            ] })
+        };
+        let feed = |r: &mut Resampler| {
+            r.push(Some(0), vec![], &[json!(1.5), json!(1.5), json!(1.5)]);
+            r.push(Some(10), vec![], &[json!(2.0), json!(2.0), json!(2.0)]);
+            r.push(
+                Some(2 * MS_PER_DAY),
+                vec![],
+                &[Value::Null, Value::Null, Value::Null],
+            );
+            r.push(None, vec![], &[json!(9.0), json!(9.0), json!(9.0)]);
+        };
+        let mut marked = Resampler::new(&step("mark"));
+        feed(&mut marked);
+        assert_eq!(marked.total(), 3);
+        assert_eq!(
+            marked.rows().expect("rows"),
+            vec![
+                vec![
+                    json!({ "date": "1970-01-01" }),
+                    json!(3.5),
+                    json!(2),
+                    json!(2.0),
+                    json!(2),
+                    json!(false)
+                ],
+                vec![
+                    json!({ "date": "1970-01-02" }),
+                    Value::Null,
+                    json!(0),
+                    Value::Null,
+                    json!(0),
+                    json!(true)
+                ],
+                vec![
+                    json!({ "date": "1970-01-03" }),
+                    Value::Null,
+                    json!(0),
+                    Value::Null,
+                    json!(1),
+                    json!(false)
+                ],
+            ]
+        );
+        let mut omitted = Resampler::new(&step("omit"));
+        feed(&mut omitted);
+        assert_eq!(omitted.total(), 2);
+    }
+}

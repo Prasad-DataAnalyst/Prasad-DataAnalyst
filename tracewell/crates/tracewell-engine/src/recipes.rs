@@ -49,6 +49,23 @@ fn step_columns(s: &Value) -> Vec<String> {
         Some("convert_unit") => out.extend(s["columnId"].as_str().map(String::from)),
         Some("filter") => predicate_columns(&s["predicate"], &mut out),
         Some("transform_crs") => {}
+        Some("resample") => {
+            out.extend(s["time"].as_str().map(String::from));
+            out.extend(
+                s["by"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|c| c.as_str().map(String::from)),
+            );
+            out.extend(
+                s["aggregations"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|a| a["column"].as_str().map(String::from)),
+            );
+        }
         _ => out.extend(
             s["columnIds"]
                 .as_array()
@@ -85,6 +102,21 @@ pub fn map_step_columns(s: &Value, f: &dyn Fn(&str) -> String) -> Value {
         Some("convert_unit") => out["columnId"] = json!(f(s["columnId"].as_str().unwrap_or(""))),
         Some("filter") => out["predicate"] = map_predicate(&s["predicate"], f),
         Some("transform_crs") => {}
+        Some("resample") => {
+            out["time"] = json!(f(s["time"].as_str().unwrap_or("")));
+            out["by"] = s["by"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|c| json!(f(c.as_str().unwrap_or(""))))
+                .collect();
+            out["aggregations"] = s["aggregations"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|a| json!({ "column": f(a["column"].as_str().unwrap_or("")), "method": a["method"] }))
+                .collect();
+        }
         _ => {
             out["columnIds"] = s["columnIds"]
                 .as_array()
@@ -425,7 +457,9 @@ fn in_schema_order(doc: Value) -> Value {
 }
 
 /// How the recipe maps onto a dataset, and the steps as they would be applied there (planRecipe).
-/// `available` are the rule packs this engine checks with.
+/// `available` are the rule packs this engine checks with; `periods` counts the rows of a step
+/// list that ends with a resample, refusing a resample past the most it makes.
+#[allow(clippy::too_many_arguments)]
 pub fn plan(
     recipe: &Value,
     dataset_id: &str,
@@ -434,6 +468,7 @@ pub fn plan(
     places: &crate::steps::Places,
     applied: &[Value],
     available: &[Value],
+    periods: &dyn Fn(&[Value]) -> crate::error::Result<u64>,
 ) -> (Value, Vec<Value>) {
     let mut problems: Vec<String> = Vec::new();
     for p in recipe["check"]["packs"].as_array().into_iter().flatten() {
@@ -495,11 +530,20 @@ pub fn plan(
         let mut so_far: Vec<Value> = applied.to_vec();
         for (i, raw) in recipe["steps"].as_array().into_iter().flatten().enumerate() {
             let input = map_step_columns(raw, &map);
-            let checked = crate::steps::build(base, &so_far, places)
+            let checked = crate::resample::require_nothing_after(&so_far)
+                .and_then(|()| crate::steps::build(base, &so_far, places))
                 .and_then(|stages| crate::steps::validate(&input, &stages).map(|()| stages))
                 .and_then(|stages| {
                     crate::steps::require_next_step_builds(base, &so_far, places, &input)
                         .map(|()| stages)
+                })
+                .and_then(|stages| {
+                    if input["kind"] != "resample" {
+                        return Ok(stages);
+                    }
+                    let mut all = so_far.clone();
+                    all.push(crate::steps::next_step_of(&so_far, &input));
+                    periods(&all).map(|_| stages)
                 });
             let stages = match checked {
                 Ok(s) => s,

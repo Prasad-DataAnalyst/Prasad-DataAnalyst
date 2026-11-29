@@ -108,10 +108,35 @@ export function rowWindow(ds: DatasetState, q: RowWindowRequest): RowWindow {
   const limit = requireCount(q.limit, 'limit', ROW_WINDOW_MAX);
   const view = viewFor(ds, stage);
   const columns = (q.columns ?? view.columnIds()).map((id) => requireVisibleColumn(view, id));
-  const roots = columns.map((c) => rootColumn(view, c.id));
   const end = Math.min(view.rowCount, offset + limit);
   const rowIds: RowId[] = [];
   for (let i = offset; i < end; i++) rowIds.push(view.rowIdAt(i));
+  // A resampled output is a table of periods: its rows are no rows of the file, so they carry no
+  // edits or issues, and are located by their place in the resample.
+  if (view.dataset !== ds.dataset) {
+    return {
+      datasetId: ds.id,
+      stage,
+      offset,
+      totalRows: view.rowCount,
+      columns: columns.map((c) => ({
+        id: c.id,
+        name: c.name,
+        unit: c.unit.value,
+        type: c.type.value,
+        assumed: isAssumed(c),
+        derived: c.derivedFrom !== undefined,
+      })),
+      rows: rowIds.map((rowId) => ({
+        rowId,
+        locator: `row ${rowId + 1} of the resample`,
+        cells: columns.map((c) => view.value(rowId, c.id)),
+        edited: columns.map(() => false),
+        issue: columns.map(() => null),
+      })),
+    };
+  }
+  const roots = columns.map((c) => rootColumn(view, c.id));
   const worst = severities(ds, rowIds);
   return {
     datasetId: ds.id,

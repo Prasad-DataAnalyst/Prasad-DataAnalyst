@@ -19,6 +19,7 @@ export type * from './templates';
 export type * from './recipes';
 export type * from './compare';
 export { MAX_COMPARE_ROWS, MAX_DIFFERENCES, ROW_COUNT_COLUMN } from './compare';
+export { MAX_RESAMPLE_ROWS } from './steps';
 export type { Operation, SignOff, SignOffStatus } from './review';
 export {
   ASSIGNEE_MAX_LENGTH,

@@ -27,7 +27,7 @@ import { members } from './literals';
 import type { ProjectManifest } from './project';
 import type { CheckSpec, RuleCategory, RulePack, Severity } from './rules';
 import type { ColumnRole, DateFormat, QuantityKind, SourceFormat, TimezoneMode } from './schema';
-import type { Predicate, StepInput } from './steps';
+import type { AggregationMethod, Predicate, ResampleInterval, StepInput } from './steps';
 import type { Recipe } from './recipes';
 import { ROLES, SIGN_OFF_STATUSES } from './review';
 import type { MappingTemplate } from './templates';
@@ -141,6 +141,9 @@ const SIMPLE_CHECK_KINDS = members<SimpleCheckKind>()([
   'geometry_present',
   'system',
 ]);
+
+const RESAMPLE_INTERVALS = members<ResampleInterval>()(['hour', 'day', 'week', 'month', 'quarter', 'year']);
+const AGGREGATION_METHODS = members<AggregationMethod>()(['sum', 'mean', 'min', 'max', 'first', 'last', 'count']);
 
 const AUDIT_ACTIONS = members<AuditAction>()([
   'project.create',
@@ -481,7 +484,22 @@ const selectColumnsStep = z.strictObject({
 
 const transformCrsStep = z.strictObject({ kind: z.literal('transform_crs'), toCrs: nonEmpty });
 
-const stepInput = z.discriminatedUnion('kind', [convertUnitStep, transformCrsStep, filterStep, selectColumnsStep]);
+const resampleStep = z.strictObject({
+  kind: z.literal('resample'),
+  time: columnId,
+  interval: z.enum(RESAMPLE_INTERVALS),
+  by: z.array(columnId),
+  aggregations: z.array(z.strictObject({ column: columnId, method: z.enum(AGGREGATION_METHODS) })).min(1),
+  gaps: z.enum(['mark', 'omit']),
+});
+
+const stepInput = z.discriminatedUnion('kind', [
+  convertUnitStep,
+  transformCrsStep,
+  filterStep,
+  selectColumnsStep,
+  resampleStep,
+]);
 
 const stepIdentity = { id: stepId, seq: auditSeq };
 const step = z.discriminatedUnion('kind', [
@@ -489,6 +507,7 @@ const step = z.discriminatedUnion('kind', [
   transformCrsStep.extend(stepIdentity),
   filterStep.extend(stepIdentity),
   selectColumnsStep.extend(stepIdentity),
+  resampleStep.extend(stepIdentity),
 ]);
 
 // ---------------------------------------------------------------------------------------------

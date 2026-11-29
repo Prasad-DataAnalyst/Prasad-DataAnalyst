@@ -36,6 +36,8 @@ struct Side<'a> {
     rows: Vec<(u64, Vec<Value>)>,
     /// Every row of the stage, before the period.
     stage_rows: HashSet<u64>,
+    /// The side is a resampled output, whose rows are periods, not rows of the dataset.
+    resampled: bool,
 }
 
 impl Side<'_> {
@@ -252,6 +254,7 @@ fn read_side<'a>(
         by_name,
         rows,
         stage_rows,
+        resampled: stage == "output" && d.resampled(),
     })
 }
 
@@ -393,6 +396,10 @@ fn edit_reasons(engine: &Engine, sides: [&Side; 2], rows: [u64; 2], column: &str
     let entries = engine.project().map(|p| p.log.entries()).unwrap_or(&[]);
     let mut why = Vec::new();
     for (side, row) in sides.iter().zip(rows) {
+        // A resampled output's rows are periods, not rows of the dataset: no edit is theirs.
+        if side.resampled {
+            continue;
+        }
         let Some(c) = side.column(column) else {
             continue;
         };
@@ -548,7 +555,7 @@ pub fn compare(engine: &Engine, req: &Value, cancel: &AtomicBool) -> Result<Valu
     let matched_by = match (totals, key.is_empty()) {
         (true, false) | (false, false) => "key",
         (true, true) => "total",
-        (false, true) if left.d.id == right.d.id => "row",
+        (false, true) if left.d.id == right.d.id && !left.resampled && !right.resampled => "row",
         (false, true) => "position",
     };
 

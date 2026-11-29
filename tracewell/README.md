@@ -107,6 +107,13 @@ decision D-19): rows match by key columns, as the same rows or by position, or a
 and each difference says why where the project knows (an edit and its reason, the output's filters,
 a period). Comparing records nothing, so every profile may.
 
+Data › Resample… turns the output into one row per period of each series (SAD decision D-20): by
+the hour, day, week (from Monday), month, quarter or year in UTC, with the sum, mean, minimum,
+maximum, first, last or count of each value you choose. Empty periods between a series' first and
+last are listed with no values and marked in a Gap column, or left out; none is ever filled in. A
+sum of a rate is refused, since it is not an amount. The resample is the last step, and exports
+take its periods.
+
 Data › Install rule-pack… installs a signed `.twrules` rule-pack whose rules then run with the
 built-in checks. A file installs only when its publisher's key is in the administrator's policy
 file, and the policy can lock a pack to one version (SAD decision D-17); without a policy, nothing

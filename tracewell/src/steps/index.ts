@@ -5,6 +5,7 @@
 export type { CompiledPredicate } from './predicate';
 export { compilePredicate, describePredicate } from './predicate';
 export { densityOf, placesOf } from './places';
+export { requireNothingAfterResample } from './resample';
 export type { StepState } from './views';
 export {
   buildOutputView,

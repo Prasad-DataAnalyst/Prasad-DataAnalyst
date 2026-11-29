@@ -30,6 +30,30 @@ export type StepInput =
    */
   | { kind: 'transform_crs'; toCrs: string }
   | { kind: 'filter'; predicate: Predicate; label?: string }
-  | { kind: 'select_columns'; columnIds: ColumnId[] };
+  | { kind: 'select_columns'; columnIds: ColumnId[] }
+  /**
+   * Resamples the output to one row per period of each series (FR-PRC-03, SAD decision D-20): the
+   * last step, after every filter and selection. Empty periods between a series' first and last are
+   * listed with no values and marked, or left out; none is ever filled in.
+   */
+  | {
+      kind: 'resample';
+      /** A date or date-time column of the output so far. */
+      time: ColumnId;
+      interval: ResampleInterval;
+      /** Columns whose values tell series apart (such as a well ID); none resamples all rows as one. */
+      by: ColumnId[];
+      aggregations: { column: ColumnId; method: AggregationMethod }[];
+      gaps: 'mark' | 'omit';
+    };
+
+/** Periods start in UTC; a week starts on Monday (ISO 8601). */
+export type ResampleInterval = 'hour' | 'day' | 'week' | 'month' | 'quarter' | 'year';
+
+/** Over the non-null values of a period: first and last by time, ties by row. */
+export type AggregationMethod = 'sum' | 'mean' | 'min' | 'max' | 'first' | 'last' | 'count';
+
+/** The most rows a resample may make, empty periods included. */
+export const MAX_RESAMPLE_ROWS = 1_000_000;
 
 export type Step = StepInput & { id: StepId; seq: AuditSeq };

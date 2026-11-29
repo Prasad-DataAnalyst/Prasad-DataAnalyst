@@ -24,7 +24,7 @@ export function stageStates(p: ProjectSummary | null, issues: { open: number } |
 
   const steps = datasets.flatMap((d) => d.steps);
   const processed = steps.some((s) => s.kind === 'convert_unit' || s.kind === 'transform_crs');
-  const extracted = steps.some((s) => s.kind === 'filter' || s.kind === 'select_columns');
+  const extracted = steps.some((s) => s.kind === 'filter' || s.kind === 'select_columns' || s.kind === 'resample');
   states.process = processed ? 'done' : 'active';
   states.extract = extracted ? 'done' : 'active';
   states.export = p.exports.length > 0 ? 'done' : 'active';

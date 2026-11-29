@@ -7,7 +7,7 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { EngineClient } from '@tw/engine-api';
-import type { CellValue, ColumnId, DatasetId, RowWindow, RowWindowColumn, Severity } from '@tw/model';
+import type { CellValue, ColumnId, DatasetId, RowId, RowWindow, RowWindowColumn, Severity } from '@tw/model';
 import { cellTooltip, formatCell, formatCount, roleOf, useWorkbench, type CentreViewProps } from '@tw/ui-shell';
 import { useReasonPrompt } from './common';
 import { attempt, datasetFor, useChangeVersion, useProject } from './hooks';
@@ -74,6 +74,11 @@ function Grid(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX.Elem
   const select = useWorkbench((s) => s.select);
   const rowHeight = density === 'compact' ? 24 : 32;
   const [stage, setStage] = useState<Stage>('working');
+  // A resampled output is a table of periods: its cells have no lineage to show, so selecting one
+  // shows the dataset's properties.
+  const resampled = stage === 'output' && (summary?.steps.some((x) => x.kind === 'resample') ?? false);
+  const selectCell = (rowId: RowId, columnId: ColumnId) =>
+    select(resampled ? { kind: 'dataset', datasetId } : { kind: 'cell', datasetId, rowId, columnId });
   const version = useChangeVersion(engine, ['datasets', 'schema', 'issues', 'steps'], datasetId);
   const key = `${datasetId}|${stage}|${version}`;
   const cache = useMemo(
@@ -191,8 +196,7 @@ function Grid(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX.Elem
     pendingFocus.current = true;
     const target = rowAt(r);
     const column = columns[c];
-    if (target !== undefined && column !== undefined)
-      select({ kind: 'cell', datasetId, rowId: target.rowId, columnId: column.id });
+    if (target !== undefined && column !== undefined) selectCell(target.rowId, column.id);
   };
 
   const canEdit = (col: number): boolean => {
@@ -414,7 +418,7 @@ function Grid(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX.Elem
                         }
                         onClick={() => {
                           setActive({ row: item.index, col: j });
-                          if (row !== undefined) select({ kind: 'cell', datasetId, rowId: row.rowId, columnId: c.id });
+                          if (row !== undefined) selectCell(row.rowId, c.id);
                         }}
                         onDoubleClick={() => startEdit(item.index, j)}
                       >

@@ -1,0 +1,479 @@
+/**
+ * Time-series resampling (FR-PRC-03, SAD decision D-20): the output becomes one row per period of
+ * each series, with the values the step asks for. Periods start in UTC and a week on Monday; empty
+ * periods between a series' first and last are listed with no values and marked, or left out, and
+ * never filled in. The native engine (resample.rs) follows the same rules in the same order: the
+ * same columns, the same values (sums added in row order) and the same messages.
+ */
+import {
+  EngineError,
+  MAX_RESAMPLE_ROWS,
+  canonicalCell,
+  canonicalJson,
+  userDetection,
+  type AggregationMethod,
+  type AuditSeq,
+  type CellValue,
+  type ColumnId,
+  type ColumnSchema,
+  type LogicalType,
+  type ResampleInterval,
+  type StepId,
+  type StepInput,
+  type TableSchema,
+} from '@tw/model';
+import { Overlay, RowSet, TableBuilder, View } from '@tw/table';
+
+export type ResampleStep = Extract<StepInput, { kind: 'resample' }>;
+
+const INTERVALS: readonly ResampleInterval[] = ['hour', 'day', 'week', 'month', 'quarter', 'year'];
+const METHODS: readonly AggregationMethod[] = ['sum', 'mean', 'min', 'max', 'first', 'last', 'count'];
+const MS_PER_HOUR = 3_600_000;
+const MS_PER_DAY = 86_400_000;
+
+function invalid(message: string, fix: string): EngineError {
+  return new EngineError('INVALID_INPUT', message, fix);
+}
+
+function findColumn(schema: TableSchema, id: ColumnId): ColumnSchema {
+  const c = schema.columns.find((x) => x.id === id);
+  if (c === undefined) {
+    throw new EngineError('NOT_FOUND', `There is no column ${id} at this step.`, 'Choose a listed column.');
+  }
+  return c;
+}
+
+const numeric = (t: LogicalType) => t === 'number' || t === 'integer';
+const orderable = (t: LogicalType) => numeric(t) || t === 'date' || t === 'datetime';
+
+/** The name of an aggregated column: its source's name and the method. */
+function aggregateName(source: ColumnSchema, method: AggregationMethod): string {
+  return `${source.name} (${method})`;
+}
+
+/** Checks a resample against the output so far (validateStep). */
+export function validateResample(s: ResampleStep, schema: TableSchema): void {
+  const time = findColumn(schema, s.time);
+  if (time.type.value !== 'date' && time.type.value !== 'datetime') {
+    throw invalid(
+      `${time.name} is not a date or date-time column, so it cannot be resampled.`,
+      'Choose a date or date-time column.',
+    );
+  }
+  if (!INTERVALS.includes(s.interval)) {
+    throw invalid(
+      `The interval ${JSON.stringify(s.interval)} is not hour, day, week, month, quarter or year.`,
+      'Choose an interval.',
+    );
+  }
+  if (s.interval === 'hour' && time.type.value === 'date') {
+    throw invalid(
+      `${time.name} holds dates without a time of day, which cannot be resampled by the hour.`,
+      'Choose a day or a longer interval.',
+    );
+  }
+  if (!Array.isArray(s.by) || s.by.some((b) => typeof b !== 'string')) {
+    throw invalid(
+      'The series columns are not a list of column IDs.',
+      'Give the columns that tell series apart, or none.',
+    );
+  }
+  const by = new Set<ColumnId>();
+  for (const id of s.by) {
+    const c = findColumn(schema, id);
+    if (c.id === time.id) {
+      throw invalid(
+        `${c.name} is the time column, so it cannot also tell series apart.`,
+        'Choose other series columns.',
+      );
+    }
+    if (by.has(id)) throw invalid(`${c.name} is named twice as a series column.`, 'Name each series column once.');
+    by.add(id);
+  }
+  if (!Array.isArray(s.aggregations)) {
+    throw invalid('The aggregations are not a list.', 'Give each value to aggregate as a column and a method.');
+  }
+  if (s.aggregations.length === 0)
+    throw invalid('Choose at least one value to aggregate.', 'Add a column and a method.');
+  const chosen = new Set<string>();
+  for (const a of s.aggregations as unknown[]) {
+    const method = (a as { method?: unknown } | null)?.method;
+    if (!(METHODS as readonly unknown[]).includes(method)) {
+      throw invalid(
+        `The method ${JSON.stringify(method)} is not sum, mean, min, max, first, last or count.`,
+        'Choose a method.',
+      );
+    }
+    const m = method as AggregationMethod;
+    const column = (a as { column?: unknown }).column;
+    const c = findColumn(schema, typeof column === 'string' ? column : '');
+    if ((m === 'sum' || m === 'mean') && !numeric(c.type.value)) {
+      throw invalid(
+        `${c.name} is not a number column, so it has no ${m}.`,
+        'Choose min, max, first, last or count for it.',
+      );
+    }
+    if ((m === 'min' || m === 'max') && !orderable(c.type.value)) {
+      throw invalid(
+        `${c.name} holds ${c.type.value} values, which have no ${m}.`,
+        'Choose first, last or count for it.',
+      );
+    }
+    if (m === 'sum' && (c.quantity ?? '').endsWith('_rate')) {
+      throw invalid(
+        `${c.name} is a rate, and a sum of rates over time is not an amount.`,
+        'Choose mean for the average rate, or convert the rate to an amount first.',
+      );
+    }
+    const key = `${c.id}\u0000${m}`;
+    if (chosen.has(key)) throw invalid(`${aggregateName(c, m)} is chosen twice.`, 'Choose each value once.');
+    chosen.add(key);
+  }
+  if (s.gaps !== 'mark' && s.gaps !== 'omit') {
+    throw invalid(
+      `The gaps ${JSON.stringify(s.gaps)} are not mark or omit.`,
+      'Mark the empty periods, or leave them out.',
+    );
+  }
+  const names = [
+    ...s.by.map((id) => findColumn(schema, id).name),
+    'Period',
+    ...s.aggregations.map((a) => aggregateName(findColumn(schema, a.column), a.method)),
+    'Rows',
+    ...(s.gaps === 'mark' ? ['Gap'] : []),
+  ];
+  const twice = names.find((n, i) => names.indexOf(n) !== i);
+  if (twice !== undefined) {
+    throw invalid(
+      `The resampled output would have two columns named ${twice}.`,
+      'Rename one of the columns before resampling.',
+    );
+  }
+}
+
+/**
+ * The output's columns: the series columns, the period, each aggregation, the rows and the gap mark.
+ * A made column's ID is its source's with an `~agg-` suffix, which no unit code has.
+ */
+export function resampleColumns(s: ResampleStep, schema: TableSchema, step: StepId, seq: AuditSeq): ColumnSchema[] {
+  const time = findColumn(schema, s.time);
+  const made = (
+    id: ColumnId,
+    name: string,
+    type: LogicalType,
+    role: ColumnSchema['role']['value'],
+    unit: string | null,
+    quantity: ColumnSchema['quantity'],
+    from: ColumnSchema,
+  ): ColumnSchema => ({
+    id,
+    name,
+    sourceHeader: [],
+    sourceIndex: from.sourceIndex,
+    type: userDetection(type, seq),
+    role: userDetection(role, seq),
+    unit: userDetection(unit, seq),
+    quantity,
+    nullMarkers: userDetection<string[]>([], seq),
+    derivedFrom: { column: from.id, step },
+  });
+  return [
+    ...s.by.map((id) => findColumn(schema, id)),
+    made(`${time.id}~agg-period`, 'Period', s.interval === 'hour' ? 'datetime' : 'date', 'time', null, null, time),
+    ...s.aggregations.map((a) => {
+      const c = findColumn(schema, a.column);
+      const total = a.method === 'sum' || a.method === 'mean' || a.method === 'count';
+      const type: LogicalType =
+        a.method === 'count' ? 'integer' : a.method === 'sum' || a.method === 'mean' ? 'number' : c.type.value;
+      return made(
+        `${c.id}~agg-${a.method}`,
+        aggregateName(c, a.method),
+        type,
+        total ? 'measure' : c.role.value,
+        a.method === 'count' ? null : c.unit.value,
+        a.method === 'count' ? null : c.quantity,
+        c,
+      );
+    }),
+    made(`${time.id}~agg-rows`, 'Rows', 'integer', 'measure', null, null, time),
+    ...(s.gaps === 'mark' ? [made(`${time.id}~agg-gap`, 'Gap', 'boolean', 'text', null, null, time)] : []),
+  ];
+}
+
+const PLURAL: Readonly<Record<ResampleInterval, string>> = {
+  hour: 'hours',
+  day: 'days',
+  week: 'weeks',
+  month: 'months',
+  quarter: 'quarters',
+  year: 'years',
+};
+
+/** A resample in plain language (describeStep). */
+export function describeResample(s: ResampleStep, schema: TableSchema): string {
+  const name = (id: ColumnId) => schema.columns.find((c) => c.id === id)?.name ?? id;
+  const per = s.by.length === 0 ? '' : ` per ${s.by.map(name).join(', ')}`;
+  const values = s.aggregations.map((a) => `${name(a.column)} (${a.method})`).join(', ');
+  const gaps = s.gaps === 'mark' ? 'marked' : 'left out';
+  return `Resample by ${s.interval}${per}: ${values}; empty ${PLURAL[s.interval]} ${gaps}`;
+}
+
+// Calendar arithmetic in UTC, as the native engine's time.rs does it (H. Hinnant's algorithms).
+
+function daysFromCivil(y0: number, m: number, d: number): number {
+  const y = m <= 2 ? y0 - 1 : y0;
+  const era = Math.trunc((y >= 0 ? y : y - 399) / 400);
+  const yoe = y - era * 400;
+  const mp = (m + 9) % 12;
+  const doy = Math.trunc((153 * mp + 2) / 5) + d - 1;
+  const doe = yoe * 365 + Math.trunc(yoe / 4) - Math.trunc(yoe / 100) + doy;
+  return era * 146_097 + doe - 719_468;
+}
+
+function civilFromDays(z0: number): [number, number, number] {
+  const z = z0 + 719_468;
+  const era = Math.trunc((z >= 0 ? z : z - 146_096) / 146_097);
+  const doe = z - era * 146_097;
+  const yoe = Math.trunc((doe - Math.trunc(doe / 1460) + Math.trunc(doe / 36_524) - Math.trunc(doe / 146_096)) / 365);
+  const y = yoe + era * 400;
+  const doy = doe - (365 * yoe + Math.trunc(yoe / 4) - Math.trunc(yoe / 100));
+  const mp = Math.trunc((5 * doy + 2) / 153);
+  const d = doy - Math.trunc((153 * mp + 2) / 5) + 1;
+  const m = mp < 10 ? mp + 3 : mp - 9;
+  return [m <= 2 ? y + 1 : y, m, d];
+}
+
+const pad = (n: number, width: number) => String(n).padStart(width, '0');
+
+function dateText(days: number): string {
+  const [y, m, d] = civilFromDays(days);
+  return `${pad(y, 4)}-${pad(m, 2)}-${pad(d, 2)}`;
+}
+
+function isoFromMs(ms: number): string {
+  const days = Math.floor(ms / MS_PER_DAY);
+  const rest = ms - days * MS_PER_DAY;
+  const h = Math.floor(rest / MS_PER_HOUR);
+  const mi = Math.floor(rest / 60_000) % 60;
+  const s = Math.floor(rest / 1000) % 60;
+  return `${dateText(days)}T${pad(h, 2)}:${pad(mi, 2)}:${pad(s, 2)}.${pad(rest % 1000, 3)}Z`;
+}
+
+/** Milliseconds since the epoch of a date or date-time cell; null for any other value. */
+function timeMs(v: CellValue): number | null {
+  if (v === null || typeof v !== 'object') return null;
+  if ('date' in v) {
+    const t = v.date;
+    return daysFromCivil(Number(t.slice(0, 4)), Number(t.slice(5, 7)), Number(t.slice(8, 10))) * MS_PER_DAY;
+  }
+  if ('datetime' in v) {
+    const t = v.datetime;
+    const days = daysFromCivil(Number(t.slice(0, 4)), Number(t.slice(5, 7)), Number(t.slice(8, 10)));
+    return (
+      days * MS_PER_DAY +
+      Number(t.slice(11, 13)) * MS_PER_HOUR +
+      Number(t.slice(14, 16)) * 60_000 +
+      Number(t.slice(17, 19)) * 1000 +
+      Number(t.slice(20, 23))
+    );
+  }
+  return null;
+}
+
+/** The period an instant falls in, as a whole number of the interval's units. */
+function periodOf(interval: ResampleInterval, ms: number): number {
+  const days = Math.floor(ms / MS_PER_DAY);
+  switch (interval) {
+    case 'hour':
+      return Math.floor(ms / MS_PER_HOUR);
+    case 'day':
+      return days;
+    case 'week':
+      // 1970-01-01 was a Thursday: day -3 is the Monday that starts week 0.
+      return Math.floor((days + 3) / 7);
+    case 'month': {
+      const [y, m] = civilFromDays(days);
+      return (y - 1970) * 12 + (m - 1);
+    }
+    case 'quarter': {
+      const [y, m] = civilFromDays(days);
+      return (y - 1970) * 4 + Math.floor((m - 1) / 3);
+    }
+    case 'year':
+      return civilFromDays(days)[0] - 1970;
+  }
+}
+
+/** The cell a period starts at: a date-time for an hour, a date for longer periods. */
+function periodStart(interval: ResampleInterval, p: number): CellValue {
+  const monthly = (months: number) => {
+    const y = 1970 + Math.floor(months / 12);
+    return { date: `${pad(y, 4)}-${pad(months - Math.floor(months / 12) * 12 + 1, 2)}-01` };
+  };
+  switch (interval) {
+    case 'hour':
+      return { datetime: isoFromMs(p * MS_PER_HOUR) };
+    case 'day':
+      return { date: dateText(p) };
+    case 'week':
+      return { date: dateText(p * 7 - 3) };
+    case 'month':
+      return monthly(p);
+    case 'quarter':
+      return monthly(p * 3);
+    case 'year':
+      return { date: `${pad(1970 + p, 4)}-01-01` };
+  }
+}
+
+/** What a period has seen of one aggregation. */
+interface Tally {
+  n: number;
+  sum: number;
+  best: CellValue;
+  bestAt: number;
+}
+
+function compareOrdered(a: CellValue, b: CellValue): number {
+  if (typeof a === 'number' && typeof b === 'number') return a - b;
+  const text = (v: CellValue) =>
+    v !== null && typeof v === 'object' ? ('date' in v ? v.date : 'datetime' in v ? v.datetime : '') : '';
+  const [x, y] = [text(a), text(b)];
+  return x < y ? -1 : x > y ? 1 : 0;
+}
+
+function tally(t: Tally, method: AggregationMethod, v: CellValue, at: number): void {
+  switch (method) {
+    case 'sum':
+    case 'mean':
+      if (typeof v === 'number') {
+        t.n += 1;
+        t.sum += v;
+      }
+      return;
+    case 'count':
+      if (v !== null) t.n += 1;
+      return;
+    case 'min':
+    case 'max':
+      if (v === null) return;
+      if (t.n === 0 || (method === 'min' ? compareOrdered(v, t.best) < 0 : compareOrdered(v, t.best) > 0)) t.best = v;
+      t.n += 1;
+      return;
+    case 'first':
+      // Rows come in row order, so an earlier row wins a tie in time.
+      if (v === null) return;
+      if (t.n === 0 || at < t.bestAt) {
+        t.best = v;
+        t.bestAt = at;
+      }
+      t.n += 1;
+      return;
+    case 'last':
+      if (v === null) return;
+      if (t.n === 0 || at >= t.bestAt) {
+        t.best = v;
+        t.bestAt = at;
+      }
+      t.n += 1;
+  }
+}
+
+function result(t: Tally | undefined, method: AggregationMethod): CellValue {
+  if (method === 'count') return t?.n ?? 0;
+  if (t === undefined || t.n === 0) return null;
+  if (method === 'sum') return t.sum;
+  if (method === 'mean') return t.sum / t.n;
+  return t.best;
+}
+
+/**
+ * The resampled rows of a view: each series in the order its first row comes, its periods in time
+ * order, empty ones between its first and last marked or left out. Rows with no time are left out.
+ */
+export function resampleRows(view: View, s: ResampleStep): CellValue[][] {
+  const series = new Map<string, { key: CellValue[]; periods: Map<number, { rows: number; tallies: Tally[] }> }>();
+  for (const r of view.rows()) {
+    const at = timeMs(view.value(r, s.time));
+    if (at === null) continue;
+    const key = s.by.map((c) => view.value(r, c));
+    const k = canonicalJson(key.map(canonicalCell));
+    let one = series.get(k);
+    if (one === undefined) {
+      one = { key, periods: new Map() };
+      series.set(k, one);
+    }
+    const p = periodOf(s.interval, at);
+    let period = one.periods.get(p);
+    if (period === undefined) {
+      period = { rows: 0, tallies: s.aggregations.map(() => ({ n: 0, sum: 0, best: null, bestAt: 0 })) };
+      one.periods.set(p, period);
+    }
+    period.rows += 1;
+    s.aggregations.forEach((a, i) => tally(period.tallies[i] as Tally, a.method, view.value(r, a.column), at));
+  }
+  let total = 0;
+  for (const one of series.values()) {
+    let [lo, hi] = [Infinity, -Infinity];
+    for (const p of one.periods.keys()) [lo, hi] = [Math.min(lo, p), Math.max(hi, p)];
+    total += s.gaps === 'mark' ? hi - lo + 1 : one.periods.size;
+  }
+  if (total > MAX_RESAMPLE_ROWS) {
+    throw invalid(
+      `The resample would make ${total} rows, more than the ${MAX_RESAMPLE_ROWS} it can make.`,
+      'Choose a longer interval, or filter out times far from the others.',
+    );
+  }
+  const rows: CellValue[][] = [];
+  for (const one of series.values()) {
+    const keys = [...one.periods.keys()].sort((a, b) => a - b);
+    const from = keys[0] as number;
+    const to = keys[keys.length - 1] as number;
+    const each = s.gaps === 'mark' ? Array.from({ length: to - from + 1 }, (_, i) => from + i) : keys;
+    for (const p of each) {
+      const period = one.periods.get(p);
+      rows.push([
+        ...one.key,
+        periodStart(s.interval, p),
+        ...s.aggregations.map((a, i) => result(period?.tallies[i], a.method)),
+        period?.rows ?? 0,
+        ...(s.gaps === 'mark' ? [period === undefined] : []),
+      ]);
+    }
+  }
+  return rows;
+}
+
+/** A resample is the last step: no step comes after it. */
+export function requireNothingAfterResample(steps: readonly { kind: string; id: StepId }[]): void {
+  const resample = steps.find((x) => x.kind === 'resample');
+  if (resample !== undefined) {
+    throw invalid(
+      `The output is resampled by step ${resample.id}, which is the last step.`,
+      `Remove step ${resample.id} first, then add this step and resample again.`,
+    );
+  }
+}
+
+/** The output view of a resample: a table of its rows, over the view of the output before it. */
+export function resampledView(before: View, s: ResampleStep, step: StepId, seq: AuditSeq): View {
+  const columns = resampleColumns(s, before.schema, step, seq);
+  const rows = resampleRows(before, s);
+  const builder = new TableBuilder(columns.map((c) => ({ id: c.id, type: c.type.value })));
+  rows.forEach((cells, i) =>
+    builder.pushRow(
+      i + 1,
+      cells.map((value) => ({ ok: true as const, value })),
+    ),
+  );
+  const { rowCount: _rows, ...schema } = before.schema;
+  const table = builder.finish({ ...schema, columns, crs: null, geometryColumn: null });
+  return new View(table, {
+    overlay: new Overlay(),
+    excluded: new RowSet(rows.length),
+    derived: [],
+    hidden: [],
+    rowFilter: null,
+    columnOrder: null,
+  });
+}

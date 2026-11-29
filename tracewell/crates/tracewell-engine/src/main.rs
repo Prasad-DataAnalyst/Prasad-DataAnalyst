@@ -48,6 +48,7 @@ mod parse;
 mod project;
 mod recipes;
 mod recovery;
+mod resample;
 mod roles;
 mod rulepacks;
 mod rules;

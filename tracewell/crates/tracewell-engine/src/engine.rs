@@ -19,8 +19,8 @@ use crate::overrides::{Outcome, ReadEnv, original_file, override_of};
 use crate::parse::Kind;
 use crate::parse::Raw;
 use crate::rules::{Draft, Installed, PackSet, RowSet, check_packs, find_rule};
-use crate::steps::{Places, StageColumn, Stages};
-use crate::time::{Clock, IdSource, date_text, iso_from_millis};
+use crate::steps::{Places, Resampled, StageColumn, Stages};
+use crate::time::{Clock, IdSource, MS_PER_DAY, date_text, iso_from_millis};
 use duckdb::Connection;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -157,9 +157,26 @@ impl Dataset {
             .unwrap_or_else(|_| Places::of(&self.spec))
     }
 
-    /// The view of the output stage: the working view less the rows the filters drop.
+    /// The view of the output stage: the working view less the rows the filters drop, or the
+    /// table of periods a resample makes of them.
     pub(crate) fn out_view(&self) -> String {
         format!("{}__out", self.view)
+    }
+
+    /// The table of a resampled output's periods, which the output view reads.
+    fn resampled_table(&self) -> String {
+        format!("{}__rs", self.view)
+    }
+
+    /// Whether the last step resamples the output, which is then a table of periods (D-20).
+    pub(crate) fn resampled(&self) -> bool {
+        self.steps.iter().any(|s| s["kind"] == "resample")
+    }
+
+    /// Whether reading the output view in row order needs ORDER BY: it joins cell edits, or it
+    /// reads the table of a resample's periods.
+    fn out_ordered(&self) -> bool {
+        !self.edits.is_empty() || self.resampled()
     }
 }
 
@@ -794,18 +811,18 @@ impl Engine {
             }
         };
         let stages = d.stages()?;
-        let cols = if output {
-            &stages.output
+        let (cols, places) = if output {
+            (&stages.output, stages.output_places())
         } else {
-            &stages.working
+            (&stages.working, stages.places.clone())
         };
         Ok(json!({
             "datasetId": d.id,
             "name": d.name,
             "source": source_of(&d.spec),
             "columns": cols.iter().map(|c| c.schema.clone()).collect::<Vec<_>>(),
-            "crs": stages.places.crs,
-            "geometryColumn": stages.places.geometry_column,
+            "crs": places.crs,
+            "geometryColumn": places.geometry_column,
             "partial": false,
             "rowCount": if output { d.output_rows } else { d.visible_rows() },
         }))
@@ -853,16 +870,22 @@ impl Engine {
             ));
         }
         let stages = d.stages()?;
-        let (cols, view, rows) = if stage == "output" {
-            (&stages.output, d.out_view(), d.output_rows)
+        let (cols, view, rows, places) = if stage == "output" {
+            (
+                &stages.output,
+                d.out_view(),
+                d.output_rows,
+                stages.output_places(),
+            )
         } else {
-            (&stages.working, d.view.clone(), d.visible_rows())
+            (
+                &stages.working,
+                d.view.clone(),
+                d.visible_rows(),
+                stages.places.clone(),
+            )
         };
-        let crs = stages
-            .places
-            .code()
-            .filter(|c| *c != "unknown")
-            .map(String::from);
+        let crs = places.code().filter(|c| *c != "unknown").map(String::from);
         let id = d.id.clone();
         let nothing = |reason: String, fix: &str| {
             Ok((
@@ -888,7 +911,7 @@ impl Engine {
                 "Choose a listed coordinate reference system.",
             );
         };
-        let Some(src) = coordinate_source(cols, &stages.places, t.from.geographic) else {
+        let Some(src) = coordinate_source(cols, &places, t.from.geographic) else {
             let pair = pair_name(t.from.geographic);
             return nothing(
                 format!(
@@ -1097,7 +1120,10 @@ impl Engine {
             if select.is_empty() { "" } else { ", " },
             select.join(", ")
         );
-        let filtered = stage == "output" && !stages.filters.is_empty();
+        // A resampled output is a table of periods: its rows are no rows of the file, so they
+        // carry no edits or issues, and are located by their place in the resample.
+        let resampled = stage == "output" && stages.resample.is_some();
+        let filtered = stage == "output" && (resampled || !stages.filters.is_empty());
         let (total, sql, params) = if filtered {
             // Filters keep rows anywhere, so positions are counted in the output view itself.
             (
@@ -1135,6 +1161,16 @@ impl Engine {
             let mut cells = Vec::new();
             for (j, (_, kind, _)) in cols.iter().enumerate() {
                 cells.push(Self::cell(row, j + 2, *kind)?);
+            }
+            if resampled {
+                out.push(json!({
+                    "rowId": rid,
+                    "locator": format!("row {} of the resample", rid + 1),
+                    "cells": cells,
+                    "edited": vec![false; cols.len()],
+                    "issue": vec![Value::Null; cols.len()],
+                }));
+                continue;
             }
             // The worst severity of the open row-scope issues that flag this cell (windows.ts).
             let r = rid as u64;
@@ -1528,7 +1564,7 @@ impl Engine {
             &quote_ident(&d.out_view()),
             &out_columns(&stages.output),
             d.output_rows,
-            &stages.places.spatial(),
+            &stages.output_places().spatial(),
         )?))
     }
 
@@ -1640,6 +1676,162 @@ fn sql_literal(v: &Value, kind: Kind) -> Option<String> {
     })
 }
 
+/// A cell value as DuckDB holds it in a column of the stored type, as `sql_literal` writes it.
+fn stored_value(v: &Value, kind: Kind) -> Option<duckdb::types::Value> {
+    use crate::parse::{DateFormat, parse_date, parse_datetime};
+    use duckdb::types::Value as Stored;
+    if v.is_null() {
+        return Some(Stored::Null);
+    }
+    Some(match kind {
+        Kind::String => Stored::Text(v.as_str()?.to_string()),
+        Kind::Integer | Kind::Number => Stored::Double(v.as_f64().filter(|x| x.is_finite())?),
+        Kind::Boolean => Stored::Boolean(v.as_bool()?),
+        Kind::Date => {
+            Stored::Int(i32::try_from(parse_date(v["date"].as_str()?, DateFormat::Iso)?).ok()?)
+        }
+        Kind::DateTime => Stored::BigInt(parse_datetime(v["datetime"].as_str()?, DateFormat::Iso)?),
+        Kind::Geometry => {
+            let cell = v.as_object().filter(|o| o.len() == 1)?;
+            let geometry = cell.get("geometry").filter(|g| g["type"].is_string())?;
+            Stored::Text(crate::canonical::stringify(geometry))
+        }
+    })
+}
+
+/// The SQL of the output before a resample, for steps that start with the dataset's own: its
+/// working view, with the columns of conversions not applied to it yet, less the rows the filters
+/// drop.
+fn output_before(d: &Dataset, stages: &Stages) -> Result<String> {
+    let installed: HashSet<String> = d.stages()?.derived.into_iter().map(|der| der.id).collect();
+    let mut base = format!("SELECT * FROM {}", quote_ident(&d.view));
+    for der in stages
+        .derived
+        .iter()
+        .filter(|der| !installed.contains(&der.id))
+    {
+        base = format!(
+            "SELECT *, {} AS {} FROM ({base})",
+            der.sql,
+            quote_ident(&der.id)
+        );
+    }
+    Ok(if stages.filters.is_empty() {
+        base
+    } else {
+        format!(
+            "SELECT * FROM ({base}) WHERE {}",
+            stages.filters.join(" AND ")
+        )
+    })
+}
+
+/// Reads the output before a resample, in row order, into a resampler (resampleRows).
+fn resampler(conn: &Connection, before: &str, r: &Resampled) -> Result<crate::resample::Resampler> {
+    let read = |id: &Value| {
+        r.reads
+            .iter()
+            .find(|c| Some(c.id()) == id.as_str())
+            .ok_or_else(|| {
+                EngineError::internal(format!(
+                    "The resample reads column {}, which the output does not have.",
+                    id.as_str().unwrap_or_default()
+                ))
+            })
+    };
+    let time = read(&r.step["time"])?;
+    let by = r.step["by"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(read)
+        .collect::<Result<Vec<_>>>()?;
+    let values = r.step["aggregations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|a| read(&a["column"]))
+        .collect::<Result<Vec<_>>>()?;
+    let select: Vec<String> = std::iter::once(time)
+        .chain(by.iter().copied())
+        .chain(values.iter().copied())
+        .map(|c| quote_ident(c.id()))
+        .collect();
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {} FROM ({before}) ORDER BY __rid",
+        select.join(", ")
+    ))?;
+    let mut rows = stmt.query([])?;
+    let mut out = crate::resample::Resampler::new(&r.step);
+    while let Some(row) = rows.next()? {
+        let at = match time.kind {
+            Kind::Date => row
+                .get::<_, Option<i32>>(0)?
+                .map(|days| i64::from(days) * MS_PER_DAY),
+            _ => row.get::<_, Option<i64>>(0)?,
+        };
+        if at.is_none() {
+            continue;
+        }
+        let mut key = Vec::with_capacity(by.len());
+        for (j, c) in by.iter().enumerate() {
+            key.push(Engine::cell(row, 1 + j, c.kind)?);
+        }
+        let mut cells = Vec::with_capacity(values.len());
+        for (j, c) in values.iter().enumerate() {
+            cells.push(Engine::cell(row, 1 + by.len() + j, c.kind)?);
+        }
+        out.push(at, key, &cells);
+    }
+    Ok(out)
+}
+
+/// The rows a step list that ends with a resample would make, refused past the most a resample
+/// makes (resampleRows). The steps start with the dataset's own.
+fn resample_size(conn: &Connection, d: &Dataset, steps: &[Value]) -> Result<u64> {
+    let stages = crate::steps::build(&d.base_columns(), steps, &Places::of(&d.spec))?;
+    match &stages.resample {
+        Some(r) => resampler(conn, &output_before(d, &stages)?, r)?.require_size(),
+        None => Ok(0),
+    }
+}
+
+/// Keeps a resample's periods as a table in row order, with a row ID and its place in the
+/// resample as the location.
+fn write_periods(
+    conn: &Connection,
+    name: &str,
+    cols: &[StageColumn],
+    rows: &[Vec<Value>],
+) -> Result<()> {
+    let defs: Vec<String> = cols
+        .iter()
+        .map(|c| format!("{} {}", quote_ident(c.id()), sql_type(c.kind)))
+        .collect();
+    conn.execute_batch(&format!(
+        "CREATE OR REPLACE TABLE {} (__rid BIGINT, __loc BIGINT, {});",
+        quote_ident(name),
+        defs.join(", ")
+    ))?;
+    let mut app = conn.appender(name)?;
+    for (i, row) in rows.iter().enumerate() {
+        let mut values = Vec::with_capacity(row.len() + 2);
+        values.push(duckdb::types::Value::BigInt(i as i64));
+        values.push(duckdb::types::Value::BigInt(i as i64 + 1));
+        for (v, c) in row.iter().zip(cols) {
+            values.push(stored_value(v, c.kind).ok_or_else(|| {
+                EngineError::internal(format!(
+                    "A resampled value of column {} does not fit its type.",
+                    c.id()
+                ))
+            })?);
+        }
+        app.append_row(duckdb::appender_params_from_iter(values))?;
+    }
+    app.flush()?;
+    Ok(())
+}
+
 /// (Re)creates a dataset's views over its working Parquet files. `<view>__all` has every row with
 /// the cell edits applied, for looking rows up by ID; `<view>`, which the grid, the checks, the
 /// exports and the digests read, leaves the excluded rows out. Its exceptions view also leaves out
@@ -1744,12 +1936,25 @@ fn install_views(conn: &Connection, d: &mut Dataset) -> Result<()> {
         }
     };
     let out = quote_ident(&d.out_view());
+    let periods = quote_ident(&d.resampled_table());
     conn.execute_batch(&format!(
         "CREATE OR REPLACE VIEW {view} AS SELECT * FROM {all}{}; \
-         CREATE OR REPLACE VIEW {exc} AS SELECT e.* FROM {all_exc} e{}; \
-         CREATE OR REPLACE VIEW {out} AS SELECT * FROM {view}{};",
+         CREATE OR REPLACE VIEW {exc} AS SELECT e.* FROM {all_exc} e{};",
         filter(&keep_rows),
         filter(&keep_exc),
+    ))?;
+    if let Some(r) = &stages.resample {
+        // The periods are worked out here, in row order, and kept as a table the output reads.
+        let rows = resampler(conn, &output_before(d, &stages)?, r)?.rows()?;
+        write_periods(conn, &d.resampled_table(), &stages.output, &rows)?;
+        conn.execute_batch(&format!(
+            "CREATE OR REPLACE VIEW {out} AS SELECT * FROM {periods};"
+        ))?;
+        d.output_rows = rows.len() as u64;
+        return Ok(());
+    }
+    conn.execute_batch(&format!(
+        "CREATE OR REPLACE VIEW {out} AS SELECT * FROM {view}{}; DROP TABLE IF EXISTS {periods};",
         filter(&stages.filters),
     ))?;
     d.output_rows = if stages.filters.is_empty() {
@@ -3002,7 +3207,13 @@ fn require_steps_build(d: &Dataset, steps: Vec<Value>, what: &str) -> Result<()>
     ))
 }
 
-const STEP_KINDS: [&str; 4] = ["convert_unit", "transform_crs", "filter", "select_columns"];
+const STEP_KINDS: [&str; 5] = [
+    "convert_unit",
+    "transform_crs",
+    "filter",
+    "select_columns",
+    "resample",
+];
 
 fn require_step_kind(s: &Value) -> Result<()> {
     if s["kind"].as_str().is_some_and(|k| STEP_KINDS.contains(&k)) {
@@ -3015,8 +3226,24 @@ fn require_step_kind(s: &Value) -> Result<()> {
                 .as_str()
                 .map_or_else(|| "undefined".to_string(), String::from)
         ),
-        "Choose a unit conversion, a coordinate transformation, a filter or a column selection.",
+        "Choose a unit conversion, a coordinate transformation, a filter, a column selection or a resample.",
     ))
+}
+
+/// Checks a new step against the dataset as it stands (validStep): its kind, the resample that
+/// must stay last, the step itself, the steps it would break, and a resample's size. Returns the
+/// rows a resample would make.
+fn valid_step(conn: &Connection, d: &Dataset, s: &Value) -> Result<u64> {
+    require_step_kind(s)?;
+    crate::resample::require_nothing_after(&d.steps)?;
+    crate::steps::validate(s, &d.stages()?)?;
+    crate::steps::require_next_step_builds(&d.base_columns(), &d.steps, &Places::of(&d.spec), s)?;
+    if s["kind"] != "resample" {
+        return Ok(0);
+    }
+    let mut steps = d.steps.clone();
+    steps.push(crate::steps::next_step_of(&d.steps, s));
+    resample_size(conn, d, &steps)
 }
 
 impl Engine {
@@ -3024,27 +3251,42 @@ impl Engine {
     /// row count after it, and for a conversion the method and the first rows before and after.
     pub fn preview_step(&self, dataset: &Value, s: &Value) -> Result<Value> {
         let d = self.dataset(dataset)?;
-        let stages = d.stages()?;
-        if let Err(e) = crate::steps::validate(s, &stages).and_then(|()| {
-            crate::steps::require_next_step_builds(
-                &d.base_columns(),
-                &d.steps,
-                &Places::of(&d.spec),
-                s,
-            )
-        }) {
-            return Ok(
-                json!({ "ok": false, "error": e.to_json(), "description": "", "sample": [] }),
-            );
+        let refused = |e: EngineError| {
+            Ok(json!({ "ok": false, "error": e.to_json(), "description": "", "sample": [] }))
+        };
+        if let Err(e) = crate::resample::require_nothing_after(&d.steps) {
+            return refused(e);
         }
-        let description = crate::steps::describe(s, &stages);
+        let stages = d.stages()?;
         let mut next = s.clone();
         next["id"] = json!(format!("s{}", d.steps.len() + 1));
         next["seq"] = json!(9_007_199_254_740_991u64);
         let mut steps = d.steps.clone();
         steps.push(next);
+        let periods = match crate::steps::validate(s, &stages)
+            .and_then(|()| {
+                crate::steps::require_next_step_builds(
+                    &d.base_columns(),
+                    &d.steps,
+                    &Places::of(&d.spec),
+                    s,
+                )
+            })
+            .and_then(|()| {
+                if s["kind"] == "resample" {
+                    resample_size(&self.conn, d, &steps).map(Some)
+                } else {
+                    Ok(None)
+                }
+            }) {
+            Ok(periods) => periods,
+            Err(e) => return refused(e),
+        };
+        let description = crate::steps::describe(s, &stages);
         let after = crate::steps::build(&d.base_columns(), &steps, &Places::of(&d.spec))?;
-        let resulting = if after.filters.is_empty() {
+        let resulting = if let Some(n) = periods {
+            n
+        } else if after.filters.is_empty() {
             d.visible_rows()
         } else {
             let n: i64 = self.conn.query_row(
@@ -4069,13 +4311,7 @@ fn commit_step(
     let step_id = format!("s{}", p.next_step);
     let d = engine.dataset(&json!(dataset_id))?;
     let stages = d.stages()?;
-    crate::steps::validate(input, &stages)?;
-    crate::steps::require_next_step_builds(
-        &d.base_columns(),
-        &d.steps,
-        &Places::of(&d.spec),
-        input,
-    )?;
+    valid_step(&engine.conn, d, input)?;
     let convert = input["kind"] == "convert_unit";
     let method = if convert {
         Some(crate::steps::conversion_for(input, &stages.working)?)
@@ -4261,6 +4497,7 @@ impl Engine {
             &Places::of(&d.spec),
             &d.steps,
             &self.project()?.packs.references(),
+            &|steps| resample_size(&self.conn, d, steps),
         )
         .0)
     }
@@ -4328,6 +4565,7 @@ pub fn apply_recipe(
                 &Places::of(&d.spec),
                 &d.steps,
                 &engine.project()?.packs.references(),
+                &|steps| resample_size(&engine.conn, d, steps),
             );
             if plan["fits"] != true {
                 return Err(EngineError::invalid(
@@ -4473,9 +4711,7 @@ pub fn apply_step(
     let text = reason_of(reason)?;
     engine.writable()?;
     let d = engine.dataset(dataset)?;
-    require_step_kind(s)?;
-    crate::steps::validate(s, &d.stages()?)?;
-    crate::steps::require_next_step_builds(&d.base_columns(), &d.steps, &Places::of(&d.spec), s)?;
+    valid_step(&engine.conn, d, s)?;
     let dataset_id = d.id.clone();
     let input = s.clone();
     let (job, _cancel) = engine.start_job();
@@ -4863,7 +5099,7 @@ pub fn export_data(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
     let target = target_path(&req["target"])?;
     let stages = d.stages()?;
     let columns = out_columns(&stages.output);
-    let spatial = stages.places.spatial();
+    let spatial = stages.output_places().spatial();
     if let Some((reason, fix)) = crate::export::refusal(&columns, &spatial, &profile) {
         return Err(EngineError::new("EXPORT_REFUSED", reason, fix));
     }
@@ -4943,7 +5179,7 @@ pub fn export_data(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
         workdir: engine.workdir.join(&project_id),
         target,
         threads: engine.threads,
-        ordered: !d.edits.is_empty(),
+        ordered: d.out_ordered(),
         neutralize: req["neutralizeFormulas"] == true,
         spatial,
     };
@@ -5097,10 +5333,12 @@ struct SavedDataset {
     visible: u64,
     /// Whether the view joins cell edits, so reading it in row order needs ORDER BY.
     edited: bool,
-    /// The output view's columns, its view and its rows.
+    /// The output view's columns, its view and its rows, and whether reading it in row order
+    /// needs ORDER BY.
     output: Vec<crate::export::OutColumn>,
     out_view: String,
     output_rows: u64,
+    out_ordered: bool,
     view: String,
     columns: Vec<crate::export::OutColumn>,
     rows_file: PathBuf,
@@ -5146,6 +5384,7 @@ pub fn save_project(shared: &Arc<Shared>, target: &Value) -> Result<Value> {
                 .unwrap_or_default(),
             out_view: quote_ident(&d.out_view()),
             output_rows: d.output_rows,
+            out_ordered: d.out_ordered(),
             rows_file: d.rows_file.clone(),
             exceptions_file: d.exceptions_file.clone(),
             source_seq: d.source_seq,
@@ -5212,7 +5451,7 @@ pub fn save_project(shared: &Arc<Shared>, target: &Value) -> Result<Value> {
                 let out = crate::export::dataset_digest(
                     &conn,
                     &d.out_view,
-                    d.edited,
+                    d.out_ordered,
                     &d.output,
                     d.output_rows,
                     threads,
@@ -6538,7 +6777,7 @@ pub fn open_project(shared: &Arc<Shared>, msg: &Incoming, file: &Value) -> Resul
                     let output = crate::export::dataset_digest(
                         &conn,
                         &quote_ident(&d.out_view()),
-                        !d.edits.is_empty(),
+                        d.out_ordered(),
                         &out_columns(&stages.output),
                         d.output_rows,
                         threads,

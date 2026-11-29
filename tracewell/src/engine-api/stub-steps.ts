@@ -102,6 +102,8 @@ export function describeStep(ds: StubDataset, s: StepInput): string {
       return s.label ?? `Keep rows where ${describePredicate(s.predicate, view)}`;
     case 'select_columns':
       return `Keep ${s.columnIds.length} of ${view.columns.length} columns: ${s.columnIds.map((id) => columnName(view, id)).join(', ')}`;
+    case 'resample':
+      return `Resample by ${s.interval}`;
   }
 }
 

@@ -19,6 +19,13 @@ import { CRS_REGISTRY_SOURCE, CRS_REGISTRY_VERSION, crsTransformer, type CrsTran
 import { RowSet, View, type Dataset, type DerivedColumn, type Overlay } from '@tw/table';
 import { applyConversion, checkConvertible, conversionMethod, getUnit } from '@tw/units';
 import { compilePredicate, describePredicate } from './predicate';
+import {
+  describeResample,
+  requireNothingAfterResample,
+  resampledView,
+  validateResample,
+  type ResampleStep,
+} from './resample';
 import { transformGeometry } from './places';
 
 export interface StepState {
@@ -171,6 +178,9 @@ export function validateStep(s: StepInput, schema: TableSchema): { ok: true } | 
       }
       case 'filter':
         compilePredicate(s.predicate, schema);
+        break;
+      case 'resample':
+        validateResample(s, schema);
         break;
       case 'select_columns': {
         if (s.columnIds.length === 0) {
@@ -354,8 +364,12 @@ export function buildOutputView(ds: Dataset, st: StepState): View {
   let columns = working.order.filter((c) => all.has(c));
   let rows: RowSet | null = null;
   let schema = working.view.schema;
+  let resample: (ResampleStep & { id: Step['id']; seq: Step['seq'] }) | null = null;
   for (const step of st.steps) {
-    if (step.kind === 'filter') {
+    if (resample !== null) requireNothingAfterResample([resample]);
+    if (step.kind === 'resample') {
+      resample = step;
+    } else if (step.kind === 'filter') {
       const test = compilePredicate(step.predicate, schema);
       const keep = new RowSet(ds.rowCount);
       for (let i = 0; i < working.view.rowCount; i++) {
@@ -371,7 +385,7 @@ export function buildOutputView(ds: Dataset, st: StepState): View {
     }
   }
   const unselected = [...all].filter((c) => !columns.includes(c));
-  return new View(ds, {
+  const output = new View(ds, {
     overlay: st.overlay,
     excluded: st.excluded,
     derived: working.derived,
@@ -380,6 +394,7 @@ export function buildOutputView(ds: Dataset, st: StepState): View {
     columnOrder: columns,
     ...(working.places === undefined ? {} : { places: working.places }),
   });
+  return resample === null ? output : resampledView(output, resample, resample.id, resample.seq);
 }
 
 /** What the audit log records of a transformation: the systems, the operations and the accuracy. */
@@ -434,6 +449,8 @@ export function describeStep(s: StepInput, schema: TableSchema): string {
       return s.label ?? `Keep rows where ${describePredicate(s.predicate, schema)}`;
     case 'select_columns':
       return `Keep columns ${s.columnIds.map((id) => schema.columns.find((c) => c.id === id)?.name ?? id).join(', ')}`;
+    case 'resample':
+      return describeResample(s, schema);
   }
 }
 
@@ -448,6 +465,11 @@ function nextStepOf(st: StepState, s: StepInput): Step {
  * leave that step without its column.
  */
 export function requireNextStepBuilds(ds: Dataset, st: StepState, s: StepInput): void {
+  // A resample is last and reads the output so far, so it breaks no earlier step: what fails is its own.
+  if (s.kind === 'resample') {
+    buildOutputView(ds, { ...st, steps: [...st.steps, nextStepOf(st, s)] });
+    return;
+  }
   const builds = (steps: Step[]) => {
     try {
       buildOutputView(ds, { ...st, steps: [...steps, nextStepOf(st, s)] });
@@ -466,6 +488,11 @@ export function requireNextStepBuilds(ds: Dataset, st: StepState, s: StepInput):
 }
 
 export function previewStep(ds: Dataset, st: StepState, s: StepInput, sampleSize = 20): StepPreview {
+  try {
+    requireNothingAfterResample(st.steps);
+  } catch (e) {
+    return { ok: false, error: toErrorData(e), description: '', sample: [] };
+  }
   const outputBefore = buildOutputView(ds, st);
   const schema = isWorkingStep(s) ? buildWorkingView(ds, st).schema : outputBefore.schema;
   const valid = validateStep(s, schema);

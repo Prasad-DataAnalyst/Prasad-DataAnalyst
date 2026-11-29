@@ -29,6 +29,7 @@ import {
   describeStep,
   isWorkingStep,
   requireNextStepBuilds,
+  requireNothingAfterResample,
   validateStep,
 } from '@tw/steps';
 import type { DatasetState } from './state';
@@ -67,6 +68,8 @@ function stepColumns(s: StepInput): ColumnId[] {
       return predicateColumns(s.predicate);
     case 'select_columns':
       return s.columnIds;
+    case 'resample':
+      return [s.time, ...s.by, ...s.aggregations.map((a) => a.column)];
   }
 }
 
@@ -90,6 +93,13 @@ export function mapStepColumns(s: StepInput, f: (c: ColumnId) => ColumnId): Step
       return { ...s, predicate: mapPredicate(s.predicate, f) };
     case 'select_columns':
       return { ...s, columnIds: s.columnIds.map(f) };
+    case 'resample':
+      return {
+        ...s,
+        time: f(s.time),
+        by: s.by.map(f),
+        aggregations: s.aggregations.map((a) => ({ column: f(a.column), method: a.method })),
+      };
   }
 }
 
@@ -243,6 +253,12 @@ export function planRecipe(
     for (const [i, raw] of recipe.steps.entries()) {
       const input = mapStepColumns(raw, map);
       const st = { overlay: ds.overlay, excluded: ds.excluded, steps: applied };
+      try {
+        requireNothingAfterResample(applied);
+      } catch (e) {
+        problems.push(`Step ${i + 1} cannot be applied: ${EngineError.from(e).message}`);
+        break;
+      }
       const at: TableSchema = isWorkingStep(input)
         ? buildWorkingView(ds.dataset, st).schema
         : buildOutputView(ds.dataset, st).schema;

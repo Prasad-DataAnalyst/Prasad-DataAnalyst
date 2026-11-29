@@ -3579,6 +3579,263 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
     }
   }, 120_000);
 
+  it('resamples time series as the TypeScript engine does: outputs, exports, comparisons, recipes, project files and refusals', async () => {
+    const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
+    const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+    const both = async <T>(what: string, run: (e: EngineClient) => Promise<T>): Promise<[T, T]> => {
+      const [x, y] = [await settled(() => run(nat.client)), await settled(() => run(lite))];
+      expect(x, what).toEqual(y);
+      return [x as T, y as T];
+    };
+    // A step's result carries its entry, whose time is each engine's clock's; the rest does not.
+    const apply =
+      (datasetId: string, s: unknown, reason = 'Monthly report') =>
+      async (e: EngineClient) => {
+        const r = await e.awaitJob<StepResult>(await e.applyStep(datasetId, s as StepInput, reason));
+        return { step: r.step, description: r.description, outputRows: r.outputRows };
+      };
+    const output = (datasetId: string) => async (e: EngineClient) => {
+      const rows: RowWindow['rows'] = [];
+      for (let offset = 0; ; offset += 1000) {
+        const w = await e.getRows({ datasetId, stage: 'output', offset, limit: 1000 });
+        rows.push(...w.rows);
+        if (offset + 1000 >= w.totalRows) return { columns: w.columns, totalRows: w.totalRows, rows };
+      }
+    };
+    const exported = (datasetId: string) => async (e: EngineClient) => {
+      const r = await e.awaitJob<ExportResult>(await e.exportData({ datasetId, profile: 'csv' }));
+      return {
+        csv: readZip(r.bytes as Uint8Array).readText('data.csv'),
+        dataset: r.manifest.dataset,
+        steps: r.manifest.steps,
+      };
+    };
+    try {
+      for (const e of [nat.client, lite]) await e.newProject({ name: 'Resample', profile: { ...PROFILE } });
+      const golden = { kind: 'path' as const, path: fixturePath('csv_well_daily_golden.csv') };
+      const [ds] = await both('import', async (e) => e.awaitJob<DatasetSummary>(await e.importFile(golden)));
+      const [fresh] = await both('second import', async (e) => e.awaitJob<DatasetSummary>(await e.importFile(golden)));
+      const schema = await lite.getSchema(ds.id);
+      const col = (name: string) => schema.columns.find((c) => c.name === name)?.id ?? '';
+      // An edit, a conversion and a filter first: the resample reads the output they make.
+      await both('an edit', async (e) =>
+        (
+          await e.decide({
+            kind: 'edit_cell',
+            datasetId: ds.id,
+            rowId: 4,
+            columnId: col('Pressure'),
+            value: { text: '1999.5' },
+            reason: 'Gauge re-read',
+          })
+        ).map(content),
+      );
+      await both(
+        'a conversion',
+        apply(ds.id, { kind: 'convert_unit', columnId: col('Oil'), toUnit: 'm3/d', mode: 'add_column' }, 'Metric'),
+      );
+      await both(
+        'a filter',
+        apply(
+          ds.id,
+          {
+            kind: 'filter',
+            predicate: {
+              not: {
+                column: col('date'),
+                op: 'between',
+                low: { datetime: '2025-12-08T00:00:00.000Z' },
+                high: { datetime: '2025-12-21T23:59:59.999Z' },
+              },
+            },
+          },
+          'Logger offline for two weeks',
+        ),
+      );
+      const weekly = {
+        kind: 'resample',
+        time: col('date'),
+        interval: 'week',
+        by: [col('well_id')],
+        aggregations: [
+          { column: col('Oil'), method: 'mean' },
+          { column: `${col('Oil')}~m3_d`, method: 'mean' },
+          { column: col('Pressure'), method: 'max' },
+          { column: col('Pressure'), method: 'sum' },
+          { column: col('Temperature'), method: 'first' },
+          { column: col('Temperature'), method: 'last' },
+          { column: col('date'), method: 'min' },
+          { column: col('well_id'), method: 'count' },
+        ],
+        gaps: 'mark',
+      };
+      await both('preview', (e) => e.previewStep(ds.id, weekly as StepInput));
+      const [applied] = await both('apply', apply(ds.id, weekly));
+      await both('schema', (e) => e.getSchema(ds.id, 'output'));
+      const [rows] = await both('rows', output(ds.id));
+      expect(rows.rows.some((r) => r.cells.at(-1) === true)).toBe(true);
+      await both('a window of some columns', (e) =>
+        e.getRows({
+          datasetId: ds.id,
+          stage: 'output',
+          offset: 2,
+          limit: 3,
+          columns: [`${col('date')}~agg-period`, `${col('Pressure')}~agg-sum`],
+        }),
+      );
+      await both('the working rows are as they were', (e) =>
+        e.getRows({ datasetId: ds.id, stage: 'working', offset: 0, limit: 6 }),
+      );
+      await both('summary', async (e) =>
+        (await e.getProject()).datasets.map((d) => [d.id, d.rowCount, d.outputRowCount, d.columnCount]),
+      );
+      await both('no places', (e) => e.getPlaces({ datasetId: ds.id, stage: 'output' }));
+      await both('export profiles', (e) => e.listExportProfiles(ds.id));
+      await both('export', exported(ds.id));
+      await both('working against output', async (e) =>
+        e.awaitJob<Comparison>(
+          await e.compareDatasets({
+            left: { datasetId: ds.id, stage: 'working' },
+            right: { datasetId: ds.id, stage: 'output' },
+            key: [],
+          }),
+        ),
+      );
+      await both('output against output by key', async (e) =>
+        e.awaitJob<Comparison>(
+          await e.compareDatasets({
+            left: { datasetId: ds.id, stage: 'output' },
+            right: { datasetId: ds.id, stage: 'output' },
+            key: ['well_id', 'Period'],
+          }),
+        ),
+      );
+
+      // A resample is the last step; the recipe that holds one runs on new data and fits nowhere
+      // that is already resampled.
+      const filter = { kind: 'filter', predicate: { column: col('well_id'), op: 'eq', value: 'NS-A01' } };
+      await both('refuses a step after it', (e) => e.applyStep(ds.id, filter as StepInput, 'One well'));
+      await both('previews no step after it', (e) => e.previewStep(ds.id, filter as StepInput));
+      const options = { name: 'Weekly wells', export: null };
+      const [a, b] = [
+        await nat.client.saveRecipe({ datasetId: ds.id, ...options }),
+        await lite.saveRecipe({ datasetId: ds.id, ...options }),
+      ];
+      expect({ ...a.recipe, savedAt: '' }).toEqual({ ...b.recipe, savedAt: '' });
+      const file = (r: { bytes: Uint8Array; fileName: string }) => ({
+        kind: 'bytes' as const,
+        bytes: r.bytes,
+        name: r.fileName,
+      });
+      const plan = async (datasetId: string) => {
+        const [x, y] = [await nat.client.planRecipe(datasetId, file(a)), await lite.planRecipe(datasetId, file(b))];
+        expect({ ...x, recipe: null }).toEqual({ ...y, recipe: null });
+        return x;
+      };
+      expect((await plan(fresh.id)).fits).toBe(true);
+      expect((await plan(ds.id)).problems).toEqual([
+        `Step 1 cannot be applied: The output is resampled by step ${applied.step.id}, which is the last step.`,
+      ]);
+      const [x, y] = [
+        await nat.client.awaitJob<RecipeRun>(await nat.client.applyRecipe(fresh.id, file(a), 'Weekly figures')),
+        await lite.awaitJob<RecipeRun>(await lite.applyRecipe(fresh.id, file(b), 'Weekly figures')),
+      ];
+      expect(x).toEqual(y);
+      await both('the recipe output', output(fresh.id));
+
+      // The TypeScript engine opens the native engine's project file, the resampled output's digest
+      // matching, and so does the native engine.
+      const saved = await nat.client.awaitJob<SaveResult>(await nat.client.saveProject());
+      // Saving is recorded, so the TypeScript engine saves too and the logs stay alike.
+      await lite.awaitJob<SaveResult>(await lite.saveProject());
+      const bytes = saved.bytes as Uint8Array;
+      const opener = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+      const { report, opened } = await openNatively(bytes);
+      try {
+        const theirs = await opener.awaitJob<ProjectOpenReport>(
+          await opener.openProject({ kind: 'bytes', bytes, name: saved.fileName }),
+        );
+        expect(theirs.checks.filter((c) => !c.ok)).toEqual([]);
+        expect(report.checks.filter((c) => !c.ok)).toEqual([]);
+        expect(await output(ds.id)(opened.client)).toEqual(await output(ds.id)(opener));
+      } finally {
+        stopNative(opened);
+        opener.close();
+      }
+
+      // Removing the resample gives the output back.
+      await both('remove', async (e) => content(await e.removeStep(ds.id, applied.step.id, 'Daily again')));
+      await both('daily schema', (e) => e.getSchema(ds.id, 'output'));
+      await both('daily rows', (e) => e.getRows({ datasetId: ds.id, stage: 'output', offset: 0, limit: 5 }));
+
+      // Every other interval, a resample of everything, and every refusal alike.
+      for (const interval of ['hour', 'day', 'month', 'quarter', 'year']) {
+        await both(`preview by ${interval}`, (e) =>
+          e.previewStep(ds.id, { ...weekly, interval, gaps: 'omit' } as StepInput),
+        );
+      }
+      await both('preview of one series', (e) => e.previewStep(ds.id, { ...weekly, by: [] } as StepInput));
+      const cases: unknown[] = [
+        { ...weekly, time: col('well_id') },
+        { ...weekly, time: 'c99' },
+        { ...weekly, time: 7 },
+        { ...weekly, interval: 'fortnight' },
+        { ...weekly, interval: undefined },
+        { ...weekly, by: col('well_id') },
+        { ...weekly, by: [col('date')] },
+        { ...weekly, by: [col('well_id'), col('well_id')] },
+        { ...weekly, by: ['c99'] },
+        { ...weekly, aggregations: 'all' },
+        { ...weekly, aggregations: [] },
+        { ...weekly, aggregations: [{ column: col('Gas'), method: 'median' }] },
+        { ...weekly, aggregations: [null] },
+        { ...weekly, aggregations: [{ column: 3, method: 'count' }] },
+        { ...weekly, aggregations: [{ column: col('well_id'), method: 'mean' }] },
+        { ...weekly, aggregations: [{ column: col('well_id'), method: 'min' }] },
+        { ...weekly, aggregations: [{ column: col('Oil'), method: 'sum' }] },
+        {
+          ...weekly,
+          aggregations: [
+            { column: col('Gas'), method: 'last' },
+            { column: col('Gas'), method: 'last' },
+          ],
+        },
+        { ...weekly, gaps: 'fill' },
+        { ...weekly, gaps: null },
+      ];
+      for (const s of cases) {
+        await both(`refuses ${JSON.stringify(s)}`, (e) => e.applyStep(ds.id, s as StepInput, 'Monthly report'));
+        await both(`previews no ${JSON.stringify(s)}`, (e) => e.previewStep(ds.id, s as StepInput));
+      }
+      // A time far from the others: by the hour, the empty hours between would be too many rows.
+      await both('a date far back', async (e) =>
+        (
+          await e.decide({
+            kind: 'edit_cell',
+            datasetId: fresh.id,
+            rowId: 0,
+            columnId: col('date'),
+            value: { text: '1890-01-01T06:00:00' },
+            reason: 'Typed by hand',
+          })
+        ).map(content),
+      );
+      await both('removes the recipe resample', async (e) => {
+        const last = (await e.getProject()).datasets.find((d) => d.id === fresh.id)?.steps.at(-1);
+        return content(await e.removeStep(fresh.id, last?.id ?? '', 'Hourly instead'));
+      });
+      const hourly = { ...weekly, interval: 'hour', aggregations: [{ column: col('Gas'), method: 'mean' }] };
+      await both('previews too many hours', (e) => e.previewStep(fresh.id, hourly as StepInput));
+      await both('refuses too many hours', (e) => e.applyStep(fresh.id, hourly as StepInput, 'Hourly'));
+      await both('previews the hours there are', (e) =>
+        e.previewStep(fresh.id, { ...hourly, gaps: 'omit' } as StepInput),
+      );
+    } finally {
+      stopNative(nat);
+      lite.close();
+    }
+  }, 180_000);
+
   it('holds profiles to their roles, assigns issues and records sign-offs as the TypeScript engine does', async () => {
     const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
     const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();

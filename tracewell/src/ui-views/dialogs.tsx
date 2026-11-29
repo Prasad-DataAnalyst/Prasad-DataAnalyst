@@ -1,12 +1,14 @@
 /**
  * The dialogs commands and column menus open: unit conversion, coordinate transformation, filter,
- * columns, detection overrides, project area, the Open report, licences, comments and the
- * first-start profile.
+ * columns, resampling, detection overrides, project area, the Open report, licences, comments and
+ * the first-start profile.
  * Each one previews its effect where the engine can, and every change asks for a reason.
  */
 import { useEffect, useMemo, useState } from 'react';
 import type { EngineClient } from '@tw/engine-api';
 import {
+  type AggregationMethod,
+  type ResampleInterval,
   ASSIGNEE_MAX_LENGTH,
   COMBUSTION_TEMPERATURES,
   ENERGY_UNITS,
@@ -52,6 +54,16 @@ import {
 import { DetectionValue, ErrorNote, Modal, display, useReasonPrompt } from './common';
 import { OP_LABELS, buildPredicate, opsFor, type FilterCondition, type FilterFormState } from './filter-form';
 import { attempt, useEngineQuery } from './hooks';
+import {
+  INTERVAL_LABELS,
+  METHOD_LABELS,
+  initialResample,
+  methodsFor,
+  resampleStep,
+  timeColumns,
+  valueFor,
+  type ResampleForm,
+} from './resample-form';
 import { closeDialog, useViews } from './store';
 import { TID } from './testids';
 
@@ -75,6 +87,8 @@ export function DialogHost(p: { engine: EngineClient }): React.JSX.Element | nul
       return <FilterDialog engine={p.engine} datasetId={d.datasetId} onClose={closeDialog} />;
     case 'columns':
       return <ColumnsDialog engine={p.engine} datasetId={d.datasetId} onClose={closeDialog} />;
+    case 'resample':
+      return <ResampleDialog engine={p.engine} datasetId={d.datasetId} onClose={closeDialog} />;
     case 'override':
       return (
         <OverrideDialog engine={p.engine} datasetId={d.datasetId} columnId={d.columnId ?? null} onClose={closeDialog} />
@@ -751,6 +765,208 @@ export function ColumnsDialog(p: { engine: EngineClient; datasetId: DatasetId; o
           </li>
         ))}
       </ul>
+      {reason.element}
+    </Modal>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Resample
+
+export function ResampleDialog(p: { engine: EngineClient; datasetId: DatasetId; onClose(): void }): React.JSX.Element {
+  const { engine, datasetId } = p;
+  const schema = useSchema(engine, datasetId, 'output');
+  const s = schema.data;
+  const [form, setForm] = useState<ResampleForm | null>(null);
+  const current = form ?? (s === null ? null : initialResample(s));
+  const step = current === null ? null : resampleStep(current);
+  const preview = useStepPreview(engine, datasetId, step);
+  const reason = useReasonPrompt();
+  const columns = s?.columns ?? [];
+  const unitOf = (c: ColumnSchema) => (c.unit.value === null ? '' : ` [${c.unit.value}]`);
+  const update = (patch: Partial<ResampleForm>) => {
+    if (current !== null) setForm({ ...current, ...patch });
+  };
+  const setValue = (i: number, column: ColumnId, method: AggregationMethod) => {
+    const c = columns.find((x) => x.id === column);
+    if (current === null || c === undefined) return;
+    update({ values: current.values.map((v, j) => (j === i ? valueFor(c, method) : v)) });
+  };
+  const apply = async () => {
+    if (step === null || preview?.ok !== true) return;
+    const why = await reason.ask('Resample the output', preview.description);
+    if (why === null) return;
+    if (await applyStep(engine, datasetId, step, why, 'Resample')) p.onClose();
+  };
+  return (
+    <Modal
+      title="Resample a time series"
+      testId={TID.resampleDialog}
+      wide
+      onClose={p.onClose}
+      actions={
+        <>
+          <button type="button" data-testid={TID.dialogCancel} onClick={p.onClose}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="tw-primary"
+            data-testid={TID.dialogApply}
+            disabled={preview?.ok !== true}
+            onClick={() => void apply()}
+          >
+            Resample…
+          </button>
+        </>
+      }
+    >
+      <p className="tw-hint">
+        The output becomes one row per period of each series. Periods start at midnight UTC and weeks on Monday. Empty
+        periods are never filled in. A resample is the last step: remove it to add another.
+      </p>
+      {s !== null && current === null && (
+        <p className="tw-fail">The output has no date or date-time column to resample by.</p>
+      )}
+      {current !== null && (
+        <>
+          <div className="tw-form-grid">
+            <label className="tw-field">
+              <span>Time column</span>
+              <select
+                data-testid={TID.resampleTime}
+                value={current.time}
+                onChange={(e) => update({ time: e.target.value })}
+              >
+                {(s === null ? [] : timeColumns(s)).map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="tw-field">
+              <span>Interval</span>
+              <select
+                data-testid={TID.resampleInterval}
+                value={current.interval}
+                onChange={(e) => update({ interval: e.target.value as ResampleInterval })}
+              >
+                {(Object.keys(INTERVAL_LABELS) as ResampleInterval[]).map((i) => (
+                  <option key={i} value={i}>
+                    {INTERVAL_LABELS[i]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <fieldset className="tw-section">
+            <legend>One series per</legend>
+            {columns
+              .filter((c) => c.id !== current.time)
+              .map((c) => (
+                <label key={c.id} className="tw-radio">
+                  <input
+                    type="checkbox"
+                    data-testid={TID.resampleSeries(c.id)}
+                    checked={current.by.includes(c.id)}
+                    onChange={(e) =>
+                      update({
+                        by: e.target.checked ? [...current.by, c.id] : current.by.filter((id) => id !== c.id),
+                      })
+                    }
+                  />{' '}
+                  {c.name}
+                </label>
+              ))}
+            <p className="tw-hint">With none ticked, the whole output is one series.</p>
+          </fieldset>
+          <fieldset className="tw-section">
+            <legend>Values</legend>
+            <div className="tw-conditions">
+              {current.values.map((v, i) => {
+                const c = columns.find((x) => x.id === v.column);
+                return (
+                  <div key={i} className="tw-condition" role="group" aria-label={`Value ${i + 1}`}>
+                    <select
+                      aria-label="Column"
+                      data-testid={TID.resampleValue(i, 'column')}
+                      value={v.column}
+                      onChange={(e) => setValue(i, e.target.value, v.method)}
+                    >
+                      {columns.map((x) => (
+                        <option key={x.id} value={x.id}>
+                          {x.name}
+                          {unitOf(x)}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Method"
+                      data-testid={TID.resampleValue(i, 'method')}
+                      value={v.method}
+                      onChange={(e) => setValue(i, v.column, e.target.value as AggregationMethod)}
+                    >
+                      {(c === undefined ? [] : methodsFor(c)).map((m) => (
+                        <option key={m} value={m}>
+                          {METHOD_LABELS[m]}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      aria-label={`Remove value ${i + 1}`}
+                      onClick={() => update({ values: current.values.filter((_, j) => j !== i) })}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                );
+              })}
+              <button
+                type="button"
+                data-testid={TID.resampleAdd}
+                disabled={columns.length === 0}
+                onClick={() => {
+                  const c = columns.find((x) => x.id !== current.time && !current.by.includes(x.id)) ?? columns[0];
+                  if (c !== undefined) update({ values: [...current.values, valueFor(c, 'mean')] });
+                }}
+              >
+                + Add value
+              </button>
+            </div>
+          </fieldset>
+          <fieldset className="tw-section">
+            <legend>Empty periods between a series' first and last</legend>
+            {(
+              [
+                ['mark', 'List them with no values, marked in a Gap column'],
+                ['omit', 'Leave them out'],
+              ] as const
+            ).map(([value, text]) => (
+              <label key={value} className="tw-radio">
+                <input
+                  type="radio"
+                  name="tw-resample-gaps"
+                  data-testid={TID.resampleGaps(value)}
+                  checked={current.gaps === value}
+                  onChange={() => update({ gaps: value })}
+                />{' '}
+                {text}
+              </label>
+            ))}
+          </fieldset>
+        </>
+      )}
+      <div data-testid={TID.resamplePreview} aria-live="polite" className="tw-preview-box">
+        {current !== null && step === null && <p className="tw-fail">Add a value to aggregate.</p>}
+        {preview !== null && !preview.ok && <ErrorNote error={preview.error} />}
+        {preview?.ok === true && (
+          <p>
+            <strong>{preview.description}</strong> — makes {formatCount(preview.resultingRows ?? 0)} rows.
+          </p>
+        )}
+      </div>
       {reason.element}
     </Modal>
   );
