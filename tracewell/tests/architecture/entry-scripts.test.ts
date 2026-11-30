@@ -53,4 +53,12 @@ describe('gate scripts started through a symlinked path', () => {
     expect(output).toMatch(/^licences: \d+ production packages/m);
     expect(status).toBe(0);
   });
+
+  it('sbom still writes an edition', () => {
+    const out = join(temp, 'sbom');
+    const { status, output } = run(join(linked, 'scripts/sbom.mjs'), ['--edition', 'lite', '--out', out]);
+    expect(output).toMatch(/^sbom: lite edition, \d+ packages, each with a licence, a checksum and its licence text/m);
+    expect(status).toBe(0);
+    expect(run(join(linked, 'scripts/sbom.mjs'), ['--bogus']).status).toBe(1);
+  });
 });

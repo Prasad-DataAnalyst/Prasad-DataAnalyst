@@ -16,6 +16,10 @@ Tracewell has no network code. The production build carries a strict Content Sec
 fonts and icons are local, and the end-to-end suite fails any test that makes a request outside the
 local origin. Data stays in memory and in the files you save.
 
+Every build ships `sbom.cdx.json`, a CycloneDX software bill of materials naming each bundled
+package with its version, licence and checksum, and `third-party-licences.txt` with their licence
+texts in full. Help › About Tracewell links to both (SAD decision D-24).
+
 ## Requirements
 
 - Node.js 22.12 or later, npm 10
@@ -27,28 +31,31 @@ local origin. Data stays in memory and in the files you save.
 
 Run from this folder:
 
-| Command                   | What it does                                                                     |
-| ------------------------- | -------------------------------------------------------------------------------- |
-| `npm ci`                  | Install the exact pinned dependencies from `package-lock.json`                   |
-| `npm test`                | The single command: hygiene, licences, typecheck, lint, native, unit, build, E2E |
-| `npm run dev`             | Development server                                                               |
-| `npm run build`           | Production build into `dist/` (CSP injected)                                     |
-| `npm run preview`         | Serve the build on `http://127.0.0.1:4173`                                       |
-| `npm run typecheck`       | `tsc --noEmit` over the whole package                                            |
-| `npm run lint`            | ESLint with zero warnings allowed                                                |
-| `npm run format`          | Prettier check                                                                   |
-| `npm run test:unit`       | Vitest: architecture, unit, property, golden and conformance tests               |
-| `npm run build:native`    | Build the native engine (Rust + DuckDB) in `crates/tracewell-engine`             |
-| `npm run test:native`     | Rust unit tests, then the native build the parity suite runs against             |
-| `npm run test:e2e`        | Playwright against the production build, with the Lite engine and the native one |
-| `npm run test:e2e:native` | Playwright with the native engine only, through the host bridge (SAD D-14)       |
-| `npm run test:slow`       | The slow suites (1 M-row benchmarks) with `TW_SLOW=1`                            |
-| `npm run fixtures`        | Regenerate the messy-file library                                                |
-| `npm run check:hygiene`   | Authorship hygiene scan (forbidden names are stored only as SHA-256 hashes)      |
-| `npm run check:licences`  | Licence allow-list over the shipped dependency tree                              |
+| Command                   | What it does                                                                           |
+| ------------------------- | -------------------------------------------------------------------------------------- |
+| `npm ci`                  | Install the exact pinned dependencies from `package-lock.json`                         |
+| `npm test`                | The single command: hygiene, licences, typecheck, lint, native, sbom, unit, build, E2E |
+| `npm run dev`             | Development server                                                                     |
+| `npm run build`           | Production build into `dist/` (CSP injected)                                           |
+| `npm run preview`         | Serve the build on `http://127.0.0.1:4173`                                             |
+| `npm run typecheck`       | `tsc --noEmit` over the whole package                                                  |
+| `npm run lint`            | ESLint with zero warnings allowed                                                      |
+| `npm run format`          | Prettier check                                                                         |
+| `npm run test:unit`       | Vitest: architecture, unit, property, golden and conformance tests                     |
+| `npm run build:native`    | Build the native engine (Rust + DuckDB) in `crates/tracewell-engine`                   |
+| `npm run test:native`     | Rust unit tests, then the native build the parity suite runs against                   |
+| `npm run test:e2e`        | Playwright against the production build, with the Lite engine and the native one       |
+| `npm run test:e2e:native` | Playwright with the native engine only, through the host bridge (SAD D-14)             |
+| `npm run test:slow`       | The slow suites (1 M-row benchmarks) with `TW_SLOW=1`                                  |
+| `npm run fixtures`        | Regenerate the messy-file library                                                      |
+| `npm run check:hygiene`   | Authorship hygiene scan (forbidden names are stored only as SHA-256 hashes)            |
+| `npm run check:licences`  | Licence allow-list over the shipped dependency tree                                    |
+| `npm run check:sbom`      | Build and check both editions' bills of materials and licence texts (SAD D-24)         |
+| `npm run sbom:desktop`    | Write the Desktop edition's bill and licence texts into `dist/`, after its build       |
 
 `node scripts/test-all.mjs --skip-e2e` runs every stage except Playwright, and `--skip-native` leaves
-out the Rust stage on a machine without Rust (the native parity suite is then skipped and says so).
+out the two Rust stages, native and sbom, on a machine without Rust (the native parity suite is then
+skipped and says so).
 The native engine needs Rust 1.89 or later; its first build compiles DuckDB and takes about 15 minutes.
 Playwright runs every test on the same production build twice: with the Lite engine in its worker,
 and with the native engine, which the test harness runs as a process for each page and connects
@@ -69,7 +76,8 @@ src/          model, io, units, geo, engine-api, formats/{csv,xlsx,geojson}, det
               ingest, rules, steps, export, project, engine, ui-shell, ui-views, app
 fixtures/     messy-file library, expectations, generators and the fixture loader
 tests/        architecture, conformance, e2e, oracle
-scripts/      test-all.mjs, check-hygiene.mjs, check-licences.mjs, sign-rulepack.mjs
+scripts/      test-all.mjs, check-hygiene.mjs, check-licences.mjs, sbom.mjs, sign-rulepack.mjs
+licence-texts/ licence texts of the few shipped packages and crates that carry none (SAD D-24)
 crates/       tracewell-engine: the native engine (Rust, DuckDB, Parquet) behind the stdio protocol
 ```
 
@@ -91,6 +99,9 @@ asks for your name, which is recorded with every change. Then follow the process
    all as logged, non-destructive steps.
 5. **Export** (Ctrl+E): Excel, CSV, Parquet or GeoJSON packages, each read back and verified before
    it is offered.
+
+View › Command palette… (Ctrl+Shift+P) finds any command by a few letters of its menu or name and
+runs it from the keyboard; a command that cannot run now is listed and marked, never hidden.
 
 Data › Recipes… saves a dataset's checks, steps and export profile as a `.twr` recipe, which holds no
 data and can be shared. Run it on next month's file and the issues register shows only what is new

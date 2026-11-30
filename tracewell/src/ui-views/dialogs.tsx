@@ -45,7 +45,9 @@ import {
   type UserProfile,
 } from '@tw/model';
 import {
+  LIBRARIES,
   ROLE_TEXT,
+  SbomLinks,
   formatCell,
   formatCount,
   loadProfiles,
@@ -1952,19 +1954,6 @@ export function OpenReportDialog(p: { report: ProjectOpenReport; onClose(): void
   );
 }
 
-const LICENCES: readonly { name: string; licence: string; use: string }[] = [
-  { name: 'React and React DOM', licence: 'MIT', use: 'user interface' },
-  { name: 'zustand', licence: 'MIT', use: 'window state' },
-  { name: 'TanStack Virtual', licence: 'MIT', use: 'virtualised data grid' },
-  { name: 'react-resizable-panels', licence: 'MIT', use: 'resizable panes' },
-  { name: 'Lucide icons', licence: 'ISC', use: 'icons' },
-  { name: 'fflate', licence: 'MIT', use: 'ZIP compression' },
-  { name: 'saxes', licence: 'ISC', use: 'Excel XML reading' },
-  { name: '@noble/hashes', licence: 'MIT', use: 'SHA-256' },
-  { name: '@streamparser/json', licence: 'MIT', use: 'streaming GeoJSON' },
-  { name: 'zod', licence: 'MIT', use: 'schema validation' },
-];
-
 function LicencesDialog(p: { onClose(): void }): React.JSX.Element {
   return (
     <Modal
@@ -1976,7 +1965,7 @@ function LicencesDialog(p: { onClose(): void }): React.JSX.Element {
         </button>
       }
     >
-      <p>Tracewell is built on these open-source libraries. Their licence texts are in the NOTICE file.</p>
+      <p>Tracewell is built on these open-source libraries, which bring further packages with them.</p>
       <table className="tw-table">
         <thead>
           <tr>
@@ -1986,7 +1975,7 @@ function LicencesDialog(p: { onClose(): void }): React.JSX.Element {
           </tr>
         </thead>
         <tbody>
-          {LICENCES.map((l) => (
+          {LIBRARIES.map((l) => (
             <tr key={l.name}>
               <td>{l.name}</td>
               <td>{l.licence}</td>
@@ -1995,6 +1984,7 @@ function LicencesDialog(p: { onClose(): void }): React.JSX.Element {
           ))}
         </tbody>
       </table>
+      <SbomLinks />
     </Modal>
   );
 }

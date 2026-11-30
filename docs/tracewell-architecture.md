@@ -276,6 +276,27 @@ Requirement IDs (FR-_, NFR-_, UI-*) refer to the PRD.
 
 **Rejected.** A pack's conventions replacing the data's: a check would then silently judge data against conditions it was not measured at. Refusing to install a pack that some dataset's conventions disagree with: the same project rightly holds data under several agreements. New engine-raised issues for a pack that does not apply: they would change the built-in system pack and every project's check runs; the check run's own record of the packs it ran says it.
 
+### 3.13 Decision D-24 (slice 5): a bill of materials and the licence texts in every build, from the lockfiles
+
+**Context.** NFR-08 asks for a published software bill of materials, and the permissive licences of what Tracewell bundles (MIT, ISC, BSD) ask that their notices travel with every copy. The production bundle keeps no licence comments, and the hand-kept lists in NOTICE and the licences dialog had fallen behind the dependencies: MapLibre, PMTiles and the Parquet libraries were missing. The Desktop edition also ships the native engine and the crates it links.
+
+**Decision.**
+
+- **Two files per edition.** Every build writes, beside `index.html`, `sbom.cdx.json` (a CycloneDX 1.6 bill of materials) and `third-party-licences.txt`. The bill names the product, with its version, licence, author and edition, and each component with its version, package URL, licence expression, checksum and the components it depends on. The text file gives each shipped component's licence text in full.
+- **From the lockfiles.** `scripts/sbom.mjs` reads every production package in `package-lock.json`, with npm's integrity hash as the checksum and dependencies resolved the way npm loads them; development packages are left out. The Desktop edition adds the engine and every crate it reaches through normal and build dependencies. These come from `cargo metadata --locked --offline`, filtered to the build machine's platform, with the checksums in that build's Cargo.lock. A crate reached only through a build script or a procedural macro runs while the engine compiles and is not in the binary. It is listed with scope `excluded`, and its licence text is not shipped.
+- **Reproducible.** There is no timestamp and no serial number, and every list is sorted by code unit, so the same lockfiles give the same bytes on any machine.
+- **Complete, or no build.** A component without a licence on the allow-list, a checksum or a licence text fails the Lite build and the pipeline's `sbom` stage. A package that ships no licence file takes its text from `licence-texts/<npm|cargo>/<name>.txt`, copied from its source repository or its README, and saying which. Today that covers pmtiles, saxes, murmurhash-js and the duckdb crate.
+- **Where.** A Vite plugin (`twSbom`) writes the Lite pair into every build and serves it from the development server. Packaging the Desktop edition runs `npm run sbom:desktop` after the engine's release build, which replaces the pair. The `sbom` stage, after the native stage, builds and checks both editions' pairs.
+- **In the app.** Help › About Tracewell and Help › Open-source licences name the main libraries from one list (`ui-shell/licences.ts`) and link to both files. The links download rather than open, so the workbench stays in place. A test holds that list, and NOTICE, to package.json's production dependencies and the lockfile's licences.
+
+**Consequences.** A dependency change reaches the bill without editing anything by hand, and one without a licence text stops the build until its text is kept. The Lite bill lists 44 packages. On Linux the Desktop bill adds the engine and the 91 crates it links, and marks 53 build-only crates excluded. Still open: DuckDB's bundled sources include third-party C and C++ libraries (its `third_party` folder, such as brotli, fmt, re2 and zstd) whose notices DuckDB's source archive does not carry. Adding them to the Desktop text file is part of the Windows packaging step.
+
+**Rejected.**
+
+- Committing the bill to the repository. Cargo.lock is generated on each machine (section 14), so a committed Desktop bill would be wrong on the next machine, and a check that it is current would fail for reasons outside the change.
+- A third-party bill-of-materials generator. It would add development dependencies that run code during the build, against the posture of section 12, to produce what a short script writes deterministically.
+- SPDX documents instead of CycloneDX. Either would serve; CycloneDX carries checksums and the dependency graph compactly, and common vulnerability tools read it.
+
 ## 4. Long-term architecture
 
 ### 4.1 Editions and runtimes
@@ -1081,7 +1102,7 @@ Nothing is lost when the page or the app closes unexpectedly. The engine's state
   - Exact version pins and a committed lockfile.
   - Few runtime dependencies (15, each listed in section 14).
   - `scripts/check-licences.mjs` enforces the allow-list on the production dependency tree.
-  - A software bill of materials is generated from the lockfile at release (NFR-08).
+  - Every build ships a software bill of materials and the third-party licence texts, generated from the lockfiles (NFR-08, decision D-24).
 - **Privacy.** The application stores data only in memory and in files the user saves. Browser storage is used only for UI preferences (theme, density, panel sizes) and the local profiles (names and roles, decision D-18), each access wrapped in try/catch.
 
 ---
@@ -1143,10 +1164,11 @@ From `tracewell/`: `npm ci && npm test`. `scripts/test-all.mjs` runs, failing fa
 2. licence check
 3. `tsc --noEmit`
 4. `eslint . --max-warnings 0`
-5. native (slice 2): `cargo test --release`, then the release build of `crates/tracewell-engine`, so step 6 runs the parity suite against the current binary. `--skip-native` leaves it out on a machine without Rust; the parity suite is then reported as skipped.
-6. `vitest run` (architecture, unit, property, golden, conformance)
-7. `vite build`
-8. `playwright test`, including the oracles. Uses `PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers` and never runs `playwright install`.
+5. native (slice 2): `cargo test --release`, then the release build of `crates/tracewell-engine`, so step 7 runs the parity suite against the current binary. `--skip-native` leaves it out on a machine without Rust; the parity suite is then reported as skipped.
+6. sbom (slice 5): `node scripts/sbom.mjs` builds and checks both editions' bills of materials and licence texts against that build's crates (decision D-24). `--skip-native` leaves it out too.
+7. `vitest run` (architecture, unit, property, golden, conformance)
+8. `vite build`, which writes the Lite edition's bill and licence texts
+9. `playwright test`, including the oracles. Uses `PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers` and never runs `playwright install`.
 
 `@slow` tests run with `npm run test:slow`.
 
@@ -1209,7 +1231,7 @@ Versions verified with `npm view <pkg> version license` on 19 October 2026. Each
 | @types/node                    | 22.20.5 | MIT                             | Node 22 types                                                          |
 | @types/react, @types/react-dom | 19.3.0  | MIT                             | Types                                                                  |
 
-**Native engine crates (slice 2, checked on crates.io on 28 October 2026; miniz_oxide, regex and ed25519-dalek checked on 27 November 2026).** Pins are exact in `Cargo.toml`, and each is at least two weeks old. `Cargo.lock` is generated on each machine and not kept in the repository, because it lists crates for every target platform, including ones Tracewell never builds; `npm run check:licences` classifies the resolved tree with `cargo metadata`.
+**Native engine crates (slice 2, checked on crates.io on 28 October 2026; miniz_oxide, regex and ed25519-dalek checked on 27 November 2026).** Pins are exact in `Cargo.toml`, and each is at least two weeks old. `Cargo.lock` is generated on each machine and not kept in the repository, because it lists crates for every target platform, including ones Tracewell never builds; `npm run check:licences` classifies the resolved tree with `cargo metadata`, and the Desktop edition's bill of materials is generated from the build's own Cargo.lock (decision D-24).
 
 | Crate                 | Version   | Licence                   | Purpose                                                                                                                                                                                                              |
 | --------------------- | --------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1279,16 +1301,18 @@ Layout follows PRD §11.2 with fixed, resizable regions (docking comes later):
 | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | File   | New project, Open project…, Save project, Import file…, Export…, Project area…, Conventions…, Switch profile…                                               |
 | Edit   | Edit cell, Undo last change (revert with reason)                                                                                                            |
-| View   | Panels, Map, Light/Dark theme, Compact/Comfortable density                                                                                                  |
+| View   | Panels, Map, Command palette… (Ctrl+Shift+P), Light/Dark theme, Compact/Comfortable density                                                                 |
 | Data   | Run checks, Install rule-pack…, Mapping templates…, Recipes…, Convert units…, Transform coordinates…, Calculate column…, Join columns…, Filter…, Columns…, Resample…, Contract…, Exclude rows…, Override detection… |
 | Review | Compare… (two datasets, stages or periods); Sign off dataset… (a Reviewer only); issues are commented on and assigned from their details                    |
-| Help   | Keyboard shortcuts, Open-source licences, About Tracewell (owner's name)                                                                                    |
+| Help   | Keyboard shortcuts, Open-source licences, About Tracewell (owner's name); both link to the bill of materials and licence texts (decision D-24)              |
 
 Other menus from the PRD (Analysis, Map, Reports, Tools) appear when they have content. Commands the role at work may not use are disabled (decision D-18); the status bar names who is working and their role, and a banner says when a Reviewer or Viewer mode is on.
 
 **Map view (slice 3; FR-MAP-01 to FR-MAP-04).** View › Map opens a tab for the active dataset. It draws what `getPlaces` gives for the working or the output stage (section 7.6) with MapLibre, as points, lines and polygons in the accent colour, fitted to them when first shown; a status line says how many rows are placed and from which CRS. A stage of more than 20,000 places is first fitted to the box `getDensity` gives at level 0; then, each time the view moves, the view asks `getDensity` for the cells in view at three levels above the zoom. When 20,000 rows or fewer are in view, it draws them from `getPlaces` with the view's box; otherwise it draws the cells, shaded by the logarithm of their count, and the status line says to zoom in or click a cell, which zooms to it. The engine counts the cells on demand, in place of vector tiles made in advance, so nothing is generated or stored and the counts always match the stage. When nothing can be placed, it shows the engine's reason and fix. Clicking a place selects that row's coordinate cell: the properties panel shows its lineage and an open grid scrolls to it; a cell selected anywhere marks its place on the map, larger and in the text colour, since red, amber and green mean status. Without a basemap a graticule every 10° shows where the map is; Basemap chooses a local PMTiles file, raster or vector, and any vector schema is drawn plainly (a fill and a line for each source layer, water as water), with the attribution the archive names. Draw area turns a drag into a box in WGS 84 longitude and latitude; the view previews the filter step it makes (rows whose geometry meets the box, or whose point is inside it) with the rows it keeps, and Filter… asks for a reason and applies it. A box filters only data whose positions needed no transformation; for other data the view says to transform the coordinates to EPSG:4326 first. MapLibre is in its own code-split chunk, so the rest of the application does not load it. The browser tests draw the map with WebGL in headless Chromium (SwiftShader), load a generated PMTiles file, click a place, draw a box and apply the filter, show 25,000 wells as density cells and click one to see its wells, on both engines, and the accessibility scan includes the map.
 
-**Keyboard.** F10 or Alt focuses the menu bar; F6 cycles regions; Ctrl+O, Ctrl+S, Ctrl+I and Ctrl+E; Enter or F2 edits a cell; Esc cancels.
+**Keyboard.** F10 or Alt focuses the menu bar; F6 cycles regions; Ctrl+O, Ctrl+S, Ctrl+I and Ctrl+E; Ctrl+Shift+P opens the command palette; Enter or F2 edits a cell; Esc cancels.
+
+**Command palette (slice 5; UI-06).** Ctrl+Shift+P, or View › Command palette…, lists every command of the menus as "Menu › Label" with its shortcut, and runs the chosen one through the same runner as the menus, so a command does exactly what its menu item does. Typing filters the list: every word of the query must appear in the menu and label. Commands that can run come first; then a label that starts with the query, then one with a word that starts with its first word, then the menus' order. With nothing typed, the commands run from the palette this session come first. A command the state or the role does not allow is listed and marked "not available now", never hidden and never run. The palette is a WAI-ARIA combobox over a listbox: Up and Down move the active option, Enter runs it, Escape closes. The search is a pure function (`ui-shell/palette.ts`) with unit tests; the browser tests run a command from the keyboard in both editions, and the accessibility scan includes the open palette.
 
 **Design and accessibility.**
 
@@ -1311,7 +1335,7 @@ Other menus from the PRD (Analysis, Map, Reports, Tools) appear when they have c
 | Wrong conversion factors                                          | Every factor cited and flagged exact or not; reference tests against NIST SP 811 values; convention and gauge guards refuse unsafe conversions                                                     |
 | Determinism traps (time, map ordering, deflate, float formatting) | Injected clock and IDs; fixed ZIP and XLSX timestamps; pure-JS deflate; canonical number encoding; byte-equality tests                                                                             |
 | Replay cost on open grows with project size                       | Fine for Lite sizes; slice 2 adds Parquet caches with digests so replay can be verified lazily or by sampling                                                                                      |
-| UI scope creep                                                    | Fixed layout; only the tabs listed; docking, command palette and i18n later                                                                                                                        |
+| UI scope creep                                                    | Fixed layout; only the tabs listed; command palette done (slice 5); docking and i18n later                                                                                                         |
 | Very fresh dependency versions                                    | Exact pins; lockfile; licence gate; fall back to Vite 7 if build issues appear; TypeScript held at 6.0.x                                                                                           |
 | `@streamparser/json` is 0.0.x; saxes is rarely released           | Small surfaces behind adapters; oracle tests; replaceable (JSON.parse fallback for small files; another SAX parser)                                                                                |
 | Desktop behaviour untested here                                   | Use only web APIs that WebView2 and WebKitGTK both support; Windows build runner before the desktop release                                                                                        |
@@ -1328,7 +1352,7 @@ Other menus from the PRD (Analysis, Map, Reports, Tools) appear when they have c
 | **2**                 | Native headless engine (Rust + DuckDB + Parquet) behind `stdioTransport`; conformance parity on slice 1 scenarios; 10 GB benchmark; Parquet working files and `.twp` caches (FR-IMP-09); recipes `.twr` with "only new or changed issues" (FR-RCP-01..03); autosave/crash recovery journal (OPFS / disk); `.xls`, Parquet and JSON import; Parquet export profile; mapping templates (FR-IMP-06); data health score (FR-VAL-05); CSV formula neutralisation | Parity suite green on both engines; benchmark published                   |
 | **3**                 | CRS transformation (one exact implementation in both engines, decision D-15: done, the `transform_crs` step in both engines and the UI); map view with MapLibre and offline PMTiles, linked to the grid, and the draw-an-area filter (done, section 15); density view for large point sets (FR-MAP-03; done, section 15); the Shapefile export profile for QGIS and ArcGIS with its rules (FR-EXP-04; done, section 10.1); the Google Earth (KML) profile (done, section 10.1); the FlatGeobuf profile, which also replaces a Shapefile past 2 GB (FR-EXP-03; done, section 10.1); the GeoPackage profile on an SQLite file format writer and reader of our own (done, section 10.1, decision D-16); spatial import formats (FlatGeobuf, KML/KMZ, zipped Shapefiles and GeoPackage done, FR-IMP-02)                                                                                                                                                                                                     | Spatial reference cases; GDAL read-back                                   |
 | **4**                 | Conventions engine (FR-CNV; done: project conventions, section 7.5a; per contract and per rule-pack, decision D-23); signed `.twrules` rule-packs with offline install and policy lock (FR-RUL-01/02/04; done, decision D-17); local profiles with roles, Reviewer mode, sign-off stamps, assignment (FR-AUD-03/04; done, decision D-18); comparison view (FR-AUD-05; done, decision D-19); time-series resampling (FR-PRC-03; done, decision D-20); joins and calculated fields (FR-PRC-04; done, decisions D-21 and D-22)                                                                                               | Rule-pack signature tests; method reference cases                         |
-| **5**                 | Tauri desktop shell on a Windows build runner; installers (per-user, MSI, portable); code signing; software bill of materials; dockable panels, command palette, saved layouts, i18n/RTL; full WCAG 2.2 AA audit; PDF report                                                                                                                                                                                                                                | R0 exit: core suite green, 10 GB benchmark met, messy-file library passes |
+| **5**                 | Tauri desktop shell on a Windows build runner; installers (per-user, MSI, portable); code signing; software bill of materials (NFR-08; done, decision D-24); dockable panels, command palette (UI-06; done, section 15), saved layouts, i18n/RTL; full WCAG 2.2 AA audit; PDF report                                                                                                                                                                        | R0 exit: core suite green, 10 GB benchmark met, messy-file library passes |
 
 ---
 

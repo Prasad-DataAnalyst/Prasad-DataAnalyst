@@ -1,6 +1,7 @@
 /** Dialogs and banners shared by every view. */
 import { useEffect, useId, useRef, useState } from 'react';
 import { MIN_REASON_LENGTH, type EngineErrorData } from '@tw/model';
+import { LIBRARIES, LICENCE_TEXTS_FILE, SBOM_FILE } from './licences';
 
 /** Counts non-space characters, the same measure the engine uses to enforce reasons. */
 export function reasonLength(text: string): number {
@@ -96,18 +97,25 @@ export function ErrorBanner(p: { error: EngineErrorData | null; onDismiss(): voi
   );
 }
 
-export const LICENCES: readonly { name: string; licence: string }[] = [
-  { name: 'React', licence: 'MIT' },
-  { name: 'zustand', licence: 'MIT' },
-  { name: 'TanStack Virtual', licence: 'MIT' },
-  { name: 'react-resizable-panels', licence: 'MIT' },
-  { name: 'Lucide icons', licence: 'ISC' },
-  { name: 'fflate', licence: 'MIT' },
-  { name: 'saxes', licence: 'ISC' },
-  { name: '@noble/hashes', licence: 'MIT' },
-  { name: '@streamparser/json', licence: 'MIT' },
-  { name: 'zod', licence: 'MIT' },
-];
+/**
+ * The software bill of materials and the licence texts that ship beside the app (NFR-08). Both
+ * download rather than open, so following a link never leaves the workbench.
+ */
+export function SbomLinks(): React.JSX.Element {
+  return (
+    <p>
+      The{' '}
+      <a href={SBOM_FILE} download data-testid="tw-sbom-link">
+        software bill of materials
+      </a>{' '}
+      (CycloneDX) lists every open-source component in this edition with its version, licence and checksum, and the{' '}
+      <a href={LICENCE_TEXTS_FILE} download data-testid="tw-licence-texts-link">
+        licence texts
+      </a>{' '}
+      give each licence in full.
+    </p>
+  );
+}
 
 export function AboutDialog(p: {
   open: boolean;
@@ -141,12 +149,13 @@ export function AboutDialog(p: {
       <p>Works offline. Your data never leaves this computer.</p>
       <h3>Open-source licences</h3>
       <ul className="tw-licences">
-        {LICENCES.map((l) => (
+        {LIBRARIES.map((l) => (
           <li key={l.name}>
             {l.name} — {l.licence}
           </li>
         ))}
       </ul>
+      <SbomLinks />
       <div className="tw-dialog-actions">
         <button type="button" className="tw-primary" autoFocus onClick={p.onClose}>
           Close

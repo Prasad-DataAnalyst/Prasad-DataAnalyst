@@ -6,21 +6,34 @@ licensed under the Apache License, Version 2.0 (see LICENSE).
 
 Third-party software
 --------------------
-The application build bundles the following open-source packages, unmodified.
-Exact versions are pinned in package-lock.json, and `npm run check:licences`
-fails the build if a shipped package is not under an allowed licence.
+The application build bundles the following open-source packages, unmodified,
+with the packages they depend on. Exact versions are pinned in
+package-lock.json, and `npm run check:licences` fails the build if a shipped
+package is not under an allowed licence.
 
   @noble/hashes            MIT
   @streamparser/json       MIT
   @tanstack/react-virtual  MIT   (with @tanstack/virtual-core, MIT)
   fflate                   MIT
+  hyparquet                MIT
+  hyparquet-writer         MIT
   lucide-react             ISC
+  maplibre-gl              BSD-3-Clause   (with the map packages it depends on)
+  pmtiles                  BSD-3-Clause
   react                    MIT   (with scheduler, MIT)
   react-dom                MIT
   react-resizable-panels   MIT
   saxes                    ISC   (with xmlchars, MIT)
   zod                      MIT
   zustand                  MIT
+
+The Desktop edition's native engine also links DuckDB (MIT) and the Rust crates
+its release build compiles, each under a licence on the same allow-list.
+
+Every build ships two files beside the application: sbom.cdx.json, a software
+bill of materials (CycloneDX) listing every bundled package and crate with its
+version, licence and checksum, and third-party-licences.txt, which gives each
+one's licence text in full.
 
 Development and test tools (TypeScript, Vite, Vitest, Playwright, ESLint,
 Prettier, fast-check, papaparse and others listed in package.json) are used to

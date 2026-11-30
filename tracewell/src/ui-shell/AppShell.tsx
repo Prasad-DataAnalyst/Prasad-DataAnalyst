@@ -6,11 +6,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Group, Panel, Separator } from 'react-resizable-panels';
 import type { EngineClient } from '@tw/engine-api';
+import { CommandPalette } from './CommandPalette';
 import { getCommands, matchShortcut, registerCommands, type Command, type CommandContext } from './commands';
 import { AboutDialog, ErrorBanner, ReasonDialog } from './dialogs';
 import { EngineProvider, toErrorData } from './engine-context';
 import { MenuBar, focusMenuBar } from './MenuBar';
 import { ProcessToolbar } from './ProcessToolbar';
+import { PALETTE_ID } from './palette';
 import { ProjectTree } from './ProjectTree';
 import { StatusBar } from './StatusBar';
 import { ROLE_TEXT } from './profiles';
@@ -47,8 +49,16 @@ export interface AppShellProps {
 const REGIONS = ['menubar', 'toolbar', 'tree', 'centre', 'properties', 'bottom', 'status'] as const;
 const FOCUSABLE = 'button:not([disabled]), [tabindex="0"], input, select, textarea, [href]';
 
-function builtInCommands(openAbout: () => void, openShortcuts: () => void): Command[] {
+function builtInCommands(openAbout: () => void, openShortcuts: () => void, openPalette: () => void): Command[] {
   return [
+    {
+      id: PALETTE_ID,
+      label: 'Command palette…',
+      menu: 'view',
+      shortcut: 'Ctrl+Shift+P',
+      enabled: () => true,
+      run: openPalette,
+    },
     {
       id: 'view.theme',
       label: 'Light/Dark theme',
@@ -72,6 +82,7 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
   const state = useWorkbench();
   const [about, setAbout] = useState(false);
   const [shortcuts, setShortcuts] = useState(false);
+  const [palette, setPalette] = useState(false);
   const [reason, setReason] = useState<{ title: string; suggestion?: string; resolve(r: string | null): void } | null>(
     null,
   );
@@ -84,6 +95,7 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
       ...builtInCommands(
         () => setAbout(true),
         () => setShortcuts(true),
+        () => setPalette(true),
       ),
       ...p.commands,
     ]);
@@ -358,6 +370,7 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
           onClose={() => setAbout(false)}
         />
         <ShortcutsDialog open={shortcuts} commands={commands} onClose={() => setShortcuts(false)} />
+        <CommandPalette open={palette} commands={commands} state={state} run={run} onClose={() => setPalette(false)} />
       </div>
     </EngineProvider>
   );

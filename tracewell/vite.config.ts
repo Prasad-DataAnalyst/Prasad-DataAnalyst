@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Alias, type Plugin } from 'vite';
+import { BOM_FILE, LICENCES_FILE, editionFiles } from './scripts/sbom.mjs';
 
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
 
@@ -104,6 +105,37 @@ export function twCsp(): Plugin & { transformIndexHtml(html: string): string } {
   };
 }
 
+/**
+ * The Lite edition's software bill of materials and third-party licence texts (NFR-08): written
+ * into every build beside index.html and served by the development server. A shipped package
+ * without a licence, a checksum or a licence text fails the build. Packaging the Desktop edition
+ * replaces both files with ones that add the native engine's crates (scripts/sbom.mjs).
+ */
+export function twSbom(root: string = ROOT): Plugin {
+  const files = (): Record<string, string> => {
+    const made = editionFiles(root, 'lite');
+    if (made.problems.length > 0) throw new Error(`tw-sbom: ${made.problems.join(' ')}`);
+    return made.files;
+  };
+  return {
+    name: 'tw-sbom',
+    generateBundle() {
+      for (const [fileName, source] of Object.entries(files())) this.emitFile({ type: 'asset', fileName, source });
+    },
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const name = (req.url ?? '').split('?')[0]?.replace(/^\//, '') ?? '';
+        if (name !== BOM_FILE && name !== LICENCES_FILE) {
+          next();
+          return;
+        }
+        res.setHeader('Content-Type', name === BOM_FILE ? 'application/json' : 'text/plain; charset=utf-8');
+        res.end(files()[name]);
+      });
+    },
+  };
+}
+
 interface PackageJson {
   version: string;
   author?: string | { name?: string };
@@ -120,7 +152,7 @@ export function appEnv(root: string = ROOT): { VITE_OWNER: string; VITE_APP_VERS
 const env = appEnv();
 
 export default defineConfig({
-  plugins: [react(), twCsp()],
+  plugins: [react(), twCsp(), twSbom()],
   resolve: { alias: twAliases() },
   define: {
     'import.meta.env.VITE_OWNER': JSON.stringify(env.VITE_OWNER),

@@ -23,6 +23,7 @@ describe('test-all', () => {
       'typecheck',
       'lint',
       'native',
+      'sbom',
       'vitest',
       'build',
       'playwright',
@@ -33,6 +34,7 @@ describe('test-all', () => {
       'run typecheck',
       'run lint',
       'run test:native',
+      'run check:sbom',
       'run test:unit',
       'run build',
       'run test:e2e',
@@ -52,10 +54,10 @@ describe('test-all', () => {
     expect(names(planStages({ slow: true, skipE2e: true, skipNative: false }))).toEqual(['vitest']);
   });
 
-  it('--skip-native leaves out the Rust stage and nothing else', () => {
+  it('--skip-native leaves out the two Rust stages and nothing else', () => {
     const all = names(planStages({ slow: false, skipE2e: false, skipNative: false }));
     expect(names(planStages({ slow: false, skipE2e: false, skipNative: true }))).toEqual(
-      all.filter((n) => n !== 'native'),
+      all.filter((n) => n !== 'native' && n !== 'sbom'),
     );
   });
 
@@ -76,6 +78,7 @@ describe('test-all', () => {
       'passed',
       'passed',
       'failed',
+      'not run',
       'not run',
       'not run',
       'not run',

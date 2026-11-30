@@ -5,10 +5,11 @@
  * Usage: node scripts/test-all.mjs [--slow] [--skip-e2e] [--skip-native]
  *
  * Runs, in order and stopping at the first failure: hygiene, licences, typecheck, lint, native,
- * vitest, build, playwright. The native stage tests and builds the Rust engine first, so the
- * Vitest parity suite runs against the current binary. `--slow` runs only the slow suites (Vitest
- * and the Playwright `@slow` specs) with TW_SLOW=1. `--skip-e2e` leaves out Playwright and
- * `--skip-native` the Rust stage, for a machine without Rust. Prints a summary table and exits 0 or 1.
+ * sbom, vitest, build, playwright. The native stage tests and builds the Rust engine first, so the
+ * Vitest parity suite runs against the current binary, and the sbom stage checks both editions'
+ * bills of materials against that build's crates. `--slow` runs only the slow suites (Vitest and
+ * the Playwright `@slow` specs) with TW_SLOW=1. `--skip-e2e` leaves out Playwright and
+ * `--skip-native` the two Rust stages, for a machine without Rust. Prints a summary table and exits 0 or 1.
  */
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -66,12 +67,15 @@ export function planStages(options) {
         { name: 'typecheck', npmArgs: ['run', 'typecheck'], env: {} },
         { name: 'lint', npmArgs: ['run', 'lint'], env: {} },
         { name: 'native', npmArgs: ['run', 'test:native'], env: {} },
+        { name: 'sbom', npmArgs: ['run', 'check:sbom'], env: {} },
         { name: 'vitest', npmArgs: ['run', 'test:unit'], env: {} },
         { name: 'build', npmArgs: ['run', 'build'], env: {} },
         { name: 'playwright', npmArgs: ['run', 'test:e2e'], env: E2E_ENV },
       ];
   return stages.filter(
-    (s) => !(options.skipE2e && s.name === 'playwright') && !(options.skipNative && s.name === 'native'),
+    (s) =>
+      !(options.skipE2e && s.name === 'playwright') &&
+      !(options.skipNative && (s.name === 'native' || s.name === 'sbom')),
   );
 }
 

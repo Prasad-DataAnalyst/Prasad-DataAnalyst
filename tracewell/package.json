@@ -27,6 +27,8 @@
     "fixtures": "python3 fixtures/generators/make_xlsx_fixtures.py && node fixtures/generators/gen-text-fixtures.mjs",
     "check:hygiene": "node scripts/check-hygiene.mjs",
     "check:licences": "node scripts/check-licences.mjs",
+    "check:sbom": "node scripts/sbom.mjs",
+    "sbom:desktop": "node scripts/sbom.mjs --edition desktop --out dist",
     "test": "node scripts/test-all.mjs"
   },
   "dependencies": {

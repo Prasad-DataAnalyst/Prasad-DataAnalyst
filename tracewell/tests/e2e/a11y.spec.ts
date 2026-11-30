@@ -28,6 +28,12 @@ test('the start screen, data grid, issues register, export centre and map have n
 
   await app.importFixture('csv_well_daily_golden.csv');
   await expectNoSeriousViolations(page, 'data grid');
+  await page.keyboard.press('Control+Shift+P');
+  await expect(page.getByTestId('tw-palette-input')).toBeFocused();
+  await page.keyboard.type('con');
+  await expectNoSeriousViolations(page, 'command palette');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('tw-palette')).toBeHidden();
   await app.runChecks();
   await app.menu('View', 'Issues register');
   await expect(page.getByTestId('tw-issues-view')).toBeVisible();
