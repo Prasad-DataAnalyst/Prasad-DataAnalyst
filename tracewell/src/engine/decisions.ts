@@ -383,7 +383,7 @@ function requireNoWork(ds: DatasetState, property: OverridableProperty): void {
 /** Refuses a step list that no longer builds, such as a filter on a column a removed step created. */
 export function requireStepsBuild(ds: DatasetState, steps: DatasetState['steps'], what: string): void {
   try {
-    buildOutputView(ds.dataset, { overlay: ds.overlay, excluded: ds.excluded, steps });
+    buildOutputView(ds.dataset, { overlay: ds.overlay, excluded: ds.excluded, steps, joins: ds.joins });
   } catch (e) {
     const later = steps.find((s) => {
       try {
@@ -391,6 +391,7 @@ export function requireStepsBuild(ds: DatasetState, steps: DatasetState['steps']
           overlay: ds.overlay,
           excluded: ds.excluded,
           steps: steps.slice(0, steps.indexOf(s) + 1),
+          joins: ds.joins,
         });
         return false;
       } catch {

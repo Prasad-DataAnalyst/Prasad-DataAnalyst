@@ -21,8 +21,10 @@ import {
   type RulePack,
   type RulePackRef,
   type Step,
+  type StepId,
   type UserProfile,
 } from '@tw/model';
+import type { JoinTable } from '@tw/steps';
 import { Overlay, RowSet, type Dataset } from '@tw/table';
 
 export interface IssueState {
@@ -61,6 +63,8 @@ export interface DatasetState {
   issues: Map<IssueId, IssueState>;
   /** The recipe last run on the dataset (FR-RCP-02): issues are compared with its baseline. */
   recipe: Pick<Recipe, 'id' | 'name' | 'version' | 'baseline' | 'export'> | null;
+  /** What each join step keeps of its other dataset, read when the step was recorded. */
+  joins: Map<StepId, JoinTable>;
 }
 
 export interface ProjectState {
@@ -139,5 +143,6 @@ export function newDatasetState(
     checkPacks: [],
     issues: new Map(),
     recipe: null,
+    joins: new Map(),
   };
 }

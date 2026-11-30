@@ -957,7 +957,7 @@ impl Stages {
 pub fn is_working_step(step: &Value) -> bool {
     matches!(
         step["kind"].as_str(),
-        Some("convert_unit" | "transform_crs" | "calculate")
+        Some("convert_unit" | "transform_crs" | "calculate" | "join")
     )
 }
 
@@ -991,7 +991,12 @@ pub(crate) fn user_detection_of(value: Value, seq: &Value) -> Value {
 /// Builds the working and output views' columns from the dataset's columns, places and steps (with
 /// their IDs and seqs), as buildWorkingView and buildOutputView do. Fails as they do when a step
 /// no longer builds.
-pub fn build(base: &[StageColumn], steps: &[Value], places: &Places) -> Result<Stages> {
+pub fn build(
+    base: &[StageColumn],
+    steps: &[Value],
+    places: &Places,
+    joins: &crate::join::Joins,
+) -> Result<Stages> {
     let mut every: Vec<StageColumn> = base.to_vec();
     let mut order: Vec<String> = base.iter().map(|c| c.id().to_string()).collect();
     let mut hidden: HashSet<String> = HashSet::new();
@@ -1006,6 +1011,39 @@ pub fn build(base: &[StageColumn], steps: &[Value], places: &Places) -> Result<S
     };
     let mut working = visible(&order, &hidden, &every);
     for step in steps.iter().filter(|s| is_working_step(s)) {
+        if step["kind"] == "join" {
+            let join = joins
+                .get(step["id"].as_str().unwrap_or_default())
+                .ok_or_else(|| {
+                    EngineError::internal(format!(
+                        "Step {} joins a dataset whose rows were not read.",
+                        step["id"].as_str().unwrap_or_default()
+                    ))
+                })?;
+            let lefts = crate::join::left_keys(step);
+            for l in &lefts {
+                find_column(&working, l)?;
+            }
+            // After the last key column, in the order the step lists them.
+            let at = lefts
+                .iter()
+                .filter_map(|l| order.iter().position(|o| o == l))
+                .max()
+                .map_or(0, |a| a + 1);
+            for (i, (column, sql)) in crate::join::added(step, join).into_iter().enumerate() {
+                let id = column.id().to_string();
+                derived.push(Derived {
+                    id: id.clone(),
+                    source: lefts.first().cloned().unwrap_or_default(),
+                    reads: lefts.clone(),
+                    sql,
+                });
+                every.push(column);
+                order.insert(at + i, id);
+            }
+            working = visible(&order, &hidden, &every);
+            continue;
+        }
         if step["kind"] == "calculate" {
             let column = crate::calculate::schema(step, &working)?;
             let id = column.id().to_string();
@@ -1161,19 +1199,20 @@ pub fn require_next_step_builds(
     base: &[StageColumn],
     steps: &[Value],
     places: &Places,
+    joins: &crate::join::Joins,
     s: &Value,
 ) -> Result<()> {
-    // A resample is last and reads the output so far, so it breaks no earlier step: what fails is
-    // its own.
-    if s["kind"] == "resample" {
+    // A resample is last and reads the output so far, and a join only adds columns, so neither
+    // breaks an earlier step: what fails is its own.
+    if s["kind"] == "resample" || s["kind"] == "join" {
         let mut all = steps.to_vec();
         all.push(next_step_of(steps, s));
-        return build(base, &all, places).map(|_| ());
+        return build(base, &all, places, joins).map(|_| ());
     }
     let builds = |upto: &[Value]| {
         let mut all = upto.to_vec();
         all.push(next_step_of(steps, s));
-        build(base, &all, places).is_ok()
+        build(base, &all, places, joins).is_ok()
     };
     if builds(steps) {
         return Ok(());
@@ -1217,6 +1256,12 @@ pub fn validate(step: &Value, stages: &Stages) -> Result<()> {
             }
         }
         Some("calculate") => crate::calculate::validate(step, &stages.working)?,
+        // A join is checked against its other dataset, which the engine holds (join.rs).
+        Some("join") => {
+            return Err(EngineError::internal(
+                "A join is checked against its other dataset.",
+            ));
+        }
         Some("filter") => {
             predicate_sql(&step["predicate"], &stages.output)?;
         }
@@ -1246,7 +1291,7 @@ pub fn validate(step: &Value, stages: &Stages) -> Result<()> {
                     "The step kind {} does not exist.",
                     other.unwrap_or("undefined")
                 ),
-                "Choose a unit conversion, a coordinate transformation, a calculated column, a filter, a column selection or a resample.",
+                "Choose a unit conversion, a coordinate transformation, a calculated column, a join, a filter, a column selection or a resample.",
             ));
         }
     }
@@ -1331,6 +1376,7 @@ pub fn describe(step: &Value, stages: &Stages) -> String {
         ),
         Some("resample") => crate::resample::describe(step, cols),
         Some("calculate") => crate::calculate::describe(step, cols),
+        Some("join") => crate::join::describe(step, cols, None),
         _ => {
             let names: Vec<String> = step["columnIds"]
                 .as_array()

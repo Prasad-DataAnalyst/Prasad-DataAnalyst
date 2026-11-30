@@ -495,6 +495,13 @@ const calculation: z.ZodType<Calculation> = z.lazy(() =>
 
 const calculateStep = z.strictObject({ kind: z.literal('calculate'), name: nonEmpty, expression: calculation });
 
+const joinStep = z.strictObject({
+  kind: z.literal('join'),
+  datasetId,
+  keys: z.array(z.strictObject({ left: columnId, right: columnId })).min(1),
+  columns: z.array(z.strictObject({ column: columnId, name: nonEmpty })).min(1),
+});
+
 const resampleStep = z.strictObject({
   kind: z.literal('resample'),
   time: columnId,
@@ -508,6 +515,7 @@ const stepInput = z.discriminatedUnion('kind', [
   convertUnitStep,
   transformCrsStep,
   calculateStep,
+  joinStep,
   filterStep,
   selectColumnsStep,
   resampleStep,
@@ -518,6 +526,7 @@ const step = z.discriminatedUnion('kind', [
   convertUnitStep.extend(stepIdentity),
   transformCrsStep.extend(stepIdentity),
   calculateStep.extend(stepIdentity),
+  joinStep.extend(stepIdentity),
   filterStep.extend(stepIdentity),
   selectColumnsStep.extend(stepIdentity),
   resampleStep.extend(stepIdentity),

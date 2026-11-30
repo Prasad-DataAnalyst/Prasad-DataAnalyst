@@ -10,6 +10,7 @@ import {
   EngineError,
   schemas,
   type ColumnId,
+  type DatasetId,
   type ExportProfileId,
   type Issue,
   type IssueDelta,
@@ -30,6 +31,7 @@ import {
   describeStep,
   isWorkingStep,
   mapCalculation,
+  type JoinSource,
   requireNextStepBuilds,
   requireNothingAfterResample,
   validateStep,
@@ -68,6 +70,9 @@ function stepColumns(s: StepInput): ColumnId[] {
       return [];
     case 'calculate':
       return calculationColumns(s.expression);
+    case 'join':
+      // The other dataset's columns are its own; only the keys here are this dataset's.
+      return s.keys.map((k) => k.left);
     case 'filter':
       return predicateColumns(s.predicate);
     case 'select_columns':
@@ -95,6 +100,8 @@ export function mapStepColumns(s: StepInput, f: (c: ColumnId) => ColumnId): Step
       return { ...s };
     case 'calculate':
       return { ...s, expression: mapCalculation(s.expression, f) };
+    case 'join':
+      return { ...s, keys: s.keys.map((k) => ({ left: f(k.left), right: k.right })) };
     case 'filter':
       return { ...s, predicate: mapPredicate(s.predicate, f) };
     case 'select_columns':
@@ -224,6 +231,7 @@ export function planRecipe(
   recipe: Recipe,
   ds: DatasetState,
   available: readonly RulePackRef[],
+  other?: (id: DatasetId) => JoinSource | undefined,
 ): { plan: RecipePlan; steps: StepInput[] } {
   const schema = ds.dataset.schema;
   const problems: string[] = [];
@@ -258,7 +266,13 @@ export function planRecipe(
     const applied = [...ds.steps];
     for (const [i, raw] of recipe.steps.entries()) {
       const input = mapStepColumns(raw, map);
-      const st = { overlay: ds.overlay, excluded: ds.excluded, steps: applied };
+      const st = {
+        overlay: ds.overlay,
+        excluded: ds.excluded,
+        steps: applied,
+        joins: ds.joins,
+        ...(other ? { other } : {}),
+      };
       try {
         requireNothingAfterResample(applied);
       } catch (e) {
@@ -268,7 +282,7 @@ export function planRecipe(
       const at: TableSchema = isWorkingStep(input)
         ? buildWorkingView(ds.dataset, st).schema
         : buildOutputView(ds.dataset, st).schema;
-      const valid = validateStep(input, at);
+      const valid = validateStep(input, at, st);
       if (!valid.ok) {
         problems.push(`Step ${i + 1} cannot be applied: ${valid.error.message}`);
         break;
@@ -279,7 +293,7 @@ export function planRecipe(
         problems.push(`Step ${i + 1} cannot be applied: ${EngineError.from(e).message}`);
         break;
       }
-      descriptions.push(describeStep(input, at));
+      descriptions.push(describeStep(input, at, st));
       steps.push(input);
       applied.push({ ...input, id: `s_plan_${i}`, seq: 1 });
     }

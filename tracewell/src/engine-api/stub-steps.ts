@@ -100,6 +100,8 @@ export function describeStep(ds: StubDataset, s: StepInput): string {
       return `Transform coordinates to ${s.toCrs}`;
     case 'calculate':
       return `Calculate ${s.name}`;
+    case 'join':
+      return `Join ${s.datasetId}`;
     case 'filter':
       return s.label ?? `Keep rows where ${describePredicate(s.predicate, view)}`;
     case 'select_columns':

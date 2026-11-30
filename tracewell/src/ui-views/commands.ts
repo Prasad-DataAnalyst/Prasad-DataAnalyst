@@ -374,6 +374,16 @@ export function defaultCommands(): Command[] {
       },
     },
     {
+      id: 'data.join',
+      label: 'Join columns…',
+      menu: 'data',
+      enabled: (s) => hasData(s) && (s.project?.datasets.length ?? 0) > 1,
+      run: (ctx) => {
+        const id = activeDataset(ctx.store);
+        if (id !== null) openDialog({ kind: 'join', datasetId: id });
+      },
+    },
+    {
       id: 'data.filter',
       label: 'Filter…',
       menu: 'data',

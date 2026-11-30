@@ -75,6 +75,8 @@ pub struct Dataset {
     /// An override has read the original again, so the working files no longer hold what the
     /// `source.add` entry imported, and a project file keeps no cache of them.
     pub reread: bool,
+    /// What each join step read of its other dataset, kept as a table of keys and values.
+    pub joins: crate::join::Joins,
 }
 
 impl Dataset {
@@ -147,7 +149,12 @@ impl Dataset {
 
     /// The working and output views' columns after the steps.
     pub(crate) fn stages(&self) -> Result<Stages> {
-        crate::steps::build(&self.base_columns(), &self.steps, &Places::of(&self.spec))
+        crate::steps::build(
+            &self.base_columns(),
+            &self.steps,
+            &Places::of(&self.spec),
+            &self.joins,
+        )
     }
 
     /// The places of the working view, which a transformation moves to another CRS.
@@ -1711,7 +1718,7 @@ fn output_before(d: &Dataset, stages: &Stages) -> Result<String> {
         .filter(|der| !installed.contains(&der.id))
     {
         base = format!(
-            "SELECT *, {} AS {} FROM ({base})",
+            "SELECT *, {} AS {} FROM ({base}) __b",
             der.sql,
             quote_ident(&der.id)
         );
@@ -1788,8 +1795,13 @@ fn resampler(conn: &Connection, before: &str, r: &Resampled) -> Result<crate::re
 
 /// The rows a step list that ends with a resample would make, refused past the most a resample
 /// makes (resampleRows). The steps start with the dataset's own.
-fn resample_size(conn: &Connection, d: &Dataset, steps: &[Value]) -> Result<u64> {
-    let stages = crate::steps::build(&d.base_columns(), steps, &Places::of(&d.spec))?;
+fn resample_size(
+    conn: &Connection,
+    d: &Dataset,
+    steps: &[Value],
+    joins: &crate::join::Joins,
+) -> Result<u64> {
+    let stages = crate::steps::build(&d.base_columns(), steps, &Places::of(&d.spec), joins)?;
     match &stages.resample {
         Some(r) => resampler(conn, &output_before(d, &stages)?, r)?.require_size(),
         None => Ok(0),
@@ -1903,9 +1915,10 @@ fn install_views(conn: &Connection, d: &mut Dataset) -> Result<()> {
         base = format!("SELECT {} FROM {rows} b{joins}", select.join(", "));
     }
     // Each conversion adds its column to the layer below, so conversions chain in step order.
+    // Each layer names the row it reads `__b`, so a join's lookup can tell its keys apart.
     for der in &stages.derived {
         base = format!(
-            "SELECT *, {} AS {} FROM ({base})",
+            "SELECT *, {} AS {} FROM ({base}) __b",
             der.sql,
             quote_ident(&der.id)
         );
@@ -2352,10 +2365,19 @@ fn apply_decision(
             let step_id = e["target"]["stepId"].as_str().unwrap_or("").to_string();
             let n: u64 = step_id.trim_start_matches('s').parse().unwrap_or(0);
             p.next_step = p.next_step.max(n + 1);
-            let d = dataset_mut(p, &id)?;
             let mut step = e["new"].clone();
             step["id"] = json!(step_id);
             step["seq"] = json!(seq);
+            // A join keeps the other dataset's output as it is now, so a replay rebuilds it alike.
+            let join = if step["kind"] == "join" {
+                Some(snapshot_join(conn, p, &step, seq)?)
+            } else {
+                None
+            };
+            let d = dataset_mut(p, &id)?;
+            if let Some(j) = join {
+                d.joins.insert(step_id.clone(), j);
+            }
             let working = crate::steps::is_working_step(&step);
             d.steps.push(step);
             install_views(conn, d)?;
@@ -3189,11 +3211,11 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
 fn require_steps_build(d: &Dataset, steps: Vec<Value>, what: &str) -> Result<()> {
     let base = d.base_columns();
     let places = Places::of(&d.spec);
-    if crate::steps::build(&base, &steps, &places).is_ok() {
+    if crate::steps::build(&base, &steps, &places, &d.joins).is_ok() {
         return Ok(());
     }
     let later = (0..steps.len())
-        .find(|&i| crate::steps::build(&base, &steps[..=i], &places).is_err())
+        .find(|&i| crate::steps::build(&base, &steps[..=i], &places, &d.joins).is_err())
         .and_then(|i| steps[i]["id"].as_str().map(String::from));
     Err(EngineError::invalid(
         format!(
@@ -3207,10 +3229,11 @@ fn require_steps_build(d: &Dataset, steps: Vec<Value>, what: &str) -> Result<()>
     ))
 }
 
-const STEP_KINDS: [&str; 6] = [
+const STEP_KINDS: [&str; 7] = [
     "convert_unit",
     "transform_crs",
     "calculate",
+    "join",
     "filter",
     "select_columns",
     "resample",
@@ -3227,24 +3250,184 @@ fn require_step_kind(s: &Value) -> Result<()> {
                 .as_str()
                 .map_or_else(|| "undefined".to_string(), String::from)
         ),
-        "Choose a unit conversion, a coordinate transformation, a calculated column, a filter, a column selection or a resample.",
+        "Choose a unit conversion, a coordinate transformation, a calculated column, a join, a filter, a column selection or a resample.",
     ))
 }
 
 /// Checks a new step against the dataset as it stands (validStep): its kind, the resample that
 /// must stay last, the step itself, the steps it would break, and a resample's size. Returns the
 /// rows a resample would make.
-fn valid_step(conn: &Connection, d: &Dataset, s: &Value) -> Result<u64> {
+fn valid_step(conn: &Connection, p: &Project, d: &Dataset, s: &Value) -> Result<()> {
     require_step_kind(s)?;
     crate::resample::require_nothing_after(&d.steps)?;
-    crate::steps::validate(s, &d.stages()?)?;
-    crate::steps::require_next_step_builds(&d.base_columns(), &d.steps, &Places::of(&d.spec), s)?;
-    if s["kind"] != "resample" {
-        return Ok(0);
+    let joins = checked_joins(conn, p, d, s)?;
+    crate::steps::require_next_step_builds(
+        &d.base_columns(),
+        &d.steps,
+        &Places::of(&d.spec),
+        &joins,
+        s,
+    )?;
+    if s["kind"] == "resample" {
+        let mut steps = d.steps.clone();
+        steps.push(crate::steps::next_step_of(&d.steps, s));
+        resample_size(conn, d, &steps, &joins)?;
     }
-    let mut steps = d.steps.clone();
-    steps.push(crate::steps::next_step_of(&d.steps, s));
-    resample_size(conn, d, &steps)
+    Ok(())
+}
+
+/// Checks a step against the dataset as it stands, and a join against its other dataset too.
+/// Returns the joins the views build with, the step's own included under its next ID.
+fn checked_joins(
+    conn: &Connection,
+    p: &Project,
+    d: &Dataset,
+    s: &Value,
+) -> Result<crate::join::Joins> {
+    let mut joins = d.joins.clone();
+    if s["kind"] == "join" {
+        let join = check_join(conn, p, &d.id, &d.stages()?.working, s)?;
+        let next = crate::steps::next_step_of(&d.steps, s);
+        joins.insert(next["id"].as_str().unwrap_or_default().to_string(), join);
+    } else {
+        crate::steps::validate(s, &d.stages()?)?;
+    }
+    Ok(joins)
+}
+
+/// Checks a join against the working view here (`cols`) and its other dataset's output, which
+/// must hold each key once (validateJoin, readJoin). Returns what the join reads, from that
+/// output as it is now.
+fn check_join(
+    conn: &Connection,
+    p: &Project,
+    here: &str,
+    cols: &[StageColumn],
+    s: &Value,
+) -> Result<crate::join::Join> {
+    use crate::join::{Other, duplicate, right_columns, too_large};
+    let other = s["datasetId"]
+        .as_str()
+        .and_then(|id| p.datasets.iter().find(|x| x.id == id));
+    let stages = other.map(Dataset::stages).transpose()?;
+    crate::join::validate(
+        s,
+        cols,
+        here,
+        other.zip(stages.as_ref()).map(|(o, st)| Other {
+            id: &o.id,
+            name: &o.name,
+            output: &st.output,
+        }),
+    )?;
+    let (Some(o), Some(st)) = (other, stages) else {
+        return Err(EngineError::internal("The joined dataset disappeared."));
+    };
+    if o.output_rows > crate::join::MAX_ROWS {
+        return Err(too_large(&o.name, o.output_rows));
+    }
+    let (keys, values) = right_columns(s);
+    let column = |id: &String| {
+        st.output
+            .iter()
+            .find(|c| c.id() == id)
+            .cloned()
+            .ok_or_else(|| EngineError::internal(format!("The joined output has no column {id}.")))
+    };
+    let key_columns = keys.iter().map(column).collect::<Result<Vec<_>>>()?;
+    let out = quote_ident(&o.out_view());
+    let quoted: Vec<String> = keys.iter().map(|k| quote_ident(k)).collect();
+    let present: Vec<String> = quoted.iter().map(|k| format!("{k} IS NOT NULL")).collect();
+    // The first key, in row order, that a later row holds again.
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {ks} FROM (SELECT __rid, {ks}, row_number() OVER (PARTITION BY {ks} ORDER BY __rid) AS __n \
+         FROM {out} WHERE {present}) WHERE __n = 2 ORDER BY __rid LIMIT 1",
+        ks = quoted.join(", "),
+        present = present.join(" AND "),
+    ))?;
+    let mut rows = stmt.query([])?;
+    if let Some(row) = rows.next()? {
+        let mut found = Vec::with_capacity(key_columns.len());
+        for (i, c) in key_columns.iter().enumerate() {
+            found.push(Engine::cell(row, i, c.kind)?);
+        }
+        let names: Vec<String> = key_columns.iter().map(|c| c.name().to_string()).collect();
+        return Err(duplicate(&o.name, &names, &found));
+    }
+    Ok(crate::join::Join {
+        name: o.name.clone(),
+        columns: values.iter().map(column).collect::<Result<_>>()?,
+        relation: out,
+        keys,
+        values,
+    })
+}
+
+/// Keeps what a join step reads of its other dataset's output, as it is now, as a table of keys
+/// and values (`tw_join_<seq>`), so the step's columns look their rows up there from then on.
+fn snapshot_join(
+    conn: &Connection,
+    p: &Project,
+    step: &Value,
+    seq: u64,
+) -> Result<crate::join::Join> {
+    let o = p
+        .datasets
+        .iter()
+        .find(|x| step["datasetId"] == x.id.as_str())
+        .ok_or_else(|| {
+            EngineError::not_found(
+                format!(
+                    "There is no dataset {} in this project.",
+                    crate::join::js_text(step.get("datasetId"))
+                ),
+                "Choose a listed dataset.",
+            )
+        })?;
+    let st = o.stages()?;
+    let (keys, values) = crate::join::right_columns(step);
+    let table = format!("tw_join_{seq}");
+    let select: Vec<String> = keys
+        .iter()
+        .enumerate()
+        .map(|(i, k)| format!("{} AS \"k{i}\"", quote_ident(k)))
+        .chain(
+            values
+                .iter()
+                .enumerate()
+                .map(|(i, v)| format!("{} AS \"v{i}\"", quote_ident(v))),
+        )
+        .collect();
+    let present: Vec<String> = keys
+        .iter()
+        .map(|k| format!("{} IS NOT NULL", quote_ident(k)))
+        .collect();
+    conn.execute_batch(&format!(
+        "CREATE OR REPLACE TABLE {} AS SELECT {} FROM {} WHERE {};",
+        quote_ident(&table),
+        select.join(", "),
+        quote_ident(&o.out_view()),
+        present.join(" AND ")
+    ))?;
+    let columns = values
+        .iter()
+        .map(|id| {
+            st.output
+                .iter()
+                .find(|c| c.id() == id)
+                .cloned()
+                .ok_or_else(|| {
+                    EngineError::internal(format!("The joined output has no column {id}."))
+                })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(crate::join::Join {
+        name: o.name.clone(),
+        columns,
+        relation: quote_ident(&table),
+        keys: (0..keys.len()).map(|i| format!("k{i}")).collect(),
+        values: (0..values.len()).map(|i| format!("v{i}")).collect(),
+    })
 }
 
 impl Engine {
@@ -3259,32 +3442,36 @@ impl Engine {
             return refused(e);
         }
         let stages = d.stages()?;
-        let mut next = s.clone();
-        next["id"] = json!(format!("s{}", d.steps.len() + 1));
-        next["seq"] = json!(9_007_199_254_740_991u64);
+        let next = crate::steps::next_step_of(&d.steps, s);
+        let next_id = next["id"].as_str().unwrap_or_default().to_string();
         let mut steps = d.steps.clone();
         steps.push(next);
-        let periods = match crate::steps::validate(s, &stages)
-            .and_then(|()| {
-                crate::steps::require_next_step_builds(
-                    &d.base_columns(),
-                    &d.steps,
-                    &Places::of(&d.spec),
-                    s,
-                )
-            })
-            .and_then(|()| {
-                if s["kind"] == "resample" {
-                    resample_size(&self.conn, d, &steps).map(Some)
-                } else {
-                    Ok(None)
-                }
-            }) {
-            Ok(periods) => periods,
+        let checked = checked_joins(&self.conn, self.project()?, d, s).and_then(|joins| {
+            crate::steps::require_next_step_builds(
+                &d.base_columns(),
+                &d.steps,
+                &Places::of(&d.spec),
+                &joins,
+                s,
+            )?;
+            let periods = if s["kind"] == "resample" {
+                Some(resample_size(&self.conn, d, &steps, &joins)?)
+            } else {
+                None
+            };
+            Ok((joins, periods))
+        });
+        let (joins, periods) = match checked {
+            Ok(x) => x,
             Err(e) => return refused(e),
         };
-        let description = crate::steps::describe(s, &stages);
-        let after = crate::steps::build(&d.base_columns(), &steps, &Places::of(&d.spec))?;
+        let description = if s["kind"] == "join" {
+            let other = joins.get(&next_id).map(|j| j.name.as_str());
+            crate::join::describe(s, &stages.working, other)
+        } else {
+            crate::steps::describe(s, &stages)
+        };
+        let after = crate::steps::build(&d.base_columns(), &steps, &Places::of(&d.spec), &joins)?;
         let resulting = if let Some(n) = periods {
             n
         } else if after.filters.is_empty() {
@@ -3314,6 +3501,18 @@ impl Engine {
                     source,
                     id,
                 )
+            }
+            Some("join") => {
+                // The first key column, and the first column the join adds.
+                let first = crate::join::left_keys(s)
+                    .into_iter()
+                    .next()
+                    .unwrap_or_default();
+                let id = crate::join::joined_id(
+                    &first,
+                    s["columns"][0]["name"].as_str().unwrap_or_default().trim(),
+                );
+                (None, first, id)
             }
             Some("calculate") => {
                 let first = crate::calculate::columns(&s["expression"])
@@ -3361,7 +3560,7 @@ impl Engine {
         let mut sample = Vec::new();
         if shown > 0 {
             let mut stmt = self.conn.prepare(&format!(
-                "SELECT __rid, {}, {sql} FROM {} WHERE __rid >= ? AND __rid < ? ORDER BY __rid",
+                "SELECT __rid, {}, {sql} FROM {} __b WHERE __rid >= ? AND __rid < ? ORDER BY __rid",
                 quote_ident(&source),
                 quote_ident(&d.view)
             ))?;
@@ -3384,6 +3583,26 @@ impl Engine {
         out["description"] = json!(description);
         out["sample"] = json!(sample);
         out["resultingRows"] = json!(resulting);
+        if let Some(join) = joins.get(&next_id).filter(|_| s["kind"] == "join") {
+            // The rows here whose keys find no row there: a missing key finds none.
+            let found: Vec<String> = join
+                .keys
+                .iter()
+                .zip(crate::join::left_keys(s))
+                .map(|(k, l)| format!("j.{} = __b.{}", quote_ident(k), quote_ident(&l)))
+                .collect();
+            let n: i64 = self.conn.query_row(
+                &format!(
+                    "SELECT count(*) FROM {} __b WHERE NOT EXISTS (SELECT 1 FROM {} j WHERE {})",
+                    quote_ident(&d.view),
+                    join.relation,
+                    found.join(" AND ")
+                ),
+                [],
+                |r| r.get(0),
+            )?;
+            out["unmatched"] = json!(n);
+        }
         Ok(out)
     }
 }
@@ -4326,14 +4545,24 @@ fn commit_step(
     let step_id = format!("s{}", p.next_step);
     let d = engine.dataset(&json!(dataset_id))?;
     let stages = d.stages()?;
-    valid_step(&engine.conn, d, input)?;
+    valid_step(&engine.conn, engine.project()?, d, input)?;
     let convert = input["kind"] == "convert_unit";
     let method = if convert {
         Some(crate::steps::conversion_for(input, &stages.working)?)
     } else {
         None
     };
-    let description = crate::steps::describe(input, &stages);
+    let description = if input["kind"] == "join" {
+        let other = engine
+            .project()?
+            .datasets
+            .iter()
+            .find(|x| input["datasetId"] == x.id.as_str())
+            .map(|x| x.name.clone());
+        crate::join::describe(input, &stages.working, other.as_deref())
+    } else {
+        crate::steps::describe(input, &stages)
+    };
     // A coordinate transformation records its systems, EPSG operations and accuracy (FR-PRC-02).
     let transformation = if input["kind"] == "transform_crs" {
         Some(crate::steps::crs_transformation(input, &stages)?)
@@ -4503,6 +4732,7 @@ impl Engine {
     /// How a recipe would map onto a dataset (planRecipe).
     pub fn plan_recipe(&self, dataset: &Value, bytes: &[u8], file_name: &str) -> Result<Value> {
         let d = self.dataset(dataset)?;
+        let p = self.project()?;
         let recipe = crate::recipes::parse(bytes, file_name)?;
         Ok(crate::recipes::plan(
             &recipe,
@@ -4511,8 +4741,12 @@ impl Engine {
             &d.base_columns(),
             &Places::of(&d.spec),
             &d.steps,
-            &self.project()?.packs.references(),
-            &|steps| resample_size(&self.conn, d, steps),
+            &d.joins,
+            &p.packs.references(),
+            &crate::recipes::PlanChecks {
+                periods: &|steps, joins| resample_size(&self.conn, d, steps, joins),
+                join: &|s, cols| check_join(&self.conn, p, &d.id, cols, s),
+            },
         )
         .0)
     }
@@ -4572,6 +4806,7 @@ pub fn apply_recipe(
             engine.writable()?;
             let recipe = crate::recipes::parse(&bytes, &file_name)?;
             let d = engine.dataset(&json!(dataset_id))?;
+            let p = engine.project()?;
             let (plan, steps) = crate::recipes::plan(
                 &recipe,
                 &d.id,
@@ -4579,8 +4814,12 @@ pub fn apply_recipe(
                 &d.base_columns(),
                 &Places::of(&d.spec),
                 &d.steps,
-                &engine.project()?.packs.references(),
-                &|steps| resample_size(&engine.conn, d, steps),
+                &d.joins,
+                &p.packs.references(),
+                &crate::recipes::PlanChecks {
+                    periods: &|steps, joins| resample_size(&engine.conn, d, steps, joins),
+                    join: &|s, cols| check_join(&engine.conn, p, &d.id, cols, s),
+                },
             );
             if plan["fits"] != true {
                 return Err(EngineError::invalid(
@@ -4726,7 +4965,7 @@ pub fn apply_step(
     let text = reason_of(reason)?;
     engine.writable()?;
     let d = engine.dataset(dataset)?;
-    valid_step(&engine.conn, d, s)?;
+    valid_step(&engine.conn, engine.project()?, d, s)?;
     let dataset_id = d.id.clone();
     let input = s.clone();
     let (job, _cancel) = engine.start_job();
@@ -6115,6 +6354,7 @@ fn commit_import(
         output_rows: imported.row_count,
         recipe: Value::Null,
         reread: false,
+        joins: Default::default(),
     };
     install_views(&engine.conn, &mut dataset)?;
     let summary = Engine::dataset_summary(&dataset, &[]);
@@ -6533,6 +6773,7 @@ impl Reopen<'_> {
             output_rows: restored.row_count,
             recipe: Value::Null,
             reread: false,
+            joins: Default::default(),
         });
         if let Some(d) = p.datasets.last_mut() {
             install_views(self.conn, d)?;

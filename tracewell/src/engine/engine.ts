@@ -134,7 +134,7 @@ import { datasetHealth, listIssues, listOccurrences, listUnits } from './queries
 import { applyEntry, checkDrafts, checkPacksOf, overrideOutcome, type Prepared } from './reducer';
 import { compareDatasets } from './compare';
 import { emptyProject, type DatasetState, type ProjectState } from './state';
-import { outputView, viewFor, workingView } from './views';
+import { joinSource, outputView, viewFor, workingView } from './views';
 import { columnStats, invalid, requireBox, requireCount, requireStage, rowWindow } from './windows';
 
 export const ENGINE_NAME = 'tracewell-ts';
@@ -785,7 +785,8 @@ export class LocalEngine implements EngineImpl {
   async planRecipe(datasetId: DatasetId, file: FileInput): Promise<RecipePlan> {
     const ds = this.dataset(datasetId);
     const recipe = parseRecipe(await this.readAll(file), this.fileName(file));
-    return planRecipe(recipe, ds, packRefsOf(this.project())).plan;
+    const state = this.project();
+    return planRecipe(recipe, ds, packRefsOf(state), (id) => joinSource(state, id)).plan;
   }
 
   /**
@@ -802,7 +803,9 @@ export class LocalEngine implements EngineImpl {
         const state = this.writable();
         const ds = datasetOf(state, datasetId);
         const recipe = parseRecipe(await this.readAll(file), this.fileName(file));
-        const { plan, steps } = planRecipe(recipe, ds, packRefsOf(this.project()));
+        const { plan, steps } = planRecipe(recipe, ds, packRefsOf(this.project()), (id) =>
+          joinSource(this.project(), id),
+        );
         if (!plan.fits) {
           throw new EngineError(
             'INVALID_INPUT',
@@ -1017,13 +1020,15 @@ export class LocalEngine implements EngineImpl {
 
   async previewStep(datasetId: DatasetId, s: StepInput): Promise<StepPreview> {
     const ds = this.dataset(datasetId);
-    return structuredClone(previewStep(ds.dataset, ds, s));
+    const state = this.project();
+    return structuredClone(previewStep(ds.dataset, { ...ds, other: (id) => joinSource(state, id) }, s));
   }
 
   async applyStep(datasetId: DatasetId, s: StepInput, reason: string): Promise<JobHandle> {
     this.allow('apply_step');
     const text = requireReason(reason);
-    this.validStep(datasetOf(this.writable(), datasetId), s);
+    const state = this.writable();
+    this.validStep(state, datasetOf(state, datasetId), s);
     return this.jobs.start('step', (ctx) =>
       this.exclusive(async () => {
         const state = this.writable();
@@ -1066,10 +1071,10 @@ export class LocalEngine implements EngineImpl {
     description: string;
     method: ConversionMethod | undefined;
   }> {
-    const { input, schema } = this.validStep(ds, s);
+    const { input, schema } = this.validStep(state, ds, s);
     const stepId = `s${state.nextStep}`;
     const method = input.kind === 'convert_unit' ? conversionFor(input, schema) : undefined;
-    const description = describeStep(input, schema);
+    const description = describeStep(input, schema, { ...ds, other: (id) => joinSource(state, id) });
     // A coordinate transformation records its systems, EPSG operations and accuracy (FR-PRC-02).
     const transformation = input.kind === 'transform_crs' ? crsTransformationOf(input, schema) : undefined;
     const entry = await this.commit(state, {
@@ -1318,19 +1323,20 @@ export class LocalEngine implements EngineImpl {
     return this.commit(state, draft, { datasetId: ds.id, outcome });
   }
 
-  private validStep(ds: DatasetState, s: StepInput): { input: StepInput; schema: TableSchema } {
+  private validStep(state: ProjectState, ds: DatasetState, s: StepInput): { input: StepInput; schema: TableSchema } {
     const kind = (s as { kind?: unknown } | undefined)?.kind;
     if (
       kind !== 'convert_unit' &&
       kind !== 'transform_crs' &&
       kind !== 'calculate' &&
+      kind !== 'join' &&
       kind !== 'filter' &&
       kind !== 'select_columns' &&
       kind !== 'resample'
     ) {
       throw invalid(
         `The step kind ${String(kind)} does not exist.`,
-        'Choose a unit conversion, a coordinate transformation, a calculated column, a filter, a column selection or a resample.',
+        'Choose a unit conversion, a coordinate transformation, a calculated column, a join, a filter, a column selection or a resample.',
       );
     }
     requireNothingAfterResample(ds.steps);
@@ -1338,9 +1344,10 @@ export class LocalEngine implements EngineImpl {
     // A conversion or transformation reads the working view (every column); filters and selections
     // the output so far.
     const schema = isWorkingStep(input) ? workingView(ds).schema : outputView(ds).schema;
-    const valid = validateStep(input, schema);
+    const st = { ...ds, other: (id: DatasetId) => joinSource(state, id) };
+    const valid = validateStep(input, schema, st);
     if (!valid.ok) throw EngineError.from(valid.error);
-    requireNextStepBuilds(ds.dataset, ds, input);
+    requireNextStepBuilds(ds.dataset, st, input);
     return { input, schema };
   }
 
@@ -1378,7 +1385,7 @@ export class LocalEngine implements EngineImpl {
   private stepDescriptions(state: ProjectState, ds: DatasetState): string[] {
     return ds.steps.map((s) => {
       const recorded = (state.log.get(s.seq)?.payload as { description?: unknown } | undefined)?.description;
-      return typeof recorded === 'string' ? recorded : describeStep(s, workingView(ds).schema);
+      return typeof recorded === 'string' ? recorded : describeStep(s, workingView(ds).schema, ds);
     });
   }
 

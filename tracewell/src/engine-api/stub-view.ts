@@ -318,6 +318,12 @@ export function validateStep(ds: StubDataset, s: StepInput): void {
         'The stub engine does not calculate columns.',
         'Use the Lite or the desktop engine to calculate a column.',
       );
+    case 'join':
+      throw new EngineError(
+        'INVALID_INPUT',
+        'The stub engine does not join datasets.',
+        'Use the Lite or the desktop engine to join datasets.',
+      );
     case 'convert_unit': {
       conversionMethod(findColumn(view, s.columnId).schema, s.toUnit);
       const target = derivedId(s.columnId, s.toUnit);
@@ -381,6 +387,8 @@ export function stepColumns(s: StepInput): ColumnId[] {
       return [];
     case 'calculate':
       return calculationColumnsOf(s.expression);
+    case 'join':
+      return s.keys.map((k) => k.left);
     case 'filter':
       return predicateColumns(s.predicate);
     case 'select_columns':

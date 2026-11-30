@@ -60,7 +60,7 @@ import type {
 } from '@tw/model';
 
 /** Semantic version of this protocol; a major mismatch between UI and engine is refused (SAD section 4.2). */
-export const PROTOCOL_VERSION = '0.15.0';
+export const PROTOCOL_VERSION = '0.16.0';
 
 /** What an engine is and can do; the UI adapts to the capabilities rather than assuming them. */
 export interface EngineInfo {
@@ -122,9 +122,12 @@ export interface EngineApi {
   installRulePack(file: FileInput, reason: string): Promise<AuditEntry[]>;
   listAudit(q: AuditQuery): Promise<Page<AuditEntry>>;
   verifyAudit(): Promise<ChainReport>;
-  /** The `resample` step kind is protocol 0.14; the `calculate` step kind is protocol 0.15. */
+  /**
+   * The `resample` step kind is protocol 0.14, `calculate` 0.15, and `join` with the preview's
+   * `unmatched` 0.16.
+   */
   previewStep(datasetId: DatasetId, s: StepInput): Promise<StepPreview>;
-  /** Result: StepResult. The `resample` step kind is protocol 0.14; `calculate` is 0.15. */
+  /** Result: StepResult. The `resample` step kind is protocol 0.14, `calculate` 0.15, `join` 0.16. */
   applyStep(datasetId: DatasetId, s: StepInput, reason: string): Promise<JobHandle>;
   removeStep(datasetId: DatasetId, stepId: StepId, reason: string): Promise<AuditEntry>;
   listUnits(q?: { quantity?: QuantityKind; compatibleWith?: string }): Promise<UnitInfo[]>;

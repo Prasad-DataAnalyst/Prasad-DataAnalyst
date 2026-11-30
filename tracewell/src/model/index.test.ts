@@ -319,6 +319,7 @@ describe('model public API', () => {
         'MAX_COMPARE_ROWS',
         'MAX_DIFFERENCES',
         'MAX_CALCULATION_OPS',
+        'MAX_JOIN_ROWS',
         'MAX_RESAMPLE_ROWS',
         'ROW_COUNT_COLUMN',
         'EngineError',

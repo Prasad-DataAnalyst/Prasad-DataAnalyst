@@ -2,7 +2,7 @@
  * Processing and extraction steps: declarative JSON, so each engine can translate them natively
  * (SAD section 4.2). Steps never change the original data; they build views over it.
  */
-import type { AuditSeq, BBox, ColumnId, StepId } from './ids';
+import type { AuditSeq, BBox, ColumnId, DatasetId, StepId } from './ids';
 import type { DateCell, DateTimeCell } from './values';
 
 export type PredicateValue = string | number | boolean | DateCell | DateTimeCell;
@@ -36,6 +36,20 @@ export type StepInput =
    * unit follows from the units it reads, by the rules of decision D-21; none is ever guessed.
    */
   | { kind: 'calculate'; name: string; expression: Calculation }
+  /**
+   * Adds columns of another dataset's output, matched by key columns (FR-PRC-04, SAD decision
+   * D-22): a lookup of the other output as it is when the step is recorded. Each row here takes
+   * the values of the one row there whose keys equal its own, or none. A working step, as a
+   * calculation is.
+   */
+  | {
+      kind: 'join';
+      datasetId: DatasetId;
+      /** Pairs of a column here and a column of the other output whose values must be equal. */
+      keys: { left: ColumnId; right: ColumnId }[];
+      /** The other output's columns to add, each with its name here. */
+      columns: { column: ColumnId; name: string }[];
+    }
   | { kind: 'filter'; predicate: Predicate; label?: string }
   | { kind: 'select_columns'; columnIds: ColumnId[] }
   /**
@@ -62,6 +76,9 @@ export type CalculationOp = 'add' | 'subtract' | 'multiply' | 'divide';
 
 /** The most operations one calculation may hold. */
 export const MAX_CALCULATION_OPS = 20;
+
+/** The most rows of the other output a join reads. */
+export const MAX_JOIN_ROWS = 1_000_000;
 
 /** Periods start in UTC; a week starts on Monday (ISO 8601). */
 export type ResampleInterval = 'hour' | 'day' | 'week' | 'month' | 'quarter' | 'year';

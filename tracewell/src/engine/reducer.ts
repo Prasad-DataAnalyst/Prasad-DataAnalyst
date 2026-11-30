@@ -36,11 +36,11 @@ import {
   type UserProfile,
 } from '@tw/model';
 import { GENERIC_DQ, SYSTEM_RULES, runRules } from '@tw/rules';
-import { isWorkingStep } from '@tw/steps';
+import { isWorkingStep, readJoin, type JoinSource } from '@tw/steps';
 import { Overlay, RowSet } from '@tw/table';
 import { mergeCheckRun } from './issues-state';
 import { newDatasetState, type DatasetState, type ProjectState } from './state';
-import { workingView } from './views';
+import { joinSource, workingView } from './views';
 
 /** What a live job computed for the entry it is about to apply. */
 export interface Prepared {
@@ -337,6 +337,11 @@ export async function applyEntry(state: ProjectState, e: AuditEntry, env: Reduce
       const ds = dataset(state, e.target.datasetId);
       const input = e.new as unknown as StepInput;
       const id = e.target.stepId as string;
+      // A join keeps the other dataset's output as it is now, so replaying the log rebuilds it alike.
+      if (input.kind === 'join') {
+        const other = joinSource(state, dataset(state, input.datasetId).id) as JoinSource;
+        ds.joins.set(id, readJoin(input, other));
+      }
       ds.steps.push({ ...input, id, seq: e.seq });
       state.nextStep = Math.max(state.nextStep, Number(id.slice(1)) + 1);
       if (isWorkingStep(input)) await recheck(state, ds, e.seq);

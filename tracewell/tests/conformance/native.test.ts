@@ -11,7 +11,7 @@ import { AuditLog } from '@tw/audit';
 import { EngineClient, inProcessTransport, PROTOCOL_VERSION } from '@tw/engine-api';
 import { LocalEngine, fixedClock, seededIds } from '@tw/engine';
 import { nodeFs } from '@tw/io/node';
-import { FIXTURE_NAMES, fixtureBytes, fixturePath } from '@tw/fixtures';
+import { FIXTURE_NAMES, fixtureBytes, fixturePath, type FixtureName } from '@tw/fixtures';
 import { readBack } from '@tw/export';
 import {
   FGB_COLUMN,
@@ -4042,6 +4042,252 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
         apply(pi.id, calc(op('subtract', col(pid('WHP')), half(pid('WHP'))), 'WHP drop')),
       );
       await both('its schema', (e) => e.getSchema(pi.id));
+    } finally {
+      stopNative(nat);
+      lite.close();
+    }
+  }, 180_000);
+
+  it('joins datasets as the TypeScript engine does: lookups kept as recorded, unmatched rows, edits, recipes, project files and refusals', async () => {
+    const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
+    const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+    const both = async <T>(what: string, run: (e: EngineClient) => Promise<T>): Promise<[T, T]> => {
+      const [x, y] = [await settled(() => run(nat.client)), await settled(() => run(lite))];
+      expect(x, what).toEqual(y);
+      return [x as T, y as T];
+    };
+    // A step's result carries its entry, whose time is each engine's clock's; the rest does not.
+    const apply =
+      (datasetId: string, s: unknown, reason = 'Well attributes') =>
+      async (e: EngineClient) => {
+        const r = await e.awaitJob<StepResult>(await e.applyStep(datasetId, s as StepInput, reason));
+        return { step: r.step, description: r.description, outputRows: r.outputRows };
+      };
+    const rows = (datasetId: string, stage: 'working' | 'output') => async (e: EngineClient) => {
+      const out: RowWindow['rows'] = [];
+      for (let offset = 0; ; offset += 1000) {
+        const w = await e.getRows({ datasetId, stage, offset, limit: 1000 });
+        out.push(...w.rows);
+        if (offset + 1000 >= w.totalRows) return { columns: w.columns, totalRows: w.totalRows, rows: out };
+      }
+    };
+    const issues = (datasetId: string) => async (e: EngineClient) =>
+      (await e.listIssues({ datasetId, limit: 1000 })).items.map((i) => {
+        const { id: _id, firstSeenSeq: _f, lastCheckedSeq: _l, ...rest } = i;
+        return rest;
+      });
+    try {
+      for (const e of [nat.client, lite]) await e.newProject({ name: 'Join', profile: { ...PROFILE } });
+      const imported = (name: FixtureName) => async (e: EngineClient) =>
+        e.awaitJob<DatasetSummary>(await e.importFile({ kind: 'path', path: fixturePath(name) }));
+      const [daily] = await both('daily', imported('csv_well_daily_golden.csv'));
+      const [wells] = await both('wells', imported('gpkg_wells_points_wgs84.gpkg'));
+      const [copy] = await both('a copy', imported('csv_well_daily_golden.csv'));
+      const [d, w] = [await lite.getSchema(daily.id), await lite.getSchema(wells.id)];
+      const here = (name: string) => d.columns.find((c) => c.name === name)?.id ?? '';
+      const there = (name: string) => w.columns.find((c) => c.name === name)?.id ?? '';
+      await both('checks', async (e) => (await e.awaitJob<CheckSummary>(await e.runChecks(daily.id))).issues);
+      const join = {
+        kind: 'join',
+        datasetId: wells.id,
+        keys: [{ left: here('well_id'), right: there('well_id') }],
+        columns: [
+          { column: there('operator'), name: 'Operator' },
+          { column: there('tvd_m'), name: 'TVD' },
+          { column: there('online'), name: 'Online' },
+          { column: there('spud_date'), name: 'Spudded' },
+          { column: there('last_test'), name: 'Last test' },
+          { column: there('slots'), name: 'Slots' },
+          { column: there('well_id'), name: 'Well' },
+        ],
+      };
+      await both('preview', (e) => e.previewStep(daily.id, join as StepInput));
+      const [joined] = await both('apply', apply(daily.id, join));
+      await both('working schema', (e) => e.getSchema(daily.id));
+      await both('working rows', rows(daily.id, 'working'));
+      await both('issues', issues(daily.id));
+      // The list changes afterwards; the join keeps it as it was when it was recorded.
+      await both(
+        'a filter on the list',
+        apply(
+          wells.id,
+          { kind: 'filter', predicate: { column: there('well_id'), op: 'ne', value: 'NS-B03' } },
+          'Shut in',
+        ),
+      );
+      await both('rows as recorded', rows(daily.id, 'working'));
+      const remarks = { ...join, columns: [{ column: there('remarks'), name: 'Remarks' }] };
+      await both('a second preview', (e) => e.previewStep(daily.id, remarks as StepInput));
+      await both('a second join', apply(daily.id, remarks));
+      // An edit of a key here finds another row there.
+      await both('an edit of a key', async (e) =>
+        (
+          await e.decide({
+            kind: 'edit_cell',
+            datasetId: daily.id,
+            rowId: 0,
+            columnId: here('well_id'),
+            value: { text: 'NS-A03' },
+            reason: 'Mislabelled',
+          })
+        ).map(content),
+      );
+      await both('rows after the edit', (e) =>
+        e.getRows({ datasetId: daily.id, stage: 'working', offset: 0, limit: 4 }),
+      );
+      await both('issues after the edit', issues(daily.id));
+      const tvd = `${here('well_id')}~join_TVD`;
+      await both('lineage', async (e) => {
+        const l = await e.explainCell(daily.id, 0, tvd);
+        return { ...l, history: l.history.map(({ at: _at, ...h }) => h) };
+      });
+      await both('statistics', (e) => e.getColumnStats(daily.id, tvd));
+      await both(
+        'a filter on a joined column',
+        apply(daily.id, {
+          kind: 'filter',
+          predicate: { column: `${here('well_id')}~join_Operator`, op: 'eq', value: 'Forties Oil' },
+        }),
+      );
+      await both('output rows', rows(daily.id, 'output'));
+      await both('export', async (e) => {
+        const r = await e.awaitJob<ExportResult>(await e.exportData({ datasetId: daily.id, profile: 'csv' }));
+        return { csv: readZip(r.bytes as Uint8Array).readText('data.csv'), dataset: r.manifest.dataset };
+      });
+      await both('refuses removing a join a filter reads', (e) => e.removeStep(daily.id, joined.step.id, 'Not needed'));
+
+      // Two keys, a date-time among them: the copy less its repeated day joins as a lookup.
+      const c = await lite.getSchema(copy.id);
+      const cid = (name: string) => c.columns.find((x) => x.name === name)?.id ?? '';
+      const byDay = {
+        kind: 'join',
+        datasetId: copy.id,
+        keys: [
+          { left: here('well_id'), right: cid('well_id') },
+          { left: here('date'), right: cid('date') },
+        ],
+        columns: [{ column: cid('Oil'), name: 'Oil as sent' }],
+      };
+      await both('refuses a repeated day', (e) => e.previewStep(daily.id, byDay as StepInput));
+      await both(
+        'leave the repeated day out',
+        apply(
+          copy.id,
+          {
+            kind: 'filter',
+            predicate: {
+              not: {
+                all: [
+                  { column: cid('well_id'), op: 'eq', value: 'NS-A02' },
+                  {
+                    column: cid('date'),
+                    op: 'between',
+                    low: { datetime: '2026-01-15T00:00:00.000Z' },
+                    high: { datetime: '2026-01-15T23:59:59.999Z' },
+                  },
+                ],
+              },
+            },
+          },
+          'Repeated day',
+        ),
+      );
+      await both('preview by day', (e) => e.previewStep(daily.id, byDay as StepInput));
+      await both('join by day', apply(daily.id, byDay));
+      await both('rows by day', rows(daily.id, 'working'));
+
+      // The recipe repeats the joins on new data.
+      const options = { name: 'Well attributes', export: null };
+      const [a, b] = [
+        await nat.client.saveRecipe({ datasetId: daily.id, ...options }),
+        await lite.saveRecipe({ datasetId: daily.id, ...options }),
+      ];
+      expect({ ...a.recipe, savedAt: '' }).toEqual({ ...b.recipe, savedAt: '' });
+      const [fresh] = await both('new data', imported('csv_well_daily_golden.csv'));
+      const file = (r: { bytes: Uint8Array; fileName: string }) => ({
+        kind: 'bytes' as const,
+        bytes: r.bytes,
+        name: r.fileName,
+      });
+      const [px, py] = [await nat.client.planRecipe(fresh.id, file(a)), await lite.planRecipe(fresh.id, file(b))];
+      expect({ ...px, recipe: null }).toEqual({ ...py, recipe: null });
+      expect(px.fits).toBe(true);
+      const [x, y] = [
+        await nat.client.awaitJob<RecipeRun>(await nat.client.applyRecipe(fresh.id, file(a), 'Next month')),
+        await lite.awaitJob<RecipeRun>(await lite.applyRecipe(fresh.id, file(b), 'Next month')),
+      ];
+      expect(x).toEqual(y);
+      await both('the recipe rows', rows(fresh.id, 'working'));
+
+      // Each engine opens the native engine's project file with every digest matching.
+      const saved = await nat.client.awaitJob<SaveResult>(await nat.client.saveProject());
+      await lite.awaitJob<SaveResult>(await lite.saveProject());
+      const bytes = saved.bytes as Uint8Array;
+      const opener = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+      const { report, opened } = await openNatively(bytes);
+      try {
+        const theirs = await opener.awaitJob<ProjectOpenReport>(
+          await opener.openProject({ kind: 'bytes', bytes, name: saved.fileName }),
+        );
+        expect(theirs.checks.filter((k) => !k.ok)).toEqual([]);
+        expect(report.checks.filter((k) => !k.ok)).toEqual([]);
+        expect(await rows(daily.id, 'working')(opened.client)).toEqual(await rows(daily.id, 'working')(opener));
+      } finally {
+        stopNative(opened);
+        opener.close();
+      }
+
+      // Every refusal alike, through a preview and an apply.
+      const key = [{ left: here('well_id'), right: there('well_id') }];
+      const add = [{ column: there('operator'), name: 'Operator again' }];
+      const j = (patch: Record<string, unknown>) => ({
+        kind: 'join',
+        datasetId: wells.id,
+        keys: key,
+        columns: add,
+        ...patch,
+      });
+      const refusals: unknown[] = [
+        j({ datasetId: 'd9' }),
+        j({ datasetId: 7 }),
+        j({ datasetId: undefined }),
+        j({
+          datasetId: copy.id,
+          keys: [{ left: here('well_id'), right: cid('well_id') }],
+          columns: [{ column: cid('Oil'), name: 'X' }],
+        }),
+        j({ datasetId: daily.id }),
+        j({ keys: [] }),
+        j({ keys: 'well_id' }),
+        j({ keys: [{ left: here('well_id') }] }),
+        j({ keys: [{ left: 'c99', right: there('well_id') }] }),
+        j({ keys: [{ left: here('well_id'), right: 'c99' }] }),
+        j({ keys: [{ left: here('well_id'), right: there('geometry') }] }),
+        j({ keys: [{ left: here('well_id'), right: there('slots') }] }),
+        j({ keys: [{ left: here('Oil'), right: there('tvd_m') }] }),
+        j({ keys: [...key, { left: here('well_id'), right: there('operator') }] }),
+        j({ keys: [...key, { left: here('Oil'), right: there('well_id') }] }),
+        j({ columns: [] }),
+        j({ columns: [{ column: there('operator') }] }),
+        j({ columns: [{ column: 'c99', name: 'X' }] }),
+        j({ columns: [{ column: there('geometry'), name: 'Where' }] }),
+        j({ columns: [...add, { column: there('operator'), name: 'Again' }] }),
+        j({ columns: [{ column: there('operator'), name: ' ' }] }),
+        j({ columns: [{ column: there('operator'), name: 'Oil' }] }),
+        j({ columns: [{ column: there('operator'), name: 'Operator' }] }),
+        j({
+          columns: [
+            { column: there('operator'), name: 'A b' },
+            { column: there('remarks'), name: 'A-b' },
+          ],
+        }),
+        j({ keys: [{ left: here('well_id'), right: there('operator') }] }),
+        j({ keys: [{ left: here('well_id'), right: there('remarks') }] }),
+      ];
+      for (const r of refusals) {
+        await both(`refuses ${JSON.stringify(r)}`, (e) => e.applyStep(daily.id, r as StepInput, 'Well attributes'));
+        await both(`previews no ${JSON.stringify(r)}`, (e) => e.previewStep(daily.id, r as StepInput));
+      }
     } finally {
       stopNative(nat);
       lite.close();

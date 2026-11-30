@@ -9,8 +9,10 @@ import {
   type ColumnId,
   type ColumnSchema,
   type ConversionMethod,
+  type DatasetId,
   type EngineErrorData,
   type Step,
+  type StepId,
   type StepInput,
   type StepPreview,
   type TableSchema,
@@ -27,6 +29,18 @@ import {
   validateCalculation,
   type CalculateStep,
 } from './calculate';
+import {
+  describeJoin,
+  joinKey,
+  joinedColumnId,
+  joinedSchemas,
+  readJoin,
+  unmatchedRows,
+  validateJoin,
+  type JoinSource,
+  type JoinStep,
+  type JoinTable,
+} from './join';
 import { compilePredicate, describePredicate } from './predicate';
 import {
   describeResample,
@@ -41,14 +55,33 @@ export interface StepState {
   overlay: Overlay;
   excluded: RowSet;
   steps: Step[];
+  /** What each recorded join keeps of its other dataset, by step. */
+  joins?: ReadonlyMap<StepId, JoinTable>;
+  /** The project's other datasets, for a join not recorded yet. */
+  other?: (id: DatasetId) => JoinSource | undefined;
+}
+
+/** The table of a join: kept when it was recorded, read from the other dataset otherwise. */
+function joinTableOf(st: Pick<StepState, 'joins' | 'other'>, step: JoinStep & { id: StepId }): JoinTable {
+  const kept = st.joins?.get(step.id);
+  if (kept !== undefined) return kept;
+  const other = st.other?.(step.datasetId);
+  if (other === undefined) {
+    throw new EngineError(
+      'NOT_FOUND',
+      `There is no dataset ${String(step.datasetId)} in this project.`,
+      'Choose a listed dataset.',
+    );
+  }
+  return readJoin(step, other);
 }
 
 type ConvertStep = Extract<StepInput, { kind: 'convert_unit' }>;
 type CrsStep = Extract<StepInput, { kind: 'transform_crs' }>;
 
 /** Steps that read and change the working view: every column, before any filter or selection. */
-export function isWorkingStep(s: StepInput): s is ConvertStep | CrsStep | CalculateStep {
-  return s.kind === 'convert_unit' || s.kind === 'transform_crs' || s.kind === 'calculate';
+export function isWorkingStep(s: StepInput): s is ConvertStep | CrsStep | CalculateStep | JoinStep {
+  return s.kind === 'convert_unit' || s.kind === 'transform_crs' || s.kind === 'calculate' || s.kind === 'join';
 }
 
 export function derivedColumnId(columnId: ColumnId, toUnit: string): ColumnId {
@@ -164,9 +197,19 @@ export function crsPlanFor(s: CrsStep, schema: TableSchema): CrsPlan {
     : { transformer, geometry: null, x: src.x, y: src.y };
 }
 
-export function validateStep(s: StepInput, schema: TableSchema): { ok: true } | { ok: false; error: EngineErrorData } {
+export function validateStep(
+  s: StepInput,
+  schema: TableSchema,
+  st?: Pick<StepState, 'other'>,
+): { ok: true } | { ok: false; error: EngineErrorData } {
   try {
     switch (s.kind) {
+      case 'join': {
+        const other = st?.other?.(s.datasetId);
+        validateJoin(s, schema, other);
+        readJoin(s, other as JoinSource);
+        break;
+      }
       case 'transform_crs':
         crsPlanFor(s, schema);
         break;
@@ -332,6 +375,22 @@ function buildWorking(ds: Dataset, st: StepState): Built {
       } else {
         order = [...order.slice(0, at + 1), d.schema.id, ...order.slice(at + 1)];
       }
+    } else if (step.kind === 'join') {
+      const table = joinTableOf(st, step);
+      const keys = step.keys.map((k) => k.left);
+      joinedSchemas(step, table, step.id).forEach((schema, i) => {
+        derived.push({
+          schema,
+          compute: (get, r) => {
+            const key = joinKey(keys.map((c) => get(c, r)));
+            return key === null ? null : (table.rows.get(key)?.[i] ?? null);
+          },
+        });
+      });
+      // After the last key column, in the order the step lists them.
+      const at = Math.max(...keys.map((c) => order.indexOf(c)));
+      const ids = step.columns.map((a) => joinedColumnId(keys[0] as ColumnId, a.name.trim()));
+      order = [...order.slice(0, at + 1), ...ids, ...order.slice(at + 1)];
     } else if (step.kind === 'calculate') {
       const schema = calculatedSchema(step, current.schema, step.id, step.seq);
       const expression = step.expression;
@@ -439,8 +498,12 @@ export function crsTransformationOf(
   };
 }
 
-export function describeStep(s: StepInput, schema: TableSchema): string {
+export function describeStep(s: StepInput, schema: TableSchema, st?: Pick<StepState, 'joins' | 'other'>): string {
   switch (s.kind) {
+    case 'join': {
+      const kept = 'id' in s ? st?.joins?.get((s as Step).id)?.name : undefined;
+      return describeJoin(s, schema, kept ?? st?.other?.(s.datasetId)?.name);
+    }
     case 'transform_crs': {
       try {
         const t = crsPlanFor(s, schema).transformer;
@@ -486,8 +549,9 @@ function nextStepOf(st: StepState, s: StepInput): Step {
  * leave that step without its column.
  */
 export function requireNextStepBuilds(ds: Dataset, st: StepState, s: StepInput): void {
-  // A resample is last and reads the output so far, so it breaks no earlier step: what fails is its own.
-  if (s.kind === 'resample') {
+  // A resample is last and reads the output so far, and a join only adds columns, so neither breaks
+  // an earlier step: what fails is its own.
+  if (s.kind === 'resample' || s.kind === 'join') {
     buildOutputView(ds, { ...st, steps: [...st.steps, nextStepOf(st, s)] });
     return;
   }
@@ -516,14 +580,14 @@ export function previewStep(ds: Dataset, st: StepState, s: StepInput, sampleSize
   }
   const outputBefore = buildOutputView(ds, st);
   const schema = isWorkingStep(s) ? buildWorkingView(ds, st).schema : outputBefore.schema;
-  const valid = validateStep(s, schema);
+  const valid = validateStep(s, schema, st);
   if (!valid.ok) return { ok: false, error: valid.error, description: '', sample: [] };
   try {
     requireNextStepBuilds(ds, st, s);
   } catch (e) {
     return { ok: false, error: toErrorData(e), description: '', sample: [] };
   }
-  const description = describeStep(s, schema);
+  const description = describeStep(s, schema, st);
   const next: StepState = { ...st, steps: [...st.steps, nextStepOf(st, s)] };
   const after = buildOutputView(ds, next);
   const sample: StepPreview['sample'] = [];
@@ -536,6 +600,25 @@ export function previewStep(ds: Dataset, st: StepState, s: StepInput, sampleSize
       sample.push({ rowId: r, before: before.value(r, s.columnId), after: working.value(r, id) });
     }
     return { ok: true, method: conversionFor(s, schema), description, sample, resultingRows: after.rowCount };
+  }
+  if (s.kind === 'join') {
+    // The first key column, and the first column the join adds; and the rows it finds nothing for.
+    const table = joinTableOf(st, { ...s, id: '' });
+    const working = buildWorkingView(ds, next);
+    const before = buildWorkingView(ds, st);
+    const key = s.keys[0]?.left as ColumnId;
+    const id = joinedColumnId(key, (s.columns[0]?.name ?? '').trim());
+    for (let i = 0; i < Math.min(sampleSize, working.rowCount); i++) {
+      const r = working.rowIdAt(i);
+      sample.push({ rowId: r, before: before.value(r, key), after: working.value(r, id) });
+    }
+    return {
+      ok: true,
+      description,
+      sample,
+      resultingRows: after.rowCount,
+      unmatched: unmatchedRows(working, s, table),
+    };
   }
   if (s.kind === 'calculate') {
     // The first column a calculation reads, and the result.

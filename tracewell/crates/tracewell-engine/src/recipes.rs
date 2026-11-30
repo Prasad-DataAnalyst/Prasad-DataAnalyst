@@ -50,6 +50,8 @@ fn step_columns(s: &Value) -> Vec<String> {
         Some("filter") => predicate_columns(&s["predicate"], &mut out),
         Some("transform_crs") => {}
         Some("calculate") => out.extend(crate::calculate::columns(&s["expression"])),
+        // The other dataset's columns are its own; only the keys here are this dataset's.
+        Some("join") => out.extend(crate::join::left_keys(s)),
         Some("resample") => {
             out.extend(s["time"].as_str().map(String::from));
             out.extend(
@@ -104,6 +106,16 @@ pub fn map_step_columns(s: &Value, f: &dyn Fn(&str) -> String) -> Value {
         Some("filter") => out["predicate"] = map_predicate(&s["predicate"], f),
         Some("transform_crs") => {}
         Some("calculate") => out["expression"] = crate::calculate::map_columns(&s["expression"], f),
+        Some("join") => {
+            out["keys"] = s["keys"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(
+                    |k| json!({ "left": f(k["left"].as_str().unwrap_or("")), "right": k["right"] }),
+                )
+                .collect();
+        }
         Some("resample") => {
             out["time"] = json!(f(s["time"].as_str().unwrap_or("")));
             out["by"] = s["by"]
@@ -458,9 +470,16 @@ fn in_schema_order(doc: Value) -> Value {
     )
 }
 
+/// What a recipe plan asks of the engine: the rows a step list that ends with a resample would
+/// make (refused past the most it makes), and a join checked against its other dataset given the
+/// working view's columns here, with what it would read.
+pub struct PlanChecks<'a> {
+    pub periods: &'a dyn Fn(&[Value], &crate::join::Joins) -> crate::error::Result<u64>,
+    pub join: &'a dyn Fn(&Value, &[StageColumn]) -> crate::error::Result<crate::join::Join>,
+}
+
 /// How the recipe maps onto a dataset, and the steps as they would be applied there (planRecipe).
-/// `available` are the rule packs this engine checks with; `periods` counts the rows of a step
-/// list that ends with a resample, refusing a resample past the most it makes.
+/// `available` are the rule packs this engine checks with; `joins` what the applied joins read.
 #[allow(clippy::too_many_arguments)]
 pub fn plan(
     recipe: &Value,
@@ -469,8 +488,9 @@ pub fn plan(
     base: &[StageColumn],
     places: &crate::steps::Places,
     applied: &[Value],
+    joins: &crate::join::Joins,
     available: &[Value],
-    periods: &dyn Fn(&[Value]) -> crate::error::Result<u64>,
+    checks: &PlanChecks,
 ) -> (Value, Vec<Value>) {
     let mut problems: Vec<String> = Vec::new();
     for p in recipe["check"]["packs"].as_array().into_iter().flatten() {
@@ -530,13 +550,24 @@ pub fn plan(
             format!("{mapped}{suffix}")
         };
         let mut so_far: Vec<Value> = applied.to_vec();
+        let mut joins = joins.clone();
         for (i, raw) in recipe["steps"].as_array().into_iter().flatten().enumerate() {
             let input = map_step_columns(raw, &map);
+            let next = crate::steps::next_step_of(&so_far, &input);
+            let next_id = next["id"].as_str().unwrap_or_default().to_string();
             let checked = crate::resample::require_nothing_after(&so_far)
-                .and_then(|()| crate::steps::build(base, &so_far, places))
-                .and_then(|stages| crate::steps::validate(&input, &stages).map(|()| stages))
+                .and_then(|()| crate::steps::build(base, &so_far, places, &joins))
                 .and_then(|stages| {
-                    crate::steps::require_next_step_builds(base, &so_far, places, &input)
+                    if input["kind"] == "join" {
+                        let join = (checks.join)(&input, &stages.working)?;
+                        joins.insert(next_id.clone(), join);
+                    } else {
+                        crate::steps::validate(&input, &stages)?;
+                    }
+                    Ok(stages)
+                })
+                .and_then(|stages| {
+                    crate::steps::require_next_step_builds(base, &so_far, places, &joins, &input)
                         .map(|()| stages)
                 })
                 .and_then(|stages| {
@@ -544,8 +575,8 @@ pub fn plan(
                         return Ok(stages);
                     }
                     let mut all = so_far.clone();
-                    all.push(crate::steps::next_step_of(&so_far, &input));
-                    periods(&all).map(|_| stages)
+                    all.push(next.clone());
+                    (checks.periods)(&all, &joins).map(|_| stages)
                 });
             let stages = match checked {
                 Ok(s) => s,
@@ -554,9 +585,18 @@ pub fn plan(
                     break;
                 }
             };
-            descriptions.push(crate::steps::describe(&input, &stages));
+            descriptions.push(if input["kind"] == "join" {
+                let other = joins.get(&next_id).map(|j| j.name.as_str());
+                crate::join::describe(&input, &stages.working, other)
+            } else {
+                crate::steps::describe(&input, &stages)
+            });
+            let planned = format!("s_plan_{i}");
+            if let Some(join) = joins.get(&next_id).cloned() {
+                joins.insert(planned.clone(), join);
+            }
             let mut placed = input.clone();
-            placed["id"] = json!(format!("s_plan_{i}"));
+            placed["id"] = json!(planned);
             placed["seq"] = json!(1);
             so_far.push(placed);
             steps.push(input);

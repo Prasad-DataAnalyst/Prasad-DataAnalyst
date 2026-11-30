@@ -39,6 +39,7 @@ mod geopackage;
 mod geopackage_import;
 mod import;
 mod issues;
+mod join;
 mod json;
 mod kml;
 mod kml_import;

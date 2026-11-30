@@ -235,6 +235,8 @@ export interface StepPreview {
   description: string;
   sample: { rowId: RowId; before: CellValue; after: CellValue }[];
   resultingRows?: number;
+  /** For a join: the rows here whose keys find no row of the other dataset (protocol 0.16). */
+  unmatched?: number;
 }
 
 export interface StepResult {

@@ -1,7 +1,7 @@
 /**
  * The dialogs commands and column menus open: unit conversion, coordinate transformation,
- * calculated columns, filter, columns, resampling, detection overrides, project area, the Open
- * report, licences, comments and the first-start profile.
+ * calculated columns, joins, filter, columns, resampling, detection overrides, project area, the
+ * Open report, licences, comments and the first-start profile.
  * Each one previews its effect where the engine can, and every change asks for a reason.
  */
 import { useEffect, useMemo, useState } from 'react';
@@ -62,7 +62,8 @@ import {
   type CalculateForm,
   type OperandForm,
 } from './calculate-form';
-import { attempt, useEngineQuery } from './hooks';
+import { attempt, useEngineQuery, useProject } from './hooks';
+import { initialJoin, joinStep, type JoinForm } from './join-form';
 import {
   INTERVAL_LABELS,
   METHOD_LABELS,
@@ -100,6 +101,8 @@ export function DialogHost(p: { engine: EngineClient }): React.JSX.Element | nul
       return <ResampleDialog engine={p.engine} datasetId={d.datasetId} onClose={closeDialog} />;
     case 'calculate':
       return <CalculateDialog engine={p.engine} datasetId={d.datasetId} onClose={closeDialog} />;
+    case 'join':
+      return <JoinDialog engine={p.engine} datasetId={d.datasetId} onClose={closeDialog} />;
     case 'override':
       return (
         <OverrideDialog engine={p.engine} datasetId={d.datasetId} columnId={d.columnId ?? null} onClose={closeDialog} />
@@ -956,6 +959,203 @@ export function CalculateDialog(p: { engine: EngineClient; datasetId: DatasetId;
                 .join(', ')}
             </p>
           </>
+        )}
+      </div>
+      {reason.element}
+    </Modal>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Join
+
+export function JoinDialog(p: { engine: EngineClient; datasetId: DatasetId; onClose(): void }): React.JSX.Element {
+  const { engine, datasetId } = p;
+  const others = (useProject()?.datasets ?? []).filter((d) => d.id !== datasetId);
+  const [otherId, setOtherId] = useState<DatasetId | null>(others[0]?.id ?? null);
+  const here = useSchema(engine, datasetId, 'working').data;
+  const there = useEngineQuery(
+    engine,
+    otherId === null ? null : `output:${otherId}`,
+    () => engine.getSchema(otherId as DatasetId, 'output'),
+    ['schema', 'steps', 'datasets'],
+  ).data;
+  const [form, setForm] = useState<JoinForm | null>(null);
+  const current =
+    form !== null && form.datasetId === otherId
+      ? form
+      : here !== null && there !== null && there.datasetId === otherId
+        ? initialJoin(otherId, here, there)
+        : null;
+  const step = current === null ? null : joinStep(current);
+  const preview = useStepPreview(engine, datasetId, step);
+  const reason = useReasonPrompt();
+  const unitOf = (c: ColumnSchema) => (c.unit.value === null ? '' : ` [${c.unit.value}]`);
+  const update = (patch: Partial<JoinForm>) => {
+    if (current !== null) setForm({ ...current, ...patch });
+  };
+  const apply = async () => {
+    if (step === null || preview?.ok !== true) return;
+    const why = await reason.ask('Join columns from another dataset', preview.description);
+    if (why === null) return;
+    if (await applyStep(engine, datasetId, step, why, 'Join')) p.onClose();
+  };
+  return (
+    <Modal
+      title="Join columns from another dataset"
+      testId={TID.joinDialog}
+      wide
+      onClose={p.onClose}
+      actions={
+        <>
+          <button type="button" data-testid={TID.dialogCancel} onClick={p.onClose}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="tw-primary"
+            data-testid={TID.dialogApply}
+            disabled={preview?.ok !== true}
+            onClick={() => void apply()}
+          >
+            Add columns…
+          </button>
+        </>
+      }
+    >
+      <p className="tw-hint">
+        Each row here takes the values of the one row of the other dataset's output whose keys equal its own, as that
+        output is now; later changes there do not reach this step. A key the other dataset holds twice is refused, so no
+        row here is ever doubled.
+      </p>
+      {others.length === 0 && <p className="tw-fail">Import another dataset to join it.</p>}
+      {others.length > 0 && (
+        <label className="tw-field">
+          <span>Other dataset</span>
+          <select
+            data-testid={TID.joinDataset}
+            value={otherId ?? ''}
+            onChange={(e) => {
+              setOtherId(e.target.value);
+              setForm(null);
+            }}
+          >
+            {others.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {current !== null && here !== null && there !== null && (
+        <>
+          <fieldset className="tw-section">
+            <legend>Match rows where</legend>
+            <div className="tw-conditions">
+              {current.keys.map((k, i) => (
+                <div key={i} className="tw-condition" role="group" aria-label={`Key ${i + 1}`}>
+                  <select
+                    aria-label="Column here"
+                    data-testid={TID.joinKey(i, 'left')}
+                    value={k.left}
+                    onChange={(e) =>
+                      update({ keys: current.keys.map((x, j) => (j === i ? { ...x, left: e.target.value } : x)) })
+                    }
+                  >
+                    {here.columns.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                  <span>equals</span>
+                  <select
+                    aria-label={`Column of ${there.name}`}
+                    data-testid={TID.joinKey(i, 'right')}
+                    value={k.right}
+                    onChange={(e) =>
+                      update({ keys: current.keys.map((x, j) => (j === i ? { ...x, right: e.target.value } : x)) })
+                    }
+                  >
+                    {there.columns.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    aria-label={`Remove key ${i + 1}`}
+                    disabled={current.keys.length === 1}
+                    onClick={() => update({ keys: current.keys.filter((_, j) => j !== i) })}
+                  >
+                    ✕
+                  </button>
+                </div>
+              ))}
+              <button
+                type="button"
+                data-testid={TID.joinAddKey}
+                onClick={() => {
+                  const [l, r] = [here.columns[0], there.columns[0]];
+                  if (l !== undefined && r !== undefined)
+                    update({ keys: [...current.keys, { left: l.id, right: r.id }] });
+                }}
+              >
+                + Add key
+              </button>
+            </div>
+          </fieldset>
+          <fieldset className="tw-section">
+            <legend>Columns to add</legend>
+            {current.columns.map((x) => {
+              const c = there.columns.find((y) => y.id === x.column);
+              return (
+                <div key={x.column} className="tw-condition">
+                  <label className="tw-radio">
+                    <input
+                      type="checkbox"
+                      data-testid={TID.joinColumn(x.column)}
+                      checked={x.add}
+                      onChange={(e) =>
+                        update({
+                          columns: current.columns.map((y) =>
+                            y.column === x.column ? { ...y, add: e.target.checked } : y,
+                          ),
+                        })
+                      }
+                    />{' '}
+                    {c?.name ?? x.column}
+                    {c === undefined ? '' : unitOf(c)}
+                  </label>
+                  {x.add && (
+                    <input
+                      aria-label={`Name of ${c?.name ?? x.column} here`}
+                      data-testid={TID.joinName(x.column)}
+                      value={x.name}
+                      onChange={(e) =>
+                        update({
+                          columns: current.columns.map((y) =>
+                            y.column === x.column ? { ...y, name: e.target.value } : y,
+                          ),
+                        })
+                      }
+                    />
+                  )}
+                </div>
+              );
+            })}
+          </fieldset>
+        </>
+      )}
+      <div data-testid={TID.joinPreview} aria-live="polite" className="tw-preview-box">
+        {current !== null && step === null && <p className="tw-fail">Tick a column to add.</p>}
+        {preview !== null && !preview.ok && <ErrorNote error={preview.error} />}
+        {preview?.ok === true && (
+          <p>
+            <strong>{preview.description}</strong> — {formatCount(preview.unmatched ?? 0)} rows find no match.
+          </p>
         )}
       </div>
       {reason.element}
