@@ -18,6 +18,15 @@ import {
 import { CRS_REGISTRY_SOURCE, CRS_REGISTRY_VERSION, crsTransformer, type CrsTransformer } from '@tw/geo';
 import { RowSet, View, type Dataset, type DerivedColumn, type Overlay } from '@tw/table';
 import { applyConversion, checkConvertible, conversionMethod, getUnit } from '@tw/units';
+import {
+  calculatedColumnId,
+  calculatedSchema,
+  calculationColumns,
+  describeCalculation,
+  evaluateCalculation,
+  validateCalculation,
+  type CalculateStep,
+} from './calculate';
 import { compilePredicate, describePredicate } from './predicate';
 import {
   describeResample,
@@ -38,8 +47,8 @@ type ConvertStep = Extract<StepInput, { kind: 'convert_unit' }>;
 type CrsStep = Extract<StepInput, { kind: 'transform_crs' }>;
 
 /** Steps that read and change the working view: every column, before any filter or selection. */
-export function isWorkingStep(s: StepInput): s is ConvertStep | CrsStep {
-  return s.kind === 'convert_unit' || s.kind === 'transform_crs';
+export function isWorkingStep(s: StepInput): s is ConvertStep | CrsStep | CalculateStep {
+  return s.kind === 'convert_unit' || s.kind === 'transform_crs' || s.kind === 'calculate';
 }
 
 export function derivedColumnId(columnId: ColumnId, toUnit: string): ColumnId {
@@ -176,6 +185,9 @@ export function validateStep(s: StepInput, schema: TableSchema): { ok: true } | 
         }
         break;
       }
+      case 'calculate':
+        validateCalculation(s, schema);
+        break;
       case 'filter':
         compilePredicate(s.predicate, schema);
         break;
@@ -320,6 +332,13 @@ function buildWorking(ds: Dataset, st: StepState): Built {
       } else {
         order = [...order.slice(0, at + 1), d.schema.id, ...order.slice(at + 1)];
       }
+    } else if (step.kind === 'calculate') {
+      const schema = calculatedSchema(step, current.schema, step.id, step.seq);
+      const expression = step.expression;
+      derived.push({ schema, compute: (get, r) => evaluateCalculation(expression, (c) => get(c, r)) });
+      // After the last column it reads, in the view's order.
+      const at = Math.max(...calculationColumns(expression).map((c) => order.indexOf(c)));
+      order = [...order.slice(0, at + 1), schema.id, ...order.slice(at + 1)];
     } else if (step.kind === 'transform_crs') {
       const plan = crsPlanFor(step, current.schema);
       for (const d of crsDerived(step, plan)) {
@@ -445,6 +464,8 @@ export function describeStep(s: StepInput, schema: TableSchema): string {
         return `Convert ${name} to ${s.toUnit}`;
       }
     }
+    case 'calculate':
+      return describeCalculation(s, schema);
     case 'filter':
       return s.label ?? `Keep rows where ${describePredicate(s.predicate, schema)}`;
     case 'select_columns':
@@ -515,6 +536,17 @@ export function previewStep(ds: Dataset, st: StepState, s: StepInput, sampleSize
       sample.push({ rowId: r, before: before.value(r, s.columnId), after: working.value(r, id) });
     }
     return { ok: true, method: conversionFor(s, schema), description, sample, resultingRows: after.rowCount };
+  }
+  if (s.kind === 'calculate') {
+    // The first column a calculation reads, and the result.
+    const first = calculationColumns(s.expression)[0] as ColumnId;
+    const working = buildWorkingView(ds, next);
+    const before = buildWorkingView(ds, st);
+    const id = calculatedColumnId(first, s.name.trim());
+    for (let i = 0; i < Math.min(sampleSize, working.rowCount); i++) {
+      const r = working.rowIdAt(i);
+      sample.push({ rowId: r, before: before.value(r, first), after: working.value(r, id) });
+    }
   }
   if (s.kind === 'transform_crs') {
     // The first coordinate a transformation changes: the geometry, or the longitude or easting.

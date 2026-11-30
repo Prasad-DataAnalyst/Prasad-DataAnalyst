@@ -1323,13 +1323,14 @@ export class LocalEngine implements EngineImpl {
     if (
       kind !== 'convert_unit' &&
       kind !== 'transform_crs' &&
+      kind !== 'calculate' &&
       kind !== 'filter' &&
       kind !== 'select_columns' &&
       kind !== 'resample'
     ) {
       throw invalid(
         `The step kind ${String(kind)} does not exist.`,
-        'Choose a unit conversion, a coordinate transformation, a filter, a column selection or a resample.',
+        'Choose a unit conversion, a coordinate transformation, a calculated column, a filter, a column selection or a resample.',
       );
     }
     requireNothingAfterResample(ds.steps);

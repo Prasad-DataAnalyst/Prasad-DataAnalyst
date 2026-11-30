@@ -5,4 +5,4 @@ export { REGISTRY_JSON, REGISTRY_VERSION, allUnits, findUnit, getUnit, unitInfo 
 export type { ConvertCheck } from './convert';
 export { applyConversion, checkConvertible, compatibleUnits, conversionMethod } from './convert';
 export { parseHeaderUnit, splitValueUnit } from './header';
-export { defaultTargetUnit, physicalBounds } from './quantities';
+export { defaultTargetUnit, physicalBounds, quantityLabel, sameFamily } from './quantities';

@@ -318,6 +318,7 @@ describe('model public API', () => {
         'EXCEL_MAX_DATA_ROWS',
         'MAX_COMPARE_ROWS',
         'MAX_DIFFERENCES',
+        'MAX_CALCULATION_OPS',
         'MAX_RESAMPLE_ROWS',
         'ROW_COUNT_COLUMN',
         'EngineError',

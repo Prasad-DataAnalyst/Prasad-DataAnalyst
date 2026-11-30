@@ -49,6 +49,7 @@ fn step_columns(s: &Value) -> Vec<String> {
         Some("convert_unit") => out.extend(s["columnId"].as_str().map(String::from)),
         Some("filter") => predicate_columns(&s["predicate"], &mut out),
         Some("transform_crs") => {}
+        Some("calculate") => out.extend(crate::calculate::columns(&s["expression"])),
         Some("resample") => {
             out.extend(s["time"].as_str().map(String::from));
             out.extend(
@@ -102,6 +103,7 @@ pub fn map_step_columns(s: &Value, f: &dyn Fn(&str) -> String) -> Value {
         Some("convert_unit") => out["columnId"] = json!(f(s["columnId"].as_str().unwrap_or(""))),
         Some("filter") => out["predicate"] = map_predicate(&s["predicate"], f),
         Some("transform_crs") => {}
+        Some("calculate") => out["expression"] = crate::calculate::map_columns(&s["expression"], f),
         Some("resample") => {
             out["time"] = json!(f(s["time"].as_str().unwrap_or("")));
             out["by"] = s["by"]

@@ -27,7 +27,7 @@ import { members } from './literals';
 import type { ProjectManifest } from './project';
 import type { CheckSpec, RuleCategory, RulePack, Severity } from './rules';
 import type { ColumnRole, DateFormat, QuantityKind, SourceFormat, TimezoneMode } from './schema';
-import type { AggregationMethod, Predicate, ResampleInterval, StepInput } from './steps';
+import type { AggregationMethod, Calculation, CalculationOp, Predicate, ResampleInterval, StepInput } from './steps';
 import type { Recipe } from './recipes';
 import { ROLES, SIGN_OFF_STATUSES } from './review';
 import type { MappingTemplate } from './templates';
@@ -144,6 +144,7 @@ const SIMPLE_CHECK_KINDS = members<SimpleCheckKind>()([
 
 const RESAMPLE_INTERVALS = members<ResampleInterval>()(['hour', 'day', 'week', 'month', 'quarter', 'year']);
 const AGGREGATION_METHODS = members<AggregationMethod>()(['sum', 'mean', 'min', 'max', 'first', 'last', 'count']);
+const CALCULATION_OPS = members<CalculationOp>()(['add', 'subtract', 'multiply', 'divide']);
 
 const AUDIT_ACTIONS = members<AuditAction>()([
   'project.create',
@@ -484,6 +485,16 @@ const selectColumnsStep = z.strictObject({
 
 const transformCrsStep = z.strictObject({ kind: z.literal('transform_crs'), toCrs: nonEmpty });
 
+const calculation: z.ZodType<Calculation> = z.lazy(() =>
+  z.union([
+    z.strictObject({ column: columnId }),
+    z.strictObject({ value: z.number().finite() }),
+    z.strictObject({ op: z.enum(CALCULATION_OPS), left: calculation, right: calculation }),
+  ]),
+);
+
+const calculateStep = z.strictObject({ kind: z.literal('calculate'), name: nonEmpty, expression: calculation });
+
 const resampleStep = z.strictObject({
   kind: z.literal('resample'),
   time: columnId,
@@ -496,6 +507,7 @@ const resampleStep = z.strictObject({
 const stepInput = z.discriminatedUnion('kind', [
   convertUnitStep,
   transformCrsStep,
+  calculateStep,
   filterStep,
   selectColumnsStep,
   resampleStep,
@@ -505,6 +517,7 @@ const stepIdentity = { id: stepId, seq: auditSeq };
 const step = z.discriminatedUnion('kind', [
   convertUnitStep.extend(stepIdentity),
   transformCrsStep.extend(stepIdentity),
+  calculateStep.extend(stepIdentity),
   filterStep.extend(stepIdentity),
   selectColumnsStep.extend(stepIdentity),
   resampleStep.extend(stepIdentity),

@@ -29,6 +29,13 @@ export type StepInput =
    * the working view by the transformed ones.
    */
   | { kind: 'transform_crs'; toCrs: string }
+  /**
+   * Adds a column computed from number columns and numbers with + − × ÷, nested as the
+   * calculation says (FR-PRC-04, SAD decision D-21). A working step: it runs with the conversions,
+   * before every filter, so the checks, filters, selections and resamples see the new column. Its
+   * unit follows from the units it reads, by the rules of decision D-21; none is ever guessed.
+   */
+  | { kind: 'calculate'; name: string; expression: Calculation }
   | { kind: 'filter'; predicate: Predicate; label?: string }
   | { kind: 'select_columns'; columnIds: ColumnId[] }
   /**
@@ -46,6 +53,15 @@ export type StepInput =
       aggregations: { column: ColumnId; method: AggregationMethod }[];
       gaps: 'mark' | 'omit';
     };
+
+/** A number column or a number, or an operation on two calculations. */
+export type Calculation =
+  { column: ColumnId } | { value: number } | { op: CalculationOp; left: Calculation; right: Calculation };
+
+export type CalculationOp = 'add' | 'subtract' | 'multiply' | 'divide';
+
+/** The most operations one calculation may hold. */
+export const MAX_CALCULATION_OPS = 20;
 
 /** Periods start in UTC; a week starts on Monday (ISO 8601). */
 export type ResampleInterval = 'hour' | 'day' | 'week' | 'month' | 'quarter' | 'year';

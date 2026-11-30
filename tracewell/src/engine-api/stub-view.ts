@@ -15,6 +15,7 @@ import {
   type ColumnStats,
   type ConversionMethod,
   type DatasetId,
+  type Calculation,
   type Predicate,
   type PredicateValue,
   type RowId,
@@ -311,6 +312,12 @@ export function validateStep(ds: StubDataset, s: StepInput): void {
         'The stub engine does not resample.',
         'Use the Lite or the desktop engine to resample a time series.',
       );
+    case 'calculate':
+      throw new EngineError(
+        'INVALID_INPUT',
+        'The stub engine does not calculate columns.',
+        'Use the Lite or the desktop engine to calculate a column.',
+      );
     case 'convert_unit': {
       conversionMethod(findColumn(view, s.columnId).schema, s.toUnit);
       const target = derivedId(s.columnId, s.toUnit);
@@ -372,6 +379,8 @@ export function stepColumns(s: StepInput): ColumnId[] {
       return [s.columnId];
     case 'transform_crs':
       return [];
+    case 'calculate':
+      return calculationColumnsOf(s.expression);
     case 'filter':
       return predicateColumns(s.predicate);
     case 'select_columns':
@@ -379,6 +388,11 @@ export function stepColumns(s: StepInput): ColumnId[] {
     case 'resample':
       return [s.time, ...s.by, ...s.aggregations.map((a) => a.column)];
   }
+}
+
+function calculationColumnsOf(e: Calculation): ColumnId[] {
+  if ('op' in e) return [...calculationColumnsOf(e.left), ...calculationColumnsOf(e.right)];
+  return 'column' in e ? [e.column] : [];
 }
 
 function predicateColumns(p: Predicate): ColumnId[] {

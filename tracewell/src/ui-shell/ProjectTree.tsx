@@ -81,6 +81,8 @@ function stepLabel(s: ProjectSummary['datasets'][number]['steps'][number]): stri
       return `Keep ${s.columnIds.length} columns`;
     case 'resample':
       return `Resample by ${s.interval}`;
+    case 'calculate':
+      return `Calculate ${s.name}`;
   }
 }
 

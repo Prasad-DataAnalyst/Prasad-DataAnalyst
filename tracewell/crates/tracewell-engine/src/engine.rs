@@ -3207,9 +3207,10 @@ fn require_steps_build(d: &Dataset, steps: Vec<Value>, what: &str) -> Result<()>
     ))
 }
 
-const STEP_KINDS: [&str; 5] = [
+const STEP_KINDS: [&str; 6] = [
     "convert_unit",
     "transform_crs",
+    "calculate",
     "filter",
     "select_columns",
     "resample",
@@ -3226,7 +3227,7 @@ fn require_step_kind(s: &Value) -> Result<()> {
                 .as_str()
                 .map_or_else(|| "undefined".to_string(), String::from)
         ),
-        "Choose a unit conversion, a coordinate transformation, a filter, a column selection or a resample.",
+        "Choose a unit conversion, a coordinate transformation, a calculated column, a filter, a column selection or a resample.",
     ))
 }
 
@@ -3300,14 +3301,31 @@ impl Engine {
             )?;
             n.max(0) as u64
         };
-        // The column a working step changes first, before and after: the converted column, or the
-        // geometry or the longitude or easting a transformation replaces.
-        let (method, source, to) = match s["kind"].as_str() {
-            Some("convert_unit") => (
-                Some(crate::steps::conversion_for(s, &stages.working)?),
-                s["columnId"].as_str().unwrap_or_default().to_string(),
-                s["toUnit"].as_str().unwrap_or_default(),
-            ),
+        // The column a working step changes first, before and after: the converted column, the
+        // geometry or the longitude or easting a transformation replaces, or the first column a
+        // calculation reads, with the column each one makes.
+        let (method, source, id) = match s["kind"].as_str() {
+            Some("convert_unit") => {
+                let source = s["columnId"].as_str().unwrap_or_default().to_string();
+                let id =
+                    crate::steps::derived_id(&source, s["toUnit"].as_str().unwrap_or_default());
+                (
+                    Some(crate::steps::conversion_for(s, &stages.working)?),
+                    source,
+                    id,
+                )
+            }
+            Some("calculate") => {
+                let first = crate::calculate::columns(&s["expression"])
+                    .into_iter()
+                    .next()
+                    .unwrap_or_default();
+                let id = crate::calculate::calculated_id(
+                    &first,
+                    s["name"].as_str().unwrap_or_default().trim(),
+                );
+                (None, first, id)
+            }
             Some("transform_crs") => {
                 let plan = crate::steps::crs_plan(s, &stages.working, &stages.places)?;
                 let source = match (plan.geometry, plan.pair) {
@@ -3317,11 +3335,9 @@ impl Engine {
                         return Err(EngineError::internal("The transformation reads no column."));
                     }
                 };
-                (
-                    None,
-                    source.id().to_string(),
-                    s["toCrs"].as_str().unwrap_or_default(),
-                )
+                let id =
+                    crate::steps::derived_id(source.id(), s["toCrs"].as_str().unwrap_or_default());
+                (None, source.id().to_string(), id)
             }
             _ => {
                 return Ok(
@@ -3329,7 +3345,6 @@ impl Engine {
                 );
             }
         };
-        let id = crate::steps::derived_id(&source, to);
         let (sql, kind) = after
             .derived
             .iter()

@@ -1,13 +1,14 @@
 /**
- * The dialogs commands and column menus open: unit conversion, coordinate transformation, filter,
- * columns, resampling, detection overrides, project area, the Open report, licences, comments and
- * the first-start profile.
+ * The dialogs commands and column menus open: unit conversion, coordinate transformation,
+ * calculated columns, filter, columns, resampling, detection overrides, project area, the Open
+ * report, licences, comments and the first-start profile.
  * Each one previews its effect where the engine can, and every change asks for a reason.
  */
 import { useEffect, useMemo, useState } from 'react';
 import type { EngineClient } from '@tw/engine-api';
 import {
   type AggregationMethod,
+  type CalculationOp,
   type ResampleInterval,
   ASSIGNEE_MAX_LENGTH,
   COMBUSTION_TEMPERATURES,
@@ -53,6 +54,14 @@ import {
 } from '@tw/ui-shell';
 import { DetectionValue, ErrorNote, Modal, display, useReasonPrompt } from './common';
 import { OP_LABELS, buildPredicate, opsFor, type FilterCondition, type FilterFormState } from './filter-form';
+import {
+  OP_LABELS as CALCULATION_OPS,
+  calculateStep,
+  initialCalculate,
+  numberColumns,
+  type CalculateForm,
+  type OperandForm,
+} from './calculate-form';
 import { attempt, useEngineQuery } from './hooks';
 import {
   INTERVAL_LABELS,
@@ -89,6 +98,8 @@ export function DialogHost(p: { engine: EngineClient }): React.JSX.Element | nul
       return <ColumnsDialog engine={p.engine} datasetId={d.datasetId} onClose={closeDialog} />;
     case 'resample':
       return <ResampleDialog engine={p.engine} datasetId={d.datasetId} onClose={closeDialog} />;
+    case 'calculate':
+      return <CalculateDialog engine={p.engine} datasetId={d.datasetId} onClose={closeDialog} />;
     case 'override':
       return (
         <OverrideDialog engine={p.engine} datasetId={d.datasetId} columnId={d.columnId ?? null} onClose={closeDialog} />
@@ -765,6 +776,188 @@ export function ColumnsDialog(p: { engine: EngineClient; datasetId: DatasetId; o
           </li>
         ))}
       </ul>
+      {reason.element}
+    </Modal>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Calculate column
+
+const NUMBER_OPTION = '#number';
+
+function OperandField(p: {
+  index: number;
+  columns: ColumnSchema[];
+  value: OperandForm;
+  onChange(v: OperandForm): void;
+}): React.JSX.Element {
+  return (
+    <>
+      <select
+        aria-label={p.index === 0 ? 'First value' : `Value ${p.index + 1}`}
+        data-testid={TID.calculateOperand(p.index, 'source')}
+        value={p.value.kind === 'column' ? p.value.column : NUMBER_OPTION}
+        onChange={(e) =>
+          p.onChange(
+            e.target.value === NUMBER_OPTION
+              ? { kind: 'number', text: '' }
+              : { kind: 'column', column: e.target.value },
+          )
+        }
+      >
+        {p.columns.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.name}
+            {c.unit.value === null ? '' : ` [${c.unit.value}]`}
+          </option>
+        ))}
+        <option value={NUMBER_OPTION}>A number…</option>
+      </select>
+      {p.value.kind === 'number' && (
+        <input
+          aria-label="Number"
+          inputMode="decimal"
+          data-testid={TID.calculateOperand(p.index, 'number')}
+          value={p.value.text}
+          onChange={(e) => p.onChange({ kind: 'number', text: e.target.value })}
+        />
+      )}
+    </>
+  );
+}
+
+export function CalculateDialog(p: { engine: EngineClient; datasetId: DatasetId; onClose(): void }): React.JSX.Element {
+  const { engine, datasetId } = p;
+  const schema = useSchema(engine, datasetId, 'working');
+  const s = schema.data;
+  const [form, setForm] = useState<CalculateForm | null>(null);
+  const current = form ?? (s === null ? null : initialCalculate(s));
+  const built = current === null ? null : calculateStep(current);
+  const preview = useStepPreview(engine, datasetId, built?.ok === true ? built.step : null);
+  const reason = useReasonPrompt();
+  const columns = s === null ? [] : numberColumns(s);
+  const update = (patch: Partial<CalculateForm>) => {
+    if (current !== null) setForm({ ...current, ...patch });
+  };
+  const apply = async () => {
+    if (built?.ok !== true || preview?.ok !== true) return;
+    const why = await reason.ask('Add a calculated column', preview.description);
+    if (why === null) return;
+    if (await applyStep(engine, datasetId, built.step, why, 'Calculate')) p.onClose();
+  };
+  return (
+    <Modal
+      title="Calculate a column"
+      testId={TID.calculateDialog}
+      wide
+      onClose={p.onClose}
+      actions={
+        <>
+          <button type="button" data-testid={TID.dialogCancel} onClick={p.onClose}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="tw-primary"
+            data-testid={TID.dialogApply}
+            disabled={preview?.ok !== true}
+            onClick={() => void apply()}
+          >
+            Add column…
+          </button>
+        </>
+      }
+    >
+      <p className="tw-hint">
+        The new column is worked out for every row from number columns and numbers, one operation after another. Its
+        unit follows from the units it reads: values in two units are not added until one is converted. A missing value
+        or a division by zero gives no value.
+      </p>
+      {s !== null && current === null && <p className="tw-fail">The data has no number column to calculate from.</p>}
+      {current !== null && (
+        <>
+          <label className="tw-field">
+            <span>Name of the new column</span>
+            <input
+              data-testid={TID.calculateName}
+              value={current.name}
+              placeholder="for example GOR"
+              onChange={(e) => update({ name: e.target.value })}
+            />
+          </label>
+          <div className="tw-conditions">
+            <div className="tw-condition" role="group" aria-label="First value">
+              <OperandField index={0} columns={columns} value={current.first} onChange={(first) => update({ first })} />
+            </div>
+            {current.rest.map((x, i) => (
+              <div key={i} className="tw-condition" role="group" aria-label={`Operation ${i + 1}`}>
+                <select
+                  aria-label="Operation"
+                  data-testid={TID.calculateOperand(i + 1, 'op')}
+                  value={x.op}
+                  onChange={(e) =>
+                    update({
+                      rest: current.rest.map((y, j) => (j === i ? { ...y, op: e.target.value as CalculationOp } : y)),
+                    })
+                  }
+                >
+                  {(Object.keys(CALCULATION_OPS) as CalculationOp[]).map((o) => (
+                    <option key={o} value={o}>
+                      {CALCULATION_OPS[o]}
+                    </option>
+                  ))}
+                </select>
+                <OperandField
+                  index={i + 1}
+                  columns={columns}
+                  value={x.operand}
+                  onChange={(operand) =>
+                    update({ rest: current.rest.map((y, j) => (j === i ? { ...y, operand } : y)) })
+                  }
+                />
+                <button
+                  type="button"
+                  aria-label={`Remove operation ${i + 1}`}
+                  onClick={() => update({ rest: current.rest.filter((_, j) => j !== i) })}
+                >
+                  ✕
+                </button>
+              </div>
+            ))}
+            <button
+              type="button"
+              data-testid={TID.calculateAdd}
+              disabled={columns.length === 0}
+              onClick={() => {
+                const next = columns[1] ?? columns[0];
+                if (next !== undefined)
+                  update({ rest: [...current.rest, { op: 'add', operand: { kind: 'column', column: next.id } }] });
+              }}
+            >
+              + Add operation
+            </button>
+          </div>
+        </>
+      )}
+      <div data-testid={TID.calculatePreview} aria-live="polite" className="tw-preview-box">
+        {built !== null && !built.ok && <p className="tw-fail">{built.message}</p>}
+        {preview !== null && !preview.ok && <ErrorNote error={preview.error} />}
+        {preview?.ok === true && (
+          <>
+            <p>
+              <strong>{preview.description}</strong>
+            </p>
+            <p className="tw-muted">
+              First values:{' '}
+              {preview.sample
+                .slice(0, 5)
+                .map((x) => formatCell(x.after, 'number') || 'none')
+                .join(', ')}
+            </p>
+          </>
+        )}
+      </div>
       {reason.element}
     </Modal>
   );

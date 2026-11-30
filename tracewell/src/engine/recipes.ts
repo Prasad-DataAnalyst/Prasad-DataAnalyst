@@ -26,8 +26,10 @@ import { sha256Hex } from '@tw/io';
 import {
   buildOutputView,
   buildWorkingView,
+  calculationColumns,
   describeStep,
   isWorkingStep,
+  mapCalculation,
   requireNextStepBuilds,
   requireNothingAfterResample,
   validateStep,
@@ -64,6 +66,8 @@ function stepColumns(s: StepInput): ColumnId[] {
       return [s.columnId];
     case 'transform_crs':
       return [];
+    case 'calculate':
+      return calculationColumns(s.expression);
     case 'filter':
       return predicateColumns(s.predicate);
     case 'select_columns':
@@ -89,6 +93,8 @@ export function mapStepColumns(s: StepInput, f: (c: ColumnId) => ColumnId): Step
       return { ...s, columnId: f(s.columnId) };
     case 'transform_crs':
       return { ...s };
+    case 'calculate':
+      return { ...s, expression: mapCalculation(s.expression, f) };
     case 'filter':
       return { ...s, predicate: mapPredicate(s.predicate, f) };
     case 'select_columns':

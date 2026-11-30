@@ -364,6 +364,16 @@ export function defaultCommands(): Command[] {
       },
     },
     {
+      id: 'data.calculate',
+      label: 'Calculate column…',
+      menu: 'data',
+      enabled: hasData,
+      run: (ctx) => {
+        const id = activeDataset(ctx.store);
+        if (id !== null) openDialog({ kind: 'calculate', datasetId: id });
+      },
+    },
+    {
       id: 'data.filter',
       label: 'Filter…',
       menu: 'data',

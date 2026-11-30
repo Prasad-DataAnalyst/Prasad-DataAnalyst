@@ -107,6 +107,12 @@ decision D-19): rows match by key columns, as the same rows or by position, or a
 and each difference says why where the project knows (an edit and its reason, the output's filters,
 a period). Comparing records nothing, so every profile may.
 
+Data › Calculate column… adds a column worked out from number columns and numbers with + − × ÷,
+one operation after another (SAD decision D-21), such as a gas-oil ratio or net oil. Its unit
+follows from the units it reads: values in two units are not added until one is converted, the
+difference of two pressures or temperatures is in the difference unit, and absolute and gauge
+pressures are never combined. The checks see the new column, so a negative rate is flagged.
+
 Data › Resample… turns the output into one row per period of each series (SAD decision D-20): by
 the hour, day, week (from Monday), month, quarter or year in UTC, with the sum, mean, minimum,
 maximum, first, last or count of each value you choose. Empty periods between a series' first and

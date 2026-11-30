@@ -17,6 +17,7 @@
 //! gets a share of it (memory.rs).
 
 mod audit;
+mod calculate;
 mod canonical;
 mod checks;
 mod compare;
@@ -150,6 +151,8 @@ fn open(args: &Args) -> Result<Engine> {
     let conn = duckdb::Connection::open(args.workdir.join("engine.duckdb"))?;
     // The spatial checks and the area filter call these from SQL.
     geofn::register(&conn)?;
+    // Calculated columns compute each operation through these.
+    calculate::register(&conn)?;
     let limit = if args.memory_limit == 0 {
         half_of_ram()
     } else {

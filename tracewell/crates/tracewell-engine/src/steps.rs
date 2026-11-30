@@ -957,7 +957,7 @@ impl Stages {
 pub fn is_working_step(step: &Value) -> bool {
     matches!(
         step["kind"].as_str(),
-        Some("convert_unit" | "transform_crs")
+        Some("convert_unit" | "transform_crs" | "calculate")
     )
 }
 
@@ -1006,6 +1006,26 @@ pub fn build(base: &[StageColumn], steps: &[Value], places: &Places) -> Result<S
     };
     let mut working = visible(&order, &hidden, &every);
     for step in steps.iter().filter(|s| is_working_step(s)) {
+        if step["kind"] == "calculate" {
+            let column = crate::calculate::schema(step, &working)?;
+            let id = column.id().to_string();
+            let reads = crate::calculate::columns(&step["expression"]);
+            // After the last column it reads, in the view's order.
+            let at = reads
+                .iter()
+                .filter_map(|r| order.iter().position(|o| o == r))
+                .max();
+            derived.push(Derived {
+                id: id.clone(),
+                source: reads.first().cloned().unwrap_or_default(),
+                reads,
+                sql: crate::calculate::sql(&step["expression"]),
+            });
+            every.push(column);
+            order.insert(at.map_or(0, |a| a + 1), id);
+            working = visible(&order, &hidden, &every);
+            continue;
+        }
         if step["kind"] == "transform_crs" {
             let plan = crs_plan(step, &working, &places)?;
             for (column, d) in crs_columns(step, &plan) {
@@ -1196,6 +1216,7 @@ pub fn validate(step: &Value, stages: &Stages) -> Result<()> {
                 ));
             }
         }
+        Some("calculate") => crate::calculate::validate(step, &stages.working)?,
         Some("filter") => {
             predicate_sql(&step["predicate"], &stages.output)?;
         }
@@ -1225,7 +1246,7 @@ pub fn validate(step: &Value, stages: &Stages) -> Result<()> {
                     "The step kind {} does not exist.",
                     other.unwrap_or("undefined")
                 ),
-                "Choose a unit conversion, a coordinate transformation, a filter, a column selection or a resample.",
+                "Choose a unit conversion, a coordinate transformation, a calculated column, a filter, a column selection or a resample.",
             ));
         }
     }
@@ -1309,6 +1330,7 @@ pub fn describe(step: &Value, stages: &Stages) -> String {
             String::from,
         ),
         Some("resample") => crate::resample::describe(step, cols),
+        Some("calculate") => crate::calculate::describe(step, cols),
         _ => {
             let names: Vec<String> = step["columnIds"]
                 .as_array()

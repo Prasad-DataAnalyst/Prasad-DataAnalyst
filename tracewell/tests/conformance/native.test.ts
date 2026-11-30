@@ -3836,6 +3836,218 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
     }
   }, 180_000);
 
+  it('calculates columns as the TypeScript engine does: values, units, checks, edits, lineage, recipes, project files and refusals', async () => {
+    const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
+    const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+    const both = async <T>(what: string, run: (e: EngineClient) => Promise<T>): Promise<[T, T]> => {
+      const [x, y] = [await settled(() => run(nat.client)), await settled(() => run(lite))];
+      expect(x, what).toEqual(y);
+      return [x as T, y as T];
+    };
+    // A step's result carries its entry, whose time is each engine's clock's; the rest does not.
+    const apply =
+      (datasetId: string, s: unknown, reason = 'Derived figures') =>
+      async (e: EngineClient) => {
+        const r = await e.awaitJob<StepResult>(await e.applyStep(datasetId, s as StepInput, reason));
+        return { step: r.step, description: r.description, outputRows: r.outputRows };
+      };
+    const rows = (datasetId: string, stage: 'working' | 'output') => async (e: EngineClient) => {
+      const out: RowWindow['rows'] = [];
+      for (let offset = 0; ; offset += 1000) {
+        const w = await e.getRows({ datasetId, stage, offset, limit: 1000 });
+        out.push(...w.rows);
+        if (offset + 1000 >= w.totalRows) return { columns: w.columns, totalRows: w.totalRows, rows: out };
+      }
+    };
+    const issues = (datasetId: string) => async (e: EngineClient) =>
+      (await e.listIssues({ datasetId, limit: 1000 })).items.map((i) => {
+        const { id: _id, firstSeenSeq: _f, lastCheckedSeq: _l, ...rest } = i;
+        return rest;
+      });
+    type Calc = { column: string } | { value: number } | { op: string; left: Calc; right: Calc };
+    const col = (column: string): Calc => ({ column });
+    const num = (value: number): Calc => ({ value });
+    const op = (o: string, left: Calc, right: Calc): Calc => ({ op: o, left, right });
+    try {
+      for (const e of [nat.client, lite]) await e.newProject({ name: 'Calculate', profile: { ...PROFILE } });
+      const golden = { kind: 'path' as const, path: fixturePath('csv_well_daily_golden.csv') };
+      const [ds] = await both('import', async (e) => e.awaitJob<DatasetSummary>(await e.importFile(golden)));
+      const [fresh] = await both('second import', async (e) => e.awaitJob<DatasetSummary>(await e.importFile(golden)));
+      const schema = await lite.getSchema(ds.id);
+      const id = (name: string) => schema.columns.find((c) => c.name === name)?.id ?? '';
+      const half = (c: string) => op('multiply', col(c), num(0.5));
+      await both('checks', async (e) => (await e.awaitJob<CheckSummary>(await e.runChecks(ds.id))).issues);
+      await both(
+        'a conversion',
+        apply(ds.id, { kind: 'convert_unit', columnId: id('Water cut'), toUnit: 'fraction', mode: 'add_column' }),
+      );
+      const calcs: [string, Calc][] = [
+        ['GOR', op('divide', col(id('Gas')), col(id('Oil')))],
+        ['Water', op('multiply', col(id('Oil')), col(`${id('Water cut')}~fraction`))],
+        ['Net oil', op('subtract', col(id('Oil')), op('multiply', col(id('Oil')), col(`${id('Water cut')}~fraction`)))],
+        ['Short of plan', op('subtract', col(id('Oil')), num(3000))],
+        ['Pressure drop', op('subtract', col(id('Pressure')), half(id('Pressure')))],
+        ['Warmer', op('add', col(id('Temperature')), op('subtract', col(id('Temperature')), half(id('Temperature'))))],
+        ['Nothing', op('divide', col(id('Oil')), op('subtract', col(id('Oil')), col(id('Oil'))))],
+        ['Tiny', op('multiply', op('divide', num(1), col(id('Gas'))), num(1e-300))],
+        ['Huge', op('multiply', col(id('Gas')), num(1e306))],
+        ['Inverse', op('divide', num(-1), op('subtract', col(id('Oil')), col(id('Oil'))))],
+      ];
+      for (const [name, expression] of calcs) {
+        await both(`preview ${name}`, (e) =>
+          e.previewStep(ds.id, { kind: 'calculate', name, expression } as StepInput),
+        );
+        await both(`apply ${name}`, apply(ds.id, { kind: 'calculate', name, expression }));
+      }
+      await both('working schema', (e) => e.getSchema(ds.id));
+      await both('working rows', rows(ds.id, 'working'));
+      // The checks see the calculated columns: a volume rate below zero is impossible.
+      await both('issues after the steps', issues(ds.id));
+      const gor = `${id('Gas')}~calc_GOR`;
+      await both('statistics', (e) => e.getColumnStats(ds.id, gor));
+      // Each entry's time is each engine's clock's; the rest of the lineage is not.
+      await both('lineage', async (e) => {
+        const l = await e.explainCell(ds.id, 3, gor);
+        return { ...l, history: l.history.map(({ at: _at, ...h }) => h) };
+      });
+      // An edit of the second column a calculation reads changes its value and its checks.
+      await both('an edit', async (e) =>
+        (
+          await e.decide({
+            kind: 'edit_cell',
+            datasetId: ds.id,
+            rowId: 3,
+            columnId: id('Oil'),
+            value: { text: '10' },
+            reason: 'Choked back',
+          })
+        ).map(content),
+      );
+      await both('rows after the edit', (e) => e.getRows({ datasetId: ds.id, stage: 'working', offset: 0, limit: 6 }));
+      await both('issues after the edit', issues(ds.id));
+      await both(
+        'a filter on a calculated column',
+        apply(ds.id, { kind: 'filter', predicate: { column: gor, op: 'gt', value: 1.2 } }),
+      );
+      await both('output rows', rows(ds.id, 'output'));
+      await both('export', async (e) => {
+        const r = await e.awaitJob<ExportResult>(await e.exportData({ datasetId: ds.id, profile: 'csv' }));
+        return { csv: readZip(r.bytes as Uint8Array).readText('data.csv'), dataset: r.manifest.dataset };
+      });
+      const steps = (await lite.getProject()).datasets.find((d) => d.id === ds.id)?.steps ?? [];
+      const fraction = steps.find((x) => x.kind === 'convert_unit')?.id ?? '';
+      await both('refuses removing a step a calculation reads', (e) => e.removeStep(ds.id, fraction, 'Not needed'));
+
+      // The recipe repeats the calculations on new data.
+      const options = { name: 'Derived figures', export: null };
+      const [a, b] = [
+        await nat.client.saveRecipe({ datasetId: ds.id, ...options }),
+        await lite.saveRecipe({ datasetId: ds.id, ...options }),
+      ];
+      expect({ ...a.recipe, savedAt: '' }).toEqual({ ...b.recipe, savedAt: '' });
+      const file = (r: { bytes: Uint8Array; fileName: string }) => ({
+        kind: 'bytes' as const,
+        bytes: r.bytes,
+        name: r.fileName,
+      });
+      const [px, py] = [await nat.client.planRecipe(fresh.id, file(a)), await lite.planRecipe(fresh.id, file(b))];
+      expect({ ...px, recipe: null }).toEqual({ ...py, recipe: null });
+      expect(px.fits).toBe(true);
+      const [x, y] = [
+        await nat.client.awaitJob<RecipeRun>(await nat.client.applyRecipe(fresh.id, file(a), 'Next month')),
+        await lite.awaitJob<RecipeRun>(await lite.applyRecipe(fresh.id, file(b), 'Next month')),
+      ];
+      expect(x).toEqual(y);
+      await both('the recipe rows', rows(fresh.id, 'working'));
+
+      // Each engine opens the native engine's project file with every digest matching.
+      const saved = await nat.client.awaitJob<SaveResult>(await nat.client.saveProject());
+      await lite.awaitJob<SaveResult>(await lite.saveProject());
+      const bytes = saved.bytes as Uint8Array;
+      const opener = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+      const { report, opened } = await openNatively(bytes);
+      try {
+        const theirs = await opener.awaitJob<ProjectOpenReport>(
+          await opener.openProject({ kind: 'bytes', bytes, name: saved.fileName }),
+        );
+        expect(theirs.checks.filter((c) => !c.ok)).toEqual([]);
+        expect(report.checks.filter((c) => !c.ok)).toEqual([]);
+        expect(await rows(ds.id, 'working')(opened.client)).toEqual(await rows(ds.id, 'working')(opener));
+      } finally {
+        stopNative(opened);
+        opener.close();
+      }
+
+      // Every refusal alike, through a preview and an apply.
+      const physical = { kind: 'path' as const, path: fixturePath('csv_physical_impossible.csv') };
+      const [pi] = await both('third import', async (e) => e.awaitJob<DatasetSummary>(await e.importFile(physical)));
+      const ps = await lite.getSchema(pi.id);
+      const pid = (name: string) => ps.columns.find((c) => c.name === name)?.id ?? '';
+      await both(
+        'to bar',
+        apply(pi.id, { kind: 'convert_unit', columnId: pid('Pressure'), toUnit: 'bar', mode: 'add_column' }),
+      );
+      await both(
+        'to degF',
+        apply(pi.id, { kind: 'convert_unit', columnId: pid('Temperature'), toUnit: 'degF', mode: 'add_column' }),
+      );
+      await both(
+        'GOR (a)',
+        apply(pi.id, {
+          kind: 'calculate',
+          name: 'GOR (a)',
+          expression: op('divide', col(pid('Gas')), col(pid('Oil'))),
+        }),
+      );
+      const deep = Array.from({ length: 21 }).reduce<Calc>((e) => op('add', e, num(1)), col(pid('Oil')));
+      const bar = `${pid('Pressure')}~bar`;
+      const degF = `${pid('Temperature')}~degF`;
+      const calc = (expression: unknown, name: unknown = 'Result') => ({ kind: 'calculate', name, expression });
+      const refusals: unknown[] = [
+        calc(col(pid('Oil')), ' '),
+        calc(col(pid('Oil')), 5),
+        calc(col(pid('Oil')), 'Oil'),
+        calc(col('c99')),
+        calc({ column: 7 }),
+        calc({ column: null }),
+        calc({ column: [1, null, 'x'] }),
+        calc(col(pid('well_id'))),
+        calc({ op: 'power', left: col(pid('Oil')), right: num(2) }),
+        calc({ op: null, left: col(pid('Oil')), right: num(2) }),
+        calc(op('add', col(pid('Oil')), { value: '12' } as never)),
+        calc(op('add', col(pid('Oil')), { value: null } as never)),
+        calc([]),
+        calc(null),
+        calc({ op: 'add', left: col(pid('Oil')) }),
+        calc(deep),
+        calc(op('add', num(1), num(2))),
+        calc(op('add', col(pid('Pressure')), col(pid('Oil')))),
+        calc(op('subtract', col(pid('Pressure')), col(bar))),
+        calc(op('subtract', col(pid('Pressure')), col(pid('WHP')))),
+        calc(op('subtract', col(bar), half(bar))),
+        calc(op('add', col(pid('Temperature')), op('subtract', col(degF), half(degF)))),
+        calc(op('add', op('subtract', col(degF), half(degF)), col(pid('Temperature')))),
+        calc(op('add', col(bar), op('subtract', col(pid('Pressure')), half(pid('Pressure'))))),
+        calc(op('subtract', op('subtract', col(pid('WHP')), half(pid('WHP'))), col(pid('WHP')))),
+        calc(op('add', op('divide', col(pid('Gas')), col(pid('Oil'))), col(pid('Oil')))),
+        calc(op('add', col(pid('Oil')), op('divide', col(pid('Gas')), col(pid('Oil'))))),
+        calc(op('divide', col(pid('Gas')), col(pid('Oil'))), 'GOR [a]'),
+      ];
+      for (const r of refusals) {
+        await both(`refuses ${JSON.stringify(r)}`, (e) => e.applyStep(pi.id, r as StepInput, 'Derived figures'));
+        await both(`previews no ${JSON.stringify(r)}`, (e) => e.previewStep(pi.id, r as StepInput));
+      }
+      await both(
+        'a gauge pressure difference',
+        apply(pi.id, calc(op('subtract', col(pid('WHP')), half(pid('WHP'))), 'WHP drop')),
+      );
+      await both('its schema', (e) => e.getSchema(pi.id));
+    } finally {
+      stopNative(nat);
+      lite.close();
+    }
+  }, 180_000);
+
   it('holds profiles to their roles, assigns issues and records sign-offs as the TypeScript engine does', async () => {
     const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
     const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();

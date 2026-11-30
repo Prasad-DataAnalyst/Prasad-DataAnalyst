@@ -21,6 +21,7 @@ export type DialogRequest =
   | { kind: 'filter'; datasetId: DatasetId }
   | { kind: 'columns'; datasetId: DatasetId }
   | { kind: 'resample'; datasetId: DatasetId }
+  | { kind: 'calculate'; datasetId: DatasetId }
   | { kind: 'override'; datasetId: DatasetId; columnId?: ColumnId }
   | { kind: 'area' }
   | { kind: 'conventions' }
