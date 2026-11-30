@@ -140,6 +140,23 @@ impl PackSet {
             .find_map(|p| p.rules.iter().find(|r| r.id == rule_id).map(|r| (p, r)))
     }
 
+    /// The packs a dataset that works to `conventions` runs (FR-CNV-02): the installed packs that
+    /// state no conventions, and those whose conventions agree.
+    pub fn agreeing(&self, conventions: &Value) -> PackSet {
+        PackSet {
+            installed: self
+                .installed
+                .iter()
+                .filter(|i| {
+                    i.json
+                        .get("conventions")
+                        .is_none_or(|c| crate::conventions::agree(c, conventions))
+                })
+                .cloned()
+                .collect(),
+        }
+    }
+
     /// The packs as a check.run entry records them.
     pub fn references(&self) -> Vec<Value> {
         self.iter().map(Pack::reference).collect()

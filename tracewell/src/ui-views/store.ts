@@ -26,6 +26,7 @@ export type DialogRequest =
   | { kind: 'override'; datasetId: DatasetId; columnId?: ColumnId }
   | { kind: 'area' }
   | { kind: 'conventions' }
+  | { kind: 'contract'; datasetId: DatasetId }
   | { kind: 'openReport'; report: ProjectOpenReport }
   | { kind: 'licences' }
   | { kind: 'comment'; issueId: IssueId }

@@ -6,6 +6,7 @@ import {
   type Assumption,
   type AuditSeq,
   type BBox,
+  type Contract,
   type Conventions,
   type DatasetId,
   type ExportRecord,
@@ -65,6 +66,8 @@ export interface DatasetState {
   recipe: Pick<Recipe, 'id' | 'name' | 'version' | 'baseline' | 'export'> | null;
   /** What each join step keeps of its other dataset, read when the step was recorded. */
   joins: Map<StepId, JoinTable>;
+  /** The contract the dataset works to (FR-CNV-02), or null for the project's conventions. */
+  contract: string | null;
 }
 
 export interface ProjectState {
@@ -75,6 +78,8 @@ export interface ProjectState {
   unitSystem: 'SI' | 'Oilfield';
   projectArea: BBox | null;
   conventions: Conventions;
+  /** The project's contracts, in the order they were added (FR-CNV-02). */
+  contracts: Contract[];
   /** Rule-packs installed from signed files, in install order (a newer version replaces its pack). */
   installedPacks: { info: InstalledRulePack; pack: RulePack }[];
   /** Every pack version installed in the project, by SHA-256, so a project file can store what check runs used. */
@@ -104,6 +109,7 @@ export function emptyProject(id: ProjectId, log: AuditLog = new AuditLog(id)): P
     unitSystem: 'SI',
     projectArea: null,
     conventions: { ...NO_CONVENTIONS },
+    contracts: [],
     installedPacks: [],
     packsBySha: new Map(),
     readOnly: false,
@@ -144,5 +150,6 @@ export function newDatasetState(
     issues: new Map(),
     recipe: null,
     joins: new Map(),
+    contract: null,
   };
 }

@@ -77,6 +77,8 @@ pub struct Dataset {
     pub reread: bool,
     /// What each join step read of its other dataset, kept as a table of keys and values.
     pub joins: crate::join::Joins,
+    /// The contract the dataset works to (FR-CNV-02), or None for the project's conventions.
+    pub contract: Option<String>,
 }
 
 impl Dataset {
@@ -367,6 +369,8 @@ pub struct Project {
     pub project_area: Value,
     /// The conventions as the last project.conventions entry set them (conventions.rs).
     pub conventions: Value,
+    /// The project's contracts, `{ name, conventions }`, in the order they were added (FR-CNV-02).
+    pub contracts: Vec<Value>,
     /// The packs check runs use: the built-in ones, then those rulepack.install entries installed.
     pub packs: PackSet,
     /// The canonical JSON of every pack version installed, by SHA-256, so that a project file can
@@ -735,6 +739,7 @@ impl Engine {
             read_only: false,
             project_area: Value::Null,
             conventions: crate::conventions::none(),
+            contracts: Vec::new(),
             packs: PackSet::default(),
             pack_texts: HashMap::new(),
             reverted: HashSet::new(),
@@ -768,6 +773,7 @@ impl Engine {
             "partial": false,
             "steps": d.steps,
             "signOffs": sign_offs,
+            "contract": d.contract,
         })
     }
 
@@ -784,6 +790,7 @@ impl Engine {
             "unitSystem": p.unit_system,
             "projectArea": p.project_area,
             "conventions": p.conventions,
+            "contracts": p.contracts,
             "installedPacks": p.packs.installed().map(|i| i.info.clone()).collect::<Vec<_>>(),
             "readOnly": p.read_only,
             "dirty": p.log.entries().last().is_some_and(|e| e["action"] != "project.save"),
@@ -1979,17 +1986,84 @@ fn install_views(conn: &Connection, d: &mut Dataset) -> Result<()> {
     Ok(())
 }
 
-/// What a project's check runs run with: its area, and its packs (reducer.ts checkPacksOf).
+/// What a project's check runs run with: its area, its packs (reducer.ts checkPacksOf), and the
+/// conventions and contracts that say which installed packs apply to each dataset.
 #[derive(Clone)]
 struct RunWith {
     area: Option<[f64; 4]>,
     packs: PackSet,
+    conventions: Value,
+    contracts: Vec<Value>,
+}
+
+impl RunWith {
+    /// The packs a dataset's check runs run (packsFor): the built-in packs, then the installed ones
+    /// whose conventions the dataset's own agree with (FR-CNV-02).
+    fn packs_for(&self, d: &Dataset) -> PackSet {
+        self.packs.agreeing(crate::conventions::effective(
+            &self.conventions,
+            &self.contracts,
+            d.contract.as_deref(),
+        ))
+    }
 }
 
 fn run_with(p: &Project) -> RunWith {
     RunWith {
         area: area_of(&p.project_area),
         packs: p.packs.clone(),
+        conventions: p.conventions.clone(),
+        contracts: p.contracts.clone(),
+    }
+}
+
+/// Which installed packs apply to each dataset, to tell when a change of conventions changes it.
+fn applying(p: &Project) -> Vec<(String, Vec<Value>)> {
+    let with = run_with(p);
+    p.datasets
+        .iter()
+        .map(|d| (d.id.clone(), with.packs_for(d).references()))
+        .collect()
+}
+
+/// Runs the checks again on each dataset whose applying packs a change of conventions changed
+/// (recheckWhereChanged), unless a saved issues cache stands in for it.
+fn recheck_where_changed(
+    conn: &Connection,
+    p: &mut Project,
+    before: &[(String, Vec<Value>)],
+    seq: u64,
+    skip: &dyn Fn(&str, u64) -> bool,
+) -> Result<()> {
+    let after = applying(p);
+    let with = run_with(p);
+    for (id, packs) in after {
+        let was = before.iter().find(|(b, _)| *b == id).map(|(_, x)| x);
+        if was != Some(&packs) && !skip(&id, seq) {
+            recheck(conn, dataset_mut(p, &id)?, &with, seq)?;
+        }
+    }
+    Ok(())
+}
+
+/// A contract as the project keeps it: its name, and its conventions in the recorded order (the
+/// log holds their members sorted); null stays null.
+fn contract_of(c: &Value) -> Value {
+    if c.is_null() {
+        return Value::Null;
+    }
+    json!({ "name": c["name"], "conventions": crate::conventions::recorded(&c["conventions"]) })
+}
+
+/// A contract set to `next`, or removed when `next` is null; a new one comes last.
+fn put_contract(p: &mut Project, name: &str, next: Value) {
+    match p.contracts.iter().position(|c| c["name"] == name) {
+        Some(at) if next.is_null() => {
+            p.contracts.remove(at);
+        }
+        Some(at) => p.contracts[at] = next,
+        None if next.is_null() => {}
+        None => p.contracts.push(next),
     }
 }
 
@@ -2017,7 +2091,7 @@ fn check_ctx<'a>(conn: &'a Connection, d: &'a Dataset, with: &RunWith) -> CheckC
         notes: &d.notes,
         assumptions: &d.assumptions,
         project_area: with.area,
-        packs: with.packs.clone(),
+        packs: with.packs_for(d),
     }
 }
 
@@ -2456,8 +2530,26 @@ fn apply_decision(
             }
         }
         "project.conventions" => {
+            let before = applying(p);
             // The log holds its members sorted; the project keeps them in the recorded order.
             p.conventions = crate::conventions::recorded(&e["new"]);
+            recheck_where_changed(conn, p, &before, seq, skip)?;
+        }
+        "contract.set" => {
+            let before = applying(p);
+            let next = contract_of(&e["new"]);
+            let name = if next.is_null() {
+                e["old"]["name"].clone()
+            } else {
+                next["name"].clone()
+            };
+            put_contract(p, name.as_str().unwrap_or_default(), next);
+            recheck_where_changed(conn, p, &before, seq, skip)?;
+        }
+        "dataset.contract" => {
+            let before = applying(p);
+            dataset_mut(p, &id)?.contract = e["new"].as_str().map(String::from);
+            recheck_where_changed(conn, p, &before, seq, skip)?;
         }
         "rulepack.install" => {
             let info = e["new"].clone();
@@ -2568,7 +2660,25 @@ fn apply_decision(
                     }
                 }
                 "project.conventions" => {
+                    let before = applying(p);
                     p.conventions = crate::conventions::recorded(&target["old"]);
+                    recheck_where_changed(conn, p, &before, seq, skip)?;
+                }
+                "contract.set" => {
+                    let before = applying(p);
+                    let old = contract_of(&target["old"]);
+                    let name = if old.is_null() {
+                        target["new"]["name"].clone()
+                    } else {
+                        old["name"].clone()
+                    };
+                    put_contract(p, name.as_str().unwrap_or_default(), old);
+                    recheck_where_changed(conn, p, &before, seq, skip)?;
+                }
+                "dataset.contract" => {
+                    let before = applying(p);
+                    dataset_mut(p, &tid)?.contract = target["old"].as_str().map(String::from);
+                    recheck_where_changed(conn, p, &before, seq, skip)?;
                 }
                 "detection.override" => {
                     let with = run_with(p);
@@ -2657,7 +2767,7 @@ fn row_id(r: f64, n: u64) -> Option<u64> {
     (r.fract() == 0.0 && r >= 0.0 && r < n as f64).then_some(r as u64)
 }
 
-const REVERTIBLE: [&str; 7] = [
+const REVERTIBLE: [&str; 9] = [
     "cell.edit",
     "issue.accept",
     "rows.exclude",
@@ -2665,6 +2775,8 @@ const REVERTIBLE: [&str; 7] = [
     "detection.override",
     "project.area",
     "project.conventions",
+    "contract.set",
+    "dataset.contract",
 ];
 
 /// What a value of each type looks like, for the fix of a refused edit (decisions.ts EXAMPLES).
@@ -3070,6 +3182,125 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
             e.insert("reason".into(), json!(reason));
             e
         }
+        "set_contract" => {
+            let reason = reason_of(&d["reason"])?;
+            let Some(name) = d["name"]
+                .as_str()
+                .map(|n| n.trim_matches(crate::units::is_js_space))
+                .filter(|n| !n.is_empty())
+            else {
+                return Err(EngineError::invalid(
+                    "Name the contract.",
+                    "Type the contract's name.",
+                ));
+            };
+            let max = crate::conventions::MAX_CONTRACT_NAME;
+            if name.encode_utf16().count() > max {
+                return Err(EngineError::invalid(
+                    format!("The contract's name is longer than {max} characters."),
+                    "Shorten the name.",
+                ));
+            }
+            let existing = p.contracts.iter().find(|c| c["name"] == name).cloned();
+            let mut e = draft("contract.set", json!({}));
+            if d.get("conventions") == Some(&Value::Null) {
+                let Some(existing) = existing else {
+                    return Err(EngineError::not_found(
+                        format!("There is no contract named {name}."),
+                        "Choose a listed contract.",
+                    ));
+                };
+                if let Some(under) = p
+                    .datasets
+                    .iter()
+                    .find(|x| x.contract.as_deref() == Some(name))
+                {
+                    return Err(EngineError::invalid(
+                        format!(
+                            "Dataset {} works to contract {name}, so the contract cannot be removed.",
+                            under.id
+                        ),
+                        "Place the dataset under another contract or the project's conventions first.",
+                    ));
+                }
+                e.insert("old".into(), existing);
+                e.insert("new".into(), Value::Null);
+            } else {
+                if let Some(problem) = crate::conventions::problem(&d["conventions"]) {
+                    return Err(EngineError::invalid(
+                        format!("The conventions are not valid: {problem}."),
+                        "Choose each convention from its list or leave it unset, and give a tonne-to-energy factor greater than 0 with its unit and its source.",
+                    ));
+                }
+                let next = json!({
+                    "name": name,
+                    "conventions": crate::conventions::recorded(&d["conventions"]),
+                });
+                if existing.as_ref().is_some_and(|c| {
+                    crate::canonical::canonical_json(&c["conventions"])
+                        == crate::canonical::canonical_json(&next["conventions"])
+                }) {
+                    return Err(EngineError::invalid(
+                        format!("Contract {name} already works to these conventions."),
+                        "Change at least one convention, or close the dialog.",
+                    ));
+                }
+                e.insert("old".into(), existing.unwrap_or(Value::Null));
+                e.insert("new".into(), next);
+            }
+            e.insert("reason".into(), json!(reason));
+            e
+        }
+        "assign_contract" => {
+            let reason = reason_of(&d["reason"])?;
+            let ds = p
+                .datasets
+                .iter()
+                .find(|x| d["datasetId"] == x.id.as_str())
+                .ok_or_else(|| {
+                    EngineError::not_found(
+                        format!(
+                            "There is no dataset {} in this project.",
+                            crate::join::js_text(d.get("datasetId"))
+                        ),
+                        "Choose a listed dataset.",
+                    )
+                })?;
+            let contract = d.get("contract");
+            let named = match contract {
+                Some(Value::Null) => None,
+                Some(Value::String(name)) if p.contracts.iter().any(|c| c["name"] == *name) => {
+                    Some(name.clone())
+                }
+                _ => {
+                    return Err(EngineError::not_found(
+                        format!(
+                            "There is no contract named {}.",
+                            crate::join::js_text(contract)
+                        ),
+                        "Choose a listed contract.",
+                    ));
+                }
+            };
+            if ds.contract == named {
+                return Err(EngineError::invalid(
+                    format!(
+                        "Dataset {} already works to {}.",
+                        ds.id,
+                        named.as_ref().map_or_else(
+                            || "the project's conventions".to_string(),
+                            |n| format!("contract {n}")
+                        )
+                    ),
+                    "Choose another contract, or close the dialog.",
+                ));
+            }
+            let mut e = draft("dataset.contract", json!({ "datasetId": ds.id }));
+            e.insert("old".into(), json!(ds.contract));
+            e.insert("new".into(), json!(named));
+            e.insert("reason".into(), json!(reason));
+            e
+        }
         "revert" => {
             let reason = reason_of(&d["reason"])?;
             let seq = d["seq"].as_u64();
@@ -3099,8 +3330,27 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                 ));
             }
             let dataset = &target["target"]["datasetId"];
+            if action == "contract.set" && target["old"].is_null() {
+                // Reverting the entry that added a contract removes it, which no dataset may still be under.
+                let added = &target["new"]["name"];
+                if let Some(under) = p
+                    .datasets
+                    .iter()
+                    .find(|x| x.contract.as_deref().is_some_and(|c| *added == c))
+                {
+                    return Err(EngineError::invalid(
+                        format!(
+                            "Dataset {} works to contract {}, which the revert would remove.",
+                            under.id,
+                            added.as_str().unwrap_or_default()
+                        ),
+                        "Place the dataset under another contract or the project's conventions first.",
+                    ));
+                }
+            }
             if action != "project.area"
                 && action != "project.conventions"
+                && action != "contract.set"
                 && !p.datasets.iter().any(|x| *dataset == x.id.as_str())
             {
                 return Err(EngineError::not_found(
@@ -3131,6 +3381,18 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                         &format!("Reverting step {}", step_id.as_str().unwrap_or_default()),
                     )?;
                 }
+            }
+            if action == "dataset.contract"
+                && let Some(old) = target["old"].as_str()
+                && !p.contracts.iter().any(|c| c["name"] == old)
+            {
+                return Err(EngineError::invalid(
+                    format!(
+                        "Contract {old} no longer exists, so dataset {} cannot go back under it.",
+                        dataset.as_str().unwrap_or_default()
+                    ),
+                    "Choose another entry.",
+                ));
             }
             if action == "detection.override" {
                 let property = target["payload"]["property"].as_str().unwrap_or("");
@@ -4079,6 +4341,7 @@ pub fn recover_project(shared: &Arc<Shared>) -> Result<Value> {
                 read_only: false,
                 project_area: Value::Null,
                 conventions: crate::conventions::none(),
+                contracts: Vec::new(),
                 packs: PackSet::default(),
                 pack_texts: HashMap::new(),
                 reverted: HashSet::new(),
@@ -4876,13 +5139,9 @@ pub fn apply_recipe(
             let checked = !recipe["check"].is_null();
             if checked {
                 let with = run_with(engine.project()?);
-                let drafts = check_drafts(
-                    &engine.conn,
-                    engine.dataset(&json!(dataset_id))?,
-                    &with,
-                    &cancel,
-                )?;
-                let packs = with.packs.references();
+                let d = engine.dataset(&json!(dataset_id))?;
+                let drafts = check_drafts(&engine.conn, d, &with, &cancel)?;
+                let packs = with.packs_for(d).references();
                 let mut run = draft("check.run", json!({ "datasetId": dataset_id }));
                 run.insert("payload".into(), json!({ "packs": packs }));
                 let run = engine.append(run, None)?;
@@ -5233,6 +5492,7 @@ pub fn run_checks(shared: &Arc<Shared>, dataset: &Value) -> Result<Value> {
     let notes = d.notes.clone();
     let assumptions = d.assumptions.clone();
     let with = run_with(engine.project()?);
+    let packs = with.packs_for(d);
     let conn = engine.conn.try_clone()?;
     let (job, cancel) = engine.start_job();
     let started = engine.clock.now_ms();
@@ -5272,7 +5532,7 @@ pub fn run_checks(shared: &Arc<Shared>, dataset: &Value) -> Result<Value> {
             notes: &notes,
             assumptions: &assumptions,
             project_area: with.area,
-            packs: with.packs.clone(),
+            packs: packs.clone(),
         };
         let outcome = ctx.run(&cancel, &mut progress).and_then(|drafts| {
             let mut engine = shared
@@ -5286,7 +5546,7 @@ pub fn run_checks(shared: &Arc<Shared>, dataset: &Value) -> Result<Value> {
                     "Run the checks again in the open project.",
                 ));
             }
-            let packs = with.packs.references();
+            let packs = packs.references();
             let mut entry = draft("check.run", json!({ "datasetId": dataset_id }));
             entry.insert("payload".into(), json!({ "packs": packs }));
             let run = engine.append(entry, None)?;
@@ -5404,7 +5664,12 @@ pub fn export_data(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
         .unwrap_or(Value::Null);
     let mut input = crate::export::ExportInput {
         export_id: String::new(),
-        conventions: p.conventions.clone(),
+        conventions: crate::conventions::effective(
+            &p.conventions,
+            &p.contracts,
+            d.contract.as_deref(),
+        )
+        .clone(),
         sign_off,
         base_name,
         profile: profile.clone(),
@@ -6355,6 +6620,7 @@ fn commit_import(
         recipe: Value::Null,
         reread: false,
         joins: Default::default(),
+        contract: None,
     };
     install_views(&engine.conn, &mut dataset)?;
     let summary = Engine::dataset_summary(&dataset, &[]);
@@ -6549,6 +6815,8 @@ impl Reopen<'_> {
                 | "issue.comment"
                 | "project.area"
                 | "project.conventions"
+                | "contract.set"
+                | "dataset.contract"
                 | "rulepack.install"
                 | "issue.assign"
                 | "dataset.signoff"
@@ -6774,6 +7042,7 @@ impl Reopen<'_> {
             recipe: Value::Null,
             reread: false,
             joins: Default::default(),
+            contract: None,
         });
         if let Some(d) = p.datasets.last_mut() {
             install_views(self.conn, d)?;
@@ -6832,16 +7101,16 @@ impl Reopen<'_> {
         progress: &mut dyn FnMut(&str, u64),
     ) -> Result<CheckReplay> {
         let with = run_with(p);
-        if e["payload"]["packs"].as_array() != Some(&with.packs.references()) {
-            return Err(EngineError::unsupported(
-                "check runs with rule packs other than the built-in and installed ones",
-            ));
-        }
         let seq = e["seq"].as_u64().unwrap_or(0);
         let id = e["target"]["datasetId"].as_str().unwrap_or("");
         let d = p.datasets.iter_mut().find(|d| d.id == id).ok_or_else(|| {
             EngineError::internal(format!("The log checks dataset {id} before importing it."))
         })?;
+        if e["payload"]["packs"].as_array() != Some(&with.packs_for(d).references()) {
+            return Err(EngineError::unsupported(
+                "check runs with rule packs other than the built-in and installed ones",
+            ));
+        }
         d.check_packs = recorded_packs(e);
         if self.cached(id, seq) {
             return Ok(CheckReplay::Superseded);
@@ -6950,6 +7219,7 @@ pub fn open_project(shared: &Arc<Shared>, msg: &Incoming, file: &Value) -> Resul
                 read_only: false,
                 project_area: Value::Null,
                 conventions: crate::conventions::none(),
+                contracts: Vec::new(),
                 packs: PackSet::default(),
                 pack_texts: HashMap::new(),
                 reverted: HashSet::new(),

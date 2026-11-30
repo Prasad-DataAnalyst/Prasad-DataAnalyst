@@ -13,11 +13,13 @@ import {
   ASSIGNEE_MAX_LENGTH,
   COMBUSTION_TEMPERATURES,
   ENERGY_UNITS,
+  MAX_CONTRACT_NAME,
   METERING_TEMPERATURES,
   MIN_REASON_LENGTH,
   ROLES,
   STANDARD_CONDITIONS,
   TONNE_ENERGY_UNITS,
+  conventionsText,
   referenceTemperatureText,
   standardConditionsText,
   type ColumnId,
@@ -111,6 +113,8 @@ export function DialogHost(p: { engine: EngineClient }): React.JSX.Element | nul
       return <ProjectAreaDialog engine={p.engine} onClose={closeDialog} />;
     case 'conventions':
       return <ConventionsDialog engine={p.engine} onClose={closeDialog} />;
+    case 'contract':
+      return <ContractDialog engine={p.engine} datasetId={d.datasetId} onClose={closeDialog} />;
     case 'openReport':
       return <OpenReportDialog report={d.report} onClose={closeDialog} />;
     case 'licences':
@@ -1619,43 +1623,91 @@ function ChoiceField(p: {
   );
 }
 
-function ConventionsDialog(p: { engine: EngineClient; onClose(): void }): React.JSX.Element {
-  const current = useWorkbench((s) => s.project?.conventions);
-  const [conditions, setConditions] = useState<string>(current?.standardConditions ?? '');
-  const [energy, setEnergy] = useState<string>(current?.energyUnit ?? '');
-  const [combustion, setCombustion] = useState<string>(
-    current?.combustionTemperature === null || current === undefined ? '' : String(current.combustionTemperature),
-  );
-  const [metering, setMetering] = useState<string>(
-    current?.meteringTemperature === null || current === undefined ? '' : String(current.meteringTemperature),
-  );
-  const [factor, setFactor] = useState<string>(
-    current?.tonneToEnergy == null ? '' : String(current.tonneToEnergy.factor),
-  );
-  const [factorUnit, setFactorUnit] = useState<string>(current?.tonneToEnergy?.unit ?? 'MMBtu/t');
-  const [source, setSource] = useState<string>(current?.tonneToEnergy?.source ?? '');
-  const [error, setError] = useState<EngineErrorData | null>(null);
-  const reason = useReasonPrompt();
-  const withFactor = factor.trim() !== '' || source.trim() !== '';
-  const conventions: Conventions = {
-    standardConditions: conditions === '' ? null : (conditions as StandardConditions),
-    energyUnit: energy === '' ? null : (energy as EnergyUnit),
-    combustionTemperature: combustion === '' ? null : Number(combustion),
-    meteringTemperature: metering === '' ? null : Number(metering),
+/** The convention fields of the dialog, as text. */
+interface ConventionFields {
+  conditions: string;
+  energy: string;
+  combustion: string;
+  metering: string;
+  factor: string;
+  factorUnit: string;
+  source: string;
+}
+
+function fieldsOf(c: Conventions | undefined): ConventionFields {
+  return {
+    conditions: c?.standardConditions ?? '',
+    energy: c?.energyUnit ?? '',
+    combustion: c?.combustionTemperature == null ? '' : String(c.combustionTemperature),
+    metering: c?.meteringTemperature == null ? '' : String(c.meteringTemperature),
+    factor: c?.tonneToEnergy == null ? '' : String(c.tonneToEnergy.factor),
+    factorUnit: c?.tonneToEnergy?.unit ?? 'MMBtu/t',
+    source: c?.tonneToEnergy?.source ?? '',
+  };
+}
+
+function conventionsFrom(f: ConventionFields): Conventions {
+  const withFactor = f.factor.trim() !== '' || f.source.trim() !== '';
+  return {
+    standardConditions: f.conditions === '' ? null : (f.conditions as StandardConditions),
+    energyUnit: f.energy === '' ? null : (f.energy as EnergyUnit),
+    combustionTemperature: f.combustion === '' ? null : Number(f.combustion),
+    meteringTemperature: f.metering === '' ? null : Number(f.metering),
     tonneToEnergy: withFactor
-      ? { factor: Number(factor), unit: factorUnit as TonneEnergyUnit, source: source.trim() }
+      ? { factor: Number(f.factor), unit: f.factorUnit as TonneEnergyUnit, source: f.source.trim() }
       : null,
   };
-  const submit = async () => {
-    const why = await reason.ask('Set the conventions');
+}
+
+const PROJECT_TARGET = '#project';
+const NEW_CONTRACT = '#new';
+
+/**
+ * File › Conventions… (FR-CNV-01, FR-CNV-02): the conventions of the project, of one of its
+ * contracts, or of a new contract; a contract no dataset is under can be removed.
+ */
+function ConventionsDialog(p: { engine: EngineClient; onClose(): void }): React.JSX.Element {
+  const project = useWorkbench((s) => s.project);
+  const contracts = project?.contracts ?? [];
+  const [target, setTarget] = useState(PROJECT_TARGET);
+  const [name, setName] = useState('');
+  const [fields, setFields] = useState<ConventionFields>(() => fieldsOf(project?.conventions));
+  const [error, setError] = useState<EngineErrorData | null>(null);
+  const reason = useReasonPrompt();
+  const set = (k: keyof ConventionFields) => (v: string) => setFields({ ...fields, [k]: v });
+  const choose = (t: string) => {
+    setTarget(t);
+    setName('');
+    setError(null);
+    const c = t === PROJECT_TARGET ? project?.conventions : contracts.find((x) => x.name === t)?.conventions;
+    setFields(fieldsOf(t === NEW_CONTRACT ? undefined : c));
+  };
+  const run = async (what: string, decide: (why: string) => Promise<unknown>) => {
+    const why = await reason.ask(what);
     if (why === null) return;
     try {
-      await p.engine.decide({ kind: 'set_conventions', conventions, reason: why });
+      await decide(why);
       p.onClose();
     } catch (e) {
       setError(toErrorData(e));
     }
   };
+  const conventions = conventionsFrom(fields);
+  const submit = () =>
+    target === PROJECT_TARGET
+      ? run('Set the conventions', (why) => p.engine.decide({ kind: 'set_conventions', conventions, reason: why }))
+      : run('Set the conventions of a contract', (why) =>
+          p.engine.decide({
+            kind: 'set_contract',
+            name: target === NEW_CONTRACT ? name : target,
+            conventions,
+            reason: why,
+          }),
+        );
+  const remove = () =>
+    run('Remove the contract', (why) =>
+      p.engine.decide({ kind: 'set_contract', name: target, conventions: null, reason: why }),
+    );
   const temperatures = (list: readonly number[]) =>
     list.map((t) => ({ value: String(t), label: referenceTemperatureText(t) }));
   return (
@@ -1665,6 +1717,11 @@ function ConventionsDialog(p: { engine: EngineClient; onClose(): void }): React.
       onClose={p.onClose}
       actions={
         <>
+          {target !== PROJECT_TARGET && target !== NEW_CONTRACT && (
+            <button type="button" data-testid={TID.conventionsRemove} onClick={() => void remove()}>
+              Remove contract…
+            </button>
+          )}
           <button type="button" data-testid={TID.dialogCancel} onClick={p.onClose}>
             Cancel
           </button>
@@ -1675,51 +1732,76 @@ function ConventionsDialog(p: { engine: EngineClient; onClose(): void }): React.
       }
     >
       <p className="tw-hint">
-        The conventions the project works to. Each is chosen here or left unset, never assumed; units at other standard
-        conditions are never converted silently.
+        The conventions the project works to, or a contract's, which the datasets under it work to instead (Data ›
+        Contract…). Each is chosen here or left unset, never assumed; units at other standard conditions are never
+        converted silently, and a rule-pack that states conventions runs only on data that works to them.
       </p>
+      <label className="tw-field">
+        <span>Conventions of</span>
+        <select data-testid={TID.conventionsTarget} value={target} onChange={(e) => choose(e.target.value)}>
+          <option value={PROJECT_TARGET}>The project</option>
+          {contracts.map((c) => (
+            <option key={c.name} value={c.name}>
+              Contract {c.name}
+            </option>
+          ))}
+          <option value={NEW_CONTRACT}>A new contract…</option>
+        </select>
+      </label>
+      {target === NEW_CONTRACT && (
+        <label className="tw-field">
+          <span>Contract name</span>
+          <input
+            data-testid={TID.conventionsContractName}
+            value={name}
+            maxLength={MAX_CONTRACT_NAME}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="for example Buyer A gas sales agreement"
+          />
+        </label>
+      )}
       <div className="tw-form-grid">
         <ChoiceField
           label="Standard conditions"
           testId={TID.conventionsConditions}
-          value={conditions}
+          value={fields.conditions}
           choices={STANDARD_CONDITIONS.map((c) => ({ value: c, label: standardConditionsText(c) }))}
-          onChange={setConditions}
+          onChange={set('conditions')}
         />
         <ChoiceField
           label="Energy unit"
           testId={TID.conventionsEnergy}
-          value={energy}
+          value={fields.energy}
           choices={ENERGY_UNITS.map((u) => ({ value: u, label: u }))}
-          onChange={setEnergy}
+          onChange={set('energy')}
         />
         <ChoiceField
           label="Combustion reference temperature"
           testId={TID.conventionsCombustion}
-          value={combustion}
+          value={fields.combustion}
           choices={temperatures(COMBUSTION_TEMPERATURES)}
-          onChange={setCombustion}
+          onChange={set('combustion')}
         />
         <ChoiceField
           label="Metering reference temperature"
           testId={TID.conventionsMetering}
-          value={metering}
+          value={fields.metering}
           choices={temperatures(METERING_TEMPERATURES)}
-          onChange={setMetering}
+          onChange={set('metering')}
         />
         <label className="tw-field">
           <span>Tonne-to-energy factor</span>
           <input
             data-testid={TID.conventionsFactor}
             inputMode="decimal"
-            value={factor}
-            onChange={(e) => setFactor(e.target.value)}
+            value={fields.factor}
+            onChange={(e) => set('factor')(e.target.value)}
             placeholder="for example 52"
           />
         </label>
         <label className="tw-field">
           <span>Factor unit</span>
-          <select value={factorUnit} onChange={(e) => setFactorUnit(e.target.value)}>
+          <select value={fields.factorUnit} onChange={(e) => set('factorUnit')(e.target.value)}>
             {TONNE_ENERGY_UNITS.map((u) => (
               <option key={u} value={u}>
                 {u}
@@ -1731,12 +1813,84 @@ function ConventionsDialog(p: { engine: EngineClient; onClose(): void }): React.
           <span>Source of the factor</span>
           <input
             data-testid={TID.conventionsSource}
-            value={source}
-            onChange={(e) => setSource(e.target.value)}
+            value={fields.source}
+            onChange={(e) => set('source')(e.target.value)}
             placeholder="for example the sales contract, clause 12.3"
           />
         </label>
       </div>
+      <ErrorNote error={error} />
+      {reason.element}
+    </Modal>
+  );
+}
+
+/**
+ * Data › Contract… (FR-CNV-02): the conventions a dataset works to, the project's or a contract's.
+ */
+function ContractDialog(p: { engine: EngineClient; datasetId: DatasetId; onClose(): void }): React.JSX.Element {
+  const project = useWorkbench((s) => s.project);
+  const contracts = project?.contracts ?? [];
+  const ds = project?.datasets.find((d) => d.id === p.datasetId);
+  const [choice, setChoice] = useState<string | null>(ds?.contract ?? null);
+  const [error, setError] = useState<EngineErrorData | null>(null);
+  const reason = useReasonPrompt();
+  const submit = async () => {
+    const why = await reason.ask(
+      `Place ${ds?.name ?? p.datasetId} under ${choice === null ? "the project's conventions" : `contract ${choice}`}`,
+    );
+    if (why === null) return;
+    try {
+      await p.engine.decide({ kind: 'assign_contract', datasetId: p.datasetId, contract: choice, reason: why });
+      p.onClose();
+    } catch (e) {
+      setError(toErrorData(e));
+    }
+  };
+  const options: { value: string | null; label: string; text: string | null }[] = [
+    {
+      value: null,
+      label: "The project's conventions",
+      text: project === null ? null : conventionsText(project.conventions),
+    },
+    ...contracts.map((c) => ({ value: c.name, label: `Contract ${c.name}`, text: conventionsText(c.conventions) })),
+  ];
+  return (
+    <Modal
+      title="Contract"
+      testId={TID.contractDialog}
+      onClose={p.onClose}
+      actions={
+        <>
+          <button type="button" data-testid={TID.dialogCancel} onClick={p.onClose}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="tw-primary"
+            data-testid={TID.dialogApply}
+            disabled={choice === (ds?.contract ?? null)}
+            onClick={() => void submit()}
+          >
+            Apply…
+          </button>
+        </>
+      }
+    >
+      <p className="tw-hint">
+        The conventions {ds?.name ?? p.datasetId} works to. Its exports state them, and a rule-pack that states
+        conventions runs on it only when they agree. Add contracts in File › Conventions….
+      </p>
+      <fieldset className="tw-section">
+        <legend>Works to</legend>
+        {options.map((o) => (
+          <label key={o.value ?? '#project'} className="tw-radio">
+            <input type="radio" name="tw-contract" checked={choice === o.value} onChange={() => setChoice(o.value)} />{' '}
+            {o.label}
+            <span className="tw-muted"> — {o.text ?? 'none set'}</span>
+          </label>
+        ))}
+      </fieldset>
       <ErrorNote error={error} />
       {reason.element}
     </Modal>

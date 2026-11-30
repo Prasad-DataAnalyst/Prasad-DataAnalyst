@@ -3,7 +3,7 @@
  * keyboard shortcuts. Theme, density, keyboard shortcuts and About come from the shell itself.
  */
 import type { AuditEntry, DatasetId, DatasetSummary, ProjectOpenReport, SaveResult } from '@tw/model';
-import { roleOf, type Command, type CommandContext, type WorkbenchState } from '@tw/ui-shell';
+import { activeDataset, roleOf, type Command, type CommandContext, type WorkbenchState } from '@tw/ui-shell';
 import { addPendingImport, openDialog, views } from './store';
 
 const ACCEPT = '.csv,.tsv,.txt,.xlsx,.xls,.geojson,.json,.jsonl,.ndjson,.parquet,.fgb,.kml,.kmz,.zip,.shp,.gpkg';
@@ -17,13 +17,7 @@ const REVERTIBLE = new Set([
   'project.area',
 ]);
 
-/** The dataset a command acts on: the active tab's, else the selected one's, else the first. */
-export function activeDataset(s: WorkbenchState): DatasetId | null {
-  const tab = s.tabs.find((t) => t.id === s.activeTabId);
-  if (tab?.datasetId !== undefined) return tab.datasetId;
-  if ('datasetId' in s.selection && s.selection.datasetId !== undefined) return s.selection.datasetId;
-  return s.project?.datasets[0]?.id ?? null;
-}
+export { activeDataset };
 
 const hasProject = (s: WorkbenchState) => s.project !== null;
 const analyst = (s: WorkbenchState) => roleOf(s) === 'Analyst';
@@ -412,6 +406,16 @@ export function defaultCommands(): Command[] {
       run: (ctx) => {
         const id = activeDataset(ctx.store);
         if (id !== null) openDialog({ kind: 'resample', datasetId: id });
+      },
+    },
+    {
+      id: 'data.contract',
+      label: 'Contract…',
+      menu: 'data',
+      enabled: hasData,
+      run: (ctx) => {
+        const id = activeDataset(ctx.store);
+        if (id !== null) openDialog({ kind: 'contract', datasetId: id });
       },
     },
     {

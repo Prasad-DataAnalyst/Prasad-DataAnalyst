@@ -131,7 +131,15 @@ import { memoryTemplateStore, type TemplateStore } from './template-store';
 import { explainCell } from './lineage';
 import { datasetDigests, openJournal, openProjectBytes, projectBytes } from './project-io';
 import { datasetHealth, listIssues, listOccurrences, listUnits } from './queries';
-import { applyEntry, checkDrafts, checkPacksOf, overrideOutcome, type Prepared } from './reducer';
+import {
+  applyEntry,
+  checkDrafts,
+  checkPacksOf,
+  conventionsOf,
+  installedFor,
+  overrideOutcome,
+  type Prepared,
+} from './reducer';
 import { compareDatasets } from './compare';
 import { emptyProject, type DatasetState, type ProjectState } from './state';
 import { joinSource, outputView, viewFor, workingView } from './views';
@@ -241,6 +249,8 @@ const DECISION_OPERATIONS: Readonly<Record<Decision['kind'], Operation>> = {
   override_detection: 'override_detection',
   set_project_area: 'set_project_area',
   set_conventions: 'set_conventions',
+  set_contract: 'set_contract',
+  assign_contract: 'assign_contract',
   revert: 'revert',
 };
 
@@ -276,12 +286,19 @@ function mediaTypeOf(format: SourceFormat, bytes: Uint8Array): string {
   return MEDIA_TYPES[format];
 }
 
-/** The rule packs a check run of the project runs: the built-in packs, then the installed ones. */
-function packRefsOf(state: ProjectState): RulePackRef[] {
+/**
+ * The rule packs a check run runs: the built-in packs, then the installed ones; for a dataset,
+ * only the installed packs whose conventions its own agree with (FR-CNV-02).
+ */
+function packRefsOf(state: ProjectState, ds?: DatasetState): RulePackRef[] {
   return [
     rulePackRef(GENERIC_DQ, BUILTIN_PACK_JSON['tracewell.generic-dq']),
     rulePackRef(SYSTEM_RULES, BUILTIN_PACK_JSON['tracewell.system']),
-    ...state.installedPacks.map((i) => ({ id: i.info.id, version: i.info.version, sha256: i.info.sha256 })),
+    ...(ds === undefined ? state.installedPacks : installedFor(state, ds)).map((i) => ({
+      id: i.info.id,
+      version: i.info.version,
+      sha256: i.info.sha256,
+    })),
   ];
 }
 
@@ -944,7 +961,7 @@ export class LocalEngine implements EngineImpl {
       ctx.progress({ phase: 'Running checks', done, total, unit: 'items' }),
     );
     ctx.checkCancelled();
-    const packs = packRefsOf(state);
+    const packs = packRefsOf(state, ds);
     await this.commit(
       state,
       { action: 'check.run', target: { datasetId: ds.id }, payload: asJson({ packs }) },
@@ -1369,7 +1386,7 @@ export class LocalEngine implements EngineImpl {
       sources: original === undefined ? [] : [{ ...original.info }],
       rulePacks: ds.checkPacks,
       unitRegistry: { version: REGISTRY_VERSION, sha256: sha256Hex(REGISTRY_JSON) },
-      conventions: structuredClone(state.conventions),
+      conventions: structuredClone(conventionsOf(state, ds)),
       ...(signOff === undefined ? {} : { signOff }),
       steps: ds.steps,
       stepDescriptions: this.stepDescriptions(state, ds),
@@ -1402,6 +1419,7 @@ export class LocalEngine implements EngineImpl {
       partial: schema.partial,
       steps: structuredClone(ds.steps),
       signOffs: structuredClone(signOffs),
+      contract: ds.contract,
     };
   }
 
@@ -1417,6 +1435,7 @@ export class LocalEngine implements EngineImpl {
       unitSystem: state.unitSystem,
       projectArea: state.projectArea === null ? null : [...state.projectArea],
       conventions: structuredClone(state.conventions),
+      contracts: structuredClone(state.contracts),
       installedPacks: state.installedPacks.map((i) => ({ ...i.info })),
       readOnly: state.readOnly,
       dirty: head.seq > 0 && state.lastSavedSeq !== head.seq,

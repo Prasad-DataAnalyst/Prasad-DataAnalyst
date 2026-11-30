@@ -11,6 +11,8 @@ import { applyOverrides, importSource, previewSource, type ImportOutcome, type I
 import { bytesSource } from '@tw/io';
 import {
   EngineError,
+  conventionsAgree,
+  effectiveConventions,
   schemas,
   userDetection,
   type Assumption,
@@ -20,6 +22,7 @@ import {
   type ByteSource,
   type CellValue,
   type ColumnOverride,
+  type Contract,
   type Conventions,
   type InstalledRulePack,
   type RulePack,
@@ -61,6 +64,55 @@ export const CHECK_PACKS = [GENERIC_DQ, SYSTEM_RULES];
 /** The packs a check run runs: the built-in packs, then the installed ones in install order. */
 export function checkPacksOf(state: ProjectState): RulePack[] {
   return [GENERIC_DQ, SYSTEM_RULES, ...state.installedPacks.map((i) => i.pack)];
+}
+
+/** The conventions a dataset works to: its contract's, else the project's (FR-CNV-02). */
+export function conventionsOf(state: ProjectState, ds: DatasetState): Conventions {
+  return effectiveConventions(state.conventions, state.contracts, ds.contract);
+}
+
+/**
+ * The installed packs a dataset's check runs run (FR-CNV-02): those that state no conventions,
+ * and those whose conventions the dataset's agree with.
+ */
+export function installedFor(state: ProjectState, ds: DatasetState): ProjectState['installedPacks'] {
+  const conventions = conventionsOf(state, ds);
+  return state.installedPacks.filter(
+    (i) => i.pack.conventions === undefined || conventionsAgree(i.pack.conventions, conventions),
+  );
+}
+
+/** The packs a dataset's check runs run: the built-in packs, then the installed ones that apply. */
+export function packsFor(state: ProjectState, ds: DatasetState): RulePack[] {
+  return [GENERIC_DQ, SYSTEM_RULES, ...installedFor(state, ds).map((i) => i.pack)];
+}
+
+/** Which installed packs apply to each dataset, to tell when a change of conventions changes it. */
+function applying(state: ProjectState): Map<string, string> {
+  return new Map(
+    [...state.datasets.values()].map((ds) => [
+      ds.id,
+      installedFor(state, ds)
+        .map((i) => i.info.sha256)
+        .join(','),
+    ]),
+  );
+}
+
+/** Runs the checks again on each dataset whose applying packs a change of conventions changed. */
+async function recheckWhereChanged(state: ProjectState, before: Map<string, string>, seq: AuditSeq): Promise<void> {
+  const after = applying(state);
+  for (const ds of state.datasets.values()) {
+    if (after.get(ds.id) !== before.get(ds.id)) await recheck(state, ds, seq);
+  }
+}
+
+/** A contract set to `next`, or removed when `next` is null; a new one comes last. */
+function putContract(state: ProjectState, name: string, next: Contract | null): void {
+  const at = state.contracts.findIndex((c) => c.name === name);
+  if (next === null) state.contracts = state.contracts.filter((c) => c.name !== name);
+  else if (at < 0) state.contracts = [...state.contracts, next];
+  else state.contracts = state.contracts.map((c, i) => (i === at ? next : c));
 }
 
 const NEVER = new AbortController().signal;
@@ -108,7 +160,7 @@ export function checkDrafts(
   signal: AbortSignal,
   onProgress: (done: number, total: number) => void,
 ): Promise<IssueDraft[]> {
-  return runRules(checkPacksOf(state), {
+  return runRules(packsFor(state, ds), {
     view: workingView(ds),
     importNotes: ds.notes,
     assumptions: ds.assumptions,
@@ -362,9 +414,25 @@ export async function applyEntry(state: ProjectState, e: AuditEntry, env: Reduce
       for (const ds of state.datasets.values()) await recheck(state, ds, e.seq);
       return;
     }
-    case 'project.conventions':
+    case 'project.conventions': {
+      const before = applying(state);
       state.conventions = structuredClone(e.new) as unknown as Conventions;
+      await recheckWhereChanged(state, before, e.seq);
       return;
+    }
+    case 'contract.set': {
+      const before = applying(state);
+      const next = structuredClone(e.new) as unknown as Contract | null;
+      putContract(state, next?.name ?? (e.old as unknown as Contract).name, next);
+      await recheckWhereChanged(state, before, e.seq);
+      return;
+    }
+    case 'dataset.contract': {
+      const before = applying(state);
+      dataset(state, e.target.datasetId).contract = e.new as string | null;
+      await recheckWhereChanged(state, before, e.seq);
+      return;
+    }
     case 'rulepack.install': {
       const info = structuredClone(e.new) as unknown as InstalledRulePack;
       const parsed = schemas.rulePack.safeParse(payload<{ pack: unknown }>(e).pack);
@@ -456,9 +524,25 @@ async function applyRevert(state: ProjectState, e: AuditEntry, env: ReduceEnv): 
       for (const ds of state.datasets.values()) await recheck(state, ds, e.seq);
       return;
     }
-    case 'project.conventions':
+    case 'project.conventions': {
+      const before = applying(state);
       state.conventions = structuredClone(target.old) as unknown as Conventions;
+      await recheckWhereChanged(state, before, e.seq);
       return;
+    }
+    case 'contract.set': {
+      const before = applying(state);
+      const old = structuredClone(target.old) as unknown as Contract | null;
+      putContract(state, old?.name ?? (target.new as unknown as Contract).name, old);
+      await recheckWhereChanged(state, before, e.seq);
+      return;
+    }
+    case 'dataset.contract': {
+      const before = applying(state);
+      dataset(state, target.target.datasetId).contract = target.old as string | null;
+      await recheckWhereChanged(state, before, e.seq);
+      return;
+    }
     default:
       return;
   }

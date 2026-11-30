@@ -1,5 +1,5 @@
 /** Project vocabulary: the `.twp` manifest (SAD section 11) and the summaries the UI shows. */
-import type { Conventions } from './conventions';
+import type { Contract, Conventions } from './conventions';
 import type { ExportRecord, OriginalFileInfo } from './export';
 import type { SignOff } from './review';
 import type { AuditSeq, BBox, DatasetId, IsoUtc, ProjectId, Sha256Hex, UserProfile } from './ids';
@@ -84,6 +84,8 @@ export interface DatasetSummary {
   steps: Step[];
   /** Every sign-off of the dataset, oldest first (FR-AUD-04); the last one stands. */
   signOffs: SignOff[];
+  /** The contract the dataset works to (FR-CNV-02); null for the project's conventions (protocol 0.17). */
+  contract: string | null;
 }
 
 export interface ProjectSummary {
@@ -98,6 +100,8 @@ export interface ProjectSummary {
   projectArea: BBox | null;
   /** The conventions the project works to (FR-CNV-02), as the last project.conventions entry set them. */
   conventions: Conventions;
+  /** The project's contracts, in the order they were added (FR-CNV-02, protocol 0.17). */
+  contracts: Contract[];
   /** Rule-packs installed from signed files, in the order they were installed; checks run them after the built-in packs. */
   installedPacks: InstalledRulePack[];
   readOnly: boolean;

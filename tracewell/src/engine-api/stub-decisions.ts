@@ -103,6 +103,9 @@ export function decide(project: StubProject, input: unknown): Applied {
         'The stub engine does not record assignments or sign-offs.',
         'Use the Lite or the desktop engine to assign issues and sign off datasets.',
       );
+    case 'set_contract':
+    case 'assign_contract':
+      throw invalid('The stub engine does not keep contracts.', 'Use the Lite or the desktop engine to set contracts.');
     case 'revert':
       return revert(project, d);
   }

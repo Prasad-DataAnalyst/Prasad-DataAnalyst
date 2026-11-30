@@ -57,7 +57,14 @@ export type Decision =
   /** Sets every convention at once (FR-CNV-02); a null leaves that convention unset. */
   | { kind: 'set_conventions'; conventions: Conventions; reason: string }
   /**
+   * Adds a contract or sets its conventions (FR-CNV-02); conventions of null remove the contract,
+   * which no dataset may still be under.
+   */
+  | { kind: 'set_contract'; name: string; conventions: Conventions | null; reason: string }
+  /** Places a dataset under a contract, or back under the project's conventions with null. */
+  | { kind: 'assign_contract'; datasetId: DatasetId; contract: string | null; reason: string }
+  /**
    * Allowed targets: cell.edit, issue.accept, rows.exclude, step.apply, detection.override,
-   * project.area, project.conventions.
+   * project.area, project.conventions, contract.set, dataset.contract.
    */
   | { kind: 'revert'; seq: AuditSeq; reason: string };

@@ -54,12 +54,15 @@ export { EngineError } from './errors';
 export {
   COMBUSTION_TEMPERATURES,
   ENERGY_UNITS,
+  MAX_CONTRACT_NAME,
   METERING_TEMPERATURES,
   NO_CONVENTIONS,
   STANDARD_CONDITIONS,
   TONNE_ENERGY_UNITS,
+  conventionsAgree,
   conventionsProblem,
   conventionsText,
+  effectiveConventions,
   referenceTemperatureText,
   standardConditionsText,
 } from './conventions';

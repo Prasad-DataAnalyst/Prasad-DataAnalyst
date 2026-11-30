@@ -1,5 +1,12 @@
 /** Always-visible facts: offline state, save state, rules, units, conventions, rows and assumptions. */
-import { conventionsText, type Conventions, type ProjectSummary, type UserProfile } from '@tw/model';
+import {
+  conventionsText,
+  effectiveConventions,
+  type Conventions,
+  type DatasetId,
+  type ProjectSummary,
+  type UserProfile,
+} from '@tw/model';
 import { formatCount } from './format';
 
 export function savedText(p: ProjectSummary | null): string {
@@ -55,8 +62,13 @@ export function StatusBar(p: {
   project: ProjectSummary | null;
   user: UserProfile | null;
   edition: 'lite' | 'desktop';
+  /** The dataset in front of the user, whose conventions the bar shows (FR-CNV-02). */
+  datasetId?: DatasetId | null;
 }): React.JSX.Element {
   const project = p.project;
+  const contract = project?.datasets.find((d) => d.id === p.datasetId)?.contract ?? null;
+  const conventions =
+    project === null ? undefined : effectiveConventions(project.conventions, project.contracts, contract);
   const rows = project?.datasets.reduce((n, d) => n + d.outputRowCount, 0) ?? 0;
   const assumed = project?.datasets.reduce((n, d) => n + d.assumptions, 0) ?? 0;
   return (
@@ -76,9 +88,9 @@ export function StatusBar(p: {
       <span>Units {project?.unitSystem ?? 'SI'}</span>
       <span
         data-testid="tw-status-conventions"
-        title={project === null ? undefined : (conventionsText(project.conventions) ?? undefined)}
+        title={conventions === undefined ? undefined : (conventionsText(conventions) ?? undefined)}
       >
-        Conventions: {conventionsShort(project?.conventions)}
+        Conventions{contract === null ? '' : ` (${contract})`}: {conventionsShort(conventions)}
       </span>
       <span>{formatCount(rows)} rows</span>
       <span>{formatCount(assumed)} assumed</span>

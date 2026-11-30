@@ -306,6 +306,7 @@ export class StubProject {
       partial: false,
       steps: ds.steps.map((s) => structuredClone(s)),
       signOffs: [],
+      contract: null,
     };
   }
 
@@ -333,6 +334,7 @@ export class StubProject {
       unitSystem: this.unitSystem,
       projectArea: this.area === null ? null : [...this.area],
       conventions: structuredClone(this.conventions),
+      contracts: [],
       installedPacks: [],
       readOnly: this.readOnly,
       dirty: this.dirty,

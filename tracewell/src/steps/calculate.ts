@@ -10,6 +10,7 @@ import {
   EngineError,
   MAX_CALCULATION_OPS,
   canonicalNumber,
+  standardConditionsText,
   userDetection,
   type AuditSeq,
   type CellValue,
@@ -20,6 +21,7 @@ import {
   type ColumnSchema,
   type LogicalType,
   type QuantityKind,
+  type StandardConditions,
   type StepId,
   type StepInput,
   type TableSchema,
@@ -302,6 +304,21 @@ export function validateCalculation(s: CalculateStep, schema: TableSchema): void
   const first = calculationColumns(s.expression)[0];
   if (first === undefined) {
     throw invalid('A calculated column reads at least one column.', 'Use a column in the calculation.');
+  }
+  // One calculation never mixes standard volumes at two reference conditions (FR-CNV-03).
+  const conditions: [StandardConditions, string][] = [];
+  for (const id of calculationColumns(s.expression)) {
+    const c = findColumn(schema, id);
+    const u = c.unit.value === null ? undefined : getUnit(c.unit.value);
+    const at = u?.quantity === 'std_volume' || u?.quantity === 'std_volume_rate' ? u.convention : null;
+    if (at !== null && at !== 'gauge' && !conditions.some(([k]) => k === at)) conditions.push([at, c.name]);
+  }
+  const [a, b] = conditions;
+  if (a !== undefined && b !== undefined) {
+    throw invalid(
+      `${a[1]} is at ${standardConditionsText(a[0])} and ${b[1]} at ${standardConditionsText(b[0])}: one calculation cannot mix standard conditions.`,
+      'Calculate with standard volumes at one set of conditions.',
+    );
   }
   calculationUnit(s.expression, schema);
   const id = calculatedColumnId(first, name);

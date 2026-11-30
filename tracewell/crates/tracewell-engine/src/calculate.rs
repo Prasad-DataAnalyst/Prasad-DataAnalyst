@@ -443,6 +443,32 @@ pub fn validate(s: &Value, cols: &[StageColumn]) -> Result<()> {
             "Use a column in the calculation.",
         ));
     };
+    // One calculation never mixes standard volumes at two reference conditions (FR-CNV-03).
+    let mut conditions: Vec<(String, String)> = Vec::new();
+    for id in columns(&s["expression"]) {
+        let c = find(cols, &id)?;
+        let at = c.schema["unit"]["value"]
+            .as_str()
+            .and_then(get_unit)
+            .filter(|u| u.quantity == "std_volume" || u.quantity == "std_volume_rate")
+            .and_then(|u| u.convention.clone())
+            .filter(|a| a != "gauge");
+        if let Some(at) = at
+            && !conditions.iter().any(|(k, _)| *k == at)
+        {
+            conditions.push((at, c.name().to_string()));
+        }
+    }
+    if let [(a, na), (b, nb), ..] = conditions.as_slice() {
+        return Err(invalid(
+            format!(
+                "{na} is at {} and {nb} at {}: one calculation cannot mix standard conditions.",
+                crate::conventions::conditions_text(a),
+                crate::conventions::conditions_text(b)
+            ),
+            "Calculate with standard volumes at one set of conditions.",
+        ));
+    }
     unit(&s["expression"], cols)?;
     let id = calculated_id(&first, &name);
     if let Some(other) = cols.iter().find(|c| c.id() == id) {

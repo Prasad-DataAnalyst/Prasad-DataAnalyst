@@ -13,7 +13,7 @@ pub const ROLES: [&str; 3] = ["Analyst", "Reviewer", "Viewer"];
 pub const ASSIGNEE_MAX_LENGTH: usize = 100;
 
 /// Every operation a role can be refused: what it is, and the roles that may do it (OPERATIONS).
-const OPERATIONS: [(&str, &str, &[&str]); 22] = [
+const OPERATIONS: [(&str, &str, &[&str]); 24] = [
     ("create_project", "create projects", &["Analyst"]),
     ("import", "import files", &["Analyst"]),
     ("check", "run checks", &["Analyst"]),
@@ -39,11 +39,17 @@ const OPERATIONS: [(&str, &str, &[&str]); 22] = [
     ("override_detection", "override detections", &["Analyst"]),
     ("set_project_area", "set the project area", &["Analyst"]),
     ("set_conventions", "set the conventions", &["Analyst"]),
+    ("set_contract", "set contracts", &["Analyst"]),
+    (
+        "assign_contract",
+        "place datasets under contracts",
+        &["Analyst"],
+    ),
     ("revert", "revert changes", &["Analyst"]),
 ];
 
 /// The decisions, each the operation of its own name (DECISION_OPERATIONS).
-const DECISION_KINDS: [&str; 10] = [
+const DECISION_KINDS: [&str; 12] = [
     "edit_cell",
     "accept_issue",
     "exclude_rows",
@@ -53,6 +59,8 @@ const DECISION_KINDS: [&str; 10] = [
     "override_detection",
     "set_project_area",
     "set_conventions",
+    "set_contract",
+    "assign_contract",
     "revert",
 ];
 

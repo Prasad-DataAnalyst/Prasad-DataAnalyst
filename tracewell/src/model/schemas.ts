@@ -162,6 +162,8 @@ const AUDIT_ACTIONS = members<AuditAction>()([
   'entry.revert',
   'project.area',
   'project.conventions',
+  'contract.set',
+  'dataset.contract',
   'rulepack.install',
   'dataset.signoff',
   'export.create',
@@ -441,7 +443,14 @@ const ruleDef = z.strictObject({
 });
 
 const rulePack = z
-  .strictObject({ id: nonEmpty, version: semver, title: nonEmpty, source: nonEmpty, rules: z.array(ruleDef) })
+  .strictObject({
+    id: nonEmpty,
+    version: semver,
+    title: nonEmpty,
+    source: nonEmpty,
+    conventions: conventions.exactOptional(),
+    rules: z.array(ruleDef),
+  })
   .superRefine((pack, ctx) => requireUnique<z.output<typeof ruleDef>>('rules', (r) => r.id)(pack.rules, ctx));
 
 // ---------------------------------------------------------------------------------------------
@@ -573,6 +582,18 @@ const decision = z.discriminatedUnion('kind', [
   }),
   z.strictObject({ kind: z.literal('set_project_area'), bbox: bbox.nullable(), reason: z.string() }),
   z.strictObject({ kind: z.literal('set_conventions'), conventions, reason: z.string() }),
+  z.strictObject({
+    kind: z.literal('set_contract'),
+    name: z.string(),
+    conventions: conventions.nullable(),
+    reason: z.string(),
+  }),
+  z.strictObject({
+    kind: z.literal('assign_contract'),
+    datasetId,
+    contract: z.string().nullable(),
+    reason: z.string(),
+  }),
   z.strictObject({ kind: z.literal('revert'), seq: auditSeq, reason: z.string() }),
 ]);
 

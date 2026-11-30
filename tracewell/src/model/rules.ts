@@ -1,4 +1,5 @@
 /** Declarative rule-packs (SAD section 7.8): each rule names one check primitive from a small closed set. */
+import type { Conventions } from './conventions';
 import type { ImportNoteCode } from './formats';
 import type { Sha256Hex } from './ids';
 import type { ColumnRole, QuantityKind } from './schema';
@@ -62,6 +63,11 @@ export interface RulePack {
   version: string;
   title: string;
   source: string;
+  /**
+   * The conventions the pack works to (FR-CNV-02): its rules run only on datasets whose
+   * conventions agree; a null convention asks for none. Signed with the pack (protocol 0.17).
+   */
+  conventions?: Conventions;
   rules: RuleDef[];
 }
 

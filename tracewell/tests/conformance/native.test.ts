@@ -32,6 +32,7 @@ import {
 import { readZip, sha256Hex, writeZip } from '@tw/io';
 import { openWorkbook } from '@tw/formats-xlsx';
 import {
+  NO_CONVENTIONS,
   canonicalJson,
   type AuditEntry,
   type CellValue,
@@ -4464,6 +4465,205 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       lite.close();
     }
   }, 120_000);
+
+  it('keeps contracts, runs packs only where their conventions agree and refuses mixing as the TypeScript engine does', async () => {
+    const acme = publisherKey();
+    const policyText = JSON.stringify({
+      format: 'tracewell-policy',
+      formatVersion: '0.1',
+      trustedKeys: [{ name: 'ACME', publicKey: acme.publicKey }],
+      lockedVersions: {},
+    });
+    const dir = mkdtempSync(join(tmpdir(), 'tw-policy-'));
+    const policyPath = join(dir, 'tracewell-policy.json');
+    writeFileSync(policyPath, policyText);
+    const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad', '--policy', policyPath]);
+    const lite = engineWithPolicy(parsePolicy(policyText));
+    const both = async <T>(what: string, run: (e: EngineClient) => Promise<T>): Promise<[T, T]> => {
+      const [x, y] = [await settled(() => run(nat.client)), await settled(() => run(lite))];
+      expect(x, what).toEqual(y);
+      return [x as T, y as T];
+    };
+    const decide = (d: unknown) => async (e: EngineClient) => (await e.decide(d as Decision)).map(content);
+    const checked = async (e: EngineClient, datasetId: string) => {
+      const run = await e.awaitJob<CheckSummary>(await e.runChecks(datasetId));
+      const issues = (await e.listIssues({ datasetId, limit: 1000 })).items.map((i) => {
+        const { id: _id, firstSeenSeq: _f, lastCheckedSeq: _l, ...rest } = i;
+        return rest;
+      });
+      return { packs: run.packs, byRule: run.byRule, issues };
+    };
+    const issues = (datasetId: string) => async (e: EngineClient) =>
+      (await e.listIssues({ datasetId, limit: 1000 })).items.map((i) => {
+        const { id: _id, firstSeenSeq: _f, lastCheckedSeq: _l, ...rest } = i;
+        return rest;
+      });
+    const SI = { ...NO_CONVENTIONS, standardConditions: 'std-15C-101.325kPa', energyUnit: 'GJ' };
+    const GSA = {
+      ...NO_CONVENTIONS,
+      standardConditions: 'std-60F-14.696psia',
+      energyUnit: 'MMBtu',
+      tonneToEnergy: { factor: 52, unit: 'MMBtu/t', source: ' GSA clause 12.3 ' },
+    };
+    try {
+      for (const e of [nat.client, lite]) await e.newProject({ name: 'Contracts', profile: { ...PROFILE } });
+      const csv = { kind: 'path' as const, path: fixturePath('csv_null_markers.csv') };
+      const [ds] = await both('import', async (e) => e.awaitJob<DatasetSummary>(await e.importFile(csv)));
+      const [other] = await both('a second import', async (e) => e.awaitJob<DatasetSummary>(await e.importFile(csv)));
+      await both('project conventions', decide({ kind: 'set_conventions', conventions: SI, reason: 'Group basis' }));
+      // A pack at 15 °C, another at 60 °F with a tonne factor, and one that states none.
+      const at15 = { ...PACK, conventions: { ...NO_CONVENTIONS, standardConditions: 'std-15C-101.325kPa' } };
+      const at60 = {
+        ...PACK,
+        id: 'acme.gsa',
+        rules: [{ ...PACK.rules[0], id: 'ACME-002' }],
+        conventions: { ...GSA, energyUnit: null, tonneToEnergy: { factor: 52, unit: 'MMBtu/t', source: 'Any text' } },
+      };
+      for (const [name, pack] of [
+        ['acme', at15],
+        ['gsa', at60],
+      ] as const) {
+        await both(`install ${name}`, async (e) =>
+          (
+            await e.installRulePack(
+              {
+                kind: 'bytes',
+                bytes: new TextEncoder().encode(signPack(pack, acme.privateKey, 'ACME Ltd')),
+                name: `${name}.twrules`,
+              },
+              'Reporting standard',
+            )
+          ).map(content),
+        );
+      }
+      await both('listed packs', (e) => e.listRulePacks());
+      await both('checked under the project', (e) => checked(e, ds.id));
+      await both('the other checked', (e) => checked(e, other.id));
+      await both(
+        'a contract',
+        decide({ kind: 'set_contract', name: ' Buyer A GSA ', conventions: GSA, reason: 'Buyer A agreement' }),
+      );
+      await both(
+        'a second contract',
+        decide({ kind: 'set_contract', name: 'Group', conventions: SI, reason: 'Group terms' }),
+      );
+      await both(
+        'placed under it',
+        decide({ kind: 'assign_contract', datasetId: ds.id, contract: 'Buyer A GSA', reason: 'Metered for Buyer A' }),
+      );
+      await both('issues under the contract', issues(ds.id));
+      await both('the other unchanged', issues(other.id));
+      await both('checked under the contract', (e) => checked(e, ds.id));
+      await both(
+        'contract changed',
+        decide({
+          kind: 'set_contract',
+          name: 'Buyer A GSA',
+          conventions: { ...GSA, tonneToEnergy: null },
+          reason: 'Factor withdrawn',
+        }),
+      );
+      await both('issues after the change', issues(ds.id));
+      await both(
+        'project conventions changed',
+        decide({ kind: 'set_conventions', conventions: GSA, reason: 'Now at 60 °F' }),
+      );
+      await both('the other after the change', issues(other.id));
+      await both('summary', async (e) => {
+        const p = await e.getProject();
+        return {
+          conventions: p.conventions,
+          contracts: p.contracts,
+          datasets: p.datasets.map((d) => [d.id, d.contract]),
+        };
+      });
+      await both('export', async (e) => {
+        const r = await e.awaitJob<ExportResult>(await e.exportData({ datasetId: ds.id, profile: 'csv' }));
+        const readme = readZip(r.bytes as Uint8Array).readText('README.txt');
+        return {
+          conventions: r.manifest.conventions,
+          packs: r.manifest.rulePacks,
+          readme: readme.split('\n').filter((l) => l.startsWith('CONVENTIONS')),
+        };
+      });
+      const refusals: unknown[] = [
+        { kind: 'set_contract', name: ' ', conventions: GSA, reason: 'x x x' },
+        { kind: 'set_contract', name: 5, conventions: GSA, reason: 'x x x' },
+        { kind: 'set_contract', name: 'x'.repeat(81), conventions: GSA, reason: 'x x x' },
+        { kind: 'set_contract', name: 'Bad', conventions: { ...GSA, energyUnit: 'therm' }, reason: 'x x x' },
+        { kind: 'set_contract', name: 'Bad', reason: 'x x x' },
+        { kind: 'set_contract', name: 'Group', conventions: SI, reason: 'x x x' },
+        { kind: 'set_contract', name: 'Buyer A GSA', conventions: null, reason: 'x x x' },
+        { kind: 'set_contract', name: 'Nobody', conventions: null, reason: 'x x x' },
+        { kind: 'set_contract', name: 'C', conventions: GSA, reason: ' ' },
+        { kind: 'assign_contract', datasetId: ds.id, contract: 'Nobody', reason: 'x x x' },
+        { kind: 'assign_contract', datasetId: ds.id, contract: 7, reason: 'x x x' },
+        { kind: 'assign_contract', datasetId: ds.id, reason: 'x x x' },
+        { kind: 'assign_contract', datasetId: ds.id, contract: 'Buyer A GSA', reason: 'x x x' },
+        { kind: 'assign_contract', datasetId: other.id, contract: null, reason: 'x x x' },
+        { kind: 'assign_contract', datasetId: 'd9', contract: null, reason: 'x x x' },
+      ];
+      for (const r of refusals) await both(`refuses ${JSON.stringify(r)}`, decide(r));
+      // Reverts: the contract that added a dataset's contract cannot go while the dataset is under it.
+      const log = await allAudit(lite);
+      const added = log.find((e) => e.action === 'contract.set' && e.old === null)?.seq ?? 0;
+      const placed = log.find((e) => e.action === 'dataset.contract')?.seq ?? 0;
+      await both('refuses reverting the contract', decide({ kind: 'revert', seq: added, reason: 'Not signed' }));
+      await both('revert the placing', decide({ kind: 'revert', seq: placed, reason: 'Group metering' }));
+      await both('issues back under the project', issues(ds.id));
+      await both('revert the contract', decide({ kind: 'revert', seq: added, reason: 'Not signed' }));
+      await both('the contracts left', async (e) => (await e.getProject()).contracts);
+      await both(
+        'remove a contract',
+        decide({ kind: 'set_contract', name: 'Group', conventions: null, reason: 'Ended' }),
+      );
+
+      // Mixing standard conditions in one calculation is refused.
+      const schema = await lite.getSchema(ds.id);
+      const col = (name: string) => schema.columns.find((c) => c.name === name)?.id ?? '';
+      await both(
+        'oil read at 15 °C',
+        decide({
+          kind: 'override_detection',
+          datasetId: ds.id,
+          columnId: col('Oil'),
+          property: 'unit',
+          value: 'Sm3/d',
+          reason: 'Metered at standard conditions',
+        }),
+      );
+      const ratio = {
+        kind: 'calculate',
+        name: 'Ratio',
+        expression: { op: 'divide', left: { column: col('Gas') }, right: { column: col('Oil') } },
+      };
+      await both('previews no mixed calculation', (e) => e.previewStep(ds.id, ratio as StepInput));
+      await both('refuses a mixed calculation', (e) => e.applyStep(ds.id, ratio as StepInput, 'Ratio'));
+
+      // Each engine opens the native engine's project file to the same contracts and issues.
+      const saved = await nat.client.awaitJob<SaveResult>(await nat.client.saveProject());
+      await lite.awaitJob<SaveResult>(await lite.saveProject());
+      const bytes = saved.bytes as Uint8Array;
+      const opener = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+      const { report, opened } = await openNatively(bytes);
+      try {
+        const theirs = await opener.awaitJob<ProjectOpenReport>(
+          await opener.openProject({ kind: 'bytes', bytes, name: saved.fileName }),
+        );
+        expect(theirs.checks.filter((k) => !k.ok)).toEqual([]);
+        expect(report.checks.filter((k) => !k.ok)).toEqual([]);
+        expect((await opened.client.getProject()).contracts).toEqual((await opener.getProject()).contracts);
+        expect(await issues(ds.id)(opened.client)).toEqual(await issues(ds.id)(opener));
+      } finally {
+        stopNative(opened);
+        opener.close();
+      }
+    } finally {
+      stopNative(nat);
+      lite.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 180_000);
 
   it('verifies, installs, runs, saves and reopens signed rule-packs as the TypeScript engine does', async () => {
     const acme = publisherKey();

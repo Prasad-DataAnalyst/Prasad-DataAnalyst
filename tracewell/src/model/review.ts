@@ -54,6 +54,8 @@ export type Operation =
   | 'override_detection'
   | 'set_project_area'
   | 'set_conventions'
+  | 'set_contract'
+  | 'assign_contract'
   | 'revert';
 
 export const OPERATIONS: Readonly<Record<Operation, { what: string; roles: readonly Role[] }>> = {
@@ -78,6 +80,8 @@ export const OPERATIONS: Readonly<Record<Operation, { what: string; roles: reado
   override_detection: { what: 'override detections', roles: ['Analyst'] },
   set_project_area: { what: 'set the project area', roles: ['Analyst'] },
   set_conventions: { what: 'set the conventions', roles: ['Analyst'] },
+  set_contract: { what: 'set contracts', roles: ['Analyst'] },
+  assign_contract: { what: 'place datasets under contracts', roles: ['Analyst'] },
   revert: { what: 'revert changes', roles: ['Analyst'] },
 };
 

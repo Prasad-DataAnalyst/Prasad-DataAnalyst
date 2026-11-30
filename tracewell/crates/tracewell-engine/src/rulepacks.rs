@@ -353,11 +353,16 @@ pub fn pack_valid(v: &Value) -> bool {
     let Some(o) = v.as_object() else {
         return false;
     };
-    if !(exactly(o, &["id", "version", "title", "source", "rules"], &[])
-        && non_empty(o.get("id"))
+    if !(exactly(
+        o,
+        &["id", "version", "title", "source", "rules"],
+        &["conventions"],
+    ) && non_empty(o.get("id"))
         && version(o.get("version"))
         && non_empty(o.get("title"))
-        && non_empty(o.get("source")))
+        && non_empty(o.get("source"))
+        && o.get("conventions")
+            .is_none_or(|c| crate::conventions::problem(c).is_none()))
     {
         return false;
     }

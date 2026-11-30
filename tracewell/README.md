@@ -126,6 +126,13 @@ last are listed with no values and marked in a Gap column, or left out; none is 
 sum of a rate is refused, since it is not an amount. The resample is the last step, and exports
 take its periods.
 
+File › Conventions… records the conventions the project works to: the reference conditions of
+standard volumes, the energy unit, the combustion and metering reference temperatures and a stated
+tonne-to-energy factor, each chosen or left unset, never assumed. It also keeps contracts, each with
+its own conventions; Data › Contract… places a dataset under one (SAD decision D-23), and the status
+bar and exports then state the contract's conventions. A rule-pack that states conventions runs only
+on data that works to them, and a calculation that mixes standard conditions is refused.
+
 Data › Install rule-pack… installs a signed `.twrules` rule-pack whose rules then run with the
 built-in checks. A file installs only when its publisher's key is in the administrator's policy
 file, and the policy can lock a pack to one version (SAD decision D-17); without a policy, nothing

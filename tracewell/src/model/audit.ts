@@ -33,6 +33,8 @@ export type AuditAction =
   | 'entry.revert'
   | 'project.area'
   | 'project.conventions'
+  | 'contract.set'
+  | 'dataset.contract'
   | 'rulepack.install'
   | 'dataset.signoff'
   | 'export.create'

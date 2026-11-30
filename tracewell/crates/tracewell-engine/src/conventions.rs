@@ -25,6 +25,38 @@ const KEYS: [&str; 5] = [
 ];
 const TONNE_KEYS: [&str; 3] = ["factor", "unit", "source"];
 
+/// The longest contract name (MAX_CONTRACT_NAME).
+pub const MAX_CONTRACT_NAME: usize = 80;
+
+/// The conventions a dataset works to (effectiveConventions): its contract's when it is under
+/// one, else the project's.
+pub fn effective<'a>(
+    project: &'a Value,
+    contracts: &'a [Value],
+    contract: Option<&str>,
+) -> &'a Value {
+    contract
+        .and_then(|name| contracts.iter().find(|c| c["name"] == name))
+        .map_or(project, |c| &c["conventions"])
+}
+
+/// Whether data that works to `data` meets what a rule-pack works to (conventionsAgree): each
+/// convention the pack states is the data's too; a tonne-to-energy factor agrees by its factor and
+/// unit.
+pub fn agree(pack: &Value, data: &Value) -> bool {
+    let same = |k: &str| pack[k].is_null() || pack[k] == data[k];
+    let t = &pack["tonneToEnergy"];
+    let d = &data["tonneToEnergy"];
+    same("standardConditions")
+        && same("energyUnit")
+        && same("combustionTemperature")
+        && same("meteringTemperature")
+        && (t.is_null()
+            || (!d.is_null()
+                && t["factor"].as_f64() == d["factor"].as_f64()
+                && t["unit"] == d["unit"]))
+}
+
 /// No convention set (NO_CONVENTIONS).
 pub fn none() -> Value {
     json!({
@@ -191,16 +223,21 @@ fn temperature_text(t: f64) -> String {
     }
 }
 
+/// How a form, a message and the status bar name a set of standard conditions
+/// (standardConditionsText).
+pub fn conditions_text(s: &str) -> &'static str {
+    match s {
+        "std-60F-14.696psia" => "60 °F and 14.696 psia",
+        "std-15C-101.325kPa" => "15 °C and 101.325 kPa",
+        _ => "0 °C and 101.325 kPa",
+    }
+}
+
 /// The conventions in one line (conventionsText), as an export's README states them; None when none is set.
 pub fn text(c: &Value) -> Option<String> {
     let mut parts = Vec::new();
     if let Some(s) = c["standardConditions"].as_str() {
-        let name = match s {
-            "std-60F-14.696psia" => "60 °F and 14.696 psia",
-            "std-15C-101.325kPa" => "15 °C and 101.325 kPa",
-            _ => "0 °C and 101.325 kPa",
-        };
-        parts.push(format!("standard conditions {name}"));
+        parts.push(format!("standard conditions {}", conditions_text(s)));
     }
     if let Some(u) = c["energyUnit"].as_str() {
         parts.push(format!("energy in {u}"));

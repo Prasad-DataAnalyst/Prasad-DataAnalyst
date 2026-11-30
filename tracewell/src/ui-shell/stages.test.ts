@@ -14,6 +14,7 @@ function dataset(over: Partial<DatasetSummary> = {}): DatasetSummary {
     partial: false,
     steps: [],
     signOffs: [],
+    contract: null,
     ...over,
   };
 }
@@ -28,6 +29,7 @@ function project(over: Partial<ProjectSummary> = {}): ProjectSummary {
     unitSystem: 'SI',
     projectArea: null,
     conventions: NO_CONVENTIONS,
+    contracts: [],
     installedPacks: [],
     readOnly: false,
     dirty: false,

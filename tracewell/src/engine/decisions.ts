@@ -6,6 +6,7 @@ import { cellParser } from '@tw/ingest';
 import {
   ASSIGNEE_MAX_LENGTH,
   EngineError,
+  MAX_CONTRACT_NAME,
   MIN_REASON_LENGTH,
   SIGN_OFF_STATUSES,
   signOffsOf,
@@ -39,6 +40,8 @@ const REVERTIBLE = new Set([
   'detection.override',
   'project.area',
   'project.conventions',
+  'contract.set',
+  'dataset.contract',
 ]);
 const LOGICAL_TYPES = new Set<LogicalType>(['string', 'integer', 'number', 'boolean', 'date', 'datetime', 'geometry']);
 const ROLES = new Set([
@@ -521,6 +524,76 @@ function conventionsDraft(state: ProjectState, d: Extract<Decision, { kind: 'set
   };
 }
 
+function contractDraft(state: ProjectState, d: Extract<Decision, { kind: 'set_contract' }>): AuditDraft {
+  const reason = requireReason(d.reason);
+  if (typeof d.name !== 'string' || d.name.trim() === '') {
+    throw new EngineError('INVALID_INPUT', 'Name the contract.', "Type the contract's name.");
+  }
+  const name = d.name.trim();
+  if (name.length > MAX_CONTRACT_NAME) {
+    throw new EngineError(
+      'INVALID_INPUT',
+      `The contract's name is longer than ${MAX_CONTRACT_NAME} characters.`,
+      'Shorten the name.',
+    );
+  }
+  const existing = state.contracts.find((c) => c.name === name);
+  if (d.conventions === null) {
+    if (existing === undefined) {
+      throw new EngineError('NOT_FOUND', `There is no contract named ${name}.`, 'Choose a listed contract.');
+    }
+    const under = [...state.datasets.values()].find((x) => x.contract === name);
+    if (under !== undefined) {
+      throw new EngineError(
+        'INVALID_INPUT',
+        `Dataset ${under.id} works to contract ${name}, so the contract cannot be removed.`,
+        "Place the dataset under another contract or the project's conventions first.",
+      );
+    }
+    return { action: 'contract.set', target: {}, old: existing as unknown as JsonValue, new: null, reason };
+  }
+  const problem = conventionsProblem(d.conventions);
+  if (problem !== null) {
+    throw new EngineError('INVALID_INPUT', `The conventions are not valid: ${problem}.`, CONVENTIONS_FIX);
+  }
+  const next = { name, conventions: recordedConventions(d.conventions) };
+  if (
+    existing !== undefined &&
+    canonicalJson(existing.conventions as unknown as JsonValue) ===
+      canonicalJson(next.conventions as unknown as JsonValue)
+  ) {
+    throw new EngineError(
+      'INVALID_INPUT',
+      `Contract ${name} already works to these conventions.`,
+      'Change at least one convention, or close the dialog.',
+    );
+  }
+  return {
+    action: 'contract.set',
+    target: {},
+    old: (existing ?? null) as unknown as JsonValue,
+    new: next as unknown as JsonValue,
+    reason,
+  };
+}
+
+function assignContractDraft(state: ProjectState, d: Extract<Decision, { kind: 'assign_contract' }>): AuditDraft {
+  const reason = requireReason(d.reason);
+  const ds = datasetOf(state, d.datasetId);
+  const contract = d.contract;
+  if (contract !== null && !state.contracts.some((c) => c.name === contract)) {
+    throw new EngineError('NOT_FOUND', `There is no contract named ${String(contract)}.`, 'Choose a listed contract.');
+  }
+  if (ds.contract === contract) {
+    throw new EngineError(
+      'INVALID_INPUT',
+      `Dataset ${ds.id} already works to ${contract === null ? "the project's conventions" : `contract ${contract}`}.`,
+      'Choose another contract, or close the dialog.',
+    );
+  }
+  return { action: 'dataset.contract', target: { datasetId: ds.id }, old: ds.contract, new: contract, reason };
+}
+
 function revertDraft(state: ProjectState, d: Extract<Decision, { kind: 'revert' }>): AuditDraft {
   const reason = requireReason(d.reason);
   const target = state.log.get(d.seq);
@@ -548,6 +621,19 @@ function revertDraft(state: ProjectState, d: Extract<Decision, { kind: 'revert' 
 function requireRevertible(state: ProjectState, target: AuditEntry): void {
   const ds = target.target.datasetId === undefined ? undefined : state.datasets.get(target.target.datasetId);
   if (target.action === 'project.area' || target.action === 'project.conventions') return;
+  if (target.action === 'contract.set') {
+    // Reverting the entry that added a contract removes it, which no dataset may still be under.
+    const added = target.old === null ? (target.new as unknown as { name: string }).name : null;
+    const under = added === null ? undefined : [...state.datasets.values()].find((x) => x.contract === added);
+    if (under !== undefined) {
+      throw new EngineError(
+        'INVALID_INPUT',
+        `Dataset ${under.id} works to contract ${added ?? ''}, which the revert would remove.`,
+        "Place the dataset under another contract or the project's conventions first.",
+      );
+    }
+    return;
+  }
   if (ds === undefined)
     throw new EngineError(
       'NOT_FOUND',
@@ -587,6 +673,17 @@ function requireRevertible(state: ProjectState, target: AuditEntry): void {
       if (changesRows(property)) requireNoWork(ds, property);
       return;
     }
+    case 'dataset.contract': {
+      const old = target.old as string | null;
+      if (old !== null && !state.contracts.some((c) => c.name === old)) {
+        throw new EngineError(
+          'INVALID_INPUT',
+          `Contract ${old} no longer exists, so dataset ${ds.id} cannot go back under it.`,
+          'Choose another entry.',
+        );
+      }
+      return;
+    }
     default:
       return;
   }
@@ -612,6 +709,10 @@ export function decisionDraft(state: ProjectState, d: Decision): AuditDraft {
       return areaDraft(state, d);
     case 'set_conventions':
       return conventionsDraft(state, d);
+    case 'set_contract':
+      return contractDraft(state, d);
+    case 'assign_contract':
+      return assignContractDraft(state, d);
     case 'revert':
       return revertDraft(state, d);
   }

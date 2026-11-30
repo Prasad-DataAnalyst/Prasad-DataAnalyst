@@ -5,7 +5,16 @@
  * blocked storage), so every access is guarded and the app works the same without it.
  */
 import { create } from 'zustand';
-import type { EngineErrorData, JobHandle, JobId, JobProgress, ProjectSummary, Role, UserProfile } from '@tw/model';
+import type {
+  DatasetId,
+  EngineErrorData,
+  JobHandle,
+  JobId,
+  JobProgress,
+  ProjectSummary,
+  Role,
+  UserProfile,
+} from '@tw/model';
 import type { EngineEvent, EngineInfo } from '@tw/engine-api';
 import type { CentreTab, Selection } from './types';
 
@@ -175,6 +184,16 @@ export function createWorkbenchStore() {
 export const useWorkbench = createWorkbenchStore();
 
 /** The role at work: the open project's user, else the profile the app set (FR-AUD-03). */
+/** The dataset a command acts on: the active tab's, else the selected one's, else the first. */
+export function activeDataset(
+  s: Pick<WorkbenchState, 'tabs' | 'activeTabId' | 'selection' | 'project'>,
+): DatasetId | null {
+  const tab = s.tabs.find((t) => t.id === s.activeTabId);
+  if (tab?.datasetId !== undefined) return tab.datasetId;
+  if ('datasetId' in s.selection && s.selection.datasetId !== undefined) return s.selection.datasetId;
+  return s.project?.datasets[0]?.id ?? null;
+}
+
 export function roleOf(s: Pick<WorkbenchState, 'project' | 'user'>): Role {
   return s.project?.user.role ?? s.user?.role ?? 'Analyst';
 }

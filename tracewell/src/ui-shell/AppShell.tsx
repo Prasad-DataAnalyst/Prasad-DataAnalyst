@@ -15,7 +15,7 @@ import { ProjectTree } from './ProjectTree';
 import { StatusBar } from './StatusBar';
 import { ROLE_TEXT } from './profiles';
 import { stageStates } from './stages';
-import { roleOf, useWorkbench } from './store';
+import { activeDataset, roleOf, useWorkbench } from './store';
 import type { CentreTab, CentreTabKind } from './types';
 import './tokens.css';
 import './shell.css';
@@ -324,7 +324,7 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
           </Group>
         </main>
         <div data-region="status">
-          <StatusBar project={state.project} user={state.user} edition={p.edition} />
+          <StatusBar project={state.project} user={state.user} edition={p.edition} datasetId={activeDataset(state)} />
         </div>
         <input
           ref={fileInput}

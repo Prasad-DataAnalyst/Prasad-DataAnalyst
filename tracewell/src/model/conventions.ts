@@ -30,6 +30,19 @@ export interface Conventions {
   tonneToEnergy: TonneToEnergy | null;
 }
 
+/**
+ * A contract (FR-CNV-02): a named set of conventions, such as a sales agreement's reference
+ * conditions and energy unit. A dataset placed under a contract works to its conventions in place
+ * of the project's.
+ */
+export interface Contract {
+  name: string;
+  conventions: Conventions;
+}
+
+/** The longest contract name. */
+export const MAX_CONTRACT_NAME = 80;
+
 export const NO_CONVENTIONS: Conventions = Object.freeze({
   standardConditions: null,
   energyUnit: null,
@@ -108,6 +121,33 @@ export function conventionsProblem(v: unknown): string | null {
   if (typeof source !== 'string' || source.trim() === '') return 'the tonne-to-energy factor names no source';
   if (source.length > 200) return 'the source of the tonne-to-energy factor is longer than 200 characters';
   return null;
+}
+
+/** The conventions a dataset works to: its contract's when it is under one, else the project's. */
+export function effectiveConventions(
+  project: Conventions,
+  contracts: readonly Contract[],
+  contract: string | null,
+): Conventions {
+  return (contract === null ? undefined : contracts.find((c) => c.name === contract))?.conventions ?? project;
+}
+
+/**
+ * Whether data that works to `data` meets what a rule-pack works to (FR-CNV-02): each convention
+ * the pack states is the data's too. A tonne-to-energy factor agrees by its factor and unit; its
+ * source only says where it is stated.
+ */
+export function conventionsAgree(pack: Conventions, data: Conventions): boolean {
+  const same = (a: unknown, b: unknown) => a === null || a === b;
+  const t = pack.tonneToEnergy;
+  return (
+    same(pack.standardConditions, data.standardConditions) &&
+    same(pack.energyUnit, data.energyUnit) &&
+    same(pack.combustionTemperature, data.combustionTemperature) &&
+    same(pack.meteringTemperature, data.meteringTemperature) &&
+    (t === null ||
+      (data.tonneToEnergy !== null && t.factor === data.tonneToEnergy.factor && t.unit === data.tonneToEnergy.unit))
+  );
 }
 
 /** A temperature as a form shows it: 15.55 °C (60 °F). */

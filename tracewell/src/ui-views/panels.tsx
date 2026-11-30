@@ -25,6 +25,8 @@ const ACTION_TEXT: Record<AuditAction, string> = {
   'entry.revert': 'Change reverted',
   'project.area': 'Project area set',
   'project.conventions': 'Conventions set',
+  'contract.set': 'Contract set',
+  'dataset.contract': 'Dataset placed under a contract',
   'rulepack.install': 'Rule-pack installed',
   'dataset.signoff': 'Signed off',
   'export.create': 'Exported',
