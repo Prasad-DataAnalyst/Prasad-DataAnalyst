@@ -26,6 +26,7 @@ export const TW_MODULE_DIRS: Readonly<Record<string, string>> = {
   'formats-shapefile': 'src/formats/shapefile',
   'formats-json': 'src/formats/json',
   'formats-parquet': 'src/formats/parquet',
+  'formats-pdf': 'src/formats/pdf',
   detect: 'src/detect',
   table: 'src/table',
   audit: 'src/audit',

@@ -21,6 +21,16 @@ import {
 import { readGeoJsonAll } from '@tw/formats-geojson';
 import { readKml } from '@tw/formats-kml';
 import { PARQUET_TYPES, readParquet } from '@tw/formats-parquet';
+import {
+  PAGE_HEIGHT,
+  PAGE_WIDTH,
+  PDF_FONTS,
+  pdfDate,
+  readPdf,
+  type PdfLayout,
+  type PdfRead,
+  type PdfReadText,
+} from '@tw/formats-pdf';
 import { openWorkbook, type XlsxSheet } from '@tw/formats-xlsx';
 import { parseChecksumsFile, readZip, sha256Hex } from '@tw/io';
 import {
@@ -1076,6 +1086,110 @@ function readGeoPackageFile(
   return checks;
 }
 
+export interface PdfReadOptions {
+  /** The pages as laid out before they were written. */
+  layout: PdfLayout;
+  /** Checksums the report must name, each a line of its own: the data's, the sources', the rule packs' and the columns'. */
+  checksums: string[];
+}
+
+/**
+ * Reads report.pdf back (SAD decision D-25): it opens as a PDF with a sound cross-reference table
+ * and page tree; its pages are A4 in the three standard fonts, with the document information laid
+ * out; every line reads back as laid out, in its font, size and place; and it names every checksum.
+ */
+function readPdfFile(bytes: Uint8Array, file: string, o: PdfReadOptions): ValidationCheck[] {
+  let read: PdfRead;
+  try {
+    read = readPdf(bytes);
+  } catch (e) {
+    return [check('RB-OPEN', false, `The file does not open as a PDF: ${messageOf(e)}`, file)];
+  }
+  const pages = o.layout.pages.length;
+  const checks = [
+    check('RB-OPEN', true, `The file opens as a PDF ${read.version} document of ${read.pages.length} pages.`, file),
+  ];
+
+  const problems: string[] = [];
+  if (read.pages.length !== pages) problems.push(`it has ${read.pages.length} pages where ${pages} were laid out`);
+  if (read.pages.some((p) => p.mediaBox.join(' ') !== `0 0 ${PAGE_WIDTH} ${PAGE_HEIGHT}`))
+    problems.push('a page is not A4');
+  const fonts = Object.fromEntries(
+    PDF_FONTS.map((f) => [f.resource, { baseFont: f.baseFont, encoding: 'WinAnsiEncoding' }]),
+  );
+  if (read.pages.some((p) => JSON.stringify(p.fonts) !== JSON.stringify(fonts)))
+    problems.push('a page does not use the three standard fonts in WinAnsiEncoding');
+  const info = o.layout.info;
+  const expectedInfo: [string, string][] = [
+    ['Title', info.title],
+    ['Author', info.author],
+    ['Subject', info.subject],
+    ['Creator', info.creator],
+    ['CreationDate', pdfDate(info.created)],
+  ];
+  for (const [key, value] of expectedInfo) {
+    if (read.info[key] !== value) problems.push(`its ${key} is not "${value}"`);
+  }
+  checks.push(
+    check(
+      'RB-PDF-STRUCTURE',
+      problems.length === 0,
+      problems.length === 0
+        ? `${pages} A4 pages in the standard fonts, with the title "${info.title}".`
+        : `The report's structure differs: ${problems.join('; ')}.`,
+      file,
+    ),
+  );
+
+  const base = Object.fromEntries(PDF_FONTS.map((f) => [f.font, f.baseFont]));
+  const same = (a: PdfReadText | undefined, b: PdfReadText | undefined) =>
+    a !== undefined &&
+    b !== undefined &&
+    a.font === b.font &&
+    a.size === b.size &&
+    a.x === b.x &&
+    a.y === b.y &&
+    a.text === b.text;
+  let mismatch: string | null = null;
+  let lines = 0;
+  o.layout.pages.forEach((page, p) => {
+    const expected = page.items.flatMap((i): PdfReadText[] =>
+      i.kind === 'text' ? [{ font: base[i.font] ?? '', size: i.size, x: i.x, y: i.y, text: i.text }] : [],
+    );
+    const found = read.pages[p]?.texts ?? [];
+    lines += expected.length;
+    for (let k = 0; k < Math.max(expected.length, found.length) && mismatch === null; k++) {
+      if (!same(expected[k], found[k])) {
+        mismatch = `page ${p + 1}, line ${k + 1}: expected "${expected[k]?.text ?? '(nothing)'}", found "${found[k]?.text ?? '(nothing)'}"`;
+      }
+    }
+  });
+  checks.push(
+    check(
+      'RB-PDF-TEXT',
+      mismatch === null,
+      mismatch === null
+        ? `All ${lines} lines read back as laid out, each in its font, size and place.`
+        : `A line differs from the layout: ${mismatch}.`,
+      file,
+    ),
+  );
+
+  const shown = new Set(read.pages.flatMap((p) => p.texts.map((t) => t.text)));
+  const missing = o.checksums.filter((c) => !shown.has(c));
+  checks.push(
+    check(
+      'RB-PDF-CONTENT',
+      missing.length === 0,
+      missing.length === 0
+        ? `The report names all ${o.checksums.length} checksums: the data's, the sources', the rule packs' and the columns'.`
+        : `${missing.length} of the ${o.checksums.length} checksums are missing from the report, the first ${missing[0] ?? ''}.`,
+      file,
+    ),
+  );
+  return checks;
+}
+
 export const readBack: {
   csv(bytes: Uint8Array, expected: ExpectedShape, file: string, o?: { neutralized?: boolean }): ValidationCheck[];
   parquet(bytes: Uint8Array, expected: ExpectedShape, file: string): Promise<ValidationCheck[]>;
@@ -1090,6 +1204,7 @@ export const readBack: {
   kml(bytes: Uint8Array, expected: ExpectedShape, file: string, o: KmlReadOptions): ValidationCheck[];
   flatgeobuf(bytes: Uint8Array, expected: ExpectedShape, file: string, o: FlatGeobufReadOptions): ValidationCheck[];
   geopackage(bytes: Uint8Array, expected: ExpectedShape, file: string, o: GeoPackageReadOptions): ValidationCheck[];
+  pdf(bytes: Uint8Array, file: string, o: PdfReadOptions): ValidationCheck[];
   package(zip: Uint8Array, manifest: ExportManifest): ValidationCheck[];
 } = Object.freeze({
   csv: readCsv,
@@ -1100,5 +1215,6 @@ export const readBack: {
   kml: readKmlFile,
   flatgeobuf: readFlatGeobufFile,
   geopackage: readGeoPackageFile,
+  pdf: readPdfFile,
   package: readPackage,
 });

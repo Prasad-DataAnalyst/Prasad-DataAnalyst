@@ -1,0 +1,267 @@
+{
+  "title": "Data report: A dataset with a name long enough to wrap onto a second line of the title, Øresund – North Sea wells 2026",
+  "subtitle": [
+    "Project Golden (p1)",
+    "Export e7, created 2026-12-01T10:20:30.123Z by Prasad (Prasad-DataAnalyst) with Tracewell 0.1.0"
+  ],
+  "notes": ["A note before the sections, in the body style."],
+  "footer": "Tracewell export e7",
+  "sections": [
+    {
+      "heading": "Summary",
+      "table": {
+        "columns": [
+          {
+            "title": "Item",
+            "width": 130000,
+            "font": "bold"
+          },
+          {
+            "title": "Value",
+            "width": 369276,
+            "font": "regular"
+          }
+        ],
+        "header": false,
+        "rows": [
+          ["Rows", "12,345"],
+          ["Conventions", "standard conditions 15 °C and 101.325 kPa, energy in GJ"],
+          ["Data digest", "00000000000000000000000000000000000000000000009b851eb7fbebb848c5"],
+          ["Characters the fonts lack", "CO₂, Δp and 北海"]
+        ],
+        "empty": "Nothing."
+      }
+    },
+    {
+      "heading": "Sources",
+      "table": {
+        "columns": [
+          {
+            "title": "File",
+            "width": 173276,
+            "font": "regular"
+          },
+          {
+            "title": "Size (bytes)",
+            "width": 50000,
+            "font": "regular"
+          },
+          {
+            "title": "SHA-256",
+            "width": 276000,
+            "font": "mono"
+          }
+        ],
+        "header": true,
+        "rows": [
+          [
+            "daily_production_field_a_2026.csv",
+            "1048576",
+            "00000000000000000000000000000000000000000000048d159e242af37bc000"
+          ],
+          ["wells.xlsx", "20480", "0000000000000000000000000000000000000000000015b38e38d78e1e8cf203"]
+        ],
+        "empty": "No source files."
+      }
+    },
+    {
+      "heading": "Assumptions",
+      "table": {
+        "columns": [
+          {
+            "title": "Column",
+            "width": 120000,
+            "font": "regular"
+          },
+          {
+            "title": "Assumed",
+            "width": 379276,
+            "font": "regular"
+          }
+        ],
+        "header": true,
+        "rows": [],
+        "empty": "No assumptions."
+      }
+    },
+    {
+      "heading": "About this report",
+      "paragraphs": [
+        "Tracewell wrote this report from the dataset's output view. It describes the data; it does not hold it.",
+        "A second paragraph, which is long enough to need a second line when it is set at nine points across the width of the page."
+      ]
+    },
+    {
+      "heading": "Decisions",
+      "table": {
+        "columns": [
+          {
+            "title": "No.",
+            "width": 30000,
+            "font": "regular"
+          },
+          {
+            "title": "Time (UTC)",
+            "width": 80000,
+            "font": "regular"
+          },
+          {
+            "title": "By",
+            "width": 105000,
+            "font": "regular"
+          },
+          {
+            "title": "Action",
+            "width": 95000,
+            "font": "regular"
+          },
+          {
+            "title": "Reason",
+            "width": 189276,
+            "font": "regular"
+          }
+        ],
+        "header": true,
+        "rows": [
+          ["1", "2026-12-01 10:01:00", "Prasad (analyst)", "cell.edit", "Checked"],
+          ["2", "2026-12-01 10:02:00", "system: engine", "cell.edit", "Checked"],
+          ["3", "2026-12-01 10:03:00", "Prasad (analyst)", "cell.edit", "Checked"],
+          ["4", "2026-12-01 10:04:00", "system: engine", "cell.edit", "Checked"],
+          ["5", "2026-12-01 10:05:00", "Prasad (analyst)", "cell.edit", "Checked"],
+          ["6", "2026-12-01 10:06:00", "system: engine", "cell.edit", "Checked"],
+          ["7", "2026-12-01 10:07:00", "Prasad (analyst)", "cell.edit", "Checked"],
+          ["8", "2026-12-01 10:08:00", "system: engine", "cell.edit", "Checked"],
+          [
+            "9",
+            "2026-12-01 10:09:00",
+            "Prasad (analyst)",
+            "cell.edit",
+            "A reason long enough to wrap in its cell, with (parentheses), a backslash \\ and symbols: 5 ≤ 6 → ok, €12.50 — “quoted” › next."
+          ],
+          ["10", "2026-12-01 10:10:00", "system: engine", "cell.edit", "Checked"],
+          ["11", "2026-12-01 10:11:00", "Prasad (analyst)", "cell.edit", "Checked"],
+          ["12", "2026-12-01 10:12:00", "system: engine", "cell.edit", "Checked"],
+          ["13", "2026-12-01 10:13:00", "Prasad (analyst)", "cell.edit", "Checked"],
+          ["14", "2026-12-01 10:14:00", "system: engine", "cell.edit", "Checked"],
+          ["15", "2026-12-01 10:15:00", "Prasad (analyst)", "cell.edit", "Checked"],
+          ["16", "2026-12-01 10:16:00", "system: engine", "cell.edit", "Checked"],
+          ["17", "2026-12-01 10:17:00", "Prasad (analyst)", "cell.edit", "Checked"],
+          [
+            "18",
+            "2026-12-01 10:18:00",
+            "system: engine",
+            "cell.edit",
+            "A reason long enough to wrap in its cell, with (parentheses), a backslash \\ and symbols: 5 ≤ 6 → ok, €12.50 — “quoted” › next."
+          ],
+          ["19", "2026-12-01 10:19:00", "Prasad (analyst)", "cell.edit", "Checked"],
+          ["20", "2026-12-01 10:20:00", "system: engine", "cell.edit", "Checked"],
+          ["21", "2026-12-01 10:21:00", "Prasad (analyst)", "cell.edit", "Checked"],
+          ["22", "2026-12-01 10:22:00", "system: engine", "cell.edit", "Checked"],
+          [
+            "23",
+            "2026-12-01 10:23:00",
+            "Prasad (analyst)",
+            "cell.edit",
+            "Unbroken:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          ],
+          ["24", "2026-12-01 10:24:00", "system: engine", "cell.edit", "Checked"],
+          ["25", "2026-12-01 10:25:00", "Prasad (analyst)", "cell.edit", "Checked"],
+          ["26", "2026-12-01 10:26:00", "system: engine", "cell.edit", "Checked"],
+          [
+            "27",
+            "2026-12-01 10:27:00",
+            "Prasad (analyst)",
+            "cell.edit",
+            "A reason long enough to wrap in its cell, with (parentheses), a backslash \\ and symbols: 5 ≤ 6 → ok, €12.50 — “quoted” › next."
+          ],
+          ["28", "2026-12-01 10:28:00", "system: engine", "cell.edit", "Checked"],
+          ["29", "2026-12-01 10:29:00", "Prasad (analyst)", "cell.edit", "Checked"],
+          ["30", "2026-12-01 10:30:00", "system: engine", "cell.edit", "Checked"],
+          ["31", "2026-12-01 10:31:00", "Prasad (analyst)", "cell.edit", "Checked"],
+          ["32", "2026-12-01 10:32:00", "system: engine", "cell.edit", "Checked"],
+          ["33", "2026-12-01 10:33:00", "Prasad (analyst)", "cell.edit", "Checked"],
+          ["34", "2026-12-01 10:34:00", "system: engine", "cell.edit", "Checked"],
+          ["35", "2026-12-01 10:35:00", "Prasad (analyst)", "cell.edit", "Checked"],
+          [
+            "36",
+            "2026-12-01 10:36:00",
+            "system: engine",
+            "cell.edit",
+            "A reason long enough to wrap in its cell, with (parentheses), a backslash \\ and symbols: 5 ≤ 6 → ok, €12.50 — “quoted” › next."
+          ],
+          ["37", "2026-12-01 10:37:00", "Prasad (analyst)", "cell.edit", "Checked"],
+          ["38", "2026-12-01 10:38:00", "system: engine", "cell.edit", "Checked"],
+          ["39", "2026-12-01 10:39:00", "Prasad (analyst)", "cell.edit", "Checked"],
+          ["40", "2026-12-01 10:40:00", "system: engine", "cell.edit", "Checked"],
+          ["41", "2026-12-01 10:41:00", "Prasad (analyst)", "cell.edit", "Checked"],
+          ["42", "2026-12-01 10:42:00", "system: engine", "cell.edit", "Checked"],
+          ["43", "2026-12-01 10:43:00", "Prasad (analyst)", "cell.edit", "Checked"],
+          ["44", "2026-12-01 10:44:00", "system: engine", "cell.edit", "Checked"],
+          [
+            "45",
+            "2026-12-01 10:45:00",
+            "Prasad (analyst)",
+            "cell.edit",
+            "A reason long enough to wrap in its cell, with (parentheses), a backslash \\ and symbols: 5 ≤ 6 → ok, €12.50 — “quoted” › next."
+          ],
+          [
+            "46",
+            "2026-12-01 10:46:00",
+            "system: engine",
+            "cell.edit",
+            "Unbroken:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          ],
+          ["47", "2026-12-01 10:47:00", "Prasad (analyst)", "cell.edit", "Checked"],
+          ["48", "2026-12-01 10:48:00", "system: engine", "cell.edit", "Checked"],
+          ["49", "2026-12-01 10:49:00", "Prasad (analyst)", "cell.edit", "Checked"],
+          ["50", "2026-12-01 10:50:00", "system: engine", "cell.edit", "Checked"],
+          ["51", "2026-12-01 10:51:00", "Prasad (analyst)", "cell.edit", "Checked"],
+          ["52", "2026-12-01 10:52:00", "system: engine", "cell.edit", "Checked"],
+          ["53", "2026-12-01 10:53:00", "Prasad (analyst)", "cell.edit", "Checked"],
+          [
+            "54",
+            "2026-12-01 10:54:00",
+            "system: engine",
+            "cell.edit",
+            "A reason long enough to wrap in its cell, with (parentheses), a backslash \\ and symbols: 5 ≤ 6 → ok, €12.50 — “quoted” › next."
+          ],
+          ["55", "2026-12-01 10:55:00", "Prasad (analyst)", "cell.edit", "Checked"],
+          ["56", "2026-12-01 10:56:00", "system: engine", "cell.edit", "Checked"],
+          ["57", "2026-12-01 10:57:00", "Prasad (analyst)", "cell.edit", "Checked"],
+          ["58", "2026-12-01 10:58:00", "system: engine", "cell.edit", "Checked"],
+          ["59", "2026-12-01 10:59:00", "Prasad (analyst)", "cell.edit", "Checked"],
+          ["60", "2026-12-01 10:00:00", "system: engine", "cell.edit", "Checked"],
+          ["61", "2026-12-01 10:01:00", "Prasad (analyst)", "cell.edit", "Checked"],
+          ["62", "2026-12-01 10:02:00", "system: engine", "cell.edit", "Checked"],
+          [
+            "63",
+            "2026-12-01 10:03:00",
+            "Prasad (analyst)",
+            "cell.edit",
+            "A reason long enough to wrap in its cell, with (parentheses), a backslash \\ and symbols: 5 ≤ 6 → ok, €12.50 — “quoted” › next."
+          ],
+          ["64", "2026-12-01 10:04:00", "system: engine", "cell.edit", "Checked"],
+          ["65", "2026-12-01 10:05:00", "Prasad (analyst)", "cell.edit", "Checked"],
+          ["66", "2026-12-01 10:06:00", "system: engine", "cell.edit", "Checked"],
+          ["67", "2026-12-01 10:07:00", "Prasad (analyst)", "cell.edit", "Checked"],
+          ["68", "2026-12-01 10:08:00", "system: engine", "cell.edit", "Checked"],
+          [
+            "69",
+            "2026-12-01 10:09:00",
+            "Prasad (analyst)",
+            "cell.edit",
+            "Unbroken:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          ]
+        ],
+        "empty": "No decisions."
+      }
+    }
+  ],
+  "info": {
+    "title": "Data report: Øresund – North Sea wells 2026",
+    "author": "Prasad (Prasad-DataAnalyst)",
+    "subject": "Tracewell export e7 of dataset d1",
+    "creator": "Tracewell Data Workbench 0.1.0",
+    "created": "2026-12-01T10:20:30.123Z"
+  }
+}

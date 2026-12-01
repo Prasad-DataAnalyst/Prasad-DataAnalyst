@@ -8,6 +8,7 @@ import { writeGeoPackage, type GpkgWriteFeature, type GpkgWriteHeader } from '@t
 import { writeGeoJson, type GeoJsonFeatureOut } from '@tw/formats-geojson';
 import { writeKml, type KmlPlacemark } from '@tw/formats-kml';
 import { writeParquet, type ParquetColumnIn } from '@tw/formats-parquet';
+import { writePdf, type PdfLayout } from '@tw/formats-pdf';
 import {
   writeXlsx,
   type XlsxColumnKind,
@@ -31,6 +32,7 @@ export interface ExportWriters {
   kml(name: string, placemarks: Iterable<KmlPlacemark>): Uint8Array;
   flatgeobuf(header: FgbWriteHeader, features: Iterable<FgbWriteFeature>): Uint8Array;
   geopackage(header: GpkgWriteHeader, features: Iterable<GpkgWriteFeature>): Uint8Array;
+  pdf(layout: PdfLayout): Uint8Array;
 }
 
 export const DEFAULT_WRITERS: ExportWriters = Object.freeze({
@@ -42,6 +44,7 @@ export const DEFAULT_WRITERS: ExportWriters = Object.freeze({
   kml: (name: string, placemarks: Iterable<KmlPlacemark>) => writeKml(name, placemarks),
   flatgeobuf: (header: FgbWriteHeader, features: Iterable<FgbWriteFeature>) => writeFlatGeobuf(header, features),
   geopackage: (header: GpkgWriteHeader, features: Iterable<GpkgWriteFeature>) => writeGeoPackage(header, features),
+  pdf: (layout: PdfLayout) => writePdf(layout),
 });
 
 /** The columns of a Parquet data file: header names, logical types and exported values. */

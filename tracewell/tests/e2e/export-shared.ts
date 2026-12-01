@@ -19,7 +19,8 @@ export function expectOracleAgrees(
     | 'check_shapefile.py'
     | 'check_kml.py'
     | 'check_flatgeobuf.py'
-    | 'check_geopackage.py',
+    | 'check_geopackage.py'
+    | 'check_pdf.py',
 ): Record<string, unknown> {
   const pkg = runOracle('check_package.py', [path]) as {
     ok: boolean;
@@ -36,9 +37,11 @@ export function expectOracleAgrees(
     script === 'check_shapefile.py' ||
     script === 'check_kml.py' ||
     script === 'check_flatgeobuf.py' ||
-    script === 'check_geopackage.py'
+    script === 'check_geopackage.py' ||
+    script === 'check_pdf.py'
   ) {
-    // These hold the attribute columns apart from the geometry, so they are compared by header.
+    // These hold the attribute columns apart from the geometry, or, for the PDF report, list the
+    // columns in a table rather than hold them, so they are compared by header.
     const byHeader = (cs: { header: string; sha256: string }[]) =>
       Object.fromEntries(cs.map((c) => [c.header, c.sha256]));
     expect(byHeader(data.columns)).toEqual(byHeader(pkg.columns));

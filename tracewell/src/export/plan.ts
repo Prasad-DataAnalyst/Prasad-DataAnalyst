@@ -33,7 +33,8 @@ import { textOf } from './values';
 
 export { geometrySource } from './source';
 
-export type DataKind = 'csv' | 'xlsx' | 'parquet' | 'geojson' | 'shapefile' | 'kml' | 'flatgeobuf' | 'geopackage';
+export type DataKind =
+  'csv' | 'xlsx' | 'parquet' | 'geojson' | 'shapefile' | 'kml' | 'flatgeobuf' | 'geopackage' | 'pdf';
 
 /** Format limits; only tests lower them, to reach a substitution without gigabytes of data. */
 export interface ExportLimits {
@@ -461,6 +462,14 @@ export function planExport(
       return flatgeobufPlan(view, crs);
     case 'geopackage':
       return geopackagePlan(view, crs);
+    case 'pdf':
+      // The report describes the data and holds none of it, so no format limit applies.
+      return {
+        profile,
+        available: true,
+        substitutions: [],
+        dataFiles: [{ path: 'report.pdf', kind: 'pdf', columns: [] }],
+      };
   }
 }
 

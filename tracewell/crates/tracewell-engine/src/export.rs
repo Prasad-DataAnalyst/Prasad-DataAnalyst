@@ -5,8 +5,8 @@
 //! again, and only then offer it. A package that fails any check is deleted, never offered.
 //!
 //! The native engine writes every profile: Excel, CSV, Parquet, GeoJSON, Shapefile (shapefile.rs),
-//! KML (kml.rs) and FlatGeobuf (flatgeobuf.rs); the profile list is the same JSON file as the
-//! TypeScript engine's.
+//! KML (kml.rs), FlatGeobuf (flatgeobuf.rs), GeoPackage (geopackage.rs) and the PDF report
+//! (report.rs, pdf.rs); the profile list is the same JSON file as the TypeScript engine's.
 
 use crate::canonical::{canonical_json, json_string, sha256_hex, stringify};
 use crate::csv::{TableLayout, TableReader};
@@ -34,7 +34,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 pub const PROFILES_JSON: &str = include_str!("../../../src/export/profiles.json");
 /// The profiles this engine writes: every one.
-pub const NATIVE_PROFILES: [&str; 8] = [
+pub const NATIVE_PROFILES: [&str; 9] = [
     "excel",
     "csv",
     "parquet",
@@ -43,6 +43,7 @@ pub const NATIVE_PROFILES: [&str; 8] = [
     "kml",
     "flatgeobuf",
     "geopackage",
+    "pdf",
 ];
 /// A package up to this size is handed back as bytes when the request names no file.
 pub const RETURN_BYTES_MAX: u64 = 256 << 20;
@@ -173,6 +174,7 @@ enum DataKind {
     Kml,
     FlatGeobuf,
     GeoPackage,
+    Pdf,
 }
 
 /// A data file a profile writes: its path in the package and the columns of the view it holds.
@@ -255,6 +257,18 @@ fn plan_export_within(
             substitutions: Vec::new(),
             files: Vec::new(),
             refusal: Some(why),
+        });
+    }
+    if profile == "pdf" {
+        // The report describes the data and holds none of it, so no format limit applies.
+        return Ok(Plan {
+            substitutions: Vec::new(),
+            files: vec![DataFile {
+                path: "report.pdf",
+                kind: DataKind::Pdf,
+                columns: Vec::new(),
+            }],
+            refusal: None,
         });
     }
     if profile == "kml" {
@@ -1074,6 +1088,8 @@ pub struct Expected<'a> {
     pub rows: u64,
     pub columns: &'a [OutColumn],
     pub digests: Vec<String>,
+    /// The PDF report as laid out, for its read-back.
+    pub report: Option<&'a crate::report::Report>,
 }
 
 /// 'Pressure [kPa]' → ('Pressure', Some('kPa')): only a trailing ' [unit]' is read as the unit.
@@ -1753,6 +1769,15 @@ fn read_back(
             input.audit.len() as u64,
         )),
         DataKind::GeoJson => read_back_geojson(path, expected, file, &input.spatial),
+        DataKind::Pdf => Ok(match expected.report {
+            Some(report) => crate::report::read_back(path, file, report),
+            None => vec![check(
+                "RB-OPEN",
+                false,
+                "The report was not laid out before it was read back.".into(),
+                Some(file),
+            )],
+        }),
         DataKind::Kml => crate::kml::read_back(
             conn,
             &input.view,
@@ -2154,6 +2179,7 @@ fn read_back_geojson(
         rows: expected.rows,
         columns: &prop_columns,
         digests: props.iter().map(|&j| expected.digests[j].clone()).collect(),
+        report: None,
     };
     let got: Vec<Option<String>> = values
         .into_iter()
@@ -2166,7 +2192,7 @@ fn read_back_geojson(
 // ---------------------------------------------------------------------------------------------
 // Package text: README, issues and checksums
 
-fn text(v: &Value) -> String {
+pub(crate) fn text(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
         Value::Null => String::new(),
@@ -2630,6 +2656,18 @@ pub fn build_export(
 
     step("Writing", 0, progress)?;
     let digests = view_digests(conn, input)?;
+    let summary = json!({
+        "rowCount": input.row_count,
+        "columns": input.columns.iter().zip(&digests).map(|(c, d)| json!({ "name": c.name, "unit": c.unit, "type": c.typ, "sha256": d.view })).collect::<Vec<_>>(),
+    });
+    let view_digest = sha256_hex(canonical_json(&summary).as_bytes());
+    // The PDF report, laid out once for writing and again for reading back.
+    let exported: Vec<String> = digests.iter().map(|d| d.exported.clone()).collect();
+    let report = plan
+        .files
+        .iter()
+        .any(|f| f.kind == DataKind::Pdf)
+        .then(|| crate::report::report(input, &exported, &view_digest));
     // Each data file with the columns it holds and their digests over exported values.
     let shapes: Vec<(Vec<OutColumn>, Vec<String>)> = plan
         .files
@@ -2652,6 +2690,12 @@ pub fn build_export(
         match f.kind {
             DataKind::Csv => write_csv(conn, input, &f.columns, &path, cancel)?,
             DataKind::Parquet => write_parquet(conn, input, &path)?,
+            DataKind::Pdf => {
+                let report = report.as_ref().ok_or_else(|| {
+                    EngineError::internal("The report was not laid out before it was written.")
+                })?;
+                std::fs::write(&path, crate::pdf::write_pdf(&report.layout))?;
+            }
             DataKind::Xlsx => write_xlsx(conn, input, &plan, &f.columns, &digests, &path, cancel)?,
             DataKind::GeoJson => write_geojson(conn, input, &path, cancel)?,
             DataKind::Kml => crate::kml::write(
@@ -2709,6 +2753,7 @@ pub fn build_export(
         rows: input.row_count,
         columns: &shapes[k].0,
         digests: shapes[k].1.clone(),
+        report: report.as_ref(),
     };
     let mut data_checks: Vec<Value> = Vec::new();
     for (k, f) in plan.files.iter().enumerate() {
@@ -2730,11 +2775,6 @@ pub fn build_export(
             json!({ "id": c.id, "name": c.name, "header": c.header(), "type": c.typ, "unit": c.unit, "sha256": d.exported })
         })
         .collect();
-    let summary = json!({
-        "rowCount": input.row_count,
-        "columns": input.columns.iter().zip(&digests).map(|(c, d)| json!({ "name": c.name, "unit": c.unit, "type": c.typ, "sha256": d.view })).collect::<Vec<_>>(),
-    });
-    let view_digest = sha256_hex(canonical_json(&summary).as_bytes());
     let audit_text: String = input
         .audit
         .iter()
@@ -2968,7 +3008,7 @@ pub fn build_export(
 }
 
 /// The registry's version ('2026.1'), from the same file the TypeScript engine reads.
-fn registry_version() -> String {
+pub(crate) fn registry_version() -> String {
     serde_json::from_str::<Value>(REGISTRY_JSON)
         .ok()
         .and_then(|v| v["version"].as_str().map(String::from))

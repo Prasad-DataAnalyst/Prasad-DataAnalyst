@@ -30,7 +30,7 @@
   {
     "why": "unknown export profile",
     "base": 0,
-    "patch": [{ "op": "replace", "path": "/export/profile", "value": "pdf" }]
+    "patch": [{ "op": "replace", "path": "/export/profile", "value": "docx" }]
   },
   {
     "why": "negative baseline count",

@@ -196,6 +196,7 @@ const EXPORT_PROFILE_IDS = members<ExportProfileId>()([
   'kml',
   'flatgeobuf',
   'geopackage',
+  'pdf',
 ]);
 const VALIDATION_CHECK_IDS = members<ValidationCheck['id']>()([
   'RB-OPEN',
@@ -215,6 +216,9 @@ const VALIDATION_CHECK_IDS = members<ValidationCheck['id']>()([
   'RB-GPKG-STRUCTURE',
   'RB-GPKG-GEOMETRY',
   'RB-PARQUET-TYPES',
+  'RB-PDF-STRUCTURE',
+  'RB-PDF-TEXT',
+  'RB-PDF-CONTENT',
   'RB-PKG-CHECKSUMS',
   'RB-PKG-CONTENTS',
 ]);

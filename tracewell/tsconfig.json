@@ -40,6 +40,7 @@
       "@tw/formats-shapefile": ["./src/formats/shapefile/index.ts"],
       "@tw/formats-json": ["./src/formats/json/index.ts"],
       "@tw/formats-parquet": ["./src/formats/parquet/index.ts"],
+      "@tw/formats-pdf": ["./src/formats/pdf/index.ts"],
       "@tw/detect": ["./src/detect/index.ts"],
       "@tw/table": ["./src/table/index.ts"],
       "@tw/audit": ["./src/audit/index.ts"],

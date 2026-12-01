@@ -31,6 +31,7 @@ import {
 } from '@tw/formats-geopackage';
 import { readZip, sha256Hex, writeZip } from '@tw/io';
 import { openWorkbook } from '@tw/formats-xlsx';
+import { readPdf } from '@tw/formats-pdf';
 import {
   NO_CONVENTIONS,
   canonicalJson,
@@ -425,6 +426,35 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
     const csv = (r: ExportResult) => readZip(r.bytes as Uint8Array).read('data.csv');
     expect(csv(a)).toEqual(csv(b));
   });
+
+  it.each(CSV_FIXTURES)(
+    '%s: both engines write the same PDF report, line for line and place for place',
+    async (name) => {
+      const { nat, ref } = pairs.get(name) as { nat: string; ref: string };
+      const a = await native.client.awaitJob<ExportResult>(
+        await native.client.exportData({ datasetId: nat, profile: 'pdf' }),
+      );
+      const b = await reference.awaitJob<ExportResult>(await reference.exportData({ datasetId: ref, profile: 'pdf' }));
+      expect(
+        a.validation.checks.filter((c) => !c.ok),
+        'native checks',
+      ).toEqual([]);
+      expect([a.ok, b.ok]).toEqual([true, true]);
+      expect(a.validation.checks.map((c) => [c.id, c.file ?? ''])).toEqual(
+        b.validation.checks.map((c) => [c.id, c.file ?? '']),
+      );
+      expect(readBack.package(a.bytes as Uint8Array, a.manifest).filter((c) => !c.ok)).toEqual([]);
+      // Apart from what each engine's clock put in it, every line is the same text, in the same
+      // font and size, at the same place on the same page; the layout and writer are shown to give
+      // the same bytes by the golden file both engines' unit tests write.
+      const time = /\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d{3}Z)?/g;
+      const pages = (r: ExportResult, id: string) =>
+        readPdf(readZip(r.bytes as Uint8Array).read('report.pdf')).pages.map((p) =>
+          p.texts.map((t) => ({ ...t, text: t.text.replace(`(${id})`, '(dataset)').replace(time, '<time>') })),
+        );
+      expect(pages(a, nat)).toEqual(pages(b, ref));
+    },
+  );
 
   it('exports Excel workbooks the same way: long text, early dates, workbook sources and profile statuses', async () => {
     const folder = mkdtempSync(join(tmpdir(), 'tw-excel-export-'));
@@ -2170,7 +2200,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       e.saveRecipe({
         datasetId: golden[side],
         name: 'X',
-        export: { profile: 'pdf' as never, neutralizeFormulas: false },
+        export: { profile: 'docx' as never, neutralizeFormulas: false },
       }),
     );
     await refused((e, side) =>

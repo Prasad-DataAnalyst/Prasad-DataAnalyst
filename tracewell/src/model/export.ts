@@ -12,13 +12,13 @@ import type { Step } from './steps';
 import type { LogicalType } from './values';
 
 export type ExportProfileId =
-  'excel' | 'csv' | 'parquet' | 'geojson' | 'shapefile' | 'kml' | 'flatgeobuf' | 'geopackage';
+  'excel' | 'csv' | 'parquet' | 'geojson' | 'shapefile' | 'kml' | 'flatgeobuf' | 'geopackage' | 'pdf';
 
 export interface ExportProfile {
   id: ExportProfileId;
   label: string;
   destinations: string[];
-  dataExtension: '.xlsx' | '.csv' | '.parquet' | '.geojson' | '.shp' | '.kml' | '.fgb' | '.gpkg';
+  dataExtension: '.xlsx' | '.csv' | '.parquet' | '.geojson' | '.shp' | '.kml' | '.fgb' | '.gpkg' | '.pdf';
   description: string;
 }
 
@@ -75,6 +75,9 @@ export interface ValidationCheck {
     | 'RB-GPKG-STRUCTURE'
     | 'RB-GPKG-GEOMETRY'
     | 'RB-PARQUET-TYPES'
+    | 'RB-PDF-STRUCTURE'
+    | 'RB-PDF-TEXT'
+    | 'RB-PDF-CONTENT'
     | 'RB-PKG-CHECKSUMS'
     | 'RB-PKG-CONTENTS';
   ok: boolean;

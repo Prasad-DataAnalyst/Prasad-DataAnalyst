@@ -39,6 +39,7 @@ export type ModuleName =
   | 'formats-shapefile'
   | 'formats-json'
   | 'formats-parquet'
+  | 'formats-pdf'
   | 'detect'
   | 'table'
   | 'audit'
@@ -71,6 +72,7 @@ export const ALLOWED: Record<ModuleName, ModuleName[]> = {
   'formats-shapefile': ['model', 'io', 'geo'],
   'formats-json': ['model', 'io'],
   'formats-parquet': ['model'],
+  'formats-pdf': ['io'],
   detect: ['model', 'units'],
   table: ['model', 'io'],
   audit: ['model', 'io'],
@@ -105,6 +107,7 @@ export const ALLOWED: Record<ModuleName, ModuleName[]> = {
     'formats-flatgeobuf',
     'formats-geopackage',
     'formats-parquet',
+    'formats-pdf',
   ],
   project: ['model', 'io'],
   'ui-views': ['model', 'engine-api', 'ui-shell'],
@@ -156,6 +159,7 @@ export const ALLOWED_NPM: Record<ModuleName, string[]> = {
   'formats-shapefile': [],
   'formats-json': ['@streamparser/json'],
   'formats-parquet': ['hyparquet', 'hyparquet-writer'],
+  'formats-pdf': [],
   detect: [],
   table: [],
   audit: [],
@@ -196,6 +200,7 @@ const ENGINE_SIDE: ModuleName[] = [
   'formats-shapefile',
   'formats-json',
   'formats-parquet',
+  'formats-pdf',
   'ingest',
   'steps',
   'export',

@@ -55,6 +55,13 @@
       "destinations": ["QGIS", "ArcGIS Pro", "GDAL"],
       "dataExtension": ".gpkg",
       "description": "An OGC GeoPackage 1.2, an SQLite database that QGIS opens directly, in the coordinate reference system of the data, recorded by its EPSG code and its Well-Known Text: one layer named after the dataset, with one feature per row in row order, any mix of geometry kinds, heights where every position of a geometry has one, and every column as a typed field named \"Name [unit]\". No field-name or 2 GB limits."
+    },
+    {
+      "id": "pdf",
+      "label": "Report for reading and sign-off (PDF)",
+      "destinations": ["Any PDF reader", "Web browsers", "Printers"],
+      "dataExtension": ".pdf",
+      "description": "A PDF report on A4 pages: what the dataset is and where it came from, the rule packs and steps applied, each column with the SHA-256 of its values, the issues found and every entry of the audit log with its reason. It describes the data and does not hold it; the package keeps the manifest, the audit log and the issues list beside it."
     }
   ]
 }

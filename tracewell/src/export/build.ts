@@ -29,6 +29,7 @@ import {
   type ValidationCheck,
   type Conventions,
 } from '@tw/model';
+import { layoutReport } from '@tw/formats-pdf';
 import { esriWkt } from '@tw/geo';
 import { columnDigest, viewDigest, type View } from '@tw/table';
 import {
@@ -43,6 +44,7 @@ import {
 import { headerFor } from './profiles';
 import { readBack, type ShapefileParts } from './readback';
 import { issuesCsv, renderReadme } from './readme';
+import { reportChecksums, reportDoc } from './report';
 import { expectedShape, type ExpectedShape } from './shape';
 import { analyseFgb, expectedFgbGeometries, fgbColumns, fgbCrs, fgbFeatures } from './flatgeobuf';
 import {
@@ -259,6 +261,8 @@ function writeFiles(input: ExportInput, plan: ExportPlan, writers: ExportWriters
         };
         return { ...one, bytes: writers.geopackage(header, gpkgFeatures(view, source, columns, a.z)) };
       }
+      case 'pdf':
+        return { ...one, bytes: writers.pdf(reportLayout(input)) };
       case 'csv':
         return {
           ...one,
@@ -283,6 +287,11 @@ function writeFiles(input: ExportInput, plan: ExportPlan, writers: ExportWriters
       }
     }
   });
+}
+
+/** The report's layout: the document of every column of the output, laid out (SAD decision D-25). */
+function reportLayout(input: ExportInput) {
+  return layoutReport(reportDoc(input, expectedShape(input.view).columns, viewDigest(input.view).sha256));
 }
 
 /** The files of a written data file, as a reader finds them by path. */
@@ -340,6 +349,14 @@ async function validateFile(
         prj: esriWkt(code) ?? '',
         shapeType: shapes.shapeType,
         geometrySha256: columnDigest(expectedShapes(input.view, source, shapes)),
+      });
+    }
+    case 'pdf': {
+      const columns = expectedShape(input.view).columns;
+      const digest = viewDigest(input.view).sha256;
+      return readBack.pdf(bytes, file.path, {
+        layout: reportLayout(input),
+        checksums: reportChecksums(input, columns, digest),
       });
     }
     case 'csv':

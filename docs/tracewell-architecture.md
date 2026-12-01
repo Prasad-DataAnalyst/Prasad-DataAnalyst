@@ -297,6 +297,27 @@ Requirement IDs (FR-_, NFR-_, UI-*) refer to the PRD.
 - A third-party bill-of-materials generator. It would add development dependencies that run code during the build, against the posture of section 12, to produce what a short script writes deterministically.
 - SPDX documents instead of CycloneDX. Either would serve; CycloneDX carries checksums and the dependency graph compactly, and common vulnerability tools read it.
 
+### 3.14 Decision D-25 (slice 5): a PDF report in the standard fonts, the same bytes from both engines
+
+**Context.** FR-EXP-01 lists a PDF report among the destination profiles. It is a document a manager, reviewer or verifier reads, prints and signs: what a dataset is, where it came from, how it was checked and changed, and what was decided. The other profiles deliver data for programs; this one delivers an account for people. Like every profile, it must be read back before it is offered, and both engines must write it alike.
+
+**Decision.**
+
+- **A profile like the others.** `pdf` writes `report.pdf` into the usual package, beside README.txt, manifest.json, audit.jsonl, issues.csv and CHECKSUMS.sha256. The report describes the data and does not hold it; the manifest's column digests and data digest tie it to the exact output. It is never refused and needs no substitution.
+- **Content.** A title and subtitle (project, export, time, owner, version), then a Summary: dataset, rows, columns, excluded rows, open issues, the conventions and latest sign-off when there are any, the unit registry and the data digest. Then Sources, Rule packs, Steps, Assumptions, Columns (each with the SHA-256 of its values), Issues, Decisions (every audit entry: number, time, who, action, reason) and a closing note on how to verify the package. It is built from the same input as the package's other files, so it agrees with them.
+- **Standard fonts.** Helvetica, Helvetica-Bold and Courier, which every PDF reader has, are named and not embedded, in WinAnsiEncoding. Text is composed (NFC) and white space joined, and Tracewell's own symbols (−, →, ≤, ≥, ≠) are spelled out. Any other character the fonts lack shows as "?", and a note at the top says how many and that the package's files hold the exact text. The document information (title, author, subject) is UTF-16 and keeps every character.
+- **Exact layout.** A4 pages, every length a whole number of thousandths of a point and every font size a whole point, and widths from Adobe's metrics of the standard fonts: the layout is integer arithmetic. Tables repeat their header on each page they run to, a heading stays with the first lines that follow it, and pages are numbered.
+- **Reproducible bytes.** The only time in the file is the export's, and nothing is random: the document ID is a digest of the file before it. Content streams are not compressed, since two deflate implementations need not agree. Both engines therefore write the same bytes for the same document. A golden file, which both engines' unit tests write, proves it; the parity suite shows both build the same document from the same project.
+- **Read-back.** In each engine, a reader apart from the writer checks four things. `RB-OPEN`: the file opens, with its cross-reference table, every object where the table puts it, and the page tree. `RB-PDF-STRUCTURE`: A4 pages in the three fonts, and the document information. `RB-PDF-TEXT`: every line in its font, size and place, as laid out. `RB-PDF-CONTENT`: the report names the data digest and every source, rule-pack and column checksum. In the browser tests, pypdf and poppler read the file independently and find every column digest.
+
+**Consequences.** The Export centre offers "Report for reading and sign-off (PDF)" for every dataset, and recipes can name it. A report runs to as many pages as the audit log needs, and the file grows with it, uncompressed. The report is not tagged for screen readers (PDF/UA) and cannot show non-Latin scripts. Both wait for an embedded Unicode font, which comes with the interface's translation work (UI-09) and its right-to-left shaping.
+
+**Rejected.**
+
+- Printing the web view to PDF. It would depend on the browser and its fonts, could not be read back or checked, and would differ between the editions.
+- A PDF library. None of the small ones writes the same bytes in both languages, and a large one would bring code into the bundle for little more than this report needs.
+- Embedding a Unicode font now. It would add about half a megabyte to every report, or need a font subsetter in both engines, and still could not set right-to-left scripts without shaping.
+
 ## 4. Long-term architecture
 
 ### 4.1 Editions and runtimes
@@ -397,6 +418,7 @@ tracewell/
 │   ├── formats/shapefile/  # importer of a zipped Shapefile (.shp, .dbf, .prj, .cpg)
 │   ├── formats/json/       # streaming JSON records reader (array, JSON Lines, wrapped API response)
 │   ├── formats/parquet/    # Parquet writer, read-back reader, row-group importer
+│   ├── formats/pdf/        # PDF report layout and writer in the standard fonts, and its read-back reader (D-25)
 │   ├── detect/             # type/unit/role/null-marker/date-format/timezone detection; value parsers
 │   ├── table/              # column store, TableBuilder, RowSet, Overlay, View, digests
 │   ├── audit/              # hash-chained append-only log
@@ -417,7 +439,7 @@ tracewell/
 │   ├── architecture/       # boundaries.test.ts (import allow-list)
 │   ├── conformance/        # engine-agnostic workflow scenarios over EngineApi
 │   ├── e2e/                # Playwright specs and shared offline-guard fixture
-│   └── oracle/             # canonical.py, check_csv.py, check_xlsx.py, check_geojson.py, check_geopackage.py, check_package.py, lo_roundtrip.sh
+│   └── oracle/             # canonical.py, check_csv.py, check_xlsx.py, check_geojson.py, check_geopackage.py, check_pdf.py, check_package.py, lo_roundtrip.sh
 └── scripts/
     ├── test-all.mjs        # the single command
     ├── check-hygiene.mjs   # forbidden-name scan (patterns stored as SHA-256 token hashes)
@@ -458,6 +480,7 @@ Modules with the same build order can be built in parallel. Lower numbers come f
 | 2     | formats-shapefile  | `src/formats/shapefile`                            | model, io, geo                                                                            |
 | 2     | formats-json    | `src/formats/json`                                    | model, io, @streamparser/json                                                             |
 | 2     | formats-parquet | `src/formats/parquet`                                 | model, hyparquet, hyparquet-writer                                                        |
+| 2     | formats-pdf     | `src/formats/pdf`                                     | io                                                                                        |
 | 2     | detect          | `src/detect`                                          | model, units                                                                              |
 | 2     | table           | `src/table`                                           | model, io                                                                                 |
 | 2     | audit           | `src/audit`                                           | model, io                                                                                 |
@@ -465,7 +488,7 @@ Modules with the same build order can be built in parallel. Lower numbers come f
 | 3     | ingest          | `src/ingest`                                          | model, io, detect, table, formats-csv, formats-xlsx, formats-geojson, formats-json, formats-parquet, formats-flatgeobuf, formats-geopackage, formats-kml, formats-shapefile |
 | 3     | rules           | `src/rules`                                           | model, io, table, units, geo                                                              |
 | 3     | steps           | `src/steps`                                           | model, table, units, geo                                                                  |
-| 3     | export          | `src/export`                                          | model, io, table, units, geo, formats-csv, formats-xlsx, formats-geojson, formats-kml, formats-flatgeobuf, formats-geopackage, formats-parquet |
+| 3     | export          | `src/export`                                          | model, io, table, units, geo, formats-csv, formats-xlsx, formats-geojson, formats-kml, formats-flatgeobuf, formats-geopackage, formats-parquet, formats-pdf |
 | 3     | project         | `src/project`                                         | model, io                                                                                 |
 | 3     | ui-views        | `src/ui-views`                                        | model, engine-api, ui-shell, @tanstack/react-virtual, maplibre-gl, pmtiles                |
 | 4     | engine          | `src/engine`                                          | model, io, units, geo, engine-api, table, audit, ingest, rules, steps, export, project    |
@@ -901,6 +924,7 @@ Digests drive export read-back, `.twp` replay verification, the conformance suit
 | `kml`     | Google Earth (KML)                   | KML 2.2 (OGC 07-147r2, slice 3) in WGS 84, details below. Read-back adds `RB-KML-STRUCTURE` and `RB-KML-GEOMETRY` |
 | `flatgeobuf` | QGIS / ArcGIS / GDAL (FlatGeobuf) | FlatGeobuf 3 (slice 3) in the CRS of the data, details below; also what a Shapefile past 2 GB is delivered as (FR-EXP-03). Read-back adds `RB-FGB-STRUCTURE` and `RB-FGB-GEOMETRY` |
 | `geopackage` | QGIS / ArcGIS / GDAL (GeoPackage) | OGC GeoPackage 1.2 (slice 3, decision D-16) in the CRS of the data, details below. Read-back adds `RB-GPKG-STRUCTURE` and `RB-GPKG-GEOMETRY` |
+| `pdf`     | Report for reading and sign-off (PDF) | A PDF 1.7 report on A4 pages (slice 5, decision D-25) that describes the data and does not hold it, details below. Read-back adds `RB-PDF-STRUCTURE`, `RB-PDF-TEXT` and `RB-PDF-CONTENT` |
 
 Excel profile details:
 
@@ -949,6 +973,13 @@ GeoPackage profile details:
 - **Substitutions (`TW-EXP-002`):** a geometry without a valid shape leaves its feature without a geometry; a position with more than three numbers keeps its first three; a geometry with heights at some positions only is written without them.
 - **Read-back:** the product's SQLite reader, apart from the writer, checks the application ID and version, the three systems and the data's with its code and WKT, the one layer with its identifier, time and system, the geometry column's row, the declared types of the feature ID, geometry and fields, feature IDs 1, 2, 3… in order, every geometry's SRS ID, type, envelope and empty flag, the layer's extent and `sqlite_sequence`; the field names, the values by column digest, and every geometry against its row's, coordinate for coordinate. The native read-back reads one page at a time. The browser tests add SQLite itself as an independent reader (Python's sqlite3, with its integrity and foreign key checks and a WKB decoder of its own), and the parity suite requires both engines to write the same bytes but for the export time.
 
+PDF report profile details (decision D-25):
+
+- **File:** `report.pdf`, PDF 1.7 with a classic cross-reference table, A4 pages, and the standard fonts Helvetica, Helvetica-Bold and Courier in WinAnsiEncoding, named and not embedded. The document information gives the title "Data report: <dataset>", the owner as author, the export as subject, and the export's time.
+- **Content:** the title and subtitle; Summary; Sources (file, size, SHA-256); Rule packs (ID, version, SHA-256); Steps; Assumptions; Columns (header `Name [unit]`, type and the SHA-256 of the values, as the manifest gives them); Issues (severity, rule, title and message, open of flagged, status); Decisions (every audit entry); and a note on verifying the package. Checksums are set in Courier, one to a line.
+- **Characters:** a character outside WinAnsiEncoding is spelled out when it is one of Tracewell's own symbols and shown as "?" otherwise, with a note at the top that counts them.
+- **Read-back:** a reader apart from the writer checks the cross-reference table, every object and the page tree; the A4 pages, fonts and document information; every line against the layout, in its font, size and place; and that the report names the data digest and every source, rule-pack and column checksum.
+
 ### 10.2 Pipeline
 
 ```text
@@ -985,6 +1016,9 @@ On any failure, no package is offered. The validation report is shown, and `TW-E
 | RB-GPKG-GEOMETRY     | Every feature's geometry equals its row's, heights where every position of the geometry has one, coordinate for coordinate |
 | RB-GEOJSON-STRUCTURE | FeatureCollection, feature count, no `crs` member, positions within WGS84 bounds, rings closed with ≥ 4 positions, coordinate order consistent with the source |
 | RB-PARQUET-TYPES     | Every column has the physical and converted (or logical) type of its logical type; other writers' equivalent annotations are accepted (DuckDB's `INT_64`)      |
+| RB-PDF-STRUCTURE     | As many A4 pages as were laid out, the three standard fonts in WinAnsiEncoding on every page, and the document's title, author, subject, creator and time |
+| RB-PDF-TEXT          | Every line of every page reads back as laid out: the same text in the same font and size at the same place |
+| RB-PDF-CONTENT       | The report names the data digest and the SHA-256 of every source, rule-pack and column, each on a line of its own |
 | RB-PKG-CHECKSUMS     | Every package entry matches `CHECKSUMS.sha256` (compatible with `sha256sum -c`)                                                                                |
 | RB-PKG-CONTENTS      | Manifest validates against its schema; the README lists every source and its checksum, the rule-packs and the open warnings                                    |
 
@@ -1352,7 +1386,7 @@ Other menus from the PRD (Analysis, Map, Reports, Tools) appear when they have c
 | **2**                 | Native headless engine (Rust + DuckDB + Parquet) behind `stdioTransport`; conformance parity on slice 1 scenarios; 10 GB benchmark; Parquet working files and `.twp` caches (FR-IMP-09); recipes `.twr` with "only new or changed issues" (FR-RCP-01..03); autosave/crash recovery journal (OPFS / disk); `.xls`, Parquet and JSON import; Parquet export profile; mapping templates (FR-IMP-06); data health score (FR-VAL-05); CSV formula neutralisation | Parity suite green on both engines; benchmark published                   |
 | **3**                 | CRS transformation (one exact implementation in both engines, decision D-15: done, the `transform_crs` step in both engines and the UI); map view with MapLibre and offline PMTiles, linked to the grid, and the draw-an-area filter (done, section 15); density view for large point sets (FR-MAP-03; done, section 15); the Shapefile export profile for QGIS and ArcGIS with its rules (FR-EXP-04; done, section 10.1); the Google Earth (KML) profile (done, section 10.1); the FlatGeobuf profile, which also replaces a Shapefile past 2 GB (FR-EXP-03; done, section 10.1); the GeoPackage profile on an SQLite file format writer and reader of our own (done, section 10.1, decision D-16); spatial import formats (FlatGeobuf, KML/KMZ, zipped Shapefiles and GeoPackage done, FR-IMP-02)                                                                                                                                                                                                     | Spatial reference cases; GDAL read-back                                   |
 | **4**                 | Conventions engine (FR-CNV; done: project conventions, section 7.5a; per contract and per rule-pack, decision D-23); signed `.twrules` rule-packs with offline install and policy lock (FR-RUL-01/02/04; done, decision D-17); local profiles with roles, Reviewer mode, sign-off stamps, assignment (FR-AUD-03/04; done, decision D-18); comparison view (FR-AUD-05; done, decision D-19); time-series resampling (FR-PRC-03; done, decision D-20); joins and calculated fields (FR-PRC-04; done, decisions D-21 and D-22)                                                                                               | Rule-pack signature tests; method reference cases                         |
-| **5**                 | Tauri desktop shell on a Windows build runner; installers (per-user, MSI, portable); code signing; software bill of materials (NFR-08; done, decision D-24); dockable panels, command palette (UI-06; done, section 15), saved layouts, i18n/RTL; full WCAG 2.2 AA audit; PDF report                                                                                                                                                                        | R0 exit: core suite green, 10 GB benchmark met, messy-file library passes |
+| **5**                 | Tauri desktop shell on a Windows build runner; installers (per-user, MSI, portable); code signing; software bill of materials (NFR-08; done, decision D-24); dockable panels, command palette (UI-06; done, section 15), saved layouts, i18n/RTL; full WCAG 2.2 AA audit; PDF report (FR-EXP-01; done, decision D-25)                                                                                                                                       | R0 exit: core suite green, 10 GB benchmark met, messy-file library passes |
 
 ---
 

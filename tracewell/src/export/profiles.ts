@@ -11,6 +11,7 @@ const PROFILE_IDS: readonly ExportProfileId[] = [
   'kml',
   'flatgeobuf',
   'geopackage',
+  'pdf',
 ];
 const EXTENSIONS: readonly ExportProfile['dataExtension'][] = [
   '.xlsx',
@@ -21,6 +22,7 @@ const EXTENSIONS: readonly ExportProfile['dataExtension'][] = [
   '.kml',
   '.fgb',
   '.gpkg',
+  '.pdf',
 ];
 
 function broken(message: string): EngineError {

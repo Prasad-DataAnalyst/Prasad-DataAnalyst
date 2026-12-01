@@ -45,7 +45,7 @@
       {
         "op": "replace",
         "path": "/profile",
-        "value": "pdf"
+        "value": "docx"
       }
     ]
   },

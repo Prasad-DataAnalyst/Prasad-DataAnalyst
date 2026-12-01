@@ -1,0 +1,559 @@
+%PDF-1.7
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /Lang (en) /ViewerPreferences << /DisplayDocTitle true >> >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [7 0 R 9 0 R 11 0 R] /Count 3 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>
+endobj
+6 0 obj
+<< /Title <FEFF00440061007400610020007200650070006F00720074003A002000D80072006500730075006E0064002020130020004E006F0072007400680020005300650061002000770065006C006C007300200032003000320036> /Author <FEFF00500072006100730061006400200028005000720061007300610064002D00440061007400610041006E0061006C0079007300740029> /Subject <FEFF0054007200610063006500770065006C006C0020006500780070006F007200740020006500370020006F006600200064006100740061007300650074002000640031> /Creator <FEFF0054007200610063006500770065006C006C0020004400610074006100200057006F0072006B00620065006E0063006800200030002E0031002E0030> /Producer <FEFF0054007200610063006500770065006C006C0020004400610074006100200057006F0072006B00620065006E0063006800200030002E0031002E0030> /CreationDate (D:20261201102030Z) /ModDate (D:20261201102030Z) >>
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.276 841.89] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 8 0 R >>
+endobj
+8 0 obj
+<< /Length 7299 >>
+stream
+0 g BT /F2 16 Tf 48 777.89 Td (Data report: A dataset with a name long enough to wrap onto a) Tj ET
+0 g BT /F2 16 Tf 48 757.89 Td (second line of the title, \330resund \226 North Sea wells 2026) Tj ET
+0.4 g BT /F1 9 Tf 48 740.89 Td (Project Golden \(p1\)) Tj ET
+0.4 g BT /F1 9 Tf 48 728.89 Td (Export e7, created 2026-12-01T10:20:30.123Z by Prasad \(Prasad-DataAnalyst\) with Tracewell 0.1.0) Tj ET
+0 g BT /F1 9 Tf 48 710.89 Td (4 characters are outside the character set of the standard PDF fonts and shown as ?. manifest.json, issues.csv and) Tj ET
+0 g BT /F1 9 Tf 48 698.89 Td (audit.jsonl in the package hold the exact text.) Tj ET
+0 g BT /F1 9 Tf 48 680.89 Td (A note before the sections, in the body style.) Tj ET
+0 g BT /F2 11 Tf 48 656.89 Td (Summary) Tj ET
+0 g BT /F2 8 Tf 48 644.89 Td (Rows) Tj ET
+0 g BT /F1 8 Tf 178 644.89 Td (12,345) Tj ET
+0 g BT /F2 8 Tf 48 632.89 Td (Conventions) Tj ET
+0 g BT /F1 8 Tf 178 632.89 Td (standard conditions 15 \260C and 101.325 kPa, energy in GJ) Tj ET
+0 g BT /F2 8 Tf 48 620.89 Td (Data digest) Tj ET
+0 g BT /F1 8 Tf 178 620.89 Td (00000000000000000000000000000000000000000000009b851eb7fbebb848c5) Tj ET
+0 g BT /F2 8 Tf 48 608.89 Td (Characters the fonts lack) Tj ET
+0 g BT /F1 8 Tf 178 608.89 Td (CO?, ?p and ??) Tj ET
+0 g BT /F2 11 Tf 48 583.89 Td (Sources) Tj ET
+0 g BT /F2 8 Tf 48 571.89 Td (File) Tj ET
+0 g BT /F2 8 Tf 221.276 571.89 Td (Size) Tj ET
+0 g BT /F2 8 Tf 271.276 571.89 Td (SHA-256) Tj ET
+0 g BT /F2 8 Tf 221.276 561.89 Td (\(bytes\)) Tj ET
+0.7 G 0.5 w 48 558.89 m 547.276 558.89 l S
+0 g BT /F1 8 Tf 48 547.89 Td (daily_production_field_a_2026.csv) Tj ET
+0 g BT /F1 8 Tf 221.276 547.89 Td (1048576) Tj ET
+0 g BT /F3 7 Tf 271.276 547.89 Td (00000000000000000000000000000000000000000000048d159e242af37bc000) Tj ET
+0 g BT /F1 8 Tf 48 535.89 Td (wells.xlsx) Tj ET
+0 g BT /F1 8 Tf 221.276 535.89 Td (20480) Tj ET
+0 g BT /F3 7 Tf 271.276 535.89 Td (0000000000000000000000000000000000000000000015b38e38d78e1e8cf203) Tj ET
+0 g BT /F2 11 Tf 48 510.89 Td (Assumptions) Tj ET
+0 g BT /F1 9 Tf 48 497.89 Td (No assumptions.) Tj ET
+0 g BT /F2 11 Tf 48 470.89 Td (About this report) Tj ET
+0 g BT /F1 9 Tf 48 457.89 Td (Tracewell wrote this report from the dataset's output view. It describes the data; it does not hold it.) Tj ET
+0 g BT /F1 9 Tf 48 442.89 Td (A second paragraph, which is long enough to need a second line when it is set at nine points across the width of the page.) Tj ET
+0 g BT /F2 11 Tf 48 415.89 Td (Decisions) Tj ET
+0 g BT /F2 8 Tf 48 403.89 Td (No.) Tj ET
+0 g BT /F2 8 Tf 78 403.89 Td (Time \(UTC\)) Tj ET
+0 g BT /F2 8 Tf 158 403.89 Td (By) Tj ET
+0 g BT /F2 8 Tf 263 403.89 Td (Action) Tj ET
+0 g BT /F2 8 Tf 358 403.89 Td (Reason) Tj ET
+0.7 G 0.5 w 48 400.89 m 547.276 400.89 l S
+0 g BT /F1 8 Tf 48 389.89 Td (1) Tj ET
+0 g BT /F1 8 Tf 78 389.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 389.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 389.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 389.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 379.89 Td (10:01:00) Tj ET
+0 g BT /F1 8 Tf 48 367.89 Td (2) Tj ET
+0 g BT /F1 8 Tf 78 367.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 367.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 367.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 367.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 357.89 Td (10:02:00) Tj ET
+0 g BT /F1 8 Tf 48 345.89 Td (3) Tj ET
+0 g BT /F1 8 Tf 78 345.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 345.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 345.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 345.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 335.89 Td (10:03:00) Tj ET
+0 g BT /F1 8 Tf 48 323.89 Td (4) Tj ET
+0 g BT /F1 8 Tf 78 323.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 323.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 323.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 323.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 313.89 Td (10:04:00) Tj ET
+0 g BT /F1 8 Tf 48 301.89 Td (5) Tj ET
+0 g BT /F1 8 Tf 78 301.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 301.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 301.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 301.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 291.89 Td (10:05:00) Tj ET
+0 g BT /F1 8 Tf 48 279.89 Td (6) Tj ET
+0 g BT /F1 8 Tf 78 279.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 279.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 279.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 279.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 269.89 Td (10:06:00) Tj ET
+0 g BT /F1 8 Tf 48 257.89 Td (7) Tj ET
+0 g BT /F1 8 Tf 78 257.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 257.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 257.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 257.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 247.89 Td (10:07:00) Tj ET
+0 g BT /F1 8 Tf 48 235.89 Td (8) Tj ET
+0 g BT /F1 8 Tf 78 235.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 235.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 235.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 235.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 225.89 Td (10:08:00) Tj ET
+0 g BT /F1 8 Tf 48 213.89 Td (9) Tj ET
+0 g BT /F1 8 Tf 78 213.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 213.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 213.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 213.89 Td (A reason long enough to wrap in its cell, with) Tj ET
+0 g BT /F1 8 Tf 78 203.89 Td (10:09:00) Tj ET
+0 g BT /F1 8 Tf 358 203.89 Td (\(parentheses\), a backslash \\ and symbols: 5 <= 6) Tj ET
+0 g BT /F1 8 Tf 358 193.89 Td (-> ok, \20012.50 \227 \223quoted\224 \233 next.) Tj ET
+0 g BT /F1 8 Tf 48 181.89 Td (10) Tj ET
+0 g BT /F1 8 Tf 78 181.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 181.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 181.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 181.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 171.89 Td (10:10:00) Tj ET
+0 g BT /F1 8 Tf 48 159.89 Td (11) Tj ET
+0 g BT /F1 8 Tf 78 159.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 159.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 159.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 159.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 149.89 Td (10:11:00) Tj ET
+0 g BT /F1 8 Tf 48 137.89 Td (12) Tj ET
+0 g BT /F1 8 Tf 78 137.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 137.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 137.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 137.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 127.89 Td (10:12:00) Tj ET
+0 g BT /F1 8 Tf 48 115.89 Td (13) Tj ET
+0 g BT /F1 8 Tf 78 115.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 115.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 115.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 115.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 105.89 Td (10:13:00) Tj ET
+0 g BT /F1 8 Tf 48 93.89 Td (14) Tj ET
+0 g BT /F1 8 Tf 78 93.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 93.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 93.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 93.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 83.89 Td (10:14:00) Tj ET
+0 g BT /F1 8 Tf 48 71.89 Td (15) Tj ET
+0 g BT /F1 8 Tf 78 71.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 71.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 71.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 71.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 61.89 Td (10:15:00) Tj ET
+0.4 g BT /F1 7 Tf 48 30 Td (Tracewell export e7) Tj ET
+0.4 g BT /F1 7 Tf 511.471 30 Td (Page 1 of 3) Tj ET
+endstream
+endobj
+9 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.276 841.89] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 10 0 R >>
+endobj
+10 0 obj
+<< /Length 9972 >>
+stream
+0 g BT /F2 8 Tf 48 785.89 Td (No.) Tj ET
+0 g BT /F2 8 Tf 78 785.89 Td (Time \(UTC\)) Tj ET
+0 g BT /F2 8 Tf 158 785.89 Td (By) Tj ET
+0 g BT /F2 8 Tf 263 785.89 Td (Action) Tj ET
+0 g BT /F2 8 Tf 358 785.89 Td (Reason) Tj ET
+0.7 G 0.5 w 48 782.89 m 547.276 782.89 l S
+0 g BT /F1 8 Tf 48 771.89 Td (16) Tj ET
+0 g BT /F1 8 Tf 78 771.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 771.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 771.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 771.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 761.89 Td (10:16:00) Tj ET
+0 g BT /F1 8 Tf 48 749.89 Td (17) Tj ET
+0 g BT /F1 8 Tf 78 749.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 749.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 749.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 749.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 739.89 Td (10:17:00) Tj ET
+0 g BT /F1 8 Tf 48 727.89 Td (18) Tj ET
+0 g BT /F1 8 Tf 78 727.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 727.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 727.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 727.89 Td (A reason long enough to wrap in its cell, with) Tj ET
+0 g BT /F1 8 Tf 78 717.89 Td (10:18:00) Tj ET
+0 g BT /F1 8 Tf 358 717.89 Td (\(parentheses\), a backslash \\ and symbols: 5 <= 6) Tj ET
+0 g BT /F1 8 Tf 358 707.89 Td (-> ok, \20012.50 \227 \223quoted\224 \233 next.) Tj ET
+0 g BT /F1 8 Tf 48 695.89 Td (19) Tj ET
+0 g BT /F1 8 Tf 78 695.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 695.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 695.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 695.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 685.89 Td (10:19:00) Tj ET
+0 g BT /F1 8 Tf 48 673.89 Td (20) Tj ET
+0 g BT /F1 8 Tf 78 673.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 673.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 673.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 673.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 663.89 Td (10:20:00) Tj ET
+0 g BT /F1 8 Tf 48 651.89 Td (21) Tj ET
+0 g BT /F1 8 Tf 78 651.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 651.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 651.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 651.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 641.89 Td (10:21:00) Tj ET
+0 g BT /F1 8 Tf 48 629.89 Td (22) Tj ET
+0 g BT /F1 8 Tf 78 629.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 629.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 629.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 629.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 619.89 Td (10:22:00) Tj ET
+0 g BT /F1 8 Tf 48 607.89 Td (23) Tj ET
+0 g BT /F1 8 Tf 78 607.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 607.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 607.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 607.89 Td (Unbroken:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx) Tj ET
+0 g BT /F1 8 Tf 78 597.89 Td (10:23:00) Tj ET
+0 g BT /F1 8 Tf 358 597.89 Td (xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx) Tj ET
+0 g BT /F1 8 Tf 358 587.89 Td (xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx) Tj ET
+0 g BT /F1 8 Tf 358 577.89 Td (xxxxxxxxxxxxxx) Tj ET
+0 g BT /F1 8 Tf 48 565.89 Td (24) Tj ET
+0 g BT /F1 8 Tf 78 565.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 565.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 565.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 565.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 555.89 Td (10:24:00) Tj ET
+0 g BT /F1 8 Tf 48 543.89 Td (25) Tj ET
+0 g BT /F1 8 Tf 78 543.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 543.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 543.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 543.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 533.89 Td (10:25:00) Tj ET
+0 g BT /F1 8 Tf 48 521.89 Td (26) Tj ET
+0 g BT /F1 8 Tf 78 521.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 521.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 521.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 521.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 511.89 Td (10:26:00) Tj ET
+0 g BT /F1 8 Tf 48 499.89 Td (27) Tj ET
+0 g BT /F1 8 Tf 78 499.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 499.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 499.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 499.89 Td (A reason long enough to wrap in its cell, with) Tj ET
+0 g BT /F1 8 Tf 78 489.89 Td (10:27:00) Tj ET
+0 g BT /F1 8 Tf 358 489.89 Td (\(parentheses\), a backslash \\ and symbols: 5 <= 6) Tj ET
+0 g BT /F1 8 Tf 358 479.89 Td (-> ok, \20012.50 \227 \223quoted\224 \233 next.) Tj ET
+0 g BT /F1 8 Tf 48 467.89 Td (28) Tj ET
+0 g BT /F1 8 Tf 78 467.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 467.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 467.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 467.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 457.89 Td (10:28:00) Tj ET
+0 g BT /F1 8 Tf 48 445.89 Td (29) Tj ET
+0 g BT /F1 8 Tf 78 445.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 445.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 445.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 445.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 435.89 Td (10:29:00) Tj ET
+0 g BT /F1 8 Tf 48 423.89 Td (30) Tj ET
+0 g BT /F1 8 Tf 78 423.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 423.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 423.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 423.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 413.89 Td (10:30:00) Tj ET
+0 g BT /F1 8 Tf 48 401.89 Td (31) Tj ET
+0 g BT /F1 8 Tf 78 401.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 401.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 401.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 401.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 391.89 Td (10:31:00) Tj ET
+0 g BT /F1 8 Tf 48 379.89 Td (32) Tj ET
+0 g BT /F1 8 Tf 78 379.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 379.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 379.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 379.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 369.89 Td (10:32:00) Tj ET
+0 g BT /F1 8 Tf 48 357.89 Td (33) Tj ET
+0 g BT /F1 8 Tf 78 357.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 357.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 357.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 357.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 347.89 Td (10:33:00) Tj ET
+0 g BT /F1 8 Tf 48 335.89 Td (34) Tj ET
+0 g BT /F1 8 Tf 78 335.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 335.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 335.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 335.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 325.89 Td (10:34:00) Tj ET
+0 g BT /F1 8 Tf 48 313.89 Td (35) Tj ET
+0 g BT /F1 8 Tf 78 313.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 313.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 313.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 313.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 303.89 Td (10:35:00) Tj ET
+0 g BT /F1 8 Tf 48 291.89 Td (36) Tj ET
+0 g BT /F1 8 Tf 78 291.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 291.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 291.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 291.89 Td (A reason long enough to wrap in its cell, with) Tj ET
+0 g BT /F1 8 Tf 78 281.89 Td (10:36:00) Tj ET
+0 g BT /F1 8 Tf 358 281.89 Td (\(parentheses\), a backslash \\ and symbols: 5 <= 6) Tj ET
+0 g BT /F1 8 Tf 358 271.89 Td (-> ok, \20012.50 \227 \223quoted\224 \233 next.) Tj ET
+0 g BT /F1 8 Tf 48 259.89 Td (37) Tj ET
+0 g BT /F1 8 Tf 78 259.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 259.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 259.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 259.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 249.89 Td (10:37:00) Tj ET
+0 g BT /F1 8 Tf 48 237.89 Td (38) Tj ET
+0 g BT /F1 8 Tf 78 237.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 237.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 237.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 237.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 227.89 Td (10:38:00) Tj ET
+0 g BT /F1 8 Tf 48 215.89 Td (39) Tj ET
+0 g BT /F1 8 Tf 78 215.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 215.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 215.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 215.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 205.89 Td (10:39:00) Tj ET
+0 g BT /F1 8 Tf 48 193.89 Td (40) Tj ET
+0 g BT /F1 8 Tf 78 193.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 193.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 193.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 193.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 183.89 Td (10:40:00) Tj ET
+0 g BT /F1 8 Tf 48 171.89 Td (41) Tj ET
+0 g BT /F1 8 Tf 78 171.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 171.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 171.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 171.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 161.89 Td (10:41:00) Tj ET
+0 g BT /F1 8 Tf 48 149.89 Td (42) Tj ET
+0 g BT /F1 8 Tf 78 149.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 149.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 149.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 149.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 139.89 Td (10:42:00) Tj ET
+0 g BT /F1 8 Tf 48 127.89 Td (43) Tj ET
+0 g BT /F1 8 Tf 78 127.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 127.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 127.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 127.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 117.89 Td (10:43:00) Tj ET
+0 g BT /F1 8 Tf 48 105.89 Td (44) Tj ET
+0 g BT /F1 8 Tf 78 105.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 105.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 105.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 105.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 95.89 Td (10:44:00) Tj ET
+0 g BT /F1 8 Tf 48 83.89 Td (45) Tj ET
+0 g BT /F1 8 Tf 78 83.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 83.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 83.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 83.89 Td (A reason long enough to wrap in its cell, with) Tj ET
+0 g BT /F1 8 Tf 78 73.89 Td (10:45:00) Tj ET
+0 g BT /F1 8 Tf 358 73.89 Td (\(parentheses\), a backslash \\ and symbols: 5 <= 6) Tj ET
+0 g BT /F1 8 Tf 358 63.89 Td (-> ok, \20012.50 \227 \223quoted\224 \233 next.) Tj ET
+0.4 g BT /F1 7 Tf 48 30 Td (Tracewell export e7) Tj ET
+0.4 g BT /F1 7 Tf 511.471 30 Td (Page 2 of 3) Tj ET
+endstream
+endobj
+11 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.276 841.89] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 12 0 R >>
+endobj
+12 0 obj
+<< /Length 8112 >>
+stream
+0 g BT /F2 8 Tf 48 785.89 Td (No.) Tj ET
+0 g BT /F2 8 Tf 78 785.89 Td (Time \(UTC\)) Tj ET
+0 g BT /F2 8 Tf 158 785.89 Td (By) Tj ET
+0 g BT /F2 8 Tf 263 785.89 Td (Action) Tj ET
+0 g BT /F2 8 Tf 358 785.89 Td (Reason) Tj ET
+0.7 G 0.5 w 48 782.89 m 547.276 782.89 l S
+0 g BT /F1 8 Tf 48 771.89 Td (46) Tj ET
+0 g BT /F1 8 Tf 78 771.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 771.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 771.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 771.89 Td (Unbroken:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx) Tj ET
+0 g BT /F1 8 Tf 78 761.89 Td (10:46:00) Tj ET
+0 g BT /F1 8 Tf 358 761.89 Td (xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx) Tj ET
+0 g BT /F1 8 Tf 358 751.89 Td (xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx) Tj ET
+0 g BT /F1 8 Tf 358 741.89 Td (xxxxxxxxxxxxxx) Tj ET
+0 g BT /F1 8 Tf 48 729.89 Td (47) Tj ET
+0 g BT /F1 8 Tf 78 729.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 729.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 729.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 729.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 719.89 Td (10:47:00) Tj ET
+0 g BT /F1 8 Tf 48 707.89 Td (48) Tj ET
+0 g BT /F1 8 Tf 78 707.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 707.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 707.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 707.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 697.89 Td (10:48:00) Tj ET
+0 g BT /F1 8 Tf 48 685.89 Td (49) Tj ET
+0 g BT /F1 8 Tf 78 685.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 685.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 685.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 685.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 675.89 Td (10:49:00) Tj ET
+0 g BT /F1 8 Tf 48 663.89 Td (50) Tj ET
+0 g BT /F1 8 Tf 78 663.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 663.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 663.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 663.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 653.89 Td (10:50:00) Tj ET
+0 g BT /F1 8 Tf 48 641.89 Td (51) Tj ET
+0 g BT /F1 8 Tf 78 641.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 641.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 641.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 641.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 631.89 Td (10:51:00) Tj ET
+0 g BT /F1 8 Tf 48 619.89 Td (52) Tj ET
+0 g BT /F1 8 Tf 78 619.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 619.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 619.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 619.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 609.89 Td (10:52:00) Tj ET
+0 g BT /F1 8 Tf 48 597.89 Td (53) Tj ET
+0 g BT /F1 8 Tf 78 597.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 597.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 597.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 597.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 587.89 Td (10:53:00) Tj ET
+0 g BT /F1 8 Tf 48 575.89 Td (54) Tj ET
+0 g BT /F1 8 Tf 78 575.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 575.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 575.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 575.89 Td (A reason long enough to wrap in its cell, with) Tj ET
+0 g BT /F1 8 Tf 78 565.89 Td (10:54:00) Tj ET
+0 g BT /F1 8 Tf 358 565.89 Td (\(parentheses\), a backslash \\ and symbols: 5 <= 6) Tj ET
+0 g BT /F1 8 Tf 358 555.89 Td (-> ok, \20012.50 \227 \223quoted\224 \233 next.) Tj ET
+0 g BT /F1 8 Tf 48 543.89 Td (55) Tj ET
+0 g BT /F1 8 Tf 78 543.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 543.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 543.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 543.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 533.89 Td (10:55:00) Tj ET
+0 g BT /F1 8 Tf 48 521.89 Td (56) Tj ET
+0 g BT /F1 8 Tf 78 521.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 521.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 521.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 521.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 511.89 Td (10:56:00) Tj ET
+0 g BT /F1 8 Tf 48 499.89 Td (57) Tj ET
+0 g BT /F1 8 Tf 78 499.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 499.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 499.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 499.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 489.89 Td (10:57:00) Tj ET
+0 g BT /F1 8 Tf 48 477.89 Td (58) Tj ET
+0 g BT /F1 8 Tf 78 477.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 477.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 477.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 477.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 467.89 Td (10:58:00) Tj ET
+0 g BT /F1 8 Tf 48 455.89 Td (59) Tj ET
+0 g BT /F1 8 Tf 78 455.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 455.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 455.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 455.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 445.89 Td (10:59:00) Tj ET
+0 g BT /F1 8 Tf 48 433.89 Td (60) Tj ET
+0 g BT /F1 8 Tf 78 433.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 433.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 433.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 433.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 423.89 Td (10:00:00) Tj ET
+0 g BT /F1 8 Tf 48 411.89 Td (61) Tj ET
+0 g BT /F1 8 Tf 78 411.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 411.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 411.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 411.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 401.89 Td (10:01:00) Tj ET
+0 g BT /F1 8 Tf 48 389.89 Td (62) Tj ET
+0 g BT /F1 8 Tf 78 389.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 389.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 389.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 389.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 379.89 Td (10:02:00) Tj ET
+0 g BT /F1 8 Tf 48 367.89 Td (63) Tj ET
+0 g BT /F1 8 Tf 78 367.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 367.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 367.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 367.89 Td (A reason long enough to wrap in its cell, with) Tj ET
+0 g BT /F1 8 Tf 78 357.89 Td (10:03:00) Tj ET
+0 g BT /F1 8 Tf 358 357.89 Td (\(parentheses\), a backslash \\ and symbols: 5 <= 6) Tj ET
+0 g BT /F1 8 Tf 358 347.89 Td (-> ok, \20012.50 \227 \223quoted\224 \233 next.) Tj ET
+0 g BT /F1 8 Tf 48 335.89 Td (64) Tj ET
+0 g BT /F1 8 Tf 78 335.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 335.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 335.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 335.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 325.89 Td (10:04:00) Tj ET
+0 g BT /F1 8 Tf 48 313.89 Td (65) Tj ET
+0 g BT /F1 8 Tf 78 313.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 313.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 313.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 313.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 303.89 Td (10:05:00) Tj ET
+0 g BT /F1 8 Tf 48 291.89 Td (66) Tj ET
+0 g BT /F1 8 Tf 78 291.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 291.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 291.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 291.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 281.89 Td (10:06:00) Tj ET
+0 g BT /F1 8 Tf 48 269.89 Td (67) Tj ET
+0 g BT /F1 8 Tf 78 269.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 269.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 269.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 269.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 259.89 Td (10:07:00) Tj ET
+0 g BT /F1 8 Tf 48 247.89 Td (68) Tj ET
+0 g BT /F1 8 Tf 78 247.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 247.89 Td (system: engine) Tj ET
+0 g BT /F1 8 Tf 263 247.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 247.89 Td (Checked) Tj ET
+0 g BT /F1 8 Tf 78 237.89 Td (10:08:00) Tj ET
+0 g BT /F1 8 Tf 48 225.89 Td (69) Tj ET
+0 g BT /F1 8 Tf 78 225.89 Td (2026-12-01) Tj ET
+0 g BT /F1 8 Tf 158 225.89 Td (Prasad \(analyst\)) Tj ET
+0 g BT /F1 8 Tf 263 225.89 Td (cell.edit) Tj ET
+0 g BT /F1 8 Tf 358 225.89 Td (Unbroken:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx) Tj ET
+0 g BT /F1 8 Tf 78 215.89 Td (10:09:00) Tj ET
+0 g BT /F1 8 Tf 358 215.89 Td (xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx) Tj ET
+0 g BT /F1 8 Tf 358 205.89 Td (xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx) Tj ET
+0 g BT /F1 8 Tf 358 195.89 Td (xxxxxxxxxxxxxx) Tj ET
+0.4 g BT /F1 7 Tf 48 30 Td (Tracewell export e7) Tj ET
+0.4 g BT /F1 7 Tf 511.471 30 Td (Page 3 of 3) Tj ET
+endstream
+endobj
+xref
+0 13
+0000000000 65535 f 
+0000000015 00000 n 
+0000000122 00000 n 
+0000000192 00000 n 
+0000000289 00000 n 
+0000000391 00000 n 
+0000000486 00000 n 
+0000001300 00000 n 
+0000001453 00000 n 
+0000008803 00000 n 
+0000008957 00000 n 
+0000018981 00000 n 
+0000019136 00000 n 
+trailer
+<< /Size 13 /Root 1 0 R /Info 6 0 R /ID [<f939a44d09366d45b9da21028e011da8> <f939a44d09366d45b9da21028e011da8>] >>
+startxref
+27300
+%%EOF

@@ -21,6 +21,7 @@ const PROFILES: { id: ExportProfileId; label: string }[] = [
   { id: 'kml', label: 'KML' },
   { id: 'flatgeobuf', label: 'FlatGeobuf' },
   { id: 'geopackage', label: 'GeoPackage' },
+  { id: 'pdf', label: 'PDF report' },
 ];
 
 export function RecipesView(p: CentreViewProps): React.JSX.Element {
