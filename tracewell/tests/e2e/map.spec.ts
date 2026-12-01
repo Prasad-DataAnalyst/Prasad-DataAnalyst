@@ -104,3 +104,21 @@ test('more wells than the map draws show as density cells, and a cell clicked sh
   await expect(status).toContainText('in view drawn');
   await expect.poll(async () => Number(await canvas.getAttribute('data-rendered'))).toBeGreaterThan(0);
 });
+
+test('an area can be drawn by clicking two opposite corners, without dragging', async ({ app, page }) => {
+  await app.open();
+  await app.importFixture('geojson_wells_points_wgs84.geojson');
+  await app.menu('View', 'Map');
+  const canvas = page.getByTestId('tw-map-canvas');
+  await expect(canvas).toHaveAttribute('data-ready', 'true', { timeout: 30_000 });
+  await page.getByTestId('tw-map-draw').click();
+  const box = (await canvas.boundingBox()) as { x: number; y: number; width: number; height: number };
+  const area = page.getByTestId('tw-map-area');
+  await page.mouse.click(box.x + 5, box.y + 5);
+  await expect(area).toBeHidden();
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height - 5);
+  await expect(area).toContainText('Keep rows where location is within');
+  const kept = Number(/: (\d+) of 10 rows kept/.exec((await area.textContent()) ?? '')?.[1]);
+  expect(kept).toBeGreaterThan(0);
+  expect(kept).toBeLessThan(10);
+});

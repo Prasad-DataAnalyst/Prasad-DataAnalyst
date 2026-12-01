@@ -182,7 +182,9 @@ function IssuesRegister(p: {
           onChange={(e) => setFilters({ ...filters, text: e.target.value })}
         />
         <span className="tw-toolbar-spacer" />
-        <span className="tw-view-meta">{formatCount(issues.data?.total ?? 0)} issues</span>
+        <span className="tw-view-meta" role="status">
+          {formatCount(issues.data?.total ?? 0)} issues
+        </span>
       </div>
       <ErrorNote error={issues.error} />
       {p.variant === 'view' && p.datasetId !== null && <HealthStrip engine={engine} datasetId={p.datasetId} />}
@@ -455,18 +457,21 @@ function IssueDetail(p: { engine: EngineClient; issue: Issue; onClose(): void })
                 {rows.map((o) => (
                   <tr key={o.rowId} data-testid={TID.occurrence(o.rowId)} data-state={o.state}>
                     <td>
-                      <input
-                        type="checkbox"
-                        aria-label={`Select row ${o.rowId + 1}`}
-                        checked={picked.has(o.rowId)}
-                        disabled={o.state === 'excluded' || !canDecide}
-                        onChange={(e) => {
-                          const next = new Set(picked);
-                          if (e.target.checked) next.add(o.rowId);
-                          else next.delete(o.rowId);
-                          setPicked(next);
-                        }}
-                      />
+                      {/* The label around the box is its 24-pixel target (WCAG 2.2 2.5.8). */}
+                      <label className="tw-check-target">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select row ${o.rowId + 1}`}
+                          checked={picked.has(o.rowId)}
+                          disabled={o.state === 'excluded' || !canDecide}
+                          onChange={(e) => {
+                            const next = new Set(picked);
+                            if (e.target.checked) next.add(o.rowId);
+                            else next.delete(o.rowId);
+                            setPicked(next);
+                          }}
+                        />
+                      </label>
                     </td>
                     <td className="tw-num">{o.rowId + 1}</td>
                     <td className="tw-mono">{o.locator}</td>

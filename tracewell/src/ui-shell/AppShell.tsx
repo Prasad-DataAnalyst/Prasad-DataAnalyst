@@ -4,13 +4,16 @@
  * so the frame knows nothing about what they show.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Group, Panel, Separator } from 'react-resizable-panels';
+import { Group, Panel, Separator, type GroupImperativeHandle } from 'react-resizable-panels';
 import type { EngineClient } from '@tw/engine-api';
 import { CommandPalette } from './CommandPalette';
 import { getCommands, matchShortcut, registerCommands, type Command, type CommandContext } from './commands';
+import { Announcer } from './Announcer';
 import { AboutDialog, ErrorBanner, ReasonDialog } from './dialogs';
 import { EngineProvider, toErrorData } from './engine-context';
 import { MenuBar, focusMenuBar } from './MenuBar';
+import { PanelSizesDialog } from './PanelSizes';
+import { panelLayouts, panelSizesOf } from './panel-sizes';
 import { ProcessToolbar } from './ProcessToolbar';
 import { PALETTE_ID } from './palette';
 import { ProjectTree } from './ProjectTree';
@@ -49,7 +52,12 @@ export interface AppShellProps {
 const REGIONS = ['menubar', 'toolbar', 'tree', 'centre', 'properties', 'bottom', 'status'] as const;
 const FOCUSABLE = 'button:not([disabled]), [tabindex="0"], input, select, textarea, [href]';
 
-function builtInCommands(openAbout: () => void, openShortcuts: () => void, openPalette: () => void): Command[] {
+function builtInCommands(
+  openAbout: () => void,
+  openShortcuts: () => void,
+  openPalette: () => void,
+  openPanels: () => void,
+): Command[] {
   return [
     {
       id: PALETTE_ID,
@@ -73,6 +81,7 @@ function builtInCommands(openAbout: () => void, openShortcuts: () => void, openP
       enabled: () => true,
       run: ({ store }) => store.setDensity(store.density === 'compact' ? 'comfortable' : 'compact'),
     },
+    { id: 'view.panels', label: 'Panel sizes…', menu: 'view', enabled: () => true, run: openPanels },
     { id: 'help.shortcuts', label: 'Keyboard shortcuts', menu: 'help', enabled: () => true, run: openShortcuts },
     { id: 'help.about', label: 'About Tracewell', menu: 'help', enabled: () => true, run: openAbout },
   ];
@@ -83,6 +92,9 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
   const [about, setAbout] = useState(false);
   const [shortcuts, setShortcuts] = useState(false);
   const [palette, setPalette] = useState(false);
+  const [panels, setPanels] = useState(false);
+  const across = useRef<GroupImperativeHandle | null>(null);
+  const down = useRef<GroupImperativeHandle | null>(null);
   const [reason, setReason] = useState<{ title: string; suggestion?: string; resolve(r: string | null): void } | null>(
     null,
   );
@@ -96,6 +108,7 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
         () => setAbout(true),
         () => setShortcuts(true),
         () => setPalette(true),
+        () => setPanels(true),
       ),
       ...p.commands,
     ]);
@@ -222,6 +235,14 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
   const Properties = p.views.properties;
   const Bottom = { issues: p.views.issuesPanel, log: p.views.logPanel, jobs: p.views.jobsPanel }[state.bottomTab];
 
+  // The window's title names the view in front and the project (WCAG 2.2 2.4.2).
+  const projectName = state.project?.name;
+  useEffect(() => {
+    document.title = [activeTab?.title, projectName, 'Tracewell']
+      .filter((t) => t !== undefined && t !== '')
+      .join(' – ');
+  }, [activeTab?.title, projectName]);
+
   return (
     <EngineProvider engine={p.engine}>
       <div ref={rootRef} className="tw-app" data-theme={state.theme} data-density={state.density}>
@@ -246,15 +267,17 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
           </div>
         )}
         <main className="tw-main">
-          <Group orientation="vertical" className="tw-group">
-            <Panel defaultSize="72" minSize="30">
-              <Group orientation="horizontal" className="tw-group">
-                <Panel defaultSize="18" minSize="10" className="tw-pane" data-region="tree">
+          {/* The splitters are thin, so they do not take clicks meant for the panes beside them; View › Panel
+              sizes… does what dragging them does, with controls of full size (WCAG 2.2 2.5.7 and 2.5.8). */}
+          <Group orientation="vertical" className="tw-group" groupRef={down}>
+            <Panel id="workbench" defaultSize="72" minSize="30">
+              <Group orientation="horizontal" className="tw-group" groupRef={across}>
+                <Panel id="tree" defaultSize="18" minSize="10" className="tw-pane" data-region="tree">
                   <h2 className="tw-pane-title">Project</h2>
                   <ProjectTree project={state.project} selection={state.selection} onSelect={state.select} />
                 </Panel>
                 <Separator className="tw-separator" aria-label="Resize project tree" />
-                <Panel defaultSize="60" minSize="30" className="tw-pane tw-centre" data-region="centre">
+                <Panel id="centre" defaultSize="60" minSize="30" className="tw-pane tw-centre" data-region="centre">
                   <div role="tablist" aria-label="Open views" className="tw-tabs">
                     {state.tabs.map((t) => (
                       <button
@@ -307,14 +330,14 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
                   )}
                 </Panel>
                 <Separator className="tw-separator" aria-label="Resize properties" />
-                <Panel defaultSize="22" minSize="12" className="tw-pane" data-region="properties">
+                <Panel id="properties" defaultSize="22" minSize="12" className="tw-pane" data-region="properties">
                   <h2 className="tw-pane-title">Properties</h2>
                   <Properties engine={p.engine} />
                 </Panel>
               </Group>
             </Panel>
             <Separator className="tw-separator tw-separator-h" aria-label="Resize bottom panel" />
-            <Panel defaultSize="28" minSize="10" className="tw-pane" data-region="bottom">
+            <Panel id="bottom" defaultSize="28" minSize="10" className="tw-pane" data-region="bottom">
               <div role="tablist" aria-label="Bottom panel" className="tw-tabs">
                 {(['issues', 'log', 'jobs'] as const).map((t) => (
                   <button
@@ -338,6 +361,7 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
         <div data-region="status">
           <StatusBar project={state.project} user={state.user} edition={p.edition} datasetId={activeDataset(state)} />
         </div>
+        <Announcer jobs={state.jobs} />
         <input
           ref={fileInput}
           type="file"
@@ -371,6 +395,16 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
         />
         <ShortcutsDialog open={shortcuts} commands={commands} onClose={() => setShortcuts(false)} />
         <CommandPalette open={palette} commands={commands} state={state} run={run} onClose={() => setPalette(false)} />
+        <PanelSizesDialog
+          open={panels}
+          current={() => panelSizesOf(across.current?.getLayout() ?? {}, down.current?.getLayout() ?? {})}
+          onApply={(sizes) => {
+            const layouts = panelLayouts(sizes);
+            across.current?.setLayout(layouts.across);
+            down.current?.setLayout(layouts.down);
+          }}
+          onClose={() => setPanels(false)}
+        />
       </div>
     </EngineProvider>
   );

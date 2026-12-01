@@ -30,11 +30,17 @@ test('the command palette finds a command by a few letters and runs it from the 
   await expect(options.first()).toContainText('File › Conventions…');
   await input.fill('no such thing');
   await expect(palette.getByText('No command matches.')).toBeVisible();
-  // Down moves to the second match, and Enter runs it.
+  // A label that starts with the query comes first; Down moves through the matches, and Enter runs one.
   await input.fill('panel');
-  await expect(options).toHaveText([/View › Issues panel/, /View › Log panel/, /View › Jobs panel/]);
+  await expect(options).toHaveText([
+    /View › Panel sizes…/,
+    /View › Issues panel/,
+    /View › Log panel/,
+    /View › Jobs panel/,
+  ]);
   await page.keyboard.press('ArrowDown');
-  await expect(options.nth(1)).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('ArrowDown');
+  await expect(options.nth(2)).toHaveAttribute('aria-selected', 'true');
   await expect(input).toHaveAttribute('aria-activedescendant', 'tw-palette-view-log');
   await page.keyboard.press('Enter');
   await expect(palette).toBeHidden();

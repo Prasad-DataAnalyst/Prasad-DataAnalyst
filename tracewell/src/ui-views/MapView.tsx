@@ -277,7 +277,7 @@ function PlacesMap(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX
           data-testid={TID.mapDraw}
           disabled={!ready || readOnly || data?.source == null}
           onClick={() => setDrawing((d) => !d)}
-          title="Drag a box on the map to keep the rows inside it; Escape stops drawing"
+          title="Drag a box on the map, or click two opposite corners, to keep the rows inside it; Escape stops drawing"
         >
           {drawing ? 'Drawing… (Esc to stop)' : 'Draw area'}
         </button>
@@ -347,6 +347,7 @@ function PlacesMap(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX
         data-cells={detail?.mode === 'density' ? detail.density.cells.length : ''}
         data-selected={selectedRow ?? ''}
         data-basemap={basemap === null ? 'none' : basemapLoaded ? 'loaded' : 'loading'}
+        role="region"
         aria-label={`Map of ${summary?.name ?? datasetId}`}
       />
       {reason.element}

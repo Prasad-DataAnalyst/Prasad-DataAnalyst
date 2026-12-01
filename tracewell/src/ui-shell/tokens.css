@@ -1,5 +1,7 @@
 /* Design tokens (SAD section 15, UI-01..UI-04): neutral greys, one accent, status colours used only
-   for status, tabular figures for numbers, light/dark themes and compact/comfortable density. */
+   for status, tabular figures for numbers, light/dark themes and compact/comfortable density. Text
+   colours keep 4.5:1 against every surface they sit on, and --tw-control-border, which shows where a
+   field or a splitter is, keeps 3:1 (WCAG 2.2 1.4.3 and 1.4.11; docs/tracewell-accessibility.md). */
 .tw-app {
   --tw-font: 'Inter', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
   --tw-font-mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Consolas, monospace;
@@ -8,6 +10,7 @@
   --tw-surface: #ffffff;
   --tw-surface-2: #eef0f3;
   --tw-border: #d5d9df;
+  --tw-control-border: #7d8794;
   --tw-text: #1b2430;
   --tw-text-muted: #5b6573;
   --tw-accent: #0f4c81;
@@ -15,7 +18,7 @@
   --tw-focus: #1f6fb5;
   --tw-selected: #dce8f5;
 
-  --tw-ok: #1e7f4f;
+  --tw-ok: #1b7548;
   --tw-warn: #7f5200;
   --tw-error: #b3261e;
   --tw-error-bg: #fbeceb;
@@ -32,6 +35,7 @@
   --tw-surface: #1b2129;
   --tw-surface-2: #232a33;
   --tw-border: #343d48;
+  --tw-control-border: #7a8594;
   --tw-text: #e4e8ee;
   --tw-text-muted: #9aa5b3;
   --tw-accent: #5fa3e0;

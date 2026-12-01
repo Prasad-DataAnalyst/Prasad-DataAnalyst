@@ -1,50 +1,354 @@
+/**
+ * The WCAG 2.2 AA audit (UI-05, NFR-12; docs/tracewell-accessibility.md). Every view, dialog and
+ * menu is checked in both themes against every WCAG 2.0, 2.1 and 2.2 A and AA rule axe has, at any
+ * impact, and against what axe does not check: pointer targets of 24 CSS pixels (2.5.8), a focus
+ * ring of 3:1 that nothing hides (2.4.7, 1.4.11, 2.4.11), the panels and the map without dragging
+ * (2.5.7), reflow at 320 CSS pixels (1.4.10) and text spacing (1.4.12). Both editions run it.
+ */
 import AxeBuilder from '@axe-core/playwright';
-import { fixturePath } from './files';
 import type { Page } from '@playwright/test';
+import { fixturePath } from './files';
 import { chooseFile, expect, test } from './fixtures';
 
-async function expectNoSeriousViolations(page: Page, where: string): Promise<void> {
+const WCAG = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
+
+/**
+ * Pointer targets under 24 by 24 CSS pixels that no exception of WCAG 2.2 2.5.8 covers. A check
+ * box or radio button counts with its label, which is the same target; a link in running text is
+ * inline; and the splitters are thin by design, since View › Panel sizes… does what dragging them
+ * does with controls of full size (the equivalent exception), so they do not take clicks meant for
+ * the panes beside them.
+ */
+async function undersizedTargets(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const selector =
+      'button, a[href], input, select, textarea, summary, [role="button"], [role="menuitem"], [role="tab"], ' +
+      '[role="option"], [role="checkbox"], [role="radio"], [role="switch"], [role="treeitem"], [tabindex]:not([tabindex="-1"])';
+    const big = (r: DOMRect) => r.width >= 24 && r.height >= 24;
+    const out: string[] = [];
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>(selector))) {
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0 || big(r) || getComputedStyle(el).visibility === 'hidden') continue;
+      if (el.getAttribute('role') === 'separator') continue;
+      if (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio')) {
+        const label = el.closest('label') ?? (el.id === '' ? null : document.querySelector(`label[for="${el.id}"]`));
+        if (label !== null && big(label.getBoundingClientRect())) continue;
+      }
+      if (el.tagName === 'A') {
+        const block = el.closest('p, li, td, dd');
+        if (block !== null && (block.textContent ?? '').trim().length > (el.textContent ?? '').trim().length) continue;
+      }
+      const name = (el.getAttribute('aria-label') ?? el.getAttribute('data-testid') ?? el.textContent ?? '').trim();
+      out.push(`${el.tagName.toLowerCase()} "${name.slice(0, 40)}" ${Math.round(r.width)}x${Math.round(r.height)}`);
+    }
+    return out;
+  });
+}
+
+/** Every WCAG A and AA rule axe checks passes, at any impact, and every target is large enough. */
+async function expectConformant(page: Page, where: string): Promise<void> {
   // The axe package is typed against a newer Playwright; the page object is the same at run time.
   const results = await new AxeBuilder({
     page: page as unknown as ConstructorParameters<typeof AxeBuilder>[0]['page'],
-  }).analyze();
-  const serious = results.violations
-    .filter((v) => v.impact === 'serious' || v.impact === 'critical')
-    .map((v) => `${v.id}: ${v.help} (${v.nodes.length}) ${v.nodes[0]?.target.join(' ') ?? ''}`);
-  expect(serious, where).toEqual([]);
+  })
+    .withTags(WCAG)
+    .analyze();
+  const violations = results.violations.map(
+    (v) =>
+      `${v.id} (${v.impact ?? 'unrated'}): ${v.help}; ${v.nodes
+        .slice(0, 3)
+        .map((n) => n.target.join(' '))
+        .join(', ')}`,
+  );
+  expect(violations, where).toEqual([]);
+  expect(await undersizedTargets(page), `${where}: targets under 24 by 24 CSS pixels`).toEqual([]);
 }
 
-test('the start screen, data grid, issues register, export centre and map have no serious violations', async ({
-  app,
-  page,
-}) => {
+/**
+ * What is wrong with the focus of the element that has it, or null: a ring of at least 2 pixels
+ * whose colour has 3:1 against what it is drawn on (2.4.7, 1.4.11), and the element's middle not
+ * covered by anything else (2.4.11, Focus Not Obscured).
+ */
+async function focusProblem(page: Page): Promise<string | null> {
+  return page.evaluate(() => {
+    const el = document.activeElement as HTMLElement | null;
+    if (el === null || el === document.body) return 'nothing has focus';
+    const s = getComputedStyle(el);
+    const label = `${el.tagName.toLowerCase()} "${(el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 30)}"`;
+    if (s.outlineStyle === 'none' || parseFloat(s.outlineWidth) < 2) return `${label} shows no focus ring`;
+    const rgba = (c: string) => {
+      const n = (/rgba?\(([^)]+)\)/.exec(c)?.[1] ?? '0, 0, 0')
+        .split(/[\s,/]+/)
+        .filter(Boolean)
+        .map(Number);
+      return { r: n[0] ?? 0, g: n[1] ?? 0, b: n[2] ?? 0, a: n[3] ?? 1 };
+    };
+    const lum = (c: { r: number; g: number; b: number }) => {
+      const f = (v: number) => {
+        const x = v / 255;
+        return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b);
+    };
+    const fill = (node: Element | null) => {
+      for (let n = node; n !== null; n = n.parentElement) {
+        const c = getComputedStyle(n).backgroundColor;
+        if (rgba(c).a > 0) return c;
+      }
+      return 'rgb(255, 255, 255)';
+    };
+    // An inset ring is drawn over the element's own fill, any other over what is around it.
+    const behind = parseFloat(s.outlineOffset) < 0 ? fill(el) : fill(el.parentElement);
+    const [hi, lo] = [lum(rgba(s.outlineColor)), lum(rgba(behind))].sort((x, y) => y - x);
+    const ratio = ((hi as number) + 0.05) / ((lo as number) + 0.05);
+    if (ratio < 3) return `${label}: focus ring ${s.outlineColor} on ${behind} is ${ratio.toFixed(2)}:1`;
+    const r = el.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    if (hit === null || !(el === hit || el.contains(hit))) return `${label} is covered where it has focus`;
+    return null;
+  });
+}
+
+async function expectFocusVisible(page: Page, where: string, stops: number | 'dialog'): Promise<void> {
+  // In a modal dialog, Tab past its last control goes to the browser, so only its own stops count.
+  const count =
+    stops === 'dialog'
+      ? await page
+          .locator('dialog[open]')
+          .evaluate(
+            (d) =>
+              d.querySelectorAll(
+                'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea, [href]',
+              ).length - 1,
+          )
+      : stops;
+  for (let k = 0; k < count; k++) {
+    await page.keyboard.press('Tab');
+    expect(await focusProblem(page), `${where}, tab stop ${k + 1}`).toBeNull();
+  }
+}
+
+async function menu(page: Page, name: string, item: string): Promise<void> {
+  await page.getByRole('menubar').getByRole('menuitem', { name, exact: true }).click();
+  await page.getByRole('menu', { name }).getByRole('menuitem', { name: item, exact: true }).click();
+}
+
+async function dialogConformant(page: Page, name: string, item: string, where: string): Promise<void> {
+  await menu(page, name, item);
+  await expect(page.locator('dialog[open]').first()).toBeVisible();
+  await expectConformant(page, `${where}: ${name} › ${item}`);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+}
+
+const DIALOGS: [string, string][] = [
+  ['Data', 'Convert units…'],
+  ['Data', 'Transform coordinates…'],
+  ['Data', 'Calculate column…'],
+  ['Data', 'Filter…'],
+  ['Data', 'Columns…'],
+  ['Data', 'Resample…'],
+  ['Data', 'Contract…'],
+  ['Data', 'Override detection…'],
+  ['File', 'Project area…'],
+  ['File', 'Conventions…'],
+  ['File', 'Switch profile…'],
+  ['File', 'New project…'],
+  ['View', 'Panel sizes…'],
+  ['Help', 'Open-source licences'],
+  ['Help', 'About Tracewell'],
+  ['Help', 'Keyboard shortcuts'],
+];
+
+test('WCAG 2.2 AA: every view, dialog and menu, in the light theme', async ({ app, page }) => {
+  test.setTimeout(300_000);
   await page.goto('/');
   await page.getByTestId('tw-profile-name').waitFor();
-  await expectNoSeriousViolations(page, 'profile dialog');
+  await expectConformant(page, 'profile dialog');
   await page.getByTestId('tw-profile-name').fill('Prasad');
   await page.getByRole('button', { name: 'Start' }).click();
   await page.waitForFunction(() => window.__tracewellReady === true);
-  await expectNoSeriousViolations(page, 'empty workbench');
+  await expectConformant(page, 'empty workbench');
+  await expect(page).toHaveTitle('Untitled project – Tracewell');
+  for (const name of ['File', 'Edit', 'View', 'Data', 'Review', 'Help']) {
+    await page.getByRole('menubar').getByRole('menuitem', { name, exact: true }).click();
+    await expectConformant(page, `menu ${name}`);
+    await page.keyboard.press('Escape');
+  }
 
-  await app.importFixture('csv_well_daily_golden.csv');
-  await expectNoSeriousViolations(page, 'data grid');
-  await page.keyboard.press('Control+Shift+P');
-  await expect(page.getByTestId('tw-palette-input')).toBeFocused();
-  await page.keyboard.type('con');
-  await expectNoSeriousViolations(page, 'command palette');
-  await page.keyboard.press('Escape');
-  await expect(page.getByTestId('tw-palette')).toBeHidden();
+  await chooseFile(page, 'Control+i', fixturePath('csv_well_daily_golden.csv'));
+  await expect(page.getByTestId('tw-import-button')).toBeVisible();
+  await expectConformant(page, 'import preview');
+  await page.getByTestId('tw-import-button').click();
+  await expect(page.getByTestId('tw-grid')).toBeVisible();
+  // The window's title names the view in front (2.4.2).
+  await expect(page).toHaveTitle(/^csv_well_daily_golden – .+ – Tracewell$/);
+  await page.locator('[role="gridcell"]').nth(3).click();
+  await expectConformant(page, 'data grid with a cell selected');
   await app.runChecks();
-  await app.menu('View', 'Issues register');
+  // A job's end is said in a live region, without moving the focus (4.1.3).
+  await expect(page.getByTestId('tw-announcer')).toHaveText(/: finished\.$/);
+  await menu(page, 'View', 'Issues register');
   await expect(page.getByTestId('tw-issues-view')).toBeVisible();
-  await expectNoSeriousViolations(page, 'issues register');
+  await page.getByTestId('tw-issues-view').locator('tr[data-rule]').first().click();
+  await expectConformant(page, 'issues register with an issue open');
+  for (const tab of ['Log', 'Jobs', 'Issues']) {
+    await page.getByRole('tab', { name: tab, exact: true }).click();
+    await expectConformant(page, `${tab} panel`);
+  }
+  for (const [name, item] of DIALOGS) await dialogConformant(page, name, item, 'light');
+  await page.keyboard.press('Control+Shift+P');
+  await page.keyboard.type('con');
+  await expectConformant(page, 'command palette');
+  await page.keyboard.press('Escape');
+  await menu(page, 'Data', 'Mapping templates…');
+  await expectConformant(page, 'mapping templates');
+  await menu(page, 'Data', 'Recipes…');
+  await expectConformant(page, 'recipes');
+  await app.importFixture('csv_null_markers.csv');
+  await dialogConformant(page, 'Data', 'Join columns…', 'light');
+  await menu(page, 'Review', 'Compare…');
+  await expectConformant(page, 'compare');
+  await app.exportProfile('csv');
+  await expectConformant(page, 'export centre after an export');
+  await menu(page, 'View', 'Map');
+  await expectConformant(page, 'map');
+});
+
+test('WCAG 2.2 AA: the dark theme and the comfortable density', async ({ app, page }) => {
+  test.setTimeout(240_000);
+  await app.open();
+  await app.importFixture('csv_well_daily_golden.csv');
+  await app.runChecks();
+  await menu(page, 'View', 'Light/Dark theme');
+  await expect(page.locator('.tw-app')).toHaveAttribute('data-theme', 'dark');
+  await page.locator('[role="gridcell"]').nth(3).click();
+  await expectConformant(page, 'dark: data grid');
+  await menu(page, 'View', 'Issues register');
+  await expectConformant(page, 'dark: issues register');
+  for (const [name, item] of DIALOGS.slice(0, 4)) await dialogConformant(page, name, item, 'dark');
+  await dialogConformant(page, 'File', 'Conventions…', 'dark');
+  for (const name of ['File', 'Data']) {
+    await page.getByRole('menubar').getByRole('menuitem', { name, exact: true }).click();
+    await expectConformant(page, `dark: menu ${name}`);
+    await page.keyboard.press('Escape');
+  }
   await page.keyboard.press('Control+e');
-  await expect(page.getByTestId('tw-export-centre')).toBeVisible();
-  await expectNoSeriousViolations(page, 'export centre');
-  // The golden well file has latitude and longitude, so the map places its rows.
-  await app.menu('View', 'Map');
-  await expect(page.getByTestId('tw-map-canvas')).toHaveAttribute('data-ready', 'true', { timeout: 30_000 });
-  await expectNoSeriousViolations(page, 'map');
+  await expectConformant(page, 'dark: export centre');
+  await menu(page, 'View', 'Map');
+  await expectConformant(page, 'dark: map');
+  await menu(page, 'View', 'Compact/Comfortable density');
+  await expect(page.locator('.tw-app')).toHaveAttribute('data-density', 'comfortable');
+  await menu(page, 'View', 'Issues register');
+  await expectConformant(page, 'dark comfortable: issues register');
+});
+
+test('focus is always visible, with a ring of 3:1 that nothing covers, in both themes', async ({ app, page }) => {
+  await app.open();
+  await app.importFixture('csv_well_daily_golden.csv');
+  await app.runChecks();
+  await page.locator('body').focus();
+  await expectFocusVisible(page, 'light workbench', 40);
+  await menu(page, 'Data', 'Filter…');
+  await expectFocusVisible(page, 'light filter dialog', 'dialog');
+  // The primary button, whose fill is the accent colour.
+  await page.getByTestId('tw-filter-dialog').getByTestId('tw-dialog-apply').focus();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  expect(await focusProblem(page), 'apply button').toBeNull();
+  await page.keyboard.press('Escape');
+  await menu(page, 'View', 'Light/Dark theme');
+  await page.locator('body').focus();
+  await expectFocusVisible(page, 'dark workbench', 30);
+
+  // A cell moved to with the keyboard is never hidden under the grid's sticky header (2.4.11).
+  await page.locator('[role="gridcell"][tabindex="0"]').focus();
+  for (let k = 0; k < 40; k++) await page.keyboard.press('ArrowDown');
+  expect(await focusProblem(page), 'grid cell after 40 rows down').toBeNull();
+});
+
+test('the panels are sized without dragging, by View › Panel sizes… (2.5.7)', async ({ app, page }) => {
+  await app.open();
+  const width = async (region: string) =>
+    page.locator(`[data-region="${region}"]`).evaluate((el) => el.getBoundingClientRect().width / window.innerWidth);
+  expect(await width('tree')).toBeCloseTo(0.18, 1);
+  await menu(page, 'View', 'Panel sizes…');
+  const dialog = page.getByTestId('tw-panel-sizes-dialog');
+  await expect(dialog.getByTestId('tw-panel-size-tree')).toHaveValue('18');
+  await expect(dialog.getByTestId('tw-panel-size-properties')).toHaveValue('22');
+  await expect(dialog.getByTestId('tw-panel-size-bottom')).toHaveValue('28');
+  await dialog.getByTestId('tw-panel-size-tree').fill('40');
+  await dialog.getByTestId('tw-panel-size-properties').fill('40');
+  await expect(dialog.getByRole('alert')).toHaveText(
+    'The project tree and the properties panel together take at most 70 per cent of the width, so the views keep 30.',
+  );
+  await expect(dialog.getByTestId('tw-panel-sizes-apply')).toBeDisabled();
+  await dialog.getByTestId('tw-panel-size-tree').fill('30');
+  await dialog.getByTestId('tw-panel-size-properties').fill('25');
+  await dialog.getByTestId('tw-panel-size-bottom').fill('40');
+  await dialog.getByTestId('tw-panel-sizes-apply').click();
+  await expect(dialog).toBeHidden();
+  expect(await width('tree')).toBeCloseTo(0.3, 1);
+  expect(await width('properties')).toBeCloseTo(0.25, 1);
+  const bottom = await page
+    .locator('[data-region="bottom"]')
+    .evaluate((el) => el.getBoundingClientRect().height / (el.parentElement?.getBoundingClientRect().height ?? 1));
+  expect(bottom).toBeCloseTo(0.4, 1);
+  // Opened again, it shows the sizes the panels have; Default sizes puts them back.
+  await menu(page, 'View', 'Panel sizes…');
+  await expect(dialog.getByTestId('tw-panel-size-tree')).toHaveValue('30');
+  await dialog.getByRole('button', { name: 'Default sizes' }).click();
+  await dialog.getByTestId('tw-panel-sizes-apply').click();
+  expect(await width('tree')).toBeCloseTo(0.18, 1);
+});
+
+test('reflow at 320 CSS pixels and text spacing lose nothing (1.4.10, 1.4.12)', async ({ app, page }) => {
+  await app.open();
+  await app.importFixture('csv_well_daily_golden.csv');
+  // Text spacing: line height 1.5, paragraphs 2 em apart, letters 0.12 em and words 0.16 em.
+  const clipped = () =>
+    page.evaluate(() =>
+      Array.from(
+        document.querySelectorAll<HTMLElement>(
+          'button, [role="menuitem"], [role="tab"], label, h1, h2, h3, h4, legend, .tw-dialog p, .tw-hint',
+        ),
+      )
+        .filter((el) => {
+          const s = getComputedStyle(el);
+          const hides = (o: string) => o === 'hidden' || o === 'clip';
+          return (
+            el.getBoundingClientRect().width > 0 &&
+            ((hides(s.overflowX) && el.scrollWidth > el.clientWidth + 1) ||
+              (hides(s.overflowY) && el.scrollHeight > el.clientHeight + 1))
+          );
+        })
+        .map((el) => `${el.tagName.toLowerCase()} "${(el.textContent ?? '').trim().slice(0, 40)}"`),
+    );
+  await menu(page, 'Data', 'Filter…');
+  const before = new Set(await clipped());
+  // Set through the style objects, since the build's Content Security Policy refuses style sheets
+  // a page adds of its own.
+  await page.evaluate(() => {
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>('*'))) {
+      el.style.setProperty('line-height', '1.5', 'important');
+      el.style.setProperty('letter-spacing', '0.12em', 'important');
+      el.style.setProperty('word-spacing', '0.16em', 'important');
+      if (el.tagName === 'P') el.style.setProperty('margin-bottom', '2em', 'important');
+    }
+  });
+  expect((await clipped()).filter((c) => !before.has(c))).toEqual([]);
+  await page.keyboard.press('Escape');
+
+  await page.setViewportSize({ width: 320, height: 256 });
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(overflow, 'the page scrolls sideways at 320 pixels').toBeLessThanOrEqual(0);
+  await menu(page, 'Data', 'Filter…');
+  const fits = await page
+    .locator('dialog[open]')
+    .evaluate((d) => d.getBoundingClientRect().right <= window.innerWidth && d.getBoundingClientRect().left >= 0);
+  expect(fits, 'a dialog fits the width of the window').toBe(true);
 });
 
 test('keyboard only: import, check and export', async ({ app, page }) => {

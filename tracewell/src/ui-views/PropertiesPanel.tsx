@@ -34,7 +34,8 @@ export function PropertiesPanel(p: { engine: EngineClient }): React.JSX.Element 
   const selection = useWorkbench((s) => s.selection);
   const project = useProject();
   return (
-    <div className="tw-properties" data-testid={TID.properties}>
+    // A region that scrolls takes focus, so its text can be scrolled from the keyboard (WCAG 2.1.1).
+    <div className="tw-properties" data-testid={TID.properties} role="region" aria-label="Properties" tabIndex={0}>
       {project === null ? (
         <p className="tw-empty">No project is open.</p>
       ) : (

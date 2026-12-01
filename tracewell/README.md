@@ -20,6 +20,13 @@ Every build ships `sbom.cdx.json`, a CycloneDX software bill of materials naming
 package with its version, licence and checksum, and `third-party-licences.txt` with their licence
 texts in full. Help › About Tracewell links to both (SAD decision D-24).
 
+## Accessibility
+
+Tracewell is built to WCAG 2.2 AA, and `docs/tracewell-accessibility.md` in the repository root
+reports it criterion by criterion. Every command is in a menu and in the command palette, the whole
+workflow works from the keyboard, View › Panel sizes… sizes the panels without dragging, and the
+accessibility audit (`tests/e2e/a11y.spec.ts`) runs with every build in both editions.
+
 ## Requirements
 
 - Node.js 22.12 or later, npm 10

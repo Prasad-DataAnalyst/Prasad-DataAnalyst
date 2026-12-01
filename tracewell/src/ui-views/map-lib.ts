@@ -127,7 +127,8 @@ function styleOf(colours: MapColours): StyleSpecification {
       id: 'density-line',
       type: 'line',
       source: 'density',
-      paint: { 'line-color': colours.places, 'line-width': 0.5, 'line-opacity': 0.35 },
+      // Every cell, however light its fill, is outlined in the accent colour (WCAG 2.2 1.4.11).
+      paint: { 'line-color': colours.places, 'line-width': 1, 'line-opacity': 0.9 },
     },
     {
       id: 'places-fill',
@@ -245,7 +246,11 @@ export function createMap(container: HTMLElement, colours: MapColours, events: M
   let loaded = false;
   let pending: { places: PlacesWindow | null; fit: boolean } | null = null;
   let drawing = false;
+  /** Where a press began while drawing: a drag from it draws a box. */
   let start: [number, number] | null = null;
+  let pressedAt: { x: number; y: number } | null = null;
+  /** The first corner of a box drawn by clicking two opposite corners, the alternative to dragging. */
+  let corner: [number, number] | null = null;
 
   const placesSource = () => map.getSource('places') as GeoJSONSource | undefined;
   const densitySource = () => map.getSource('density') as GeoJSONSource | undefined;
@@ -304,8 +309,9 @@ export function createMap(container: HTMLElement, colours: MapColours, events: M
     if (cell !== undefined) fitTo([cell['west'], cell['south'], cell['east'], cell['north']] as LonLatBox);
   });
   map.on('mousemove', (e) => {
-    if (drawing && start !== null) {
-      void areaSource()?.setData(boxFeature(boxBetween(start, [e.lngLat.lng, e.lngLat.lat])) as never);
+    const from = start ?? corner;
+    if (drawing && from !== null) {
+      void areaSource()?.setData(boxFeature(boxBetween(from, [e.lngLat.lng, e.lngLat.lat])) as never);
       return;
     }
     const cell = !drawing && map.queryRenderedFeatures(e.point, { layers: ['density-fill'] }).length > 0;
@@ -315,11 +321,22 @@ export function createMap(container: HTMLElement, colours: MapColours, events: M
     if (!drawing) return;
     e.preventDefault();
     start = [e.lngLat.lng, e.lngLat.lat];
+    pressedAt = { x: e.point.x, y: e.point.y };
   });
   map.on('mouseup', (e) => {
     if (!drawing || start === null) return;
-    const box = boxBetween(start, [e.lngLat.lng, e.lngLat.lat]);
+    const here: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+    const dragged = pressedAt !== null && Math.hypot(e.point.x - pressedAt.x, e.point.y - pressedAt.y) > 4;
+    const from = dragged ? start : corner;
     start = null;
+    pressedAt = null;
+    if (from === null) {
+      // A click without a drag: the first corner of a box drawn by two clicks (WCAG 2.2 2.5.7).
+      corner = here;
+      return;
+    }
+    corner = null;
+    const box = boxBetween(from, here);
     void areaSource()?.setData(boxFeature(box) as never);
     events.area(box);
   });
@@ -350,6 +367,8 @@ export function createMap(container: HTMLElement, colours: MapColours, events: M
     setDrawing(on) {
       drawing = on;
       start = null;
+      pressedAt = null;
+      corner = null;
       if (on) map.dragPan.disable();
       else map.dragPan.enable();
       map.getCanvas().style.cursor = on ? 'crosshair' : '';

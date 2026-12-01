@@ -318,6 +318,32 @@ Requirement IDs (FR-_, NFR-_, UI-*) refer to the PRD.
 - A PDF library. None of the small ones writes the same bytes in both languages, and a large one would bring code into the bundle for little more than this report needs.
 - Embedding a Unicode font now. It would add about half a megabyte to every report, or need a font subsetter in both engines, and still could not set right-to-left scripts without shaping.
 
+### 3.15 Decision D-26 (slice 5): WCAG 2.2 AA held by the build, with alternatives to dragging
+
+**Context.** UI-05 and NFR-12 ask for WCAG 2.2 AA. The browser tests ran axe on a few screens and failed only on serious violations. They had not opened the import preview, the dialogs or the menus, and checked nothing axe cannot: target size, focus contrast, dragging, reflow and text spacing. A first pass over every state found two violations (a 4.37:1 green, and a scrolling preview that the keyboard could not reach) and controls of 22 pixels in the compact density. It also found field borders at 1.4:1, a focus ring invisible on accent-filled buttons, dialogs wider than a narrow window, and no way to size panels or draw a map area without dragging.
+
+**Decision.**
+
+- **An audit that runs with every build.** `tests/e2e/a11y.spec.ts`, in both editions, opens every view, dialog and menu in both themes and both densities. It fails on any violation of axe's WCAG 2.0, 2.1 and 2.2 A and AA rules, whatever the impact. It also checks:
+  - pointer targets of 24 CSS pixels in every state, applying the criterion's exceptions;
+  - a focus ring of 2 pixels and 3:1 at each tab stop that nothing covers;
+  - reflow at 320 CSS pixels;
+  - the criterion's text spacing;
+  - the live announcement of a job's end.
+- **Tokens that keep contrast.** Text colours keep 4.5:1 on every surface (the light green is now #1b7548), and a new `--tw-control-border` keeps fields and splitters at 3:1. On an accent-filled button the focus ring is drawn in the button's text colour.
+- **Targets of 24 pixels.** Buttons, menu items, tabs and fields are at least 24 pixels high in either density, and icon and link buttons at least 24 wide. Check boxes are targeted through labels of that size, and a tab's close mark fills the end of its tab.
+- **No dragging needed.** View › Panel sizes… sets the project tree, properties and bottom panel in per cent. An area on the map is drawn with two clicks as well as by dragging.
+- **The splitters stay thin.** A splitter 4 pixels wide takes no clicks meant for the panes beside it. Widening its hit area to 24 pixels made presses near a pane's edge resize the pane, and Panel sizes… is the equivalent the criterion allows.
+- **Status and structure.** A polite live region says when a job finishes, fails or is cancelled, and the issue count is a status message. The window title names the view and the project. Regions that scroll take focus, and dialogs fit any window and scroll within themselves.
+
+**Consequences.** `docs/tracewell-accessibility.md` reports conformance criterion by criterion, with how each is met and tested. The compact density is a little less compact: its rows are 24 pixels and its controls no smaller. Screen-reader testing (NVDA, JAWS, Narrator, VoiceOver) is still to do on the Windows desktop build, and the PDF report is not tagged (decision D-25).
+
+**Rejected.**
+
+- Treating axe as the audit. It cannot measure targets, focus rings, dragging, reflow or spacing, which are most of what WCAG 2.2 added.
+- Failing only on serious violations. A moderate violation is still a failure of a success criterion.
+- Wider splitter hit areas. They take presses meant for the panes, which the map test showed.
+
 ## 4. Long-term architecture
 
 ### 4.1 Editions and runtimes
@@ -1182,7 +1208,7 @@ Every bug found becomes a new fixture (PRD §16).
 | `export-excel.spec.ts`, `export-csv.spec.ts`, `export-geojson.spec.ts` | Download the package → Node verifies `CHECKSUMS.sha256` → Python oracle and LibreOffice round trip → in-app report says Validated                  |
 | `project-roundtrip.spec.ts`                                            | Save `.twp` → reload page → open → same issues, audit and digests                                                                                  |
 | `project-tamper.spec.ts`                                               | Modified original → read-only with TW-PRJ-001; edited audit line → TW-PRJ-002                                                                      |
-| `a11y.spec.ts`                                                         | axe: no serious or critical violations on the main screens; keyboard-only golden path                                                              |
+| `a11y.spec.ts`                                                         | WCAG 2.2 AA (decision D-26): axe's A and AA rules at any impact on every view, dialog and menu in both themes and densities; 24-pixel targets; focus ring 3:1, never covered; panels and map without dragging; reflow at 320 pixels; text spacing; keyboard-only golden path |
 | `large-file.spec.ts` (`@slow`)                                         | 1 M-row import timing, grid latency, memory-budget fallback                                                                                        |
 
 The oracle comparisons:
@@ -1335,7 +1361,7 @@ Layout follows PRD §11.2 with fixed, resizable regions (docking comes later):
 | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | File   | New project, Open project…, Save project, Import file…, Export…, Project area…, Conventions…, Switch profile…                                               |
 | Edit   | Edit cell, Undo last change (revert with reason)                                                                                                            |
-| View   | Panels, Map, Command palette… (Ctrl+Shift+P), Light/Dark theme, Compact/Comfortable density                                                                 |
+| View   | Panels, Map, Command palette… (Ctrl+Shift+P), Panel sizes…, Light/Dark theme, Compact/Comfortable density                                                   |
 | Data   | Run checks, Install rule-pack…, Mapping templates…, Recipes…, Convert units…, Transform coordinates…, Calculate column…, Join columns…, Filter…, Columns…, Resample…, Contract…, Exclude rows…, Override detection… |
 | Review | Compare… (two datasets, stages or periods); Sign off dataset… (a Reviewer only); issues are commented on and assigned from their details                    |
 | Help   | Keyboard shortcuts, Open-source licences, About Tracewell (owner's name); both link to the bill of materials and licence texts (decision D-24)              |
@@ -1355,6 +1381,7 @@ Other menus from the PRD (Analysis, Map, Reports, Tools) appear when they have c
 - Light/dark themes and compact/comfortable density (UI-04).
 - ARIA roles: `menubar`, `toolbar`, `tree`, `grid`, `tablist`, `dialog`, `status`.
 - Every error shows what happened and how to fix it (UI-07), from `EngineError.fix`.
+- WCAG 2.2 AA (UI-05, NFR-12; decision D-26), held by the audit that runs with every build and reported criterion by criterion in `docs/tracewell-accessibility.md`. Controls are at least 24 CSS pixels; text keeps 4.5:1 and field borders, splitters and the focus ring 3:1. View › Panel sizes… and a map area drawn with two clicks replace dragging, and a live region says when a job ends.
 
 ---
 
@@ -1386,7 +1413,7 @@ Other menus from the PRD (Analysis, Map, Reports, Tools) appear when they have c
 | **2**                 | Native headless engine (Rust + DuckDB + Parquet) behind `stdioTransport`; conformance parity on slice 1 scenarios; 10 GB benchmark; Parquet working files and `.twp` caches (FR-IMP-09); recipes `.twr` with "only new or changed issues" (FR-RCP-01..03); autosave/crash recovery journal (OPFS / disk); `.xls`, Parquet and JSON import; Parquet export profile; mapping templates (FR-IMP-06); data health score (FR-VAL-05); CSV formula neutralisation | Parity suite green on both engines; benchmark published                   |
 | **3**                 | CRS transformation (one exact implementation in both engines, decision D-15: done, the `transform_crs` step in both engines and the UI); map view with MapLibre and offline PMTiles, linked to the grid, and the draw-an-area filter (done, section 15); density view for large point sets (FR-MAP-03; done, section 15); the Shapefile export profile for QGIS and ArcGIS with its rules (FR-EXP-04; done, section 10.1); the Google Earth (KML) profile (done, section 10.1); the FlatGeobuf profile, which also replaces a Shapefile past 2 GB (FR-EXP-03; done, section 10.1); the GeoPackage profile on an SQLite file format writer and reader of our own (done, section 10.1, decision D-16); spatial import formats (FlatGeobuf, KML/KMZ, zipped Shapefiles and GeoPackage done, FR-IMP-02)                                                                                                                                                                                                     | Spatial reference cases; GDAL read-back                                   |
 | **4**                 | Conventions engine (FR-CNV; done: project conventions, section 7.5a; per contract and per rule-pack, decision D-23); signed `.twrules` rule-packs with offline install and policy lock (FR-RUL-01/02/04; done, decision D-17); local profiles with roles, Reviewer mode, sign-off stamps, assignment (FR-AUD-03/04; done, decision D-18); comparison view (FR-AUD-05; done, decision D-19); time-series resampling (FR-PRC-03; done, decision D-20); joins and calculated fields (FR-PRC-04; done, decisions D-21 and D-22)                                                                                               | Rule-pack signature tests; method reference cases                         |
-| **5**                 | Tauri desktop shell on a Windows build runner; installers (per-user, MSI, portable); code signing; software bill of materials (NFR-08; done, decision D-24); dockable panels, command palette (UI-06; done, section 15), saved layouts, i18n/RTL; full WCAG 2.2 AA audit; PDF report (FR-EXP-01; done, decision D-25)                                                                                                                                       | R0 exit: core suite green, 10 GB benchmark met, messy-file library passes |
+| **5**                 | Tauri desktop shell on a Windows build runner; installers (per-user, MSI, portable); code signing; software bill of materials (NFR-08; done, decision D-24); dockable panels, command palette (UI-06; done, section 15), saved layouts, i18n/RTL; full WCAG 2.2 AA audit (UI-05; done, decision D-26); PDF report (FR-EXP-01; done, decision D-25)                                                                                                          | R0 exit: core suite green, 10 GB benchmark met, messy-file library passes |
 
 ---
 

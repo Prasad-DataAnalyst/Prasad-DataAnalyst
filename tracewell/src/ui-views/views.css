@@ -46,33 +46,51 @@
 .tw-fail {
   color: var(--tw-error);
 }
-.tw-visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-}
 .tw-app .tw-link {
   border: 0;
   background: none;
   padding: 0;
-  min-height: 0;
+  min-width: 24px;
+  min-height: 24px;
+  text-align: start;
   color: var(--tw-accent);
   text-decoration: underline;
   cursor: pointer;
 }
+/* A field's border keeps 3:1 against its surroundings, so the field can be told apart (WCAG 2.2 1.4.11). */
 .tw-app input,
 .tw-app select,
 .tw-app textarea {
   font: inherit;
   color: inherit;
   background: var(--tw-surface);
-  border: 1px solid var(--tw-border);
+  border: 1px solid var(--tw-control-border);
   border-radius: var(--tw-radius);
   padding: 2px 6px;
-  min-height: calc(var(--tw-row-height) - 2px);
+  min-height: max(24px, calc(var(--tw-row-height) - 2px));
+}
+/* A check box or radio button is targeted through its label, which is at least 24 pixels high (2.5.8). */
+.tw-app input[type='checkbox'],
+.tw-app input[type='radio'] {
+  flex: none;
+  min-height: 0;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--tw-accent);
+}
+.tw-app label:has(> input[type='checkbox']),
+.tw-app label:has(> input[type='radio']) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+}
+/* A check box with no visible label, such as a row's in a table, has a label of its own size. */
+.tw-app .tw-check-target {
+  justify-content: center;
+  min-width: 24px;
+  cursor: pointer;
 }
 .tw-inline-field {
   display: inline-flex;
@@ -361,8 +379,9 @@
 .tw-app .tw-colhead-menu {
   border: 0;
   background: none;
-  padding: 0 4px;
-  min-height: 0;
+  padding: 0;
+  min-width: 24px;
+  min-height: 24px;
   color: var(--tw-text-muted);
   margin-left: auto;
 }

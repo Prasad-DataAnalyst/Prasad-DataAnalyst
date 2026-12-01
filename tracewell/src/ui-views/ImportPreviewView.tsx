@@ -428,7 +428,12 @@ function Preview(p: {
           <h3 id="imp-rows" className="tw-section-title">
             First {preview.rows.length} rows, as they will be read
           </h3>
-          <div className="tw-table-scroll tw-preview-scroll">
+          <div
+            className="tw-table-scroll tw-preview-scroll"
+            role="region"
+            aria-label="The first rows as they will be imported"
+            tabIndex={0}
+          >
             <table className="tw-table tw-preview-table" data-testid={TID.previewGrid}>
               <thead>
                 <tr>
