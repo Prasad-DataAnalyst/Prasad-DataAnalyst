@@ -38,6 +38,11 @@ export interface ShellViews {
   issuesPanel: React.ComponentType<{ engine: EngineClient }>;
   logPanel: React.ComponentType<{ engine: EngineClient }>;
   jobsPanel: React.ComponentType<{ engine: EngineClient }>;
+  /**
+   * Mounted whatever the layout: the dialogs the views' commands open, and anything else that must
+   * not depend on a panel being docked and in front (decision D-27).
+   */
+  host: React.ComponentType<{ engine: EngineClient }>;
 }
 
 export interface AppShellProps {
@@ -431,6 +436,7 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
           <StatusBar project={state.project} user={state.user} edition={p.edition} datasetId={activeDataset(state)} />
         </div>
         <Announcer jobs={state.jobs} />
+        <p.views.host engine={p.engine} />
         <input
           ref={fileInput}
           type="file"

@@ -43,6 +43,11 @@ test('panels docked anywhere or hidden, and layouts saved, applied and kept', as
   await left.getByRole('tab', { name: 'Properties' }).press('ArrowLeft');
   await expect(left.getByRole('tab', { name: 'Project' })).toHaveAttribute('aria-selected', 'true');
   await expect(left.getByRole('tab', { name: 'Project' })).toBeFocused();
+  // A dialog a command opens does not depend on a panel being in front: Properties is behind Project.
+  await menu(page, 'File', 'Project area…');
+  await expect(page.getByTestId('tw-area-dialog')).toBeVisible();
+  await page.getByTestId('tw-area-dialog').getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByTestId('tw-area-dialog')).toBeHidden();
   await left.getByRole('tab', { name: 'Project' }).press('End');
   await expect(left.getByTestId('tw-properties')).toBeVisible();
 

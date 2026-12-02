@@ -358,6 +358,7 @@ Requirement IDs (FR-_, NFR-_, UI-*) refer to the PRD.
   - View › Project panel, Properties panel, Issues panel, Log panel and Jobs panel bring a panel to the front of its dock. A hidden panel comes back in the dock it started in.
   - View › Panel sizes… sizes only the docks in use.
   - Everything is done with commands and dialogs, which WCAG 2.2 2.5.7 asks for anyway.
+- **Nothing waits on a panel.** The frame mounts the dialogs that commands open, not a panel. They open the same way whether a panel is docked, behind a tab or hidden.
 - **A layout.** A layout records three things: where each panel is, which panel is in front of each dock, and how large each dock is. The model is pure (`ui-shell/layout.ts`), and its unit tests cover:
   - moving, hiding, showing and arranging panels;
   - dock sizes and their limits;

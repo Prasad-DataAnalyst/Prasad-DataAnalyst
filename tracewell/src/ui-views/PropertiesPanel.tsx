@@ -17,18 +17,7 @@ import {
 import { formatCell, formatCount, useWorkbench, type Selection } from '@tw/ui-shell';
 import { DetectionValue, ErrorNote, SeverityBadge, formatBytes, useReasonPrompt } from './common';
 import { attempt, useEngineQuery, useProject } from './hooks';
-import { DialogHost } from './dialogs';
 import { TID } from './testids';
-
-/** The properties pane; it also hosts the dialogs commands open, as it is always on screen. */
-export function PropertiesPane(p: { engine: EngineClient }): React.JSX.Element {
-  return (
-    <>
-      <PropertiesPanel engine={p.engine} />
-      <DialogHost engine={p.engine} />
-    </>
-  );
-}
 
 export function PropertiesPanel(p: { engine: EngineClient }): React.JSX.Element {
   const selection = useWorkbench((s) => s.selection);

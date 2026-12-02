@@ -9,7 +9,8 @@ import { ImportPreviewView } from './ImportPreviewView';
 import { IssuesPanel, IssuesView } from './IssuesView';
 import { MapView } from './MapView';
 import { JobsPanel, LogPanel } from './panels';
-import { PropertiesPane } from './PropertiesPanel';
+import { PropertiesPanel } from './PropertiesPanel';
+import { DialogHost } from './dialogs';
 import { RecipesView } from './RecipesView';
 import { TemplatesView } from './TemplatesView';
 import './views.css';
@@ -22,7 +23,7 @@ export { ExportCentreView } from './ExportCentreView';
 export { MapView } from './MapView';
 export { RecipesView } from './RecipesView';
 export { TemplatesView } from './TemplatesView';
-export { PropertiesPane, PropertiesPanel } from './PropertiesPanel';
+export { PropertiesPanel } from './PropertiesPanel';
 export { JobsPanel, LogPanel } from './panels';
 export {
   ColumnsDialog,
@@ -50,8 +51,9 @@ export const SHELL_VIEWS: ShellViews = {
     map: MapView,
     compare: CompareView,
   },
-  properties: PropertiesPane,
+  properties: PropertiesPanel,
   issuesPanel: IssuesPanel,
   logPanel: LogPanel,
   jobsPanel: JobsPanel,
+  host: DialogHost,
 };
