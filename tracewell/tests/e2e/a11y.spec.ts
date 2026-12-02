@@ -154,7 +154,9 @@ const DIALOGS: [string, string][] = [
   ['File', 'Conventions…'],
   ['File', 'Switch profile…'],
   ['File', 'New project…'],
+  ['View', 'Panels…'],
   ['View', 'Panel sizes…'],
+  ['View', 'Layouts…'],
   ['Help', 'Open-source licences'],
   ['Help', 'About Tracewell'],
   ['Help', 'Keyboard shortcuts'],
@@ -267,39 +269,40 @@ test('focus is always visible, with a ring of 3:1 that nothing covers, in both t
   expect(await focusProblem(page), 'grid cell after 40 rows down').toBeNull();
 });
 
-test('the panels are sized without dragging, by View › Panel sizes… (2.5.7)', async ({ app, page }) => {
+test('the docks are sized without dragging, by View › Panel sizes… (2.5.7)', async ({ app, page }) => {
   await app.open();
   const width = async (region: string) =>
     page.locator(`[data-region="${region}"]`).evaluate((el) => el.getBoundingClientRect().width / window.innerWidth);
-  expect(await width('tree')).toBeCloseTo(0.18, 1);
+  await expect.poll(() => width('left')).toBeCloseTo(0.18, 1);
   await menu(page, 'View', 'Panel sizes…');
   const dialog = page.getByTestId('tw-panel-sizes-dialog');
-  await expect(dialog.getByTestId('tw-panel-size-tree')).toHaveValue('18');
-  await expect(dialog.getByTestId('tw-panel-size-properties')).toHaveValue('22');
+  await expect(dialog.getByTestId('tw-panel-size-left')).toHaveValue('18');
+  await expect(dialog.getByTestId('tw-panel-size-right')).toHaveValue('22');
   await expect(dialog.getByTestId('tw-panel-size-bottom')).toHaveValue('28');
-  await dialog.getByTestId('tw-panel-size-tree').fill('40');
-  await dialog.getByTestId('tw-panel-size-properties').fill('40');
+  await dialog.getByTestId('tw-panel-size-left').fill('40');
+  await dialog.getByTestId('tw-panel-size-right').fill('40');
   await expect(dialog.getByRole('alert')).toHaveText(
-    'The project tree and the properties panel together take at most 70 per cent of the width, so the views keep 30.',
+    'The left and right docks together take at most 70 per cent of the width, so the views keep 30.',
   );
   await expect(dialog.getByTestId('tw-panel-sizes-apply')).toBeDisabled();
-  await dialog.getByTestId('tw-panel-size-tree').fill('30');
-  await dialog.getByTestId('tw-panel-size-properties').fill('25');
+  await dialog.getByTestId('tw-panel-size-left').fill('30');
+  await dialog.getByTestId('tw-panel-size-right').fill('25');
   await dialog.getByTestId('tw-panel-size-bottom').fill('40');
   await dialog.getByTestId('tw-panel-sizes-apply').click();
   await expect(dialog).toBeHidden();
-  expect(await width('tree')).toBeCloseTo(0.3, 1);
-  expect(await width('properties')).toBeCloseTo(0.25, 1);
-  const bottom = await page
-    .locator('[data-region="bottom"]')
-    .evaluate((el) => el.getBoundingClientRect().height / (el.parentElement?.getBoundingClientRect().height ?? 1));
-  expect(bottom).toBeCloseTo(0.4, 1);
-  // Opened again, it shows the sizes the panels have; Default sizes puts them back.
+  await expect.poll(() => width('left')).toBeCloseTo(0.3, 1);
+  await expect.poll(() => width('right')).toBeCloseTo(0.25, 1);
+  const bottom = () =>
+    page
+      .locator('[data-region="bottom"]')
+      .evaluate((el) => el.getBoundingClientRect().height / (el.parentElement?.getBoundingClientRect().height ?? 1));
+  await expect.poll(bottom).toBeCloseTo(0.4, 1);
+  // Opened again, it shows the sizes the docks have; Default sizes puts them back.
   await menu(page, 'View', 'Panel sizes…');
-  await expect(dialog.getByTestId('tw-panel-size-tree')).toHaveValue('30');
+  await expect(dialog.getByTestId('tw-panel-size-left')).toHaveValue('30');
   await dialog.getByRole('button', { name: 'Default sizes' }).click();
   await dialog.getByTestId('tw-panel-sizes-apply').click();
-  expect(await width('tree')).toBeCloseTo(0.18, 1);
+  await expect.poll(() => width('left')).toBeCloseTo(0.18, 1);
 });
 
 test('reflow at 320 CSS pixels and text spacing lose nothing (1.4.10, 1.4.12)', async ({ app, page }) => {

@@ -24,8 +24,9 @@ texts in full. Help › About Tracewell links to both (SAD decision D-24).
 
 Tracewell is built to WCAG 2.2 AA, and `docs/tracewell-accessibility.md` in the repository root
 reports it criterion by criterion. Every command is in a menu and in the command palette, the whole
-workflow works from the keyboard, View › Panel sizes… sizes the panels without dragging, and the
-accessibility audit (`tests/e2e/a11y.spec.ts`) runs with every build in both editions.
+workflow works from the keyboard, View › Panels… and Panel sizes… dock and size the panels without
+dragging, and the accessibility audit (`tests/e2e/a11y.spec.ts`) runs with every build in both
+editions.
 
 ## Requirements
 
@@ -110,6 +111,10 @@ asks for your name, which is recorded with every change. Then follow the process
 
 View › Command palette… (Ctrl+Shift+P) finds any command by a few letters of its menu or name and
 runs it from the keyboard; a command that cannot run now is listed and marked, never hidden.
+
+The Project, Properties, Issues, Log and Jobs panels can be docked left, right or below the views, or
+hidden, with View › Panels… or the button at the end of a dock; View › Layouts… saves the arrangement
+under a name and brings it back (SAD decision D-27).
 
 Data › Recipes… saves a dataset's checks, steps and export profile as a `.twr` recipe, which holds no
 data and can be shared. Run it on next month's file and the issues register shows only what is new

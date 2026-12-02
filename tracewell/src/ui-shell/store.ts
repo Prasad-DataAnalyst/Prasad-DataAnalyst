@@ -1,8 +1,9 @@
 /**
  * The workbench store: what the window shows right now. The engine owns project state; this store
  * only mirrors the latest summary, plus purely visual state (selection, tabs, layout, theme).
- * Theme and density persist in localStorage, which may be unavailable or throw (private windows,
- * blocked storage), so every access is guarded and the app works the same without it.
+ * Theme, density, the panel layout and saved layouts persist in localStorage, which may be
+ * unavailable or throw (private windows, blocked storage), so every access is guarded and the app
+ * works the same without it.
  */
 import { create } from 'zustand';
 import type {
@@ -16,6 +17,21 @@ import type {
   UserProfile,
 } from '@tw/model';
 import type { EngineEvent, EngineInfo } from '@tw/engine-api';
+import {
+  arrangePanels,
+  deleteLayout,
+  hidePanel,
+  movePanel,
+  readLayout,
+  readSavedLayouts,
+  saveLayout,
+  showPanel,
+  type Dock,
+  type DockLayout,
+  type PanelId,
+  type PanelSizes,
+  type SavedLayout,
+} from './layout';
 import type { CentreTab, Selection } from './types';
 
 export interface TrackedJob {
@@ -34,7 +50,14 @@ export interface WorkbenchState {
   selection: Selection;
   tabs: CentreTab[];
   activeTabId: string | null;
-  bottomTab: 'issues' | 'log' | 'jobs';
+  /** Where each panel is docked and how large each dock is (UI-06, decision D-27). */
+  layout: DockLayout;
+  /**
+   * Counts the layouts set by a command or dialog rather than by dragging a splitter, so the frame
+   * knows to give its splitters the new sizes.
+   */
+  layoutVersion: number;
+  savedLayouts: SavedLayout[];
   jobs: Record<JobId, TrackedJob>;
   theme: 'light' | 'dark';
   density: 'compact' | 'comfortable';
@@ -46,7 +69,17 @@ export interface WorkbenchState {
   openTab(t: CentreTab): void;
   closeTab(id: string): void;
   activateTab(id: string): void;
-  setBottomTab(t: WorkbenchState['bottomTab']): void;
+  /** The panel in front of its dock; a hidden panel goes back to the dock it started in. */
+  showPanel(panel: PanelId): void;
+  movePanel(panel: PanelId, dock: Dock): void;
+  hidePanel(panel: PanelId): void;
+  arrangePanels(places: Readonly<Record<PanelId, Dock | null>>): void;
+  /** A whole layout, such as a saved one or the default. */
+  applyLayout(layout: DockLayout): void;
+  /** Dock sizes from the splitters (`set` false) or set by a dialog (`set` true). */
+  setPanelSizes(sizes: PanelSizes, set: boolean): void;
+  saveLayoutAs(name: string): void;
+  deleteSavedLayout(name: string): void;
   trackJob(h: JobHandle, label: string): void;
   updateJob(e: EngineEvent): void;
   setTheme(t: 'light' | 'dark'): void;
@@ -93,6 +126,27 @@ function savePrefs(p: Prefs): void {
   }
 }
 
+/** The current layout and the saved ones, kept in browser storage like the other preferences. */
+export const LAYOUT_KEY = 'tracewell.layout.v1';
+export const SAVED_LAYOUTS_KEY = 'tracewell.layouts.v1';
+
+function loadStored<T>(key: string, read: (v: unknown) => T): T {
+  try {
+    const raw = storage()?.getItem(key);
+    return read(raw === null || raw === undefined ? undefined : (JSON.parse(raw) as unknown));
+  } catch {
+    return read(undefined);
+  }
+}
+
+function store(key: string, value: unknown): void {
+  try {
+    storage()?.setItem(key, JSON.stringify(value));
+  } catch {
+    // As for the preferences: a layout not stored is no reason to interrupt work.
+  }
+}
+
 /** Tabs of the same kind for the same dataset are one tab: opening again focuses it. */
 function sameTab(a: CentreTab, b: CentreTab): boolean {
   return a.id === b.id || (a.kind === b.kind && a.datasetId === b.datasetId && a.previewId === b.previewId);
@@ -100,85 +154,120 @@ function sameTab(a: CentreTab, b: CentreTab): boolean {
 
 export function createWorkbenchStore() {
   const prefs = loadPrefs();
-  return create<WorkbenchState>()((set, get) => ({
-    project: null,
-    user: null,
-    engineInfo: null,
-    selection: { kind: 'none' },
-    tabs: [],
-    activeTabId: null,
-    bottomTab: 'issues',
-    jobs: {},
-    theme: prefs.theme,
-    density: prefs.density,
-    lastError: null,
+  return create<WorkbenchState>()((set, get) => {
+    /** A layout changed by a command or dialog: kept, stored, and handed to the splitters. */
+    const relayout = (layout: DockLayout) => {
+      store(LAYOUT_KEY, layout);
+      return { layout, layoutVersion: get().layoutVersion + 1 };
+    };
+    return {
+      project: null,
+      user: null,
+      engineInfo: null,
+      selection: { kind: 'none' },
+      tabs: [],
+      activeTabId: null,
+      layout: loadStored(LAYOUT_KEY, readLayout),
+      layoutVersion: 0,
+      savedLayouts: loadStored(SAVED_LAYOUTS_KEY, readSavedLayouts),
+      jobs: {},
+      theme: prefs.theme,
+      density: prefs.density,
+      lastError: null,
 
-    setProject: (project) => set({ project }),
-    setUser: (user) => set({ user }),
-    setEngineInfo: (engineInfo) => set({ engineInfo }),
-    select: (selection) => set({ selection }),
+      setProject: (project) => set({ project }),
+      setUser: (user) => set({ user }),
+      setEngineInfo: (engineInfo) => set({ engineInfo }),
+      select: (selection) => set({ selection }),
 
-    openTab: (tab) => {
-      const existing = get().tabs.find((t) => sameTab(t, tab));
-      if (existing !== undefined) {
-        set({ activeTabId: existing.id });
-        return;
-      }
-      set((s) => ({ tabs: [...s.tabs, tab], activeTabId: tab.id }));
-    },
-
-    closeTab: (id) =>
-      set((s) => {
-        const index = s.tabs.findIndex((t) => t.id === id);
-        if (index < 0) return {};
-        const tabs = s.tabs.filter((t) => t.id !== id);
-        const neighbour = tabs[Math.min(index, tabs.length - 1)];
-        return { tabs, activeTabId: s.activeTabId === id ? (neighbour?.id ?? null) : s.activeTabId };
-      }),
-
-    activateTab: (id) => {
-      if (get().tabs.some((t) => t.id === id)) set({ activeTabId: id });
-    },
-
-    setBottomTab: (bottomTab) => set({ bottomTab }),
-
-    trackJob: (handle, label) =>
-      set((s) => ({ jobs: { ...s.jobs, [handle.jobId]: { handle, label, progress: null, state: 'running' } } })),
-
-    updateJob: (e) => {
-      if (!e.type.startsWith('job.') || !('jobId' in e)) return;
-      const job = get().jobs[e.jobId];
-      if (job === undefined || job.state !== 'running') return;
-      let next: TrackedJob;
-      switch (e.type) {
-        case 'job.progress':
-          next = { ...job, progress: e.progress };
-          break;
-        case 'job.done':
-          next = { ...job, state: 'done' };
-          break;
-        case 'job.failed':
-          next = { ...job, state: 'failed', error: e.error };
-          break;
-        case 'job.cancelled':
-          next = { ...job, state: 'cancelled' };
-          break;
-        default:
+      openTab: (tab) => {
+        const existing = get().tabs.find((t) => sameTab(t, tab));
+        if (existing !== undefined) {
+          set({ activeTabId: existing.id });
           return;
-      }
-      set((s) => ({ jobs: { ...s.jobs, [e.jobId]: next } }));
-    },
+        }
+        set((s) => ({ tabs: [...s.tabs, tab], activeTabId: tab.id }));
+      },
 
-    setTheme: (theme) => {
-      set({ theme });
-      savePrefs({ theme, density: get().density });
-    },
-    setDensity: (density) => {
-      set({ density });
-      savePrefs({ theme: get().theme, density });
-    },
-    showError: (lastError) => set({ lastError }),
-  }));
+      closeTab: (id) =>
+        set((s) => {
+          const index = s.tabs.findIndex((t) => t.id === id);
+          if (index < 0) return {};
+          const tabs = s.tabs.filter((t) => t.id !== id);
+          const neighbour = tabs[Math.min(index, tabs.length - 1)];
+          return { tabs, activeTabId: s.activeTabId === id ? (neighbour?.id ?? null) : s.activeTabId };
+        }),
+
+      activateTab: (id) => {
+        if (get().tabs.some((t) => t.id === id)) set({ activeTabId: id });
+      },
+
+      showPanel: (panel) => {
+        const next = showPanel(get().layout, panel);
+        if (next !== get().layout) set(relayout(next));
+      },
+      movePanel: (panel, dock) => set(relayout(movePanel(get().layout, panel, dock))),
+      hidePanel: (panel) => set(relayout(hidePanel(get().layout, panel))),
+      arrangePanels: (places) => set(relayout(arrangePanels(get().layout, places))),
+      applyLayout: (layout) => set(relayout(readLayout(layout))),
+      setPanelSizes: (sizes, fromDialog) => {
+        const layout = { ...get().layout, sizes };
+        if (fromDialog) {
+          set(relayout(layout));
+          return;
+        }
+        store(LAYOUT_KEY, layout);
+        set({ layout });
+      },
+      saveLayoutAs: (name) => {
+        const savedLayouts = saveLayout(get().savedLayouts, name, get().layout);
+        store(SAVED_LAYOUTS_KEY, savedLayouts);
+        set({ savedLayouts });
+      },
+      deleteSavedLayout: (name) => {
+        const savedLayouts = deleteLayout(get().savedLayouts, name);
+        store(SAVED_LAYOUTS_KEY, savedLayouts);
+        set({ savedLayouts });
+      },
+
+      trackJob: (handle, label) =>
+        set((s) => ({ jobs: { ...s.jobs, [handle.jobId]: { handle, label, progress: null, state: 'running' } } })),
+
+      updateJob: (e) => {
+        if (!e.type.startsWith('job.') || !('jobId' in e)) return;
+        const job = get().jobs[e.jobId];
+        if (job === undefined || job.state !== 'running') return;
+        let next: TrackedJob;
+        switch (e.type) {
+          case 'job.progress':
+            next = { ...job, progress: e.progress };
+            break;
+          case 'job.done':
+            next = { ...job, state: 'done' };
+            break;
+          case 'job.failed':
+            next = { ...job, state: 'failed', error: e.error };
+            break;
+          case 'job.cancelled':
+            next = { ...job, state: 'cancelled' };
+            break;
+          default:
+            return;
+        }
+        set((s) => ({ jobs: { ...s.jobs, [e.jobId]: next } }));
+      },
+
+      setTheme: (theme) => {
+        set({ theme });
+        savePrefs({ theme, density: get().density });
+      },
+      setDensity: (density) => {
+        set({ density });
+        savePrefs({ theme: get().theme, density });
+      },
+      showError: (lastError) => set({ lastError }),
+    };
+  });
 }
 
 export const useWorkbench = createWorkbenchStore();

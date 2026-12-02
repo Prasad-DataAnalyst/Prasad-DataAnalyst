@@ -14,7 +14,7 @@
 - **Tracewell's own checks, for what axe does not test.**
   - Pointer targets of at least 24 by 24 CSS pixels in every state, applying the criterion's exceptions (2.5.8).
   - A focus ring of at least 2 pixels and 3:1 contrast at each tab stop, in both themes, whose element is not covered (2.4.7, 1.4.11, 2.4.11).
-  - Panel sizes set without dragging, and a map area drawn with two clicks (2.5.7).
+  - Panels docked and sized without dragging, and a map area drawn with two clicks (2.5.7).
   - No sideways scrolling and dialogs that fit at 320 CSS pixels (1.4.10).
   - No text cut off with the criterion's text spacing applied (1.4.12).
   - The end of a job announced in a live region (4.1.3).
@@ -36,7 +36,7 @@ Conformance terms: **Supports** (the criterion is met with no known defect), **P
 | 1.3.3 Sensory Characteristics | Supports | Instructions name controls by their text, such as "File › Import file…", never by shape, colour or place alone. |
 | 1.4.1 Use of Color | Supports | Severities, states and check results are words as well as colours, and links are underlined. Density cells on the map are one colour from light to dark, outlined, and zooming in shows the places themselves. |
 | 1.4.2 Audio Control | Not applicable | No audio. |
-| 2.1.1 Keyboard | Supports | Every command is in a menu and in the command palette (Ctrl+Shift+P). The grid, tree, tabs and splitters work with the keyboard, and an area to keep can be given as a bounding box in Data › Filter…. The keyboard-only test imports, checks, edits a cell and exports. |
+| 2.1.1 Keyboard | Supports | Every command is in a menu and in the command palette (Ctrl+Shift+P). The grid, tree, tabs (a dock's panels among them) and splitters work with the keyboard, and an area to keep can be given as a bounding box in Data › Filter…. The keyboard-only test imports, checks, edits a cell and exports. |
 | 2.1.2 No Keyboard Trap | Supports | Escape closes every dialog, menu, cell editor and the palette; Tab leaves the map. |
 | 2.1.4 Character Key Shortcuts | Supports | Shortcuts use Ctrl or a function key. Enter and F2 edit a cell, and Delete closes a tab, only while that cell or tab has the focus. |
 | 2.2.1 Timing Adjustable | Supports | Nothing has a time limit. |
@@ -78,7 +78,7 @@ Conformance terms: **Supports** (the criterion is met with no known defect), **P
 | 2.4.6 Headings and Labels | Supports | Panes and dialogs are headed by what they hold, and fields are labelled by what they take. |
 | 2.4.7 Focus Visible | Supports | Every focusable control shows a 2-pixel focus ring; on a button filled with the accent colour, the ring is drawn in the button's text colour. Tested at each tab stop in both themes. |
 | 2.4.11 Focus Not Obscured (Minimum) | Supports | Nothing is fixed over the work area, and a grid cell reached with the keyboard scrolls clear of the grid's header. The test checks that the middle of each focused element is not covered. |
-| 2.5.7 Dragging Movements | Supports | View › Panel sizes… sizes the panels without dragging a splitter. An area is drawn on the map with two clicks. The map's view moves without dragging: a density cell clicked zooms to it, a double click zooms in on a point, and the − button zooms out. |
+| 2.5.7 Dragging Movements | Supports | View › Panel sizes… sizes the docks without dragging a splitter, and View › Panels… moves a panel to another dock or hides it (SAD decision D-27), which is never done by dragging. An area is drawn on the map with two clicks. The map's view moves without dragging: a density cell clicked zooms to it, a double click zooms in on a point, and the − button zooms out. |
 | 2.5.8 Target Size (Minimum) | Supports | Controls are at least 24 by 24 CSS pixels in both densities, and a check box counts with its label. The splitters are thin by design, so they do not take clicks meant for the panes beside them; View › Panel sizes… does the same with full-size controls, the criterion's equivalent exception. The test checks every state. |
 | 3.1.2 Language of Parts | Supports | The interface is in English. Values from users' files are shown as they are; they are data, not interface text. |
 | 3.2.3 Consistent Navigation | Supports | The menu bar, toolbar and panes are in the same place and order in every state. |

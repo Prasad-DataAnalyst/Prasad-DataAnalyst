@@ -219,27 +219,41 @@ export function defaultCommands(): Command[] {
       },
     },
 
-    // View
+    // View: each panel in front of its dock, wherever it is docked, and back from hidden.
+    {
+      id: 'view.project',
+      label: 'Project panel',
+      menu: 'view',
+      enabled: () => true,
+      run: (ctx) => ctx.store.showPanel('project'),
+    },
+    {
+      id: 'view.properties',
+      label: 'Properties panel',
+      menu: 'view',
+      enabled: () => true,
+      run: (ctx) => ctx.store.showPanel('properties'),
+    },
     {
       id: 'view.issues',
       label: 'Issues panel',
       menu: 'view',
       enabled: () => true,
-      run: (ctx) => ctx.store.setBottomTab('issues'),
+      run: (ctx) => ctx.store.showPanel('issues'),
     },
     {
       id: 'view.log',
       label: 'Log panel',
       menu: 'view',
       enabled: () => true,
-      run: (ctx) => ctx.store.setBottomTab('log'),
+      run: (ctx) => ctx.store.showPanel('log'),
     },
     {
       id: 'view.jobs',
       label: 'Jobs panel',
       menu: 'view',
       enabled: () => true,
-      run: (ctx) => ctx.store.setBottomTab('jobs'),
+      run: (ctx) => ctx.store.showPanel('jobs'),
     },
     {
       id: 'view.map',
@@ -282,7 +296,7 @@ export function defaultCommands(): Command[] {
         const id = activeDataset(ctx.store);
         if (id === null) return;
         await runJob(ctx, () => ctx.engine.runChecks(id), `Check ${datasetName(ctx.store, id)}`);
-        ctx.store.setBottomTab('issues');
+        ctx.store.showPanel('issues');
       },
     },
     {
@@ -296,7 +310,7 @@ export function defaultCommands(): Command[] {
         const reason = await ctx.requestReason(`Install the rule-pack ${file.name}`);
         if (reason === null) return;
         await ctx.engine.installRulePack({ kind: 'blob', blob: file, name: file.name }, reason);
-        ctx.store.setBottomTab('log');
+        ctx.store.showPanel('log');
       },
     },
     {

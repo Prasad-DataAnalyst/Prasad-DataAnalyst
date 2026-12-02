@@ -1,7 +1,8 @@
 /**
- * The enterprise window frame (SAD section 15): menu bar, process toolbar, project tree, centre
- * tabs, properties, the Issues/Log/Jobs panel and the status bar. Views and commands are injected,
- * so the frame knows nothing about what they show.
+ * The enterprise window frame (SAD section 15): menu bar, process toolbar, the views in tabs with
+ * three docks around them for the Project, Properties, Issues, Log and Jobs panels (UI-06, decision
+ * D-27), and the status bar. Views and commands are injected, so the frame knows nothing about what
+ * they show.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Group, Panel, Separator, type GroupImperativeHandle } from 'react-resizable-panels';
@@ -12,8 +13,9 @@ import { Announcer } from './Announcer';
 import { AboutDialog, ErrorBanner, ReasonDialog } from './dialogs';
 import { EngineProvider, toErrorData } from './engine-context';
 import { MenuBar, focusMenuBar } from './MenuBar';
-import { PanelSizesDialog } from './PanelSizes';
-import { panelLayouts, panelSizesOf } from './panel-sizes';
+import { DockView } from './Docks';
+import { LayoutsDialog, PanelSizesDialog, PanelsDialog } from './LayoutDialogs';
+import { docksInUse, panelLayouts, panelSizesOf, type Dock, type PanelId } from './layout';
 import { ProcessToolbar } from './ProcessToolbar';
 import { PALETTE_ID } from './palette';
 import { ProjectTree } from './ProjectTree';
@@ -49,14 +51,16 @@ export interface AppShellProps {
   openIssues?: number | null;
 }
 
-const REGIONS = ['menubar', 'toolbar', 'tree', 'centre', 'properties', 'bottom', 'status'] as const;
+const REGIONS = ['menubar', 'toolbar', 'left', 'centre', 'right', 'bottom', 'status'] as const;
 const FOCUSABLE = 'button:not([disabled]), [tabindex="0"], input, select, textarea, [href]';
+
+type LayoutDialog = 'panels' | 'sizes' | 'layouts';
 
 function builtInCommands(
   openAbout: () => void,
   openShortcuts: () => void,
   openPalette: () => void,
-  openPanels: () => void,
+  openLayoutDialog: (d: LayoutDialog) => void,
 ): Command[] {
   return [
     {
@@ -81,7 +85,21 @@ function builtInCommands(
       enabled: () => true,
       run: ({ store }) => store.setDensity(store.density === 'compact' ? 'comfortable' : 'compact'),
     },
-    { id: 'view.panels', label: 'Panel sizes…', menu: 'view', enabled: () => true, run: openPanels },
+    { id: 'view.arrange', label: 'Panels…', menu: 'view', enabled: () => true, run: () => openLayoutDialog('panels') },
+    {
+      id: 'view.panel-sizes',
+      label: 'Panel sizes…',
+      menu: 'view',
+      enabled: () => true,
+      run: () => openLayoutDialog('sizes'),
+    },
+    {
+      id: 'view.layouts',
+      label: 'Layouts…',
+      menu: 'view',
+      enabled: () => true,
+      run: () => openLayoutDialog('layouts'),
+    },
     { id: 'help.shortcuts', label: 'Keyboard shortcuts', menu: 'help', enabled: () => true, run: openShortcuts },
     { id: 'help.about', label: 'About Tracewell', menu: 'help', enabled: () => true, run: openAbout },
   ];
@@ -92,7 +110,7 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
   const [about, setAbout] = useState(false);
   const [shortcuts, setShortcuts] = useState(false);
   const [palette, setPalette] = useState(false);
-  const [panels, setPanels] = useState(false);
+  const [layoutDialog, setLayoutDialog] = useState<LayoutDialog | null>(null);
   const across = useRef<GroupImperativeHandle | null>(null);
   const down = useRef<GroupImperativeHandle | null>(null);
   const [reason, setReason] = useState<{ title: string; suggestion?: string; resolve(r: string | null): void } | null>(
@@ -108,7 +126,7 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
         () => setAbout(true),
         () => setShortcuts(true),
         () => setPalette(true),
-        () => setPanels(true),
+        (d) => setLayoutDialog(d),
       ),
       ...p.commands,
     ]);
@@ -233,7 +251,64 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
   const activeTab = state.tabs.find((t) => t.id === state.activeTabId) ?? null;
   const Centre = activeTab === null ? null : p.views.centre[activeTab.kind];
   const Properties = p.views.properties;
-  const Bottom = { issues: p.views.issuesPanel, log: p.views.logPanel, jobs: p.views.jobsPanel }[state.bottomTab];
+  const IssuesPanel = p.views.issuesPanel;
+  const LogPanel = p.views.logPanel;
+  const JobsPanel = p.views.jobsPanel;
+  const layout = state.layout;
+  const inUse = docksInUse(layout);
+  const renderPanel = (panel: PanelId): React.ReactNode => {
+    switch (panel) {
+      case 'project':
+        return <ProjectTree project={state.project} selection={state.selection} onSelect={state.select} />;
+      case 'properties':
+        return <Properties engine={p.engine} />;
+      case 'issues':
+        return <IssuesPanel engine={p.engine} />;
+      case 'log':
+        return <LogPanel engine={p.engine} />;
+      case 'jobs':
+        return <JobsPanel engine={p.engine} />;
+    }
+  };
+  const dock = (d: Dock) => (
+    <Panel id={d} key={d} defaultSize={String(layout.sizes[d])} minSize="10" className="tw-pane" data-region={d}>
+      <DockView
+        dock={d}
+        layout={layout}
+        render={renderPanel}
+        onFront={(panel) => state.showPanel(panel)}
+        onArrange={() => setLayoutDialog('panels')}
+      />
+    </Panel>
+  );
+  // What the splitters show, kept when dragged; a dock not in use keeps its size for when it returns.
+  const recordSizes = () => {
+    const s = useWorkbench.getState();
+    s.setPanelSizes(
+      panelSizesOf(across.current?.getLayout() ?? {}, down.current?.getLayout() ?? {}, s.layout.sizes),
+      false,
+    );
+  };
+
+  // A layout set by a command or dialog: the splitters take its sizes. A splitter group sees a dock
+  // added or removed only after a frame, and refuses sizes for the panels it no longer has, so the
+  // sizes go in on the next frame, and again on the one after while the group catches up.
+  useEffect(() => {
+    let frame = 0;
+    let tries = 0;
+    const apply = () => {
+      const l = useWorkbench.getState().layout;
+      const sizes = panelLayouts(l.sizes, docksInUse(l));
+      try {
+        across.current?.setLayout(sizes.across);
+        down.current?.setLayout(sizes.down);
+      } catch {
+        if (++tries < 10) frame = requestAnimationFrame(apply);
+      }
+    };
+    frame = requestAnimationFrame(apply);
+    return () => cancelAnimationFrame(frame);
+  }, [state.layoutVersion]);
 
   // The window's title names the view in front and the project (WCAG 2.2 2.4.2).
   const projectName = state.project?.name;
@@ -269,15 +344,22 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
         <main className="tw-main">
           {/* The splitters are thin, so they do not take clicks meant for the panes beside them; View › Panel
               sizes… does what dragging them does, with controls of full size (WCAG 2.2 2.5.7 and 2.5.8). */}
-          <Group orientation="vertical" className="tw-group" groupRef={down}>
-            <Panel id="workbench" defaultSize="72" minSize="30">
-              <Group orientation="horizontal" className="tw-group" groupRef={across}>
-                <Panel id="tree" defaultSize="18" minSize="10" className="tw-pane" data-region="tree">
-                  <h2 className="tw-pane-title">Project</h2>
-                  <ProjectTree project={state.project} selection={state.selection} onSelect={state.select} />
-                </Panel>
-                <Separator className="tw-separator" aria-label="Resize project tree" />
-                <Panel id="centre" defaultSize="60" minSize="30" className="tw-pane tw-centre" data-region="centre">
+          <Group orientation="vertical" className="tw-group" groupRef={down} onLayoutChanged={recordSizes}>
+            <Panel id="workbench" defaultSize={String(inUse.bottom ? 100 - layout.sizes.bottom : 100)} minSize="30">
+              <Group orientation="horizontal" className="tw-group" groupRef={across} onLayoutChanged={recordSizes}>
+                {inUse.left && dock('left')}
+                {inUse.left && (
+                  <Separator key="left-splitter" className="tw-separator" aria-label="Resize the left dock" />
+                )}
+                <Panel
+                  id="centre"
+                  defaultSize={String(
+                    100 - (inUse.left ? layout.sizes.left : 0) - (inUse.right ? layout.sizes.right : 0),
+                  )}
+                  minSize="30"
+                  className="tw-pane tw-centre"
+                  data-region="centre"
+                >
                   <div role="tablist" aria-label="Open views" className="tw-tabs">
                     {state.tabs.map((t) => (
                       <button
@@ -329,33 +411,20 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
                     </div>
                   )}
                 </Panel>
-                <Separator className="tw-separator" aria-label="Resize properties" />
-                <Panel id="properties" defaultSize="22" minSize="12" className="tw-pane" data-region="properties">
-                  <h2 className="tw-pane-title">Properties</h2>
-                  <Properties engine={p.engine} />
-                </Panel>
+                {inUse.right && (
+                  <Separator key="right-splitter" className="tw-separator" aria-label="Resize the right dock" />
+                )}
+                {inUse.right && dock('right')}
               </Group>
             </Panel>
-            <Separator className="tw-separator tw-separator-h" aria-label="Resize bottom panel" />
-            <Panel id="bottom" defaultSize="28" minSize="10" className="tw-pane" data-region="bottom">
-              <div role="tablist" aria-label="Bottom panel" className="tw-tabs">
-                {(['issues', 'log', 'jobs'] as const).map((t) => (
-                  <button
-                    key={t}
-                    role="tab"
-                    aria-selected={state.bottomTab === t}
-                    tabIndex={state.bottomTab === t ? 0 : -1}
-                    className="tw-tab"
-                    onClick={() => state.setBottomTab(t)}
-                  >
-                    {t === 'issues' ? 'Issues' : t === 'log' ? 'Log' : 'Jobs'}
-                  </button>
-                ))}
-              </div>
-              <div role="tabpanel" aria-label={state.bottomTab} className="tw-tabpanel">
-                <Bottom engine={p.engine} />
-              </div>
-            </Panel>
+            {inUse.bottom && (
+              <Separator
+                key="bottom-splitter"
+                className="tw-separator tw-separator-h"
+                aria-label="Resize the bottom dock"
+              />
+            )}
+            {inUse.bottom && dock('bottom')}
           </Group>
         </main>
         <div data-region="status">
@@ -395,15 +464,26 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
         />
         <ShortcutsDialog open={shortcuts} commands={commands} onClose={() => setShortcuts(false)} />
         <CommandPalette open={palette} commands={commands} state={state} run={run} onClose={() => setPalette(false)} />
+        <PanelsDialog
+          open={layoutDialog === 'panels'}
+          layout={layout}
+          onApply={(places) => state.arrangePanels(places)}
+          onClose={() => setLayoutDialog(null)}
+        />
         <PanelSizesDialog
-          open={panels}
-          current={() => panelSizesOf(across.current?.getLayout() ?? {}, down.current?.getLayout() ?? {})}
-          onApply={(sizes) => {
-            const layouts = panelLayouts(sizes);
-            across.current?.setLayout(layouts.across);
-            down.current?.setLayout(layouts.down);
-          }}
-          onClose={() => setPanels(false)}
+          open={layoutDialog === 'sizes'}
+          current={() => useWorkbench.getState().layout.sizes}
+          inUse={inUse}
+          onApply={(sizes) => state.setPanelSizes(sizes, true)}
+          onClose={() => setLayoutDialog(null)}
+        />
+        <LayoutsDialog
+          open={layoutDialog === 'layouts'}
+          saved={state.savedLayouts}
+          onSave={(name) => state.saveLayoutAs(name)}
+          onApply={(l) => state.applyLayout(l)}
+          onDelete={(name) => state.deleteSavedLayout(name)}
+          onClose={() => setLayoutDialog(null)}
         />
       </div>
     </EngineProvider>

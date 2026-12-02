@@ -332,7 +332,7 @@ Requirement IDs (FR-_, NFR-_, UI-*) refer to the PRD.
   - the live announcement of a job's end.
 - **Tokens that keep contrast.** Text colours keep 4.5:1 on every surface (the light green is now #1b7548), and a new `--tw-control-border` keeps fields and splitters at 3:1. On an accent-filled button the focus ring is drawn in the button's text colour.
 - **Targets of 24 pixels.** Buttons, menu items, tabs and fields are at least 24 pixels high in either density, and icon and link buttons at least 24 wide. Check boxes are targeted through labels of that size, and a tab's close mark fills the end of its tab.
-- **No dragging needed.** View › Panel sizes… sets the project tree, properties and bottom panel in per cent. An area on the map is drawn with two clicks as well as by dragging.
+- **No dragging needed.** View › Panel sizes… sets the project tree, properties and bottom panel in per cent (the docks, since decision D-27). An area on the map is drawn with two clicks as well as by dragging.
 - **The splitters stay thin.** A splitter 4 pixels wide takes no clicks meant for the panes beside it. Widening its hit area to 24 pixels made presses near a pane's edge resize the pane, and Panel sizes… is the equivalent the criterion allows.
 - **Status and structure.** A polite live region says when a job finishes, fails or is cancelled, and the issue count is a status message. The window title names the view and the project. Regions that scroll take focus, and dialogs fit any window and scroll within themselves.
 
@@ -343,6 +343,50 @@ Requirement IDs (FR-_, NFR-_, UI-*) refer to the PRD.
 - Treating axe as the audit. It cannot measure targets, focus rings, dragging, reflow or spacing, which are most of what WCAG 2.2 added.
 - Failing only on serious violations. A moderate violation is still a failure of a success criterion.
 - Wider splitter hit areas. They take presses meant for the panes, which the map test showed.
+
+### 3.16 Decision D-27 (slice 5): docks for the panels, and layouts saved by name
+
+**Context.** UI-06 asks for dockable panels and saved layouts. The frame had fixed places: the project tree on the left, properties on the right, and Issues, Log and Jobs as tabs below. Only their sizes could change, by dragging or with View › Panel sizes… (decision D-26). Some people want the grid wide with the issues beside it; a reviewer wants the log in view. Nobody could move or hide a panel, or keep an arrangement for later.
+
+**Decision.**
+
+- **Three docks, five panels.** The frame has a dock on the left, one on the right and one at the bottom, around the views. Project, Properties, Issues, Log and Jobs can each go in any dock or be hidden.
+  - A dock with one panel shows its title. A dock with several shows them as tabs, using the WAI-ARIA tabs pattern (arrow keys, Home and End).
+  - A dock with no panel takes no room, and its splitter goes with it.
+- **Arranged without dragging.**
+  - View › Panels… puts each panel in a dock or hides it. The button at the end of each dock opens it too.
+  - View › Project panel, Properties panel, Issues panel, Log panel and Jobs panel bring a panel to the front of its dock. A hidden panel comes back in the dock it started in.
+  - View › Panel sizes… sizes only the docks in use.
+  - Everything is done with commands and dialogs, which WCAG 2.2 2.5.7 asks for anyway.
+- **A layout.** A layout records three things: where each panel is, which panel is in front of each dock, and how large each dock is. The model is pure (`ui-shell/layout.ts`), and its unit tests cover:
+  - moving, hiding, showing and arranging panels;
+  - dock sizes and their limits;
+  - reading a stored layout back.
+- **Saved by name.** View › Layouts… does four things:
+  - saves the current layout under a name of up to 40 characters (a name already in use, in any letter case, replaces that layout);
+  - applies a saved layout;
+  - applies the default layout;
+  - deletes a saved layout.
+- **Kept on the computer, not in the project.** The current layout and the saved ones are interface preferences. Like the theme and the density, they are kept in the local storage of the browser or desktop window. A project opened on another computer keeps its data and its log, and takes that computer's layout. Anything read back from storage is checked:
+  - unknown panels are dropped;
+  - a panel in two docks stays in the first;
+  - sizes are brought within their limits;
+  - anything unreadable gives the default layout.
+
+**Consequences.** In both editions, the browser tests:
+
+- move a panel, hide one and bring it back;
+- use a dock's tabs from the keyboard;
+- save, apply and delete a layout, and find it again after a reload.
+
+The accessibility audit opens the two new dialogs. Panels stay inside the main window. Panels in windows of their own, and layouts across several monitors (UI-06's multi-monitor support), wait for the Tauri shell on the Windows build runner, which can create and place windows.
+
+**Rejected.**
+
+- Dragging panels between docks as the way to move them. Dragging needs an equivalent anyway (2.5.7). Drop targets in a frame that also has splitters are hard to hit and hard to make accessible. The dialog does all of it.
+- Floating panels inside the window. They cover the views, and their positions mean nothing in a window of another size.
+- Keeping the layout in the project file. A layout belongs to a person and a screen, not to the data. Each rearrangement would change the project, and the layout would travel to people with other screens.
+- A docking library. The frame's splitter library already sizes the docks, and the rest is a few pure functions over a small model. A library would add drag and drop, which the interface does not need.
 
 ## 4. Long-term architecture
 
@@ -1163,7 +1207,7 @@ Nothing is lost when the page or the app closes unexpectedly. The engine's state
   - Few runtime dependencies (15, each listed in section 14).
   - `scripts/check-licences.mjs` enforces the allow-list on the production dependency tree.
   - Every build ships a software bill of materials and the third-party licence texts, generated from the lockfiles (NFR-08, decision D-24).
-- **Privacy.** The application stores data only in memory and in files the user saves. Browser storage is used only for UI preferences (theme, density, panel sizes) and the local profiles (names and roles, decision D-18), each access wrapped in try/catch.
+- **Privacy.** The application stores data only in memory and in files the user saves. Browser storage is used only for UI preferences (theme, density, panel layout and saved layouts, decision D-27) and the local profiles (names and roles, decision D-18), each access wrapped in try/catch.
 
 ---
 
@@ -1338,7 +1382,7 @@ The risk is controlled by differential and oracle tests.
 
 ## 15. User interface (slice 1)
 
-Layout follows PRD §11.2 with fixed, resizable regions (docking comes later):
+Layout follows PRD §11.2. This is the default layout; panels can be docked elsewhere or hidden, and layouts saved by name (decision D-27):
 
 ```text
 ┌ File  Edit  View  Data  Help ─────────────────────────────────────────────────────────────┐
@@ -1361,7 +1405,7 @@ Layout follows PRD §11.2 with fixed, resizable regions (docking comes later):
 | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | File   | New project, Open project…, Save project, Import file…, Export…, Project area…, Conventions…, Switch profile…                                               |
 | Edit   | Edit cell, Undo last change (revert with reason)                                                                                                            |
-| View   | Panels, Map, Command palette… (Ctrl+Shift+P), Panel sizes…, Light/Dark theme, Compact/Comfortable density                                                   |
+| View   | Project, Properties, Issues, Log and Jobs panels; Map, Issues register, Command palette… (Ctrl+Shift+P), Light/Dark theme, Compact/Comfortable density, Panels…, Panel sizes…, Layouts… |
 | Data   | Run checks, Install rule-pack…, Mapping templates…, Recipes…, Convert units…, Transform coordinates…, Calculate column…, Join columns…, Filter…, Columns…, Resample…, Contract…, Exclude rows…, Override detection… |
 | Review | Compare… (two datasets, stages or periods); Sign off dataset… (a Reviewer only); issues are commented on and assigned from their details                    |
 | Help   | Keyboard shortcuts, Open-source licences, About Tracewell (owner's name); both link to the bill of materials and licence texts (decision D-24)              |
@@ -1373,6 +1417,8 @@ Other menus from the PRD (Analysis, Map, Reports, Tools) appear when they have c
 **Keyboard.** F10 or Alt focuses the menu bar; F6 cycles regions; Ctrl+O, Ctrl+S, Ctrl+I and Ctrl+E; Ctrl+Shift+P opens the command palette; Enter or F2 edits a cell; Esc cancels.
 
 **Command palette (slice 5; UI-06).** Ctrl+Shift+P, or View › Command palette…, lists every command of the menus as "Menu › Label" with its shortcut, and runs the chosen one through the same runner as the menus, so a command does exactly what its menu item does. Typing filters the list: every word of the query must appear in the menu and label. Commands that can run come first; then a label that starts with the query, then one with a word that starts with its first word, then the menus' order. With nothing typed, the commands run from the palette this session come first. A command the state or the role does not allow is listed and marked "not available now", never hidden and never run. The palette is a WAI-ARIA combobox over a listbox: Up and Down move the active option, Enter runs it, Escape closes. The search is a pure function (`ui-shell/palette.ts`) with unit tests; the browser tests run a command from the keyboard in both editions, and the accessibility scan includes the open palette.
+
+**Docks and layouts (slice 5; UI-06; decision D-27).** Project, Properties, Issues, Log and Jobs sit in three docks, left, right and bottom, as the default layout above. View › Panels… (or the button at the end of a dock) puts each one in any dock or hides it. A dock of several panels shows them as tabs, and an empty dock takes no room. View › Project panel … Jobs panel bring a panel forward, and a hidden one back. View › Panel sizes… sizes the docks in use. View › Layouts… saves the layout under a name, and applies or deletes saved ones. The layout and the saved ones are interface preferences kept on the computer, not in the project.
 
 **Design and accessibility.**
 
@@ -1413,7 +1459,7 @@ Other menus from the PRD (Analysis, Map, Reports, Tools) appear when they have c
 | **2**                 | Native headless engine (Rust + DuckDB + Parquet) behind `stdioTransport`; conformance parity on slice 1 scenarios; 10 GB benchmark; Parquet working files and `.twp` caches (FR-IMP-09); recipes `.twr` with "only new or changed issues" (FR-RCP-01..03); autosave/crash recovery journal (OPFS / disk); `.xls`, Parquet and JSON import; Parquet export profile; mapping templates (FR-IMP-06); data health score (FR-VAL-05); CSV formula neutralisation | Parity suite green on both engines; benchmark published                   |
 | **3**                 | CRS transformation (one exact implementation in both engines, decision D-15: done, the `transform_crs` step in both engines and the UI); map view with MapLibre and offline PMTiles, linked to the grid, and the draw-an-area filter (done, section 15); density view for large point sets (FR-MAP-03; done, section 15); the Shapefile export profile for QGIS and ArcGIS with its rules (FR-EXP-04; done, section 10.1); the Google Earth (KML) profile (done, section 10.1); the FlatGeobuf profile, which also replaces a Shapefile past 2 GB (FR-EXP-03; done, section 10.1); the GeoPackage profile on an SQLite file format writer and reader of our own (done, section 10.1, decision D-16); spatial import formats (FlatGeobuf, KML/KMZ, zipped Shapefiles and GeoPackage done, FR-IMP-02)                                                                                                                                                                                                     | Spatial reference cases; GDAL read-back                                   |
 | **4**                 | Conventions engine (FR-CNV; done: project conventions, section 7.5a; per contract and per rule-pack, decision D-23); signed `.twrules` rule-packs with offline install and policy lock (FR-RUL-01/02/04; done, decision D-17); local profiles with roles, Reviewer mode, sign-off stamps, assignment (FR-AUD-03/04; done, decision D-18); comparison view (FR-AUD-05; done, decision D-19); time-series resampling (FR-PRC-03; done, decision D-20); joins and calculated fields (FR-PRC-04; done, decisions D-21 and D-22)                                                                                               | Rule-pack signature tests; method reference cases                         |
-| **5**                 | Tauri desktop shell on a Windows build runner; installers (per-user, MSI, portable); code signing; software bill of materials (NFR-08; done, decision D-24); dockable panels, command palette (UI-06; done, section 15), saved layouts, i18n/RTL; full WCAG 2.2 AA audit (UI-05; done, decision D-26); PDF report (FR-EXP-01; done, decision D-25)                                                                                                          | R0 exit: core suite green, 10 GB benchmark met, messy-file library passes |
+| **5**                 | Tauri desktop shell on a Windows build runner; installers (per-user, MSI, portable); code signing; software bill of materials (NFR-08; done, decision D-24); dockable panels and saved layouts (UI-06; done, decision D-27), command palette (UI-06; done, section 15), i18n/RTL; full WCAG 2.2 AA audit (UI-05; done, decision D-26); PDF report (FR-EXP-01; done, decision D-25)                                                                          | R0 exit: core suite green, 10 GB benchmark met, messy-file library passes |
 
 ---
 
