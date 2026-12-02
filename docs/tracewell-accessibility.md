@@ -92,4 +92,4 @@ Conformance terms: **Supports** (the criterion is met with no known defect), **P
 
 - **Screen readers.** The interface has not yet been used with NVDA, JAWS, Narrator or VoiceOver. The claims above rest on the automated checks and the review. A pass with each screen reader is part of the release checklist for the Windows desktop build.
 - **The PDF report.** It is an exported document, not part of the interface. It is not tagged for screen readers (PDF/UA), and it shows characters outside the standard PDF fonts as "?" (SAD decision D-25); the package's text files hold the exact content.
-- **Languages.** The interface is in English only. Translation, including right-to-left languages, is UI-09.
+- **Languages.** The interface is in English only, with two pseudo-languages that check translation and mirroring (SAD decision D-29). Its messages and the engines' error messages can be translated; some of the engines' other texts, such as a step's description and a rule's issue text, cannot yet.

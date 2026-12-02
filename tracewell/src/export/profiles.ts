@@ -1,5 +1,5 @@
 /** Export profiles are named by destination, not format (SAD section 10.1). */
-import { EngineError, type ColumnSchema, type ExportProfile, type ExportProfileId } from '@tw/model';
+import { EngineError, type ColumnSchema, type ExportProfile, type ExportProfileId, tx } from '@tw/model';
 import profilesText from './profiles.json?raw';
 
 const PROFILE_IDS: readonly ExportProfileId[] = [
@@ -28,8 +28,8 @@ const EXTENSIONS: readonly ExportProfile['dataExtension'][] = [
 function broken(message: string): EngineError {
   return new EngineError(
     'INTERNAL',
-    `The export profile list is invalid: ${message}`,
-    'The profile list shipped with Tracewell is damaged; reinstall Tracewell or restore the file.',
+    tx`The export profile list is invalid: ${message}`,
+    tx`The profile list shipped with Tracewell is damaged; reinstall Tracewell or restore the file.`,
   );
 }
 

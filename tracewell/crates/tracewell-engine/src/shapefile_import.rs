@@ -7,6 +7,7 @@
 
 use crate::error::{EngineError, Result};
 use crate::parse::Raw;
+use crate::tx;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -24,8 +25,8 @@ const PARSE_FIX: &str = "Export the layer again as a Shapefile from the GIS tool
 fn parse_failed(why: impl std::fmt::Display) -> EngineError {
     EngineError::new(
         "PARSE_FAILED",
-        format!("The Shapefile does not parse: {why}."),
-        PARSE_FIX,
+        tx!("The Shapefile does not parse: {}.", why),
+        tx!(PARSE_FIX),
     )
 }
 
@@ -60,8 +61,10 @@ fn parts_of(path: &Path) -> Result<Parts> {
     if n == 4 && head == [0x00, 0x00, 0x27, 0x0A] {
         return Err(EngineError::new(
             "FORMAT_UNSUPPORTED",
-            "A Shapefile is several files (.shp, .dbf, .prj and others), and this is its .shp alone.",
-            "Put the Shapefile\u{2019}s files in one ZIP archive and import the archive.",
+            tx!(
+                "A Shapefile is several files (.shp, .dbf, .prj and others), and this is its .shp alone."
+            ),
+            tx!("Put the Shapefile\u{2019}s files in one ZIP archive and import the archive."),
         ));
     }
     let entries = crate::zip::read_entries(path)
@@ -88,11 +91,13 @@ fn parts_of(path: &Path) -> Result<Parts> {
     if shp.size + dbf.map_or(0, |d| d.size) > SHAPEFILE_IMPORT_MAX_BYTES {
         return Err(EngineError::new(
             "FORMAT_UNSUPPORTED",
-            format!(
+            tx!(
                 "The Shapefile's .shp and .dbf are larger than the {} GiB that is read.",
                 SHAPEFILE_IMPORT_MAX_BYTES >> 30
             ),
-            "Export the layer as FlatGeobuf, or split it into smaller Shapefiles, then import those.",
+            tx!(
+                "Export the layer as FlatGeobuf, or split it into smaller Shapefiles, then import those."
+            ),
         ));
     }
     let read = |e: Option<&crate::zip::Entry>| -> Result<Option<Vec<u8>>> {
@@ -354,10 +359,11 @@ fn dbf_encoding(dbf: &[u8], d: &Dbf, cpg: Option<&[u8]>) -> Result<(&'static str
             _ => {
                 return Err(EngineError::new(
                     "FORMAT_UNSUPPORTED",
-                    format!(
-                        "The Shapefile's .cpg names the encoding \"{name}\", which is not read."
+                    tx!(
+                        "The Shapefile's .cpg names the encoding \"{}\", which is not read.",
+                        name
                     ),
-                    "Export the layer again with its attributes in UTF-8, then import it.",
+                    tx!("Export the layer again with its attributes in UTF-8, then import it."),
                 ));
             }
         };
@@ -674,8 +680,8 @@ pub fn read_rows(
         if i.is_multiple_of(1024) && cancel.load(Ordering::Relaxed) {
             return Err(EngineError::new(
                 "CANCELLED",
-                "The import was cancelled.",
-                "Start the import again when you are ready.",
+                tx!("The import was cancelled."),
+                tx!("Start the import again when you are ready."),
             ));
         }
         send(row)?;

@@ -3,6 +3,8 @@ import {
   DEFAULT_LOCALE,
   LOCALES,
   currentLocale,
+  engineText,
+  errorText,
   isLocale,
   localeInfo,
   messageProblem,
@@ -11,6 +13,7 @@ import {
   setCurrentLocale,
   t,
   translate,
+  translator,
   type LocaleInfo,
 } from './i18n';
 
@@ -38,6 +41,9 @@ describe('messages', () => {
     expect(translate(en, '{n, plural, one {# rule in {pack}} other {# rules in {pack}}}', { n: 3, pack: 'dq' })).toBe(
       '3 rules in dq',
     );
+    // The engines number their values.
+    expect(translate(en, 'Dataset {0} has no row {1}.', { 0: 'd1', 1: '5' })).toBe('Dataset d1 has no row 5.');
+    expect(placeholdersOf('Dataset {0} has no row {1}.')).toEqual(['0', '1']);
     // Outside a plural, # is an ordinary character.
     expect(translate(en, 'Entry #{seq}', { seq: 4 })).toBe('Entry #4');
   });
@@ -93,6 +99,42 @@ describe('pseudo-locales', () => {
   it('sets the text right to left, and leaves values as they are', () => {
     expect(bidi.dir).toBe('rtl');
     expect(translate(bidi, 'Open {name}', { name: 'wells.csv' })).toBe('\u202eOpen \u202cwells.csv');
+  });
+});
+
+describe('the engines’ messages', () => {
+  const row = { template: 'Dataset {0} has no row {1}.', values: ['d1', '1234'] };
+
+  it('are translated from their template, with each value as the engine wrote it', () => {
+    expect(engineText('Dataset d1 has no row 1234.', row, translator(en))).toBe('Dataset d1 has no row 1234.');
+    // The number is not grouped: it is a value as written, such as a row or an EPSG code.
+    expect(engineText('Dataset d1 has no row 1234.', row, translator(accents))).toBe(
+      '[Ðááţáášééţ d1 ĥááš ñöö ŕööŵ 1234.]',
+    );
+    const fr: LocaleInfo = {
+      ...en,
+      id: 'fr',
+      formats: 'fr',
+      messages: { 'Dataset {0} has no row {1}.': 'Le jeu {0} n’a pas de ligne {1}.' },
+    };
+    expect(engineText('Dataset d1 has no row 1234.', row, translator(fr))).toBe('Le jeu d1 n’a pas de ligne 1234.');
+  });
+
+  it('show as written when the engine sent no template, or one the format cannot read', () => {
+    expect(engineText('Plain text.', undefined, translator(accents))).toBe('Plain text.');
+    expect(engineText('Close }', { template: 'Close }', values: [] }, translator(accents))).toBe('Close }');
+  });
+
+  it('translate an error’s message and fix each on its own', () => {
+    const error = {
+      message: 'Plain text.',
+      fix: 'Choose a listed dataset.',
+      fixText: { template: 'Choose a listed dataset.', values: [] },
+    };
+    expect(errorText(error, translator(accents))).toEqual({
+      message: 'Plain text.',
+      fix: '[Çĥööööšéé áá ļîîšţééð ðááţáášééţ.]',
+    });
   });
 });
 

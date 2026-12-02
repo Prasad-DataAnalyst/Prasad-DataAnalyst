@@ -118,7 +118,9 @@ another way (SAD decision D-28).
 
 View › Language… chooses the interface's language. English is the only translation so far; two
 pseudo-languages check that every message is translated (accented, in brackets) and that the
-window mirrors for a right-to-left language (SAD decision D-29).
+window mirrors for a right-to-left language (SAD decision D-29). An engine's error message and fix
+are translated too, with their values (a file name, a value typed, a column) as the engine wrote
+them.
 
 The Project, Properties, Issues, Log and Jobs panels can be docked left, right or below the views, or
 hidden, with View › Panels… or the button at the end of a dock; View › Layouts… saves the arrangement
@@ -181,20 +183,23 @@ next start offers to recover it exactly as it was.
 
 ## Translating Tracewell
 
-Messages are written in English in the code and passed through `t()` (or marked with `msg()`
-where they are defined). To translate the interface:
+Messages are written in English in the code. The interface passes them through `t()` (or marks
+them with `msg()` where they are defined), and the engines write their errors with `tx`
+(`` tx`…` `` in the TypeScript engine, `tx!(…)` in the native one), so an error carries its
+template, with its values numbered `{0}`, `{1}`, as well as its English text. To translate:
 
 1. Run `npm run i18n:template`, which writes every message to `src/ui-shell/locales/template.json`.
 2. Copy it to a file for the language, such as `src/ui-shell/locales/fr.json`, and fill in each
-   translation. Keep the placeholders (`{name}`, `{count, plural, one {…} other {…}}`) and the
+   translation. Keep the placeholders (`{name}`, `{0}`, `{count, plural, one {…} other {…}}`) and the
    marks of a sentence's parts (`<b>…</b>`) as they are; leave a message empty to show it in English.
 3. Add the language to `LOCALES` in `src/ui-shell/i18n.ts`: its tag, its name in its own language,
    its direction (`ltr` or `rtl`), the locale its numbers follow, and `messages` imported from its
    file.
 
 `npm test` checks that every translation keeps its English's placeholders and that no message is
-left over from an older version. The interface is translated; the engines' messages (an error's
-message and fix, a step's description) follow.
+left over from an older version. The interface and the engines' error messages are translated; the
+engines' other texts (a step's description, a rule's issue text, a cell's locator, the reason an
+export or a unit conversion is refused) follow.
 
 ## Measured performance (slice 1)
 

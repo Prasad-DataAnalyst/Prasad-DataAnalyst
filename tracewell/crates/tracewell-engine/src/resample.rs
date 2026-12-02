@@ -9,6 +9,7 @@ use crate::error::{EngineError, Result};
 use crate::parse::Kind;
 use crate::steps::{StageColumn, user_detection_of};
 use crate::time::{MS_PER_DAY, civil_from_days, date_text, iso_from_millis};
+use crate::tx;
 use serde_json::{Map, Value, json};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -20,7 +21,10 @@ const INTERVALS: [&str; 6] = ["hour", "day", "week", "month", "quarter", "year"]
 const METHODS: [&str; 7] = ["sum", "mean", "min", "max", "first", "last", "count"];
 const MS_PER_HOUR: i64 = 3_600_000;
 
-fn invalid(message: impl Into<String>, fix: &str) -> EngineError {
+fn invalid(
+    message: impl Into<crate::error::Text>,
+    fix: impl Into<crate::error::Text>,
+) -> EngineError {
     EngineError::invalid(message, fix)
 }
 
@@ -57,8 +61,8 @@ fn find<'a>(cols: &'a [StageColumn], id: Option<&Value>) -> Result<&'a StageColu
         .and_then(|id| cols.iter().find(|c| c.id() == id))
         .ok_or_else(|| {
             EngineError::not_found(
-                format!("There is no column {} at this step.", js_text(id)),
-                "Choose a listed column.",
+                tx!("There is no column {} at this step.", js_text(id)),
+                tx!("Choose a listed column."),
             )
         })
 }
@@ -85,11 +89,11 @@ pub fn validate(s: &Value, cols: &[StageColumn]) -> Result<()> {
     let time = find(cols, s.get("time"))?;
     if time.typ() != "date" && time.typ() != "datetime" {
         return Err(invalid(
-            format!(
+            tx!(
                 "{} is not a date or date-time column, so it cannot be resampled.",
                 time.name()
             ),
-            "Choose a date or date-time column.",
+            tx!("Choose a date or date-time column."),
         ));
     }
     let Some(interval) = s
@@ -98,28 +102,28 @@ pub fn validate(s: &Value, cols: &[StageColumn]) -> Result<()> {
         .filter(|i| INTERVALS.contains(i))
     else {
         return Err(invalid(
-            format!(
+            tx!(
                 "The interval {} is not hour, day, week, month, quarter or year.",
                 js_json(s.get("interval"))
             ),
-            "Choose an interval.",
+            tx!("Choose an interval."),
         ));
     };
     if interval == "hour" && time.typ() == "date" {
         return Err(invalid(
-            format!(
+            tx!(
                 "{} holds dates without a time of day, which cannot be resampled by the hour.",
                 time.name()
             ),
-            "Choose a day or a longer interval.",
+            tx!("Choose a day or a longer interval."),
         ));
     }
     let by = match s.get("by").and_then(Value::as_array) {
         Some(items) if items.iter().all(Value::is_string) => items,
         _ => {
             return Err(invalid(
-                "The series columns are not a list of column IDs.",
-                "Give the columns that tell series apart, or none.",
+                tx!("The series columns are not a list of column IDs."),
+                tx!("Give the columns that tell series apart, or none."),
             ));
         }
     };
@@ -128,30 +132,30 @@ pub fn validate(s: &Value, cols: &[StageColumn]) -> Result<()> {
         let c = find(cols, Some(id))?;
         if c.id() == time.id() {
             return Err(invalid(
-                format!(
+                tx!(
                     "{} is the time column, so it cannot also tell series apart.",
                     c.name()
                 ),
-                "Choose other series columns.",
+                tx!("Choose other series columns."),
             ));
         }
         if !series.insert(c.id()) {
             return Err(invalid(
-                format!("{} is named twice as a series column.", c.name()),
-                "Name each series column once.",
+                tx!("{} is named twice as a series column.", c.name()),
+                tx!("Name each series column once."),
             ));
         }
     }
     let Some(aggregations) = s.get("aggregations").and_then(Value::as_array) else {
         return Err(invalid(
-            "The aggregations are not a list.",
-            "Give each value to aggregate as a column and a method.",
+            tx!("The aggregations are not a list."),
+            tx!("Give each value to aggregate as a column and a method."),
         ));
     };
     if aggregations.is_empty() {
         return Err(invalid(
-            "Choose at least one value to aggregate.",
-            "Add a column and a method.",
+            tx!("Choose at least one value to aggregate."),
+            tx!("Add a column and a method."),
         ));
     }
     let mut chosen = HashSet::new();
@@ -162,11 +166,11 @@ pub fn validate(s: &Value, cols: &[StageColumn]) -> Result<()> {
             .filter(|m| METHODS.contains(m))
         else {
             return Err(invalid(
-                format!(
+                tx!(
                     "The method {} is not sum, mean, min, max, first, last or count.",
                     js_json(method)
                 ),
-                "Choose a method.",
+                tx!("Choose a method."),
             ));
         };
         let empty = json!("");
@@ -176,14 +180,19 @@ pub fn validate(s: &Value, cols: &[StageColumn]) -> Result<()> {
         )?;
         if (m == "sum" || m == "mean") && !numeric(c.typ()) {
             return Err(invalid(
-                format!("{} is not a number column, so it has no {m}.", c.name()),
-                "Choose min, max, first, last or count for it.",
+                tx!("{} is not a number column, so it has no {}.", c.name(), m),
+                tx!("Choose min, max, first, last or count for it."),
             ));
         }
         if (m == "min" || m == "max") && !orderable(c.typ()) {
             return Err(invalid(
-                format!("{} holds {} values, which have no {m}.", c.name(), c.typ()),
-                "Choose first, last or count for it.",
+                tx!(
+                    "{} holds {} values, which have no {}.",
+                    c.name(),
+                    c.typ(),
+                    m
+                ),
+                tx!("Choose first, last or count for it."),
             ));
         }
         if m == "sum"
@@ -193,25 +202,25 @@ pub fn validate(s: &Value, cols: &[StageColumn]) -> Result<()> {
                 .ends_with("_rate")
         {
             return Err(invalid(
-                format!(
+                tx!(
                     "{} is a rate, and a sum of rates over time is not an amount.",
                     c.name()
                 ),
-                "Choose mean for the average rate, or convert the rate to an amount first.",
+                tx!("Choose mean for the average rate, or convert the rate to an amount first."),
             ));
         }
         if !chosen.insert((c.id(), m)) {
             return Err(invalid(
-                format!("{} is chosen twice.", aggregate_name(c, m)),
-                "Choose each value once.",
+                tx!("{} is chosen twice.", aggregate_name(c, m)),
+                tx!("Choose each value once."),
             ));
         }
     }
     let gaps = s.get("gaps");
     if !matches!(gaps.and_then(Value::as_str), Some("mark" | "omit")) {
         return Err(invalid(
-            format!("The gaps {} are not mark or omit.", js_json(gaps)),
-            "Mark the empty periods, or leave them out.",
+            tx!("The gaps {} are not mark or omit.", js_json(gaps)),
+            tx!("Mark the empty periods, or leave them out."),
         ));
     }
     let mut names: Vec<String> = Vec::new();
@@ -234,8 +243,11 @@ pub fn validate(s: &Value, cols: &[StageColumn]) -> Result<()> {
         .map(|(_, n)| n)
     {
         return Err(invalid(
-            format!("The resampled output would have two columns named {twice}."),
-            "Rename one of the columns before resampling.",
+            tx!(
+                "The resampled output would have two columns named {}.",
+                twice
+            ),
+            tx!("Rename one of the columns before resampling."),
         ));
     }
     Ok(())
@@ -427,8 +439,14 @@ pub fn require_nothing_after(steps: &[Value]) -> Result<()> {
         Some(r) => {
             let id = r["id"].as_str().unwrap_or_default();
             Err(EngineError::invalid(
-                format!("The output is resampled by step {id}, which is the last step."),
-                format!("Remove step {id} first, then add this step and resample again."),
+                tx!(
+                    "The output is resampled by step {}, which is the last step.",
+                    id
+                ),
+                tx!(
+                    "Remove step {} first, then add this step and resample again.",
+                    id
+                ),
             ))
         }
         None => Ok(()),
@@ -652,10 +670,12 @@ impl Resampler {
         let total = self.total();
         if total > MAX_RESAMPLE_ROWS {
             return Err(invalid(
-                format!(
-                    "The resample would make {total} rows, more than the {MAX_RESAMPLE_ROWS} it can make."
+                tx!(
+                    "The resample would make {} rows, more than the {} it can make.",
+                    total,
+                    MAX_RESAMPLE_ROWS
                 ),
-                "Choose a longer interval, or filter out times far from the others.",
+                tx!("Choose a longer interval, or filter out times far from the others."),
             ));
         }
         Ok(total)

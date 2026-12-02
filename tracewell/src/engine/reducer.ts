@@ -37,6 +37,7 @@ import {
   type RulePackRef,
   type StepInput,
   type UserProfile,
+  tx,
 } from '@tw/model';
 import { GENERIC_DQ, SYSTEM_RULES, runRules } from '@tw/rules';
 import { isWorkingStep, readJoin, type JoinSource } from '@tw/steps';
@@ -138,8 +139,8 @@ function dataset(state: ProjectState, id: string | undefined): DatasetState {
   if (ds === undefined) {
     throw new EngineError(
       'NOT_FOUND',
-      `There is no dataset ${String(id)} in this project.`,
-      'Choose a listed dataset.',
+      tx`There is no dataset ${String(id)} in this project.`,
+      tx`Choose a listed dataset.`,
     );
   }
   return ds;
@@ -181,8 +182,8 @@ export function originalSource(state: ProjectState, ds: DatasetState): ByteSourc
   if (original === undefined) {
     throw new EngineError(
       'PROJECT_INVALID',
-      `The original file of dataset ${ds.id} is missing.`,
-      'Open the project from a complete .twp file.',
+      tx`The original file of dataset ${ds.id} is missing.`,
+      tx`Open the project from a complete .twp file.`,
     );
   }
   return bytesSource(original.bytes, original.info.name);
@@ -255,8 +256,8 @@ export function withOption(options: FormatOptions, property: OverridableProperty
 function unsupported(property: string, format: string): EngineError {
   return new EngineError(
     'INVALID_INPUT',
-    `The setting "${property}" does not apply to ${format.toUpperCase()} files.`,
-    'Choose a setting that applies to this file.',
+    tx`The setting "${property}" does not apply to ${format.toUpperCase()} files.`,
+    tx`Choose a setting that applies to this file.`,
   );
 }
 
@@ -308,8 +309,8 @@ export async function applyEntry(state: ProjectState, e: AuditEntry, env: Reduce
       if (original === undefined) {
         throw new EngineError(
           'PROJECT_INVALID',
-          `The original file ${p.spec.fileName} is missing.`,
-          'Open the project from a complete .twp file.',
+          tx`The original file ${p.spec.fileName} is missing.`,
+          tx`Open the project from a complete .twp file.`,
         );
       }
       if (original.info.addedSeq === 0) original.info = { ...original.info, addedSeq: e.seq };
@@ -439,8 +440,8 @@ export async function applyEntry(state: ProjectState, e: AuditEntry, env: Reduce
       if (!parsed.success) {
         throw new EngineError(
           'INTERNAL',
-          `The rule-pack ${info.id} ${info.version} recorded in entry ${e.seq} does not follow the rule-pack format.`,
-          'Open the project file this project was saved as, or install the rule-pack again.',
+          tx`The rule-pack ${info.id} ${info.version} recorded in entry ${e.seq} does not follow the rule-pack format.`,
+          tx`Open the project file this project was saved as, or install the rule-pack again.`,
         );
       }
       state.packsBySha.set(info.sha256, parsed.data);

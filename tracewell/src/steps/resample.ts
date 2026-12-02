@@ -21,6 +21,8 @@ import {
   type StepId,
   type StepInput,
   type TableSchema,
+  tx,
+  type Msg,
 } from '@tw/model';
 import { Overlay, RowSet, TableBuilder, View } from '@tw/table';
 
@@ -31,14 +33,14 @@ const METHODS: readonly AggregationMethod[] = ['sum', 'mean', 'min', 'max', 'fir
 const MS_PER_HOUR = 3_600_000;
 const MS_PER_DAY = 86_400_000;
 
-function invalid(message: string, fix: string): EngineError {
+function invalid(message: string | Msg, fix: string | Msg): EngineError {
   return new EngineError('INVALID_INPUT', message, fix);
 }
 
 function findColumn(schema: TableSchema, id: ColumnId): ColumnSchema {
   const c = schema.columns.find((x) => x.id === id);
   if (c === undefined) {
-    throw new EngineError('NOT_FOUND', `There is no column ${id} at this step.`, 'Choose a listed column.');
+    throw new EngineError('NOT_FOUND', tx`There is no column ${id} at this step.`, tx`Choose a listed column.`);
   }
   return c;
 }
@@ -56,26 +58,26 @@ export function validateResample(s: ResampleStep, schema: TableSchema): void {
   const time = findColumn(schema, s.time);
   if (time.type.value !== 'date' && time.type.value !== 'datetime') {
     throw invalid(
-      `${time.name} is not a date or date-time column, so it cannot be resampled.`,
-      'Choose a date or date-time column.',
+      tx`${time.name} is not a date or date-time column, so it cannot be resampled.`,
+      tx`Choose a date or date-time column.`,
     );
   }
   if (!INTERVALS.includes(s.interval)) {
     throw invalid(
-      `The interval ${JSON.stringify(s.interval)} is not hour, day, week, month, quarter or year.`,
-      'Choose an interval.',
+      tx`The interval ${JSON.stringify(s.interval)} is not hour, day, week, month, quarter or year.`,
+      tx`Choose an interval.`,
     );
   }
   if (s.interval === 'hour' && time.type.value === 'date') {
     throw invalid(
-      `${time.name} holds dates without a time of day, which cannot be resampled by the hour.`,
-      'Choose a day or a longer interval.',
+      tx`${time.name} holds dates without a time of day, which cannot be resampled by the hour.`,
+      tx`Choose a day or a longer interval.`,
     );
   }
   if (!Array.isArray(s.by) || s.by.some((b) => typeof b !== 'string')) {
     throw invalid(
-      'The series columns are not a list of column IDs.',
-      'Give the columns that tell series apart, or none.',
+      tx`The series columns are not a list of column IDs.`,
+      tx`Give the columns that tell series apart, or none.`,
     );
   }
   const by = new Set<ColumnId>();
@@ -83,25 +85,25 @@ export function validateResample(s: ResampleStep, schema: TableSchema): void {
     const c = findColumn(schema, id);
     if (c.id === time.id) {
       throw invalid(
-        `${c.name} is the time column, so it cannot also tell series apart.`,
-        'Choose other series columns.',
+        tx`${c.name} is the time column, so it cannot also tell series apart.`,
+        tx`Choose other series columns.`,
       );
     }
-    if (by.has(id)) throw invalid(`${c.name} is named twice as a series column.`, 'Name each series column once.');
+    if (by.has(id)) throw invalid(tx`${c.name} is named twice as a series column.`, tx`Name each series column once.`);
     by.add(id);
   }
   if (!Array.isArray(s.aggregations)) {
-    throw invalid('The aggregations are not a list.', 'Give each value to aggregate as a column and a method.');
+    throw invalid(tx`The aggregations are not a list.`, tx`Give each value to aggregate as a column and a method.`);
   }
   if (s.aggregations.length === 0)
-    throw invalid('Choose at least one value to aggregate.', 'Add a column and a method.');
+    throw invalid(tx`Choose at least one value to aggregate.`, tx`Add a column and a method.`);
   const chosen = new Set<string>();
   for (const a of s.aggregations as unknown[]) {
     const method = (a as { method?: unknown } | null)?.method;
     if (!(METHODS as readonly unknown[]).includes(method)) {
       throw invalid(
-        `The method ${JSON.stringify(method)} is not sum, mean, min, max, first, last or count.`,
-        'Choose a method.',
+        tx`The method ${JSON.stringify(method)} is not sum, mean, min, max, first, last or count.`,
+        tx`Choose a method.`,
       );
     }
     const m = method as AggregationMethod;
@@ -109,30 +111,30 @@ export function validateResample(s: ResampleStep, schema: TableSchema): void {
     const c = findColumn(schema, typeof column === 'string' ? column : '');
     if ((m === 'sum' || m === 'mean') && !numeric(c.type.value)) {
       throw invalid(
-        `${c.name} is not a number column, so it has no ${m}.`,
-        'Choose min, max, first, last or count for it.',
+        tx`${c.name} is not a number column, so it has no ${m}.`,
+        tx`Choose min, max, first, last or count for it.`,
       );
     }
     if ((m === 'min' || m === 'max') && !orderable(c.type.value)) {
       throw invalid(
-        `${c.name} holds ${c.type.value} values, which have no ${m}.`,
-        'Choose first, last or count for it.',
+        tx`${c.name} holds ${c.type.value} values, which have no ${m}.`,
+        tx`Choose first, last or count for it.`,
       );
     }
     if (m === 'sum' && (c.quantity ?? '').endsWith('_rate')) {
       throw invalid(
-        `${c.name} is a rate, and a sum of rates over time is not an amount.`,
-        'Choose mean for the average rate, or convert the rate to an amount first.',
+        tx`${c.name} is a rate, and a sum of rates over time is not an amount.`,
+        tx`Choose mean for the average rate, or convert the rate to an amount first.`,
       );
     }
     const key = `${c.id}\u0000${m}`;
-    if (chosen.has(key)) throw invalid(`${aggregateName(c, m)} is chosen twice.`, 'Choose each value once.');
+    if (chosen.has(key)) throw invalid(tx`${aggregateName(c, m)} is chosen twice.`, tx`Choose each value once.`);
     chosen.add(key);
   }
   if (s.gaps !== 'mark' && s.gaps !== 'omit') {
     throw invalid(
-      `The gaps ${JSON.stringify(s.gaps)} are not mark or omit.`,
-      'Mark the empty periods, or leave them out.',
+      tx`The gaps ${JSON.stringify(s.gaps)} are not mark or omit.`,
+      tx`Mark the empty periods, or leave them out.`,
     );
   }
   const names = [
@@ -145,8 +147,8 @@ export function validateResample(s: ResampleStep, schema: TableSchema): void {
   const twice = names.find((n, i) => names.indexOf(n) !== i);
   if (twice !== undefined) {
     throw invalid(
-      `The resampled output would have two columns named ${twice}.`,
-      'Rename one of the columns before resampling.',
+      tx`The resampled output would have two columns named ${twice}.`,
+      tx`Rename one of the columns before resampling.`,
     );
   }
 }
@@ -420,8 +422,8 @@ export function resampleRows(view: View, s: ResampleStep): CellValue[][] {
   }
   if (total > MAX_RESAMPLE_ROWS) {
     throw invalid(
-      `The resample would make ${total} rows, more than the ${MAX_RESAMPLE_ROWS} it can make.`,
-      'Choose a longer interval, or filter out times far from the others.',
+      tx`The resample would make ${total} rows, more than the ${MAX_RESAMPLE_ROWS} it can make.`,
+      tx`Choose a longer interval, or filter out times far from the others.`,
     );
   }
   const rows: CellValue[][] = [];
@@ -449,8 +451,8 @@ export function requireNothingAfterResample(steps: readonly { kind: string; id: 
   const resample = steps.find((x) => x.kind === 'resample');
   if (resample !== undefined) {
     throw invalid(
-      `The output is resampled by step ${resample.id}, which is the last step.`,
-      `Remove step ${resample.id} first, then add this step and resample again.`,
+      tx`The output is resampled by step ${resample.id}, which is the last step.`,
+      tx`Remove step ${resample.id} first, then add this step and resample again.`,
     );
   }
 }

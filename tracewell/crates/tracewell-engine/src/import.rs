@@ -15,6 +15,7 @@ use crate::csv::{Note, RowBatch, TableLayout, TableReader};
 use crate::encoding::TextDecoder;
 use crate::error::{EngineError, Result};
 use crate::parse::{Cell, ColumnParser, DateFormat, Kind, Parsed, Raw};
+use crate::tx;
 use duckdb::Connection;
 use duckdb::arrow::array::{
     ArrayRef, BooleanBuilder, Float64Builder, Int32Builder, Int64Builder, StringBuilder,
@@ -226,8 +227,11 @@ pub fn import_plan(spec: &Value) -> Result<ImportPlan> {
         "|" => b'|',
         other => {
             return Err(EngineError::invalid(
-                format!("The CSV delimiter {other:?} is not one of , ; tab or |."),
-                "Choose one of the listed delimiters in the import settings.",
+                tx!(
+                    "The CSV delimiter {} is not one of , ; tab or |.",
+                    format!("{other:?}")
+                ),
+                tx!("Choose one of the listed delimiters in the import settings."),
             ));
         }
     };
@@ -495,8 +499,8 @@ fn parse_rows(
 fn cancelled() -> EngineError {
     EngineError::new(
         "CANCELLED",
-        "The import was cancelled.",
-        "Start the import again when you are ready.",
+        tx!("The import was cancelled."),
+        tx!("Start the import again when you are ready."),
     )
 }
 
@@ -517,7 +521,9 @@ fn read_file(
         header_rows,
     } = &plan.reading
     else {
-        return Err(EngineError::internal("The file is not delimited text."));
+        return Err(EngineError::internal(tx!(
+            "The file is not delimited text."
+        )));
     };
     let mut file = std::fs::File::open(path)?;
     let mut decoder = TextDecoder::new(encoding, *bom_length)?;
@@ -783,7 +789,9 @@ pub fn field_text(
         header_rows,
     } = &plan.reading
     else {
-        return Err(EngineError::internal("The file is not delimited text."));
+        return Err(EngineError::internal(tx!(
+            "The file is not delimited text."
+        )));
     };
     let mut decoder = TextDecoder::new(encoding, *bom_length)?;
     let mut table = TableReader::new(&TableLayout {
@@ -1105,14 +1113,14 @@ fn load(
                         .into_iter()
                         .map(|h| {
                             h.join().unwrap_or_else(|_| {
-                                Err(EngineError::internal("A parse worker stopped."))
+                                Err(EngineError::internal(tx!("A parse worker stopped.")))
                             })
                         })
                         .collect()
                 });
                 for r in results {
                     if typed_tx.send(r?).is_err() {
-                        return Err(EngineError::internal("The appender stopped."));
+                        return Err(EngineError::internal(tx!("The appender stopped.")));
                     }
                 }
                 rows += n as u64;
@@ -1124,10 +1132,10 @@ fn load(
         let parsed = parsed.map_err(stop);
         let appended = appender
             .join()
-            .unwrap_or_else(|_| Err(EngineError::internal("The appender stopped.")));
+            .unwrap_or_else(|_| Err(EngineError::internal(tx!("The appender stopped."))));
         let read = reader
             .join()
-            .unwrap_or_else(|_| Err(EngineError::internal("The reader stopped.")));
+            .unwrap_or_else(|_| Err(EngineError::internal(tx!("The reader stopped."))));
         // The first real failure explains the others (a stopped stage makes the rest stop too).
         let (notes, sha256, size) = match (read, parsed, appended) {
             (Err(e), _, _) if e.code != "CANCELLED" => return Err(e),

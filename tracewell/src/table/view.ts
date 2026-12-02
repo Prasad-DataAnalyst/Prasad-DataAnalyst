@@ -11,6 +11,7 @@ import type { Dataset } from './dataset';
 import { invalidArgument, notFound } from './errors';
 import type { Overlay } from './overlay';
 import { RowSet } from './rowset';
+import { tx } from '@tw/model';
 
 export interface DerivedColumn {
   schema: ColumnSchema;
@@ -68,7 +69,7 @@ export class View {
   rowIdAt(i: number): RowId {
     const r = Number.isInteger(i) ? this.visibleRows[i] : undefined;
     if (r === undefined) {
-      throw notFound(`The view has no row at position ${String(i)}; it shows ${this.rowCount} rows.`);
+      throw notFound(tx`The view has no row at position ${String(i)}; it shows ${this.rowCount} rows.`);
     }
     return r;
   }
@@ -170,7 +171,7 @@ export class View {
     const seen = new Set<ColumnId>();
     for (const c of order) {
       if (!this.schemas.has(c)) throw this.unknownColumn(c);
-      if (seen.has(c)) throw invalidArgument(`Column ${c} appears twice in the column order.`);
+      if (seen.has(c)) throw invalidArgument(tx`Column ${c} appears twice in the column order.`);
       seen.add(c);
     }
     // Columns the order does not mention (for example one a later step added) keep their natural place at the end.
@@ -179,7 +180,7 @@ export class View {
   }
 
   private unknownColumn(c: ColumnId): Error {
-    return notFound(`The view of dataset ${this.dataset.schema.datasetId} has no column ${c}.`, {
+    return notFound(tx`The view of dataset ${this.dataset.schema.datasetId} has no column ${c}.`, {
       datasetId: this.dataset.schema.datasetId,
       column: c,
     });
@@ -212,16 +213,16 @@ function visibleRowIds(rowCount: number, spec: ViewSpec): Uint32Array {
 
 function checkCapacity(name: string, set: RowSet, rowCount: number): void {
   if (set.capacity !== rowCount) {
-    throw invalidArgument(`The ${name} row set has capacity ${set.capacity} but the dataset has ${rowCount} rows.`);
+    throw invalidArgument(tx`The ${name} row set has capacity ${set.capacity} but the dataset has ${rowCount} rows.`);
   }
 }
 
 function checkWindow(offset: number, limit: number): void {
   if (!Number.isSafeInteger(offset) || offset < 0) {
-    throw invalidArgument(`A window offset must be a whole number of at least 0, not ${String(offset)}.`);
+    throw invalidArgument(tx`A window offset must be a whole number of at least 0, not ${String(offset)}.`);
   }
   // The protocol's ROW_WINDOW_MAX is enforced at the engine boundary; export pages through larger windows.
   if (!Number.isSafeInteger(limit) || limit < 0) {
-    throw invalidArgument(`A window limit must be a whole number of at least 0, not ${String(limit)}.`);
+    throw invalidArgument(tx`A window limit must be a whole number of at least 0, not ${String(limit)}.`);
   }
 }

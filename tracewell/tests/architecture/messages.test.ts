@@ -1,12 +1,13 @@
 /**
  * The interface's messages (UI-09, SAD decision D-29): every message the code passes to t() or
- * msg() is in the message format and in the translators' template, every menu and command name is
- * marked for translation, and every translation keeps the placeholders of its English.
+ * msg(), and every message the engines write with tx, is in the message format and in the
+ * translators' template, every menu and command name is marked for translation, and every
+ * translation keeps the placeholders of its English.
  */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { TEMPLATE, extractMessages, templateText } from '../../scripts/i18n-messages.mjs';
+import { TEMPLATE, extractEngineMessages, extractMessages, templateText } from '../../scripts/i18n-messages.mjs';
 import { LOCALES, messageProblem, placeholdersOf } from '../../src/ui-shell/i18n';
 import { MENUS } from '../../src/ui-shell/MenuBar';
 import { defaultCommands } from '../../src/ui-views/commands';
@@ -26,6 +27,21 @@ describe('the interface messages', () => {
 
   it('are all in the translators’ template, which lists nothing else (npm run i18n:template)', () => {
     expect(readFileSync(`${ROOT}${TEMPLATE}`, 'utf8')).toBe(templateText(messages));
+  });
+
+  it('include the engines’ messages, written with tx in either engine, and not those of their tests', () => {
+    const engines = extractEngineMessages(ROOT);
+    expect(engines.size).toBeGreaterThan(500);
+    // A refusal both engines write, numbered alike: "{}" in the native engine, "${…}" in the other.
+    expect(engines.get('"{0}" is not a valid {1} value for {2}.')).toEqual(
+      expect.arrayContaining(['src/engine/decisions.ts', 'crates/tracewell-engine/src/engine.rs']),
+    );
+    // A message held in a constant, and one with literal braces written {{ }} in Rust.
+    expect(engines.has('Get the rule-pack file again from its publisher, made with the Tracewell signing tool.')).toBe(
+      true,
+    );
+    expect([...engines.keys()].filter((m) => m === '' || m.startsWith('Write {a}'))).toEqual([]);
+    for (const m of engines.keys()) expect(messages.has(m), m).toBe(true);
   });
 
   it('include every menu and command name, translated where the menus and the palette show them', () => {

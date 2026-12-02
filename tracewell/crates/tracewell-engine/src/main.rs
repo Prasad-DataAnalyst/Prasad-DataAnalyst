@@ -300,7 +300,7 @@ fn call(shared: &Arc<Shared>, msg: &Incoming, method: &str, params: &[Value]) ->
     let mut e = shared
         .engine
         .lock()
-        .map_err(|_| EngineError::internal("The engine lock is poisoned."))?;
+        .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
     match method {
         "hello" => Ok(e.hello()),
         "newProject" => e.new_project(param(params, 0)),

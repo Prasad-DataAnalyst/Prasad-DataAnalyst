@@ -5,7 +5,7 @@
  * Order of evidence: byte-order mark, then the zero-byte pattern of UTF-16 without a mark, then
  * strict UTF-8 validation, then the windows-1252 fallback.
  */
-import { detection, type Detection, type TextEncodingName } from '@tw/model';
+import { detection, type Detection, type TextEncodingName, tx } from '@tw/model';
 import { formatCount, invalidArgument } from './errors';
 import { decodeWindows1252 } from './windows1252';
 
@@ -192,7 +192,7 @@ function chunkDecoder(encoding: TextEncodingName): ChunkDecoder {
 
 function checkBomLength(bomLength: number): void {
   if (!Number.isInteger(bomLength) || bomLength < 0) {
-    throw invalidArgument(`The byte-order mark length ${String(bomLength)} is not a whole number of bytes.`, {
+    throw invalidArgument(tx`The byte-order mark length ${String(bomLength)} is not a whole number of bytes.`, {
       bomLength: String(bomLength),
     });
   }

@@ -2,7 +2,7 @@
  * ByteSource and ByteSink implementations that work the same in the browser worker and in Node:
  * over a Blob (a File picked by the user), over bytes already in memory, and into memory.
  */
-import type { ByteSink, ByteSource, Sha256Hex } from '@tw/model';
+import { tx, type ByteSink, type ByteSource, type Sha256Hex } from '@tw/model';
 import { copyBytes } from './bytes';
 import { invalidArgument, misuse } from './errors';
 import { sha256 } from './sha256';
@@ -20,7 +20,7 @@ const UNNAMED = 'untitled';
  */
 export function clampRange(start: number, end: number, size: number): [number, number] {
   if (Number.isNaN(start) || Number.isNaN(end)) {
-    throw invalidArgument('A byte range offset is not a number.', { start: String(start), end: String(end) });
+    throw invalidArgument(tx`A byte range offset is not a number.`, { start: String(start), end: String(end) });
   }
   const from = Math.min(Math.max(Math.trunc(start), 0), size);
   const to = Math.min(Math.max(Math.trunc(end), from), size);
@@ -75,7 +75,7 @@ export function memorySink(): ByteSink & { bytes(): Uint8Array } {
 
   return {
     async write(chunk: Uint8Array): Promise<void> {
-      if (result !== null) throw misuse('Bytes were written to a sink after it was closed.');
+      if (result !== null) throw misuse(tx`Bytes were written to a sink after it was closed.`);
       // Copied because writers commonly reuse one buffer for every chunk they produce.
       const copy = copyBytes(chunk);
       chunks.push(copy);

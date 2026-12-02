@@ -60,6 +60,7 @@ import {
   type JsonValue,
   type RowWindow,
   type PlacesWindow,
+  type EngineError,
 } from '@tw/model';
 import { parsePolicy } from '@tw/rules';
 import { columnDigest } from '@tw/table';
@@ -813,10 +814,18 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
         out.push(
           await e.decide(make(dataset, seq)).then(
             () => 'accepted',
-            (err: unknown) => ({
-              code: (err as { code: string }).code,
-              message: (err as Error).message.replaceAll(dataset, 'DS').replace(/entry \d+/g, 'entry N'),
-            }),
+            (err: unknown) => {
+              const e = err as EngineError;
+              const norm = (text: string) => text.replaceAll(dataset, 'DS').replace(/entry \d+/g, 'entry N');
+              return {
+                code: e.code,
+                message: norm(e.message),
+                // The templates a translation reads are the same in both engines (UI-09, D-29); the
+                // values are compared in the message, where the entry numbers are set aside.
+                messageText: e.messageText?.template,
+                fixText: e.fixText?.template,
+              };
+            },
           ),
         );
       }

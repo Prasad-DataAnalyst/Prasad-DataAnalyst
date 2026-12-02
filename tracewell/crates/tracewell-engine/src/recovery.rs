@@ -11,6 +11,7 @@
 
 use crate::error::{EngineError, Result};
 use crate::project::OriginalSource;
+use crate::tx;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::fs::{File, TryLockError};
@@ -75,7 +76,9 @@ impl Journal {
         std::fs::create_dir_all(dir.join(ORIGINALS))?;
         let lock = File::create(dir.join(LOCK))?;
         lock.try_lock().map_err(|_| {
-            EngineError::internal("The recovery journal of this session could not be locked.")
+            EngineError::internal(tx!(
+                "The recovery journal of this session could not be locked."
+            ))
         })?;
         Ok(Journal {
             root: root.to_path_buf(),

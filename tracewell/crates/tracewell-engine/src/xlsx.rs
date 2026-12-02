@@ -17,6 +17,7 @@ use crate::csv::Note;
 use crate::detect::det;
 use crate::error::{EngineError, Result};
 use crate::parse::Raw;
+use crate::tx;
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -144,8 +145,8 @@ impl Workbook {
                 .map(|(n, _)| format!("\"{n}\""))
                 .collect();
             return Err(EngineError::not_found(
-                format!("The workbook has no sheet named \"{name}\"."),
-                format!("Choose one of the workbook's sheets: {}.", names.join(", ")),
+                tx!("The workbook has no sheet named \"{}\".", name),
+                tx!("Choose one of the workbook's sheets: {}.", names.join(", ")),
             ));
         }
         let date1904 = self.date1904;
@@ -202,21 +203,26 @@ const DAMAGED_FIX: &str = "Open the file in Excel or LibreOffice and save it aga
 pub fn damaged(message: impl std::fmt::Display) -> EngineError {
     EngineError::new(
         "PARSE_FAILED",
-        format!("The workbook cannot be read: {message}"),
-        DAMAGED_FIX,
+        tx!("The workbook cannot be read: {}", message),
+        tx!(DAMAGED_FIX),
     )
 }
 
-pub fn not_a_workbook(message: impl Into<String>, fix: impl Into<String>) -> EngineError {
+pub fn not_a_workbook(
+    message: impl Into<crate::error::Text>,
+    fix: impl Into<crate::error::Text>,
+) -> EngineError {
     EngineError::new("FORMAT_UNSUPPORTED", message, fix)
 }
 
 /// A caller passed an argument that no correct program passes.
-fn invalid_argument(message: impl Into<String>) -> EngineError {
+fn invalid_argument(message: impl Into<crate::error::Text>) -> EngineError {
     EngineError::new(
         "INVALID_INPUT",
         message,
-        "Correct the value passed to the function; this is a defect in the calling code, not in the data.",
+        tx!(
+            "Correct the value passed to the function; this is a defect in the calling code, not in the data."
+        ),
     )
 }
 
@@ -725,8 +731,9 @@ fn safe_integer(v: &Value) -> Option<i64> {
 pub fn options_of(options: &Value) -> Result<Options> {
     let format = options["format"].as_str().unwrap_or("");
     if format != "xlsx" {
-        return Err(invalid_argument(format!(
-            "The XLSX reader was given options for the format \"{format}\"."
+        return Err(invalid_argument(tx!(
+            "The XLSX reader was given options for the format \"{}\".",
+            format
         )));
     }
     let o = &options["xlsx"];
@@ -740,9 +747,9 @@ pub fn options_of(options: &Value) -> Result<Options> {
         safe_integer(&o["lastCol"]),
     );
     let refuse = || {
-        invalid_argument(
-            "The XLSX options must give whole, 0-based rows and columns within the 1,048,576 rows and 16,384 columns of a sheet, with the header before the data and the last column not before the first.",
-        )
+        invalid_argument(tx!(
+            "The XLSX options must give whole, 0-based rows and columns within the 1,048,576 rows and 16,384 columns of a sheet, with the header before the data and the last column not before the first."
+        ))
     };
     let (Some(table_index), Some(start), Some(end), Some(data), Some(first), Some(last)) = fields
     else {
@@ -818,8 +825,8 @@ pub fn sniff(path: &Path) -> Result<Sniff> {
         .iter()
         .map(|n| layout_of(&mut book, n))
         .collect::<Result<Vec<_>>>()?;
-    let chosen =
-        default_sheet(&layouts).ok_or_else(|| invalid_argument("The workbook has no sheets."))?;
+    let chosen = default_sheet(&layouts)
+        .ok_or_else(|| invalid_argument(tx!("The workbook has no sheets.")))?;
     let l = &layouts[chosen];
     let table = l.tables.first();
     let rows = table.map_or_else(empty_chosen, chosen_from_table);

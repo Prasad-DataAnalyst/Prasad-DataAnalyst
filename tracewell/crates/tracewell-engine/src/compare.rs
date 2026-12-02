@@ -7,6 +7,7 @@ use crate::engine::{Dataset, Engine};
 use crate::error::{EngineError, Result};
 use crate::import::quote_ident;
 use crate::parse::Kind;
+use crate::tx;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -57,7 +58,10 @@ struct Entry {
     values: Vec<Value>,
 }
 
-fn invalid(message: impl Into<String>, fix: impl Into<String>) -> EngineError {
+fn invalid(
+    message: impl Into<crate::error::Text>,
+    fix: impl Into<crate::error::Text>,
+) -> EngineError {
     EngineError::invalid(message, fix)
 }
 
@@ -144,8 +148,11 @@ fn read_side<'a>(
         Some("output") => "output",
         _ => {
             return Err(invalid(
-                format!("The {name} side's stage is not \"working\" or \"output\"."),
-                "Ask for the 'working' or the 'output' stage.",
+                tx!(
+                    "The {} side's stage is not \"working\" or \"output\".",
+                    name
+                ),
+                tx!("Ask for the 'working' or the 'output' stage."),
             ));
         }
     };
@@ -157,10 +164,13 @@ fn read_side<'a>(
     };
     if count > MAX_COMPARE_ROWS {
         return Err(invalid(
-            format!(
-                "The {name} side has {count} rows; a comparison reads at most {MAX_COMPARE_ROWS} rows a side."
+            tx!(
+                "The {} side has {} rows; a comparison reads at most {} rows a side.",
+                name,
+                count,
+                MAX_COMPARE_ROWS
             ),
-            "Compare the output of a filter that keeps fewer rows.",
+            tx!("Compare the output of a filter that keeps fewer rows."),
         ));
     }
     let columns: Vec<Column> = cols
@@ -181,14 +191,17 @@ fn read_side<'a>(
             to.filter(|t| is_date_time_text(t)),
         ) else {
             return Err(invalid(
-                format!("The {name} period is not two UTC instants (YYYY-MM-DDTHH:mm:ss.sssZ)."),
-                "Give the period as its first instant and the instant after its end.",
+                tx!(
+                    "The {} period is not two UTC instants (YYYY-MM-DDTHH:mm:ss.sssZ).",
+                    name
+                ),
+                tx!("Give the period as its first instant and the instant after its end."),
             ));
         };
         if from >= to {
             return Err(invalid(
-                format!("The {name} period does not end after it starts."),
-                "Give an end after the start.",
+                tx!("The {} period does not end after it starts.", name),
+                tx!("Give an end after the start."),
             ));
         }
         let t = cols.iter().position(|c| {
@@ -200,11 +213,11 @@ fn read_side<'a>(
         });
         let Some(t) = t else {
             return Err(invalid(
-                format!(
+                tx!(
                     "{} has no date or date-time column with the time role, so it has no periods.",
                     d.name
                 ),
-                "Set a column's role to time, or compare without a period.",
+                tx!("Set a column's role to time, or compare without a period."),
             ));
         };
         period = Some((from.to_string(), to.to_string()));
@@ -261,16 +274,16 @@ fn read_side<'a>(
 fn cancelled() -> EngineError {
     EngineError::new(
         "CANCELLED",
-        "The operation was cancelled.",
-        "Start the operation again when you are ready.",
+        tx!("The operation was cancelled."),
+        tx!("Start the operation again when you are ready."),
     )
 }
 
 fn read_key(raw: &Value) -> Result<Vec<String>> {
     let Some(list) = raw.as_array().filter(|a| a.iter().all(Value::is_string)) else {
         return Err(invalid(
-            "The key is not a list of column names.",
-            "Give the key as the names of columns both sides have, or none.",
+            tx!("The key is not a list of column names."),
+            tx!("Give the key as the names of columns both sides have, or none."),
         ));
     };
     let key: Vec<String> = list
@@ -283,8 +296,8 @@ fn read_key(raw: &Value) -> Result<Vec<String>> {
         .find(|(i, k)| key.iter().position(|x| x == *k) != Some(*i))
     {
         return Err(invalid(
-            format!("The key names {twice} more than once."),
-            "Name each key column once.",
+            tx!("The key names {} more than once.", twice),
+            tx!("Name each key column once."),
         ));
     }
     Ok(key)
@@ -365,12 +378,13 @@ fn index_by_key(
                 .map(|(n, v)| format!("{n} {}", cell_text(v)))
                 .collect();
             return Err(invalid(
-                format!(
-                    "The key {} does not identify each row on the {side} side: {} is on more than one row.",
+                tx!(
+                    "The key {} does not identify each row on the {} side: {} is on more than one row.",
                     key.join(", "),
+                    side,
                     text.join(", ")
                 ),
-                "Choose key columns that identify each row, or compare totals.",
+                tx!("Choose key columns that identify each row, or compare totals."),
             ));
         }
         index.insert(k, i);
@@ -457,8 +471,8 @@ pub fn compare(engine: &Engine, req: &Value, cancel: &AtomicBool) -> Result<Valu
         Some(Value::Bool(b)) => *b,
         Some(_) => {
             return Err(invalid(
-                "The totals option is not true or false.",
-                "Ask for totals with true, or rows with false.",
+                tx!("The totals option is not true or false."),
+                tx!("Ask for totals with true, or rows with false."),
             ));
         }
     };
@@ -468,8 +482,8 @@ pub fn compare(engine: &Engine, req: &Value, cancel: &AtomicBool) -> Result<Valu
         for side in [&left, &right] {
             if side.column(k).is_none() {
                 return Err(invalid(
-                    format!("The key column {k} is not on the {} side.", side.name),
-                    "Choose key columns both sides have.",
+                    tx!("The key column {} is not on the {} side.", k, side.name),
+                    tx!("Choose key columns both sides have."),
                 ));
             }
         }

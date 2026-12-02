@@ -7,7 +7,7 @@
 import { readZip, type ZipReader } from '@tw/io';
 import { openLegacyWorkbook } from './biff';
 import { isCompoundFile } from './cfb';
-import { EngineError } from '@tw/model';
+import { EngineError, tx } from '@tw/model';
 import { damagedWorkbook, notAWorkbook } from './errors';
 import { isRelType, Package, type Relationship } from './package';
 import { parseSharedStrings } from './shared-strings';
@@ -19,9 +19,7 @@ import { attr, parseXml, xmlBool } from './xml';
 /** Default cap on the decompressed size of all parts together. */
 export const DEFAULT_MAX_INFLATED_BYTES = 512 * 1024 * 1024;
 
-const SAVE_AS_XLSX_FIX =
-  'Open the file in Excel or LibreOffice and save it as an Excel workbook (.xlsx) without a password, ' +
-  'then import the new copy.';
+const SAVE_AS_XLSX_FIX = tx`Open the file in Excel or LibreOffice and save it as an Excel workbook (.xlsx) without a password, then import the new copy.`;
 
 interface SheetEntry {
   name: string;
@@ -39,7 +37,7 @@ function openZip(bytes: Uint8Array, maxInflatedBytes: number): ZipReader {
     return readZip(bytes, { maxInflatedBytes });
   } catch (e) {
     if (e instanceof EngineError && e.code === 'FORMAT_UNSUPPORTED') {
-      throw notAWorkbook(`The file is not an Excel workbook (.xlsx): ${e.message}`, SAVE_AS_XLSX_FIX, e.detail);
+      throw notAWorkbook(tx`The file is not an Excel workbook (.xlsx): ${e.message}`, SAVE_AS_XLSX_FIX, e.detail);
     }
     throw e;
   }
@@ -76,8 +74,8 @@ function findWorkbookPart(pkg: Package): string {
   const found = pkg.find(part);
   if (found === null) {
     throw notAWorkbook(
-      'The file is a ZIP archive but not an Excel workbook: it has no workbook part.',
-      'Check that the file is an Excel workbook (.xlsx); other ZIP-based files, such as .docx, cannot be imported here.',
+      tx`The file is a ZIP archive but not an Excel workbook: it has no workbook part.`,
+      tx`Check that the file is an Excel workbook (.xlsx); other ZIP-based files, such as .docx, cannot be imported here.`,
       { part },
     );
   }
@@ -107,8 +105,8 @@ class Workbook implements XlsxWorkbook {
     if (entry === undefined) {
       throw new EngineError(
         'NOT_FOUND',
-        `The workbook has no sheet named "${name}".`,
-        `Choose one of the workbook's sheets: ${this.sheets.map((s) => `"${s.name}"`).join(', ')}.`,
+        tx`The workbook has no sheet named "${name}".`,
+        tx`Choose one of the workbook's sheets: ${this.sheets.map((s) => `"${s.name}"`).join(', ')}.`,
         { sheet: name },
       );
     }

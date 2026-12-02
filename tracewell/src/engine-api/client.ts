@@ -51,6 +51,7 @@ import {
   type TemplateId,
   type UnitInfo,
   type UserProfile,
+  tx,
 } from '@tw/model';
 import { jobClosedError, reportAsync, unexpectedOutcomeError } from './messages';
 import type { EngineApi, EngineEvent, EngineInfo, Transport } from './protocol';
@@ -404,5 +405,9 @@ function isJobOutcome(v: unknown): v is JobOutcome<unknown> {
 }
 
 function cancelledError(jobId: JobId): EngineError {
-  return new EngineError('CANCELLED', `Job ${jobId} was cancelled.`, 'Start the operation again when you are ready.');
+  return new EngineError(
+    'CANCELLED',
+    tx`Job ${jobId} was cancelled.`,
+    tx`Start the operation again when you are ready.`,
+  );
 }

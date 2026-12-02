@@ -3,6 +3,7 @@
 //! sign-off stamps the log holds.
 
 use crate::error::{EngineError, Result};
+use crate::tx;
 use crate::units::is_js_space;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -83,14 +84,18 @@ pub fn refusal(profile: &Value, op: &str) -> Option<EngineError> {
     let name = profile["name"].as_str().unwrap_or("");
     Some(EngineError::new(
         "ROLE_NOT_ALLOWED",
-        format!(
-            "{name} is working as {} {role}, who cannot {what}.",
-            article(role)
+        tx!(
+            "{} is working as {} {}, who cannot {}.",
+            name,
+            article(role),
+            role,
+            what
         ),
-        format!(
-            "Switch to {} {} profile to {what}.",
+        tx!(
+            "Switch to {} {} profile to {}.",
             article(roles[0]),
-            roles.join(" or ")
+            roles.join(" or "),
+            what
         ),
     ))
 }
@@ -105,8 +110,8 @@ pub fn checked_profile(p: &Value) -> Result<Value> {
             Ok(json!({ "id": id, "name": name, "role": role }))
         }
         _ => Err(EngineError::invalid(
-            "The user profile is incomplete.",
-            "Pass a profile with an id, a name and a role: Analyst, Reviewer or Viewer.",
+            tx!("The user profile is incomplete."),
+            tx!("Pass a profile with an id, a name and a role: Analyst, Reviewer or Viewer."),
         )),
     }
 }

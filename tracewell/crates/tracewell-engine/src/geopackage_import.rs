@@ -10,6 +10,7 @@ use crate::geopackage::{named_rows, read_gpkg_geometry};
 use crate::parse::Raw;
 use crate::shapefile::Geom;
 use crate::sqlite::{Column, Database, SqlValue, column_value, parse_create_table, sql_upper};
+use crate::tx;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -27,8 +28,8 @@ const PARSE_FIX: &str = "Save the layer again as a GeoPackage from the GIS tool 
 fn parse_failed(why: impl std::fmt::Display) -> EngineError {
     EngineError::new(
         "PARSE_FAILED",
-        format!("The GeoPackage does not parse: {why}."),
-        PARSE_FIX,
+        tx!("The GeoPackage does not parse: {}.", why),
+        tx!(PARSE_FIX),
     )
 }
 
@@ -170,8 +171,8 @@ fn layer_index(file: &File, wanted: Option<&str>) -> Result<usize> {
             None => {
                 return Err(EngineError::new(
                     "INVALID_INPUT",
-                    format!("The GeoPackage has no layer named {}.", json!(w)),
-                    format!(
+                    tx!("The GeoPackage has no layer named {}.", json!(w)),
+                    tx!(
                         "Choose one of its layers: {}.",
                         layers
                             .iter()
@@ -568,8 +569,8 @@ pub fn read_rows(
         if n.is_multiple_of(1024) && cancel.load(Ordering::Relaxed) {
             return Err(EngineError::new(
                 "CANCELLED",
-                "The import was cancelled.",
-                "Start the import again when you are ready.",
+                tx!("The import was cancelled."),
+                tx!("Start the import again when you are ready."),
             ));
         }
         n += 1;

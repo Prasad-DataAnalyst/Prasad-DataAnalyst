@@ -4,7 +4,7 @@
  * native engine (roles.rs) has the same table, messages and rules.
  */
 import type { AuditEntry } from './audit';
-import { EngineError } from './errors';
+import { EngineError, tx } from './errors';
 import type { AuditSeq, DatasetId, IsoUtc, Role, UserProfile } from './ids';
 import { members } from './literals';
 
@@ -96,8 +96,8 @@ export function roleRefusal(profile: UserProfile, op: Operation): EngineError | 
   const first = roles[0] as Role;
   return new EngineError(
     'ROLE_NOT_ALLOWED',
-    `${profile.name} is working as ${article(profile.role)} ${profile.role}, who cannot ${what}.`,
-    `Switch to ${article(first)} ${roles.join(' or ')} profile to ${what}.`,
+    tx`${profile.name} is working as ${article(profile.role)} ${profile.role}, who cannot ${what}.`,
+    tx`Switch to ${article(first)} ${roles.join(' or ')} profile to ${what}.`,
   );
 }
 
@@ -113,8 +113,8 @@ export function checkedProfile(p: unknown): UserProfile {
   ) {
     throw new EngineError(
       'INVALID_INPUT',
-      'The user profile is incomplete.',
-      'Pass a profile with an id, a name and a role: Analyst, Reviewer or Viewer.',
+      tx`The user profile is incomplete.`,
+      tx`Pass a profile with an id, a name and a role: Analyst, Reviewer or Viewer.`,
     );
   }
   return { id: o.id, name: o.name.trim(), role: o.role as Role };

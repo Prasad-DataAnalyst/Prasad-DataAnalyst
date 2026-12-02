@@ -1,5 +1,5 @@
 /** Filtering and paging of audit entries for the Audit panel and the engine API. */
-import { EngineError, type AuditEntry, type AuditQuery, type Page } from '@tw/model';
+import { EngineError, type AuditEntry, type AuditQuery, type Page, tx } from '@tw/model';
 
 export const AUDIT_PAGE_DEFAULT = 100;
 export const AUDIT_PAGE_MAX = 1000;
@@ -26,8 +26,8 @@ function checkedCount(name: string, value: number, max: number): number {
   if (Number.isSafeInteger(value) && value >= 0 && value <= max) return value;
   throw new EngineError(
     'INVALID_INPUT',
-    `The audit query ${name} must be a whole number from 0 to ${max}; got ${value}.`,
-    `Pass a ${name} between 0 and ${max}.`,
+    tx`The audit query ${name} must be a whole number from 0 to ${max}; got ${value}.`,
+    tx`Pass a ${name} between 0 and ${max}.`,
     { [name]: Number.isFinite(value) ? value : String(value), max },
   );
 }

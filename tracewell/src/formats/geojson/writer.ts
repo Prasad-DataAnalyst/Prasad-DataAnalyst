@@ -7,7 +7,7 @@
  * Members keep their insertion order (type, then coordinates; properties in column order) rather
  * than the sorted order of canonicalJson, so the file reads naturally in a text editor.
  */
-import { canonicalNumber, utf8, type Geometry } from '@tw/model';
+import { canonicalNumber, utf8, type Geometry, tx } from '@tw/model';
 import { invalidArgument } from './errors';
 
 export interface GeoJsonFeatureOut {
@@ -28,10 +28,10 @@ function jsonText(v: unknown, depth: number): string {
       return v ? 'true' : 'false';
     case 'object':
       if (v === null) return 'null';
-      if (depth >= MAX_DEPTH) throw invalidArgument(`A geometry is nested more than ${MAX_DEPTH} levels deep.`);
+      if (depth >= MAX_DEPTH) throw invalidArgument(tx`A geometry is nested more than ${MAX_DEPTH} levels deep.`);
       return Array.isArray(v) ? arrayText(v, depth + 1) : objectText(v as Record<string, unknown>, depth + 1);
     default:
-      throw invalidArgument(`A value of type ${typeof v} cannot be written to GeoJSON.`);
+      throw invalidArgument(tx`A value of type ${typeof v} cannot be written to GeoJSON.`);
   }
 }
 

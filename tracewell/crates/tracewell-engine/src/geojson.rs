@@ -12,6 +12,7 @@ use crate::detect::det;
 use crate::error::{EngineError, Result};
 use crate::json::{J, RecordColumns, parse, skip_space, stringify, value_extent};
 use crate::parse::Raw;
+use crate::tx;
 use serde_json::{Value, json};
 
 // ---------------------------------------------------------------------------------------------
@@ -23,13 +24,13 @@ const NOT_GEOJSON_FIX: &str = "Import a GeoJSON FeatureCollection, a single Feat
 fn broken_json(message: impl std::fmt::Display) -> EngineError {
     EngineError::new(
         "PARSE_FAILED",
-        format!("The GeoJSON file is not valid JSON: {message}"),
-        BROKEN_JSON_FIX,
+        tx!("The GeoJSON file is not valid JSON: {}", message),
+        tx!(BROKEN_JSON_FIX),
     )
 }
 
-fn not_geojson(message: impl Into<String>) -> EngineError {
-    EngineError::new("FORMAT_UNSUPPORTED", message, NOT_GEOJSON_FIX)
+fn not_geojson(message: impl Into<crate::error::Text>) -> EngineError {
+    EngineError::new("FORMAT_UNSUPPORTED", message, tx!(NOT_GEOJSON_FIX))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -188,9 +189,9 @@ impl Scan {
                 continue;
             }
             if ch != '{' {
-                return Err(not_geojson(
-                    "The file is JSON but not a GeoJSON object: its top level is not an object.",
-                ));
+                return Err(not_geojson(tx!(
+                    "The file is JSON but not a GeoJSON object: its top level is not an object."
+                )));
             }
             if stray {
                 return Err(self.broken("Unexpected white space before the GeoJSON object"));
@@ -325,7 +326,7 @@ impl Scan {
                         break;
                     };
                     self.element(j, end)?;
-                    return Err(not_geojson("The \"features\" member is not an array."));
+                    return Err(not_geojson(tx!("The \"features\" member is not an array.")));
                 }
                 At::Done => {
                     return Err(self.broken(format!(
@@ -374,9 +375,9 @@ impl Scan {
         self.run(true, out)?;
         match self.at {
             At::Root => {
-                return Err(not_geojson(
-                    "The file is empty: it holds no GeoJSON object.",
-                ));
+                return Err(not_geojson(tx!(
+                    "The file is empty: it holds no GeoJSON object."
+                )));
             }
             At::Done => {}
             _ => return Err(self.broken("Unexpected end of JSON input")),
@@ -386,22 +387,24 @@ impl Scan {
             _ => None,
         };
         let Some(kind) = kind else {
-            return Err(not_geojson(
-                "The top-level object has no \"type\" member, so it is not a GeoJSON object.",
-            ));
+            return Err(not_geojson(tx!(
+                "The top-level object has no \"type\" member, so it is not a GeoJSON object."
+            )));
         };
         if kind == "FeatureCollection" {
             return Ok(());
         }
         let feature = kind == "Feature";
         if !feature && !GEOMETRY_TYPES.contains(&kind.as_str()) {
-            return Err(not_geojson(format!(
-                "The top-level object has type \"{kind}\", which is not a GeoJSON object type."
+            return Err(not_geojson(tx!(
+                "The top-level object has type \"{}\", which is not a GeoJSON object type.",
+                kind
             )));
         }
         if self.count > 0 {
-            return Err(not_geojson(format!(
-                "The top-level object is a {kind} but also holds a \"features\" array before its type."
+            return Err(not_geojson(tx!(
+                "The top-level object is a {} but also holds a \"features\" array before its type.",
+                kind
             )));
         }
         let single = if feature {

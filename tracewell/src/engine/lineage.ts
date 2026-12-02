@@ -13,6 +13,7 @@ import {
   type ColumnSchema,
   type OverridableProperty,
   type RowId,
+  tx,
 } from '@tw/model';
 import { locator } from '@tw/table';
 import { changesRows, originalSource } from './reducer';
@@ -109,8 +110,8 @@ export async function explainCell(
   if (!Number.isSafeInteger(rowId) || rowId < 0 || rowId >= ds.dataset.rowCount) {
     throw new EngineError(
       'NOT_FOUND',
-      `Dataset ${ds.id} has no row ${String(rowId)}.`,
-      'Choose a row shown in the data grid.',
+      tx`Dataset ${ds.id} has no row ${String(rowId)}.`,
+      tx`Choose a row shown in the data grid.`,
     );
   }
   const view = workingView(ds);

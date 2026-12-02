@@ -24,6 +24,8 @@ import {
   type Severity,
   type Step,
   type UnitInfo,
+  tx,
+  type Msg,
 } from '@tw/model';
 import {
   ENCODING_ASSUMPTION,
@@ -51,13 +53,13 @@ import {
 const DEFAULT_PAGE = 100;
 const MAX_PAGE = 1000;
 
-function invalid(message: string, fix: string): EngineError {
+function invalid(message: string | Msg, fix: string | Msg): EngineError {
   return new EngineError('INVALID_INPUT', message, fix);
 }
 
 function requireCount(v: number, name: string, max = Number.MAX_SAFE_INTEGER): number {
   if (!Number.isSafeInteger(v) || v < 0 || v > max) {
-    throw invalid(`${name} must be a whole number from 0 to ${max}; it was ${String(v)}.`, `Pass a valid ${name}.`);
+    throw invalid(tx`${name} must be a whole number from 0 to ${max}; it was ${String(v)}.`, tx`Pass a valid ${name}.`);
   }
   return v;
 }
@@ -256,8 +258,8 @@ function issueOrder(sort: IssueQuery['sort']): NonNullable<IssueQuery['sort']> {
   if (sort === undefined) return 'severity';
   if (Object.hasOwn(ORDERS, sort)) return sort;
   throw invalid(
-    `The issue sort ${JSON.stringify(sort)} does not exist.`,
-    `Sort by one of: ${Object.keys(ORDERS).join(', ')}.`,
+    tx`The issue sort ${JSON.stringify(sort)} does not exist.`,
+    tx`Sort by one of: ${Object.keys(ORDERS).join(', ')}.`,
   );
 }
 
@@ -325,8 +327,8 @@ export function listUnits(q: { quantity?: QuantityKind; compatibleWith?: string 
     if (base === undefined) {
       throw new EngineError(
         'UNIT_UNKNOWN',
-        `The unit '${q.compatibleWith}' is not in the unit registry.`,
-        'Choose a unit from the list.',
+        tx`The unit '${q.compatibleWith}' is not in the unit registry.`,
+        tx`Choose a unit from the list.`,
       );
     }
     units = units.filter((u) => u.quantity === base.quantity && u.convention === base.convention);

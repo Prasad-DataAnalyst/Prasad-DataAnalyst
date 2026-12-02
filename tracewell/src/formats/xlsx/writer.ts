@@ -18,6 +18,7 @@ import {
   type DateCell,
   type DateTimeCell,
   type JsonValue,
+  tx,
 } from '@tw/model';
 import { cellToSerial } from './dates';
 import { formatCount, invalidArgument } from './errors';
@@ -92,23 +93,22 @@ function checkSheetName(name: unknown, seen: Set<string>): void {
     name.toLowerCase() !== 'history';
   if (!valid) {
     throw invalidArgument(
-      `"${String(name)}" is not a valid Excel sheet name: it must have 1 to 31 characters, none of : \\ / ? * [ ], ` +
-        'no control characters, must not start or end with an apostrophe and must not be "History".',
+      tx`"${String(name)}" is not a valid Excel sheet name: it must have 1 to 31 characters, none of : \\ / ? * [ ], no control characters, must not start or end with an apostrophe and must not be "History".`,
       { sheet: String(name) },
     );
   }
   const key = name.toLowerCase();
   if (seen.has(key))
-    throw invalidArgument(`The sheet name "${name}" is used twice (Excel ignores case).`, { sheet: name });
+    throw invalidArgument(tx`The sheet name "${name}" is used twice (Excel ignores case).`, { sheet: name });
   seen.add(key);
 }
 
 function checkBook(book: XlsxWriteBook): void {
-  if (book.sheets.length === 0) throw invalidArgument('A workbook needs at least one sheet.');
+  if (book.sheets.length === 0) throw invalidArgument(tx`A workbook needs at least one sheet.`);
   const ms = ISO_UTC.test(book.created) ? Date.parse(book.created) : NaN;
   if (Number.isNaN(ms) || new Date(ms).toISOString() !== book.created) {
     throw invalidArgument(
-      `The creation time "${book.created}" is not an instant written as YYYY-MM-DDTHH:mm:ss.sssZ.`,
+      tx`The creation time "${book.created}" is not an instant written as YYYY-MM-DDTHH:mm:ss.sssZ.`,
       {
         created: book.created,
       },
@@ -121,18 +121,18 @@ function checkBook(book: XlsxWriteBook): void {
 function checkColumns(sheet: XlsxWriteSheet): void {
   if (sheet.columns.length > MAX_COLS) {
     throw invalidArgument(
-      `Sheet "${sheet.name}" has ${formatCount(sheet.columns.length)} columns; Excel holds at most ${formatCount(MAX_COLS)}.`,
+      tx`Sheet "${sheet.name}" has ${formatCount(sheet.columns.length)} columns; Excel holds at most ${formatCount(MAX_COLS)}.`,
     );
   }
   sheet.columns.forEach((col, i) => {
     if (!KINDS.has(col.kind)) {
-      throw invalidArgument(`Column ${i + 1} of sheet "${sheet.name}" has the unknown kind "${String(col.kind)}".`);
+      throw invalidArgument(tx`Column ${i + 1} of sheet "${sheet.name}" has the unknown kind "${String(col.kind)}".`);
     }
     checkText(col.header, sheet.name, 1, col.header);
     const w = col.width;
     if (w !== undefined && !(Number.isFinite(w) && w > 0 && w <= 255)) {
       throw invalidArgument(
-        `Column "${col.header}" of sheet "${sheet.name}" has the width ${String(w)}; use more than 0 and at most 255.`,
+        tx`Column "${col.header}" of sheet "${sheet.name}" has the width ${String(w)}; use more than 0 and at most 255.`,
       );
     }
   });
@@ -141,8 +141,7 @@ function checkColumns(sheet: XlsxWriteSheet): void {
 function checkText(text: string, sheet: string, row: number, column: string): void {
   if (text.length <= EXCEL_MAX_CELL_CHARS) return;
   throw invalidArgument(
-    `Row ${formatCount(row)}, column "${column}" of sheet "${sheet}" holds ${formatCount(text.length)} characters; ` +
-      `an Excel cell holds at most ${formatCount(EXCEL_MAX_CELL_CHARS)}.`,
+    tx`Row ${formatCount(row)}, column "${column}" of sheet "${sheet}" holds ${formatCount(text.length)} characters; an Excel cell holds at most ${formatCount(EXCEL_MAX_CELL_CHARS)}.`,
     { sheet, row, column, length: text.length },
   );
 }
@@ -159,7 +158,7 @@ function describe(v: XlsxWriteValue): string {
 function mismatch(v: XlsxWriteValue, kind: XlsxColumnKind, sheet: string, row: number, column: string): Error {
   const detail: JsonValue = { sheet, row, column, kind };
   return invalidArgument(
-    `Row ${formatCount(row)}, column "${column}" of sheet "${sheet}" is a ${kind} column but holds ${describe(v)}.`,
+    tx`Row ${formatCount(row)}, column "${column}" of sheet "${sheet}" is a ${kind} column but holds ${describe(v)}.`,
     detail,
   );
 }
@@ -260,8 +259,7 @@ function headerRow(sheet: XlsxWriteSheet, body: SheetBody): void {
 function dataRow(sheet: XlsxWriteSheet, values: readonly XlsxWriteValue[], r: number, body: SheetBody): void {
   if (!Array.isArray(values) || values.length !== sheet.columns.length) {
     throw invalidArgument(
-      `Row ${formatCount(r + 1)} of sheet "${sheet.name}" has ${Array.isArray(values) ? values.length : 'no'} values ` +
-        `for ${sheet.columns.length} columns.`,
+      tx`Row ${formatCount(r + 1)} of sheet "${sheet.name}" has ${Array.isArray(values) ? values.length : 'no'} values for ${sheet.columns.length} columns.`,
       { sheet: sheet.name, row: r + 1 },
     );
   }
@@ -284,8 +282,7 @@ function sheetBody(sheet: XlsxWriteSheet): SheetBody {
   for (const values of sheet.rows) {
     if (body.rows > EXCEL_MAX_DATA_ROWS) {
       throw invalidArgument(
-        `Sheet "${sheet.name}" has more than ${formatCount(EXCEL_MAX_DATA_ROWS)} data rows, the most Excel holds ` +
-          'under a header row.',
+        tx`Sheet "${sheet.name}" has more than ${formatCount(EXCEL_MAX_DATA_ROWS)} data rows, the most Excel holds under a header row.`,
         { sheet: sheet.name },
       );
     }

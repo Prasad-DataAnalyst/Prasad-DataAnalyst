@@ -37,6 +37,7 @@ import {
   type ReadContext,
   type SniffResult,
   type TextEncodingName,
+  tx,
 } from '@tw/model';
 import { decodeAll, decodeStream, readZip } from '@tw/io';
 import { multiGeometry } from './reader';
@@ -49,15 +50,15 @@ const SAMPLE_ROWS = 1000;
 
 const ZIP_MAGIC = [0x50, 0x4b, 0x03, 0x04];
 
-const PARSE_FIX = 'Open the file in Google Earth or a GIS tool and save it again as KML, then import the new copy.';
+const PARSE_FIX = tx`Open the file in Google Earth or a GIS tool and save it again as KML, then import the new copy.`;
 
 function parseFailed(why: string): EngineError {
-  return new EngineError('PARSE_FAILED', `The KML file does not parse: ${why}.`, PARSE_FIX);
+  return new EngineError('PARSE_FAILED', tx`The KML file does not parse: ${why}.`, PARSE_FIX);
 }
 
 function aborted(signal: AbortSignal): void {
   if (signal.aborted)
-    throw new EngineError('CANCELLED', 'The import was cancelled.', 'Start the import again when you are ready.');
+    throw new EngineError('CANCELLED', tx`The import was cancelled.`, tx`Start the import again when you are ready.`);
 }
 
 function formatCount(n: number): string {
@@ -103,8 +104,8 @@ async function documentOf(src: ByteSource): Promise<{ bytes: Uint8Array | null; 
 function tooLarge(): EngineError {
   return new EngineError(
     'FORMAT_UNSUPPORTED',
-    `The KML document is larger than the ${KML_MAX_BYTES / 1024 ** 2} MiB that is read.`,
-    'Split the layer into smaller files, or export it as FlatGeobuf, then import those.',
+    tx`The KML document is larger than the ${KML_MAX_BYTES / 1024 ** 2} MiB that is read.`,
+    tx`Split the layer into smaller files, or export it as FlatGeobuf, then import those.`,
   );
 }
 
@@ -154,8 +155,8 @@ export function kmlEncoding(head: Uint8Array): KmlEncoding {
   if (value === null) {
     throw new EngineError(
       'FORMAT_UNSUPPORTED',
-      `The KML file declares the encoding "${declared}", which is not read.`,
-      'Save the file again as UTF-8 KML, then import the new copy.',
+      tx`The KML file declares the encoding "${declared}", which is not read.`,
+      tx`Save the file again as UTF-8 KML, then import the new copy.`,
     );
   }
   return {
@@ -460,8 +461,8 @@ async function* read(src: ByteSource, opts: FormatOptions, ctx: ReadContext): As
   if (opts.format !== 'kml') {
     throw new EngineError(
       'INVALID_INPUT',
-      `The KML reader was given options for the "${opts.format}" format.`,
-      'Correct the value passed to the function; this is a defect in the calling code, not in the data.',
+      tx`The KML reader was given options for the "${opts.format}" format.`,
+      tx`Correct the value passed to the function; this is a defect in the calling code, not in the data.`,
     );
   }
   aborted(ctx.signal);

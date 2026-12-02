@@ -5,7 +5,7 @@
  * network code and the production CSP stays as it is. The bytes on the pipe are the same JSON
  * lines and binary frames the native engine speaks over stdio (framing.ts).
  */
-import { EngineError, type FileInput } from '@tw/model';
+import { EngineError, type FileInput, tx } from '@tw/model';
 import type { Transport } from './protocol';
 import { stdioTransport } from './transport';
 
@@ -42,8 +42,8 @@ async function sendable(params: unknown[]): Promise<unknown[]> {
       } catch (e) {
         throw new EngineError(
           'INVALID_INPUT',
-          `The file ${p.name} could not be read: ${e instanceof Error ? e.message : String(e)}.`,
-          'Choose the file again; if it is on a removable or network drive, copy it to this computer first.',
+          tx`The file ${p.name} could not be read: ${e instanceof Error ? e.message : String(e)}.`,
+          tx`Choose the file again; if it is on a removable or network drive, copy it to this computer first.`,
         );
       }
     }),

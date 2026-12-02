@@ -25,6 +25,7 @@ import {
   type RawRow,
   type ReadContext,
   type SniffResult,
+  tx,
 } from '@tw/model';
 
 /** Rows in a preview sample (SniffResult.sampleRows). */
@@ -39,14 +40,18 @@ function formatCount(n: number): string {
 }
 
 function cancelled(): EngineError {
-  return new EngineError('CANCELLED', 'The operation was cancelled.', 'Start the operation again when you are ready.');
+  return new EngineError(
+    'CANCELLED',
+    tx`The operation was cancelled.`,
+    tx`Start the operation again when you are ready.`,
+  );
 }
 
 function notParquet(reason: string): EngineError {
   return new EngineError(
     'PARSE_FAILED',
-    `The file could not be read as Parquet: ${reason}`,
-    'Check that the file is a complete Parquet file (it ends with the PAR1 marker), or write it again from the system that produced it.',
+    tx`The file could not be read as Parquet: ${reason}`,
+    tx`Check that the file is a complete Parquet file (it ends with the PAR1 marker), or write it again from the system that produced it.`,
     { reason },
   );
 }
@@ -243,8 +248,8 @@ async function* read(src: ByteSource, opts: FormatOptions, ctx: ReadContext): As
   if (opts.format !== 'parquet') {
     throw new EngineError(
       'INVALID_INPUT',
-      `The Parquet reader was given options for the "${opts.format}" format.`,
-      'Correct the value passed to the function; this is a defect in the calling code, not in the data.',
+      tx`The Parquet reader was given options for the "${opts.format}" format.`,
+      tx`Correct the value passed to the function; this is a defect in the calling code, not in the data.`,
     );
   }
   const file = asyncBuffer(src, (n) => ctx.onBytes(n));

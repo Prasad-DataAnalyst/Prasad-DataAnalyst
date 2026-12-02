@@ -17,6 +17,8 @@ import {
   type OverridableProperty,
   type Step,
   type TimezoneMode,
+  tx,
+  type Msg,
 } from '@tw/model';
 import { findUnit } from './stub-data';
 import type { Revert } from './stub-project';
@@ -92,13 +94,16 @@ const FIELDS: Partial<Record<OverridableProperty, readonly (keyof ColumnSchema)[
 /** Overrides whose validity depends on the column type: a unit needs a number, a time zone a datetime. */
 const NEEDS_TYPE: readonly OverridableProperty[] = ['unit', 'timezone'];
 
-function invalid(message: string, fix: string): EngineError {
+function invalid(message: string | Msg, fix: string | Msg): EngineError {
   return new EngineError('INVALID_INPUT', message, fix);
 }
 
 function oneOf<T extends string>(allowed: Record<T, true>, v: JsonValue, what: string): T {
   if (typeof v === 'string' && Object.hasOwn(allowed, v)) return v as T;
-  throw invalid(`${JSON.stringify(v)} is not a valid ${what}.`, `Choose one of: ${Object.keys(allowed).join(', ')}.`);
+  throw invalid(
+    tx`${JSON.stringify(v)} is not a valid ${what}.`,
+    tx`Choose one of: ${Object.keys(allowed).join(', ')}.`,
+  );
 }
 
 /** Checks an override against the dataset and returns how to apply it; throws when it is invalid. */
@@ -110,17 +115,20 @@ export function planOverride(
 ): OverridePlan {
   if (NOT_FOR_CSV.has(property)) {
     throw invalid(
-      `The property ${property} does not apply to a CSV file.`,
-      'Override a property the import detected for this file.',
+      tx`The property ${property} does not apply to a CSV file.`,
+      tx`Override a property the import detected for this file.`,
     );
   }
   if (columnId === undefined) {
     if (COLUMN_ONLY.has(property))
-      throw invalid(`The property ${property} belongs to a column.`, 'Choose the column to override.');
+      throw invalid(tx`The property ${property} belongs to a column.`, tx`Choose the column to override.`);
     return planDatasetOverride(ds, property, value);
   }
   if (DATASET_DETECTED[property] !== undefined && property !== 'decimalSeparator') {
-    throw invalid(`The property ${property} belongs to the whole dataset.`, 'Override it without choosing a column.');
+    throw invalid(
+      tx`The property ${property} belongs to the whole dataset.`,
+      tx`Override it without choosing a column.`,
+    );
   }
   return planColumnOverride(ds, sourceColumn(ds, columnId), property, value);
 }
@@ -130,28 +138,28 @@ function sourceColumn(ds: StubDataset, columnId: ColumnId): ColumnSchema {
   if (column !== undefined) return column;
   if (columnId.includes('~')) {
     throw invalid(
-      `The column ${columnId} is made by a step, not read from the file.`,
-      `Override the source column ${rootColumn(columnId)} instead.`,
+      tx`The column ${columnId} is made by a step, not read from the file.`,
+      tx`Override the source column ${rootColumn(columnId)} instead.`,
     );
   }
   throw new EngineError(
     'NOT_FOUND',
-    `There is no column ${columnId} in dataset ${ds.id}.`,
-    'Choose a column shown in the grid.',
+    tx`There is no column ${columnId} in dataset ${ds.id}.`,
+    tx`Choose a column shown in the grid.`,
   );
 }
 
 function requireDetected(property: OverridableProperty, detected: JsonValue | undefined, value: JsonValue): void {
   if (detected === undefined) {
     throw invalid(
-      `The property ${property} was not detected for this column.`,
-      'Override a property shown in the column properties.',
+      tx`The property ${property} was not detected for this column.`,
+      tx`Override a property shown in the column properties.`,
     );
   }
   if (JSON.stringify(detected) !== JSON.stringify(value)) {
     throw invalid(
-      `The stub engine can only confirm ${property} as detected (${JSON.stringify(detected)}); changing it needs the file read again.`,
-      'Confirm the detected value, or use the full engine to read the file with other options.',
+      tx`The stub engine can only confirm ${property} as detected (${JSON.stringify(detected)}); changing it needs the file read again.`,
+      tx`Confirm the detected value, or use the full engine to read the file with other options.`,
     );
   }
 }
@@ -169,8 +177,8 @@ function claimLatest(ds: StubDataset, key: string, seq: AuditSeq): () => void {
 function requireLatest(ds: StubDataset, key: string, seq: AuditSeq): void {
   if (ds.latestOverride.get(key) !== seq) {
     throw invalid(
-      `A later override changed the same property after entry ${seq}.`,
-      'Revert the later override first, then this one.',
+      tx`A later override changed the same property after entry ${seq}.`,
+      tx`Revert the later override first, then this one.`,
     );
   }
 }
@@ -245,8 +253,8 @@ function guardEdits(ds: StubDataset, column: ColumnSchema, type: LogicalType): v
   const misfit = editsOf(ds, column.id).find((e) => !fitsType(e.value, type));
   if (misfit !== undefined) {
     throw invalid(
-      `The edited value in row ${misfit.rowId} of ${column.name} is not a valid ${type}.`,
-      `Revert the edits of ${column.name} that do not fit, then change the type.`,
+      tx`The edited value in row ${misfit.rowId} of ${column.name} is not a valid ${type}.`,
+      tx`Revert the edits of ${column.name} that do not fit, then change the type.`,
     );
   }
 }
@@ -256,8 +264,8 @@ function guardDependentOverrides(ds: StubDataset, columnId: ColumnId, seq: Audit
   const later = NEEDS_TYPE.find((p) => (ds.latestOverride.get(overrideKey(columnId, p)) ?? 0) > seq);
   if (later !== undefined) {
     throw invalid(
-      `A later ${later} override of this column relies on the type set in entry ${seq}.`,
-      `Revert the later ${later} override first, then this one.`,
+      tx`A later ${later} override of this column relies on the type set in entry ${seq}.`,
+      tx`Revert the later ${later} override first, then this one.`,
     );
   }
 }
@@ -276,8 +284,8 @@ function guardSteps(ds: StubDataset, columnId: ColumnId, property: OverridablePr
   if (step !== undefined) {
     const uses = step.kind === 'convert_unit' ? 'converts' : 'filters on';
     throw invalid(
-      `Step ${step.id} ${uses} this column, so its ${property} cannot change.`,
-      `Remove step ${step.id} first, then change the ${property}.`,
+      tx`Step ${step.id} ${uses} this column, so its ${property} cannot change.`,
+      tx`Remove step ${step.id} first, then change the ${property}.`,
     );
   }
 }
@@ -338,13 +346,16 @@ function columnChange(
         change: (c, seq) => (c.decimalSeparator = userDetection(value as '.' | ',', seq)),
       };
     default:
-      throw invalid(`The property ${property} cannot be set on a column.`, 'Override it without choosing a column.');
+      throw invalid(
+        tx`The property ${property} cannot be set on a column.`,
+        tx`Override it without choosing a column.`,
+      );
   }
 }
 
 function nameChange(value: JsonValue): ColumnChange {
   if (typeof value !== 'string' || value.trim() === '' || value.length > 200) {
-    throw invalid('A column name must be text of 1 to 200 characters.', 'Type a short, descriptive column name.');
+    throw invalid(tx`A column name must be text of 1 to 200 characters.`, tx`Type a short, descriptive column name.`);
   }
   const name = value.trim();
   return (c) => (c.name = name);
@@ -359,16 +370,16 @@ function unitChange(column: ColumnSchema, value: JsonValue): ColumnChange {
   }
   if (column.type.value !== 'number' && column.type.value !== 'integer') {
     throw invalid(
-      `${column.name} is not numeric, so it has no unit.`,
-      'Set the column type to number first, or clear the unit.',
+      tx`${column.name} is not numeric, so it has no unit.`,
+      tx`Set the column type to number first, or clear the unit.`,
     );
   }
   const unit = typeof value === 'string' ? findUnit(value) : undefined;
   if (unit === undefined) {
     throw new EngineError(
       'UNIT_UNKNOWN',
-      `The unit ${JSON.stringify(value)} is not in the unit registry.`,
-      'Choose a unit from the list.',
+      tx`The unit ${JSON.stringify(value)} is not in the unit registry.`,
+      tx`Choose a unit from the list.`,
     );
   }
   return (c, seq) => {
@@ -380,8 +391,8 @@ function unitChange(column: ColumnSchema, value: JsonValue): ColumnChange {
 function nullMarkers(value: JsonValue): string[] {
   if (!Array.isArray(value) || !value.every((m): m is string => typeof m === 'string' && m !== '' && m.length <= 100)) {
     throw invalid(
-      'Null markers must be a list of non-empty texts.',
-      'List the texts that stand for a missing value, such as NA or -999.',
+      tx`Null markers must be a list of non-empty texts.`,
+      tx`List the texts that stand for a missing value, such as NA or -999.`,
     );
   }
   return [...new Set(value)];
@@ -390,8 +401,8 @@ function nullMarkers(value: JsonValue): string[] {
 function timezoneChange(column: ColumnSchema, value: JsonValue): { old: JsonValue; change: ColumnChange } {
   if (column.type.value !== 'datetime') {
     throw invalid(
-      `${column.name} holds no date-times, so it has no time zone.`,
-      'Set the column type to datetime first.',
+      tx`${column.name} holds no date-times, so it has no time zone.`,
+      tx`Set the column type to datetime first.`,
     );
   }
   const mode = oneOf(TIMEZONES, value, 'time zone mode');

@@ -19,6 +19,7 @@ import {
   useT,
   richText,
   t,
+  errorText,
 } from '@tw/ui-shell';
 import { ProfileSetupDialog, SHELL_VIEWS, defaultCommands, openDialog } from '@tw/ui-views';
 import { checkProtocol } from './protocol';
@@ -258,8 +259,8 @@ function StartError(p: { error: EngineErrorData }): React.JSX.Element {
     <div className="tw-app tw-start" role="alert">
       <div className="tw-error-banner">
         <div>
-          <strong>{t('Tracewell could not start: {message}', { message: p.error.message })}</strong>
-          <div>{p.error.fix}</div>
+          <strong>{t('Tracewell could not start: {message}', { message: errorText(p.error).message })}</strong>
+          <div>{errorText(p.error).fix}</div>
         </div>
       </div>
     </div>

@@ -3,6 +3,7 @@
 //! scan of any size needs only the batch in hand.
 
 use crate::error::{EngineError, Result};
+use crate::tx;
 use duckdb::Connection;
 use duckdb::arrow::record_batch::RecordBatch;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -31,8 +32,9 @@ pub fn each_batch(
                 .cloned()
                 .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
                 .unwrap_or_else(|| "the query stopped".into());
-            Err(EngineError::internal(format!(
-                "Reading a query result failed: {why}"
+            Err(EngineError::internal(tx!(
+                "Reading a query result failed: {}",
+                why
             )))
         }
     }

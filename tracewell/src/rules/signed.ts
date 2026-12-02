@@ -15,6 +15,8 @@ import {
   type RulePack,
   type RulePackPolicy,
   type RulePackRef,
+  tx,
+  type Msg,
 } from '@tw/model';
 import { sha256Hex } from '@tw/io';
 
@@ -57,8 +59,8 @@ export function keyIdOf(publicKey: Uint8Array): string {
 function policyFailed(why: string): EngineError {
   return new EngineError(
     'INVALID_INPUT',
-    `The rule-pack policy is not valid: ${why}.`,
-    'Correct the policy file, or ask the administrator for one that follows the policy format.',
+    tx`The rule-pack policy is not valid: ${why}.`,
+    tx`Correct the policy file, or ask the administrator for one that follows the policy format.`,
   );
 }
 
@@ -109,9 +111,9 @@ export interface VerifiedRulePack {
   installed: InstalledRulePack;
 }
 
-const FIX_FILE = 'Get the rule-pack file again from its publisher, made with the Tracewell signing tool.';
+const FIX_FILE = tx`Get the rule-pack file again from its publisher, made with the Tracewell signing tool.`;
 
-function refused(message: string, fix: string): EngineError {
+function refused(message: string | Msg, fix: string | Msg): EngineError {
   return new EngineError('INVALID_INPUT', message, fix);
 }
 
@@ -134,7 +136,7 @@ export async function verifyRulePackFile(
   const p = policy ?? NO_POLICY;
   if (bytes.length > RULEPACK_FILE_MAX_BYTES) {
     throw refused(
-      `The rule-pack file is larger than the ${RULEPACK_FILE_MAX_BYTES / (1 << 20)} MiB that is read.`,
+      tx`The rule-pack file is larger than the ${RULEPACK_FILE_MAX_BYTES / (1 << 20)} MiB that is read.`,
       FIX_FILE,
     );
   }
@@ -142,7 +144,7 @@ export async function verifyRulePackFile(
   try {
     v = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   } catch {
-    throw refused('The file is not a rule-pack: it is not JSON text in UTF-8.', FIX_FILE);
+    throw refused(tx`The file is not a rule-pack: it is not JSON text in UTF-8.`, FIX_FILE);
   }
   const o = v as Record<string, unknown>;
   const publisher = o?.['publisher'] as Record<string, unknown> | undefined;
@@ -159,23 +161,23 @@ export async function verifyRulePackFile(
     typeof publisher['name'] === 'string' &&
     typeof publisher['keyId'] === 'string' &&
     typeof o['signature'] === 'string';
-  if (!envelope) throw refused('The file is not a Tracewell rule-pack (.twrules) of format 0.1.', FIX_FILE);
+  if (!envelope) throw refused(tx`The file is not a Tracewell rule-pack (.twrules) of format 0.1.`, FIX_FILE);
   const parsed = schemas.rulePack.safeParse(o['pack']);
   if (!parsed.success || parsed.data.rules.some((r) => r.check.kind === 'system')) {
-    throw refused('The rule-pack does not follow the rule-pack format.', FIX_FILE);
+    throw refused(tx`The rule-pack does not follow the rule-pack format.`, FIX_FILE);
   }
   const pack = parsed.data;
   if (BUILTIN_PACK_IDS.has(pack.id)) {
     throw refused(
-      `The rule-pack ${pack.id} is built into Tracewell, and no file replaces it.`,
-      'Install a rule-pack with another ID.',
+      tx`The rule-pack ${pack.id} is built into Tracewell, and no file replaces it.`,
+      tx`Install a rule-pack with another ID.`,
     );
   }
   const locked = Object.hasOwn(p.lockedVersions, pack.id) ? p.lockedVersions[pack.id] : undefined;
   if (locked !== undefined && locked !== pack.version) {
     throw refused(
-      `The policy locks ${pack.id} at version ${locked}, and this file is version ${pack.version}.`,
-      `Install version ${locked}, or ask the administrator to change the policy.`,
+      tx`The policy locks ${pack.id} at version ${locked}, and this file is version ${pack.version}.`,
+      tx`Install version ${locked}, or ask the administrator to change the policy.`,
     );
   }
   const name = (publisher['name'] as string).trim();
@@ -186,8 +188,8 @@ export async function verifyRulePackFile(
   });
   if (key === undefined) {
     throw refused(
-      `The rule-pack is signed by ${JSON.stringify(name)} (key ${keyId}), a publisher the policy does not trust.`,
-      "Ask the administrator to add the publisher's key to the policy file, or get the pack from a trusted publisher.",
+      tx`The rule-pack is signed by ${JSON.stringify(name)} (key ${keyId}), a publisher the policy does not trust.`,
+      tx`Ask the administrator to add the publisher's key to the policy file, or get the pack from a trusted publisher.`,
     );
   }
   const signature = base64Bytes(o['signature'] as string);
@@ -209,7 +211,7 @@ export async function verifyRulePackFile(
   }
   if (!valid) {
     throw refused(
-      `The signature of the rule-pack ${pack.id} ${pack.version} does not verify: the file was changed after it was signed, or signed with another key.`,
+      tx`The signature of the rule-pack ${pack.id} ${pack.version} does not verify: the file was changed after it was signed, or signed with another key.`,
       FIX_FILE,
     );
   }
@@ -218,15 +220,15 @@ export async function verifyRulePackFile(
     const owner = others.find((x) => x.rules.some((r) => r.id === rule.id));
     if (owner !== undefined) {
       throw refused(
-        `The rule ${rule.id} of ${pack.id} has the ID of a rule of ${owner.id}.`,
-        'Ask the publisher for a pack whose rule IDs are its own.',
+        tx`The rule ${rule.id} of ${pack.id} has the ID of a rule of ${owner.id}.`,
+        tx`Ask the publisher for a pack whose rule IDs are its own.`,
       );
     }
   }
   if (installed.some((i) => i.pack.id === pack.id && i.pack.version === pack.version)) {
     throw refused(
-      `The rule-pack ${pack.id} ${pack.version} is installed already.`,
-      'Install another version, or close the dialog.',
+      tx`The rule-pack ${pack.id} ${pack.version} is installed already.`,
+      tx`Install another version, or close the dialog.`,
     );
   }
   const sha256 = packDigest(pack);

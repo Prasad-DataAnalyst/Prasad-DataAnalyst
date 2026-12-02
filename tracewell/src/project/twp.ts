@@ -24,6 +24,7 @@ import {
   type OriginalFileInfo,
   type ProjectManifest,
   type RulePackRef,
+  tx,
 } from '@tw/model';
 import { safeSegment } from './names';
 import { twpReadme } from './readme';
@@ -110,8 +111,8 @@ export function writeTwp(input: TwpInput): Uint8Array {
     const where = issue === undefined || issue.path.length === 0 ? 'manifest' : issue.path.join('.');
     throw new EngineError(
       'INVALID_INPUT',
-      `The project manifest is not well formed at ${where}: ${issue?.message ?? 'invalid value'}.`,
-      'Correct the project details before saving.',
+      tx`The project manifest is not well formed at ${where}: ${issue?.message ?? 'invalid value'}.`,
+      tx`Correct the project details before saving.`,
       { path: where },
     );
   }
@@ -136,8 +137,8 @@ function checkedOriginal(o: { info: OriginalFileInfo; bytes: Uint8Array }) {
   if (digest !== o.info.fileId || o.bytes.length !== o.info.size) {
     throw new EngineError(
       'INVALID_INPUT',
-      `The original file "${o.info.name}" does not match its recorded file ID or size.`,
-      'Save again from the project as loaded; the original bytes must not change after import.',
+      tx`The original file "${o.info.name}" does not match its recorded file ID or size.`,
+      tx`Save again from the project as loaded; the original bytes must not change after import.`,
       { fileId: o.info.fileId, sha256: digest, size: o.bytes.length },
     );
   }
@@ -150,8 +151,8 @@ function checkedPack(p: { ref: RulePackRef; json: string }) {
   if (digest !== p.ref.sha256) {
     throw new EngineError(
       'INVALID_INPUT',
-      `The rule pack ${p.ref.id} ${p.ref.version} text does not match its recorded SHA-256.`,
-      'Record the rule pack with the digest of the exact text being saved.',
+      tx`The rule pack ${p.ref.id} ${p.ref.version} text does not match its recorded SHA-256.`,
+      tx`Record the rule pack with the digest of the exact text being saved.`,
       { id: p.ref.id, version: p.ref.version, sha256: digest },
     );
   }
@@ -164,8 +165,8 @@ function requireUniquePaths(entries: ZipEntryInput[]): void {
     if (seen.has(e.path)) {
       throw new EngineError(
         'INVALID_INPUT',
-        `Two project entries would be stored at "${e.path}".`,
-        'Remove the duplicate original file or rule pack before saving.',
+        tx`Two project entries would be stored at "${e.path}".`,
+        tx`Remove the duplicate original file or rule pack before saving.`,
         { path: e.path },
       );
     }

@@ -20,6 +20,8 @@ import {
   type StepId,
   type StepInput,
   type TableSchema,
+  tx,
+  type Msg,
 } from '@tw/model';
 import type { View } from '@tw/table';
 
@@ -39,7 +41,7 @@ export interface JoinTable {
   rows: ReadonlyMap<string, readonly CellValue[]>;
 }
 
-function invalid(message: string, fix: string): EngineError {
+function invalid(message: string | Msg, fix: string | Msg): EngineError {
   return new EngineError('INVALID_INPUT', message, fix);
 }
 
@@ -48,7 +50,7 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 function findColumn(schema: TableSchema, id: ColumnId): ColumnSchema {
   const c = schema.columns.find((x) => x.id === id);
   if (c === undefined) {
-    throw new EngineError('NOT_FOUND', `There is no column ${id} at this step.`, 'Choose a listed column.');
+    throw new EngineError('NOT_FOUND', tx`There is no column ${id} at this step.`, tx`Choose a listed column.`);
   }
   return c;
 }
@@ -85,53 +87,59 @@ export function validateJoin(s: JoinStep, schema: TableSchema, other: JoinSource
   if (other === undefined) {
     throw new EngineError(
       'NOT_FOUND',
-      `There is no dataset ${String(s.datasetId)} in this project.`,
-      'Choose a listed dataset.',
+      tx`There is no dataset ${String(s.datasetId)} in this project.`,
+      tx`Choose a listed dataset.`,
     );
   }
-  if (other.id === schema.datasetId) throw invalid('A dataset cannot be joined to itself.', 'Choose another dataset.');
+  if (other.id === schema.datasetId)
+    throw invalid(tx`A dataset cannot be joined to itself.`, tx`Choose another dataset.`);
   const there = other.view.schema;
   const findThere = (id: string): ColumnSchema => {
     const c = there.columns.find((x) => x.id === id);
     if (c === undefined) {
-      throw new EngineError('NOT_FOUND', `${other.name} has no column ${id} in its output.`, 'Choose a listed column.');
+      throw new EngineError(
+        'NOT_FOUND',
+        tx`${other.name} has no column ${id} in its output.`,
+        tx`Choose a listed column.`,
+      );
     }
     return c;
   };
-  const pairFix = 'Pair a column here with a column of the other dataset.';
-  if (!Array.isArray(s.keys) || s.keys.length === 0) throw invalid('Choose at least one pair of key columns.', pairFix);
+  const pairFix = tx`Pair a column here with a column of the other dataset.`;
+  if (!Array.isArray(s.keys) || s.keys.length === 0)
+    throw invalid(tx`Choose at least one pair of key columns.`, pairFix);
   const lefts = new Set<ColumnId>();
   const rights = new Set<ColumnId>();
   for (const k of s.keys as unknown[]) {
     if (!isObject(k) || typeof k.left !== 'string' || typeof k.right !== 'string') {
-      throw invalid('A key pair is not a column here and a column of the other dataset.', pairFix);
+      throw invalid(tx`A key pair is not a column here and a column of the other dataset.`, pairFix);
     }
     const l = findColumn(schema, k.left);
     const r = findThere(k.right);
     if (l.type.value === 'geometry') {
-      throw invalid(`${l.name} holds geometries, which cannot be matched.`, 'Choose another key column.');
+      throw invalid(tx`${l.name} holds geometries, which cannot be matched.`, tx`Choose another key column.`);
     }
     if (r.type.value === 'geometry') {
       throw invalid(
-        `${r.name} of ${other.name} holds geometries, which cannot be matched.`,
-        'Choose another key column.',
+        tx`${r.name} of ${other.name} holds geometries, which cannot be matched.`,
+        tx`Choose another key column.`,
       );
     }
     if (family(l.type.value) !== family(r.type.value)) {
       throw invalid(
-        `${l.name} holds ${l.type.value} values and ${r.name} of ${other.name} holds ${r.type.value} values: they cannot be matched.`,
-        'Change the type of one of them first.',
+        tx`${l.name} holds ${l.type.value} values and ${r.name} of ${other.name} holds ${r.type.value} values: they cannot be matched.`,
+        tx`Change the type of one of them first.`,
       );
     }
-    if (lefts.has(l.id)) throw invalid(`${l.name} is named twice as a key.`, 'Name each key column once.');
+    if (lefts.has(l.id)) throw invalid(tx`${l.name} is named twice as a key.`, tx`Name each key column once.`);
     if (rights.has(r.id)) {
-      throw invalid(`${r.name} of ${other.name} is named twice as a key.`, 'Name each key column once.');
+      throw invalid(tx`${r.name} of ${other.name} is named twice as a key.`, tx`Name each key column once.`);
     }
     lefts.add(l.id);
     rights.add(r.id);
   }
   if (!Array.isArray(s.columns) || s.columns.length === 0) {
-    throw invalid('Choose at least one column to add.', 'Tick the columns to add.');
+    throw invalid(tx`Choose at least one column to add.`, tx`Tick the columns to add.`);
   }
   const first = (s.keys[0] as { left: ColumnId }).left;
   const added = new Set<ColumnId>();
@@ -139,29 +147,29 @@ export function validateJoin(s: JoinStep, schema: TableSchema, other: JoinSource
   const ids = new Set<ColumnId>();
   for (const a of s.columns as unknown[]) {
     if (!isObject(a) || typeof a.column !== 'string' || typeof a.name !== 'string') {
-      throw invalid('A column to add is not a column of the other dataset and a name.', 'Tick the columns to add.');
+      throw invalid(tx`A column to add is not a column of the other dataset and a name.`, tx`Tick the columns to add.`);
     }
     const c = findThere(a.column);
     if (c.type.value === 'geometry') {
       throw invalid(
-        `${c.name} of ${other.name} holds geometries, which a join does not add.`,
-        'Add its coordinate columns instead.',
+        tx`${c.name} of ${other.name} holds geometries, which a join does not add.`,
+        tx`Add its coordinate columns instead.`,
       );
     }
-    if (added.has(c.id)) throw invalid(`${c.name} of ${other.name} is added twice.`, 'Add each column once.');
+    if (added.has(c.id)) throw invalid(tx`${c.name} of ${other.name} is added twice.`, tx`Add each column once.`);
     added.add(c.id);
     const name = a.name.trim();
-    if (name === '') throw invalid(`Name the column ${c.name} is added as.`, 'Type a name for it.');
+    if (name === '') throw invalid(tx`Name the column ${c.name} is added as.`, tx`Type a name for it.`);
     if (names.has(name) || schema.columns.some((x) => x.name === name)) {
-      throw invalid(`There is already a column named ${name}.`, 'Choose another name.');
+      throw invalid(tx`There is already a column named ${name}.`, tx`Choose another name.`);
     }
     names.add(name);
     const id = joinedColumnId(first, name);
     const clash = schema.columns.find((x) => x.id === id);
     if (clash !== undefined)
-      throw invalid(`${name} would have the same column ID as ${clash.name}.`, 'Choose another name.');
+      throw invalid(tx`${name} would have the same column ID as ${clash.name}.`, tx`Choose another name.`);
     if (ids.has(id))
-      throw invalid(`${name} would have the same column ID as another column it adds.`, 'Choose another name.');
+      throw invalid(tx`${name} would have the same column ID as another column it adds.`, tx`Choose another name.`);
     ids.add(id);
   }
 }
@@ -174,8 +182,8 @@ export function readJoin(s: JoinStep, other: JoinSource): JoinTable {
   const view = other.view;
   if (view.rowCount > MAX_JOIN_ROWS) {
     throw invalid(
-      `The output of ${other.name} has ${view.rowCount} rows; a join reads at most ${MAX_JOIN_ROWS}.`,
-      `Filter ${other.name} to the rows to join first.`,
+      tx`The output of ${other.name} has ${view.rowCount} rows; a join reads at most ${MAX_JOIN_ROWS}.`,
+      tx`Filter ${other.name} to the rows to join first.`,
     );
   }
   const keys = s.keys.map((k) => k.right);
@@ -188,8 +196,8 @@ export function readJoin(s: JoinStep, other: JoinSource): JoinTable {
     if (rows.has(key)) {
       const which = keys.map((k, i) => `${view.columnSchema(k).name} ${keyText(values[i] ?? null)}`).join(', ');
       throw invalid(
-        `${other.name} has more than one row with ${which}, so a row here could match several.`,
-        `Choose key columns that name one row of ${other.name}, or filter it to one row per key first.`,
+        tx`${other.name} has more than one row with ${which}, so a row here could match several.`,
+        tx`Choose key columns that name one row of ${other.name}, or filter it to one row per key first.`,
       );
     }
     rows.set(

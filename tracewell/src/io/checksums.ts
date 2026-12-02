@@ -5,7 +5,7 @@
  * GNU sha256sum escapes names containing a backslash or a line break with a leading backslash;
  * such names are refused here instead, so every line is a plain '<hex>  <path>'.
  */
-import { EngineError, type Sha256Hex } from '@tw/model';
+import { EngineError, type Sha256Hex, tx } from '@tw/model';
 import { invalidArgument } from './errors';
 import { comparePaths, hasLoneSurrogate } from './paths';
 
@@ -37,15 +37,14 @@ function checkEntry(entry: ChecksumEntry, seen: Set<string>): void {
   const { path, sha256 } = entry;
   if (path === '' || UNWRITABLE_PATH.test(path) || path.includes('\u0000') || hasLoneSurrogate(path)) {
     throw invalidArgument(
-      `The path "${path}" cannot be listed in a checksum file: it is empty or contains a line break, ` +
-        'a backslash, a NUL character or a lone surrogate (which has no UTF-8 form).',
+      tx`The path "${path}" cannot be listed in a checksum file: it is empty or contains a line break, a backslash, a NUL character or a lone surrogate (which has no UTF-8 form).`,
       { path },
     );
   }
   if (!SHA256_HEX.test(sha256)) {
-    throw invalidArgument(`The SHA-256 of "${path}" is not 64 lowercase hex characters.`, { path, sha256 });
+    throw invalidArgument(tx`The SHA-256 of "${path}" is not 64 lowercase hex characters.`, { path, sha256 });
   }
-  if (seen.has(path)) throw invalidArgument(`The path "${path}" is listed twice.`, { path });
+  if (seen.has(path)) throw invalidArgument(tx`The path "${path}" is listed twice.`, { path });
   seen.add(path);
 }
 
@@ -87,8 +86,8 @@ function parseLine(line: string, lineNumber: number): ChecksumEntry {
 function unparsable(why: string, lineNumber: number): EngineError {
   return new EngineError(
     'PARSE_FAILED',
-    `Line ${lineNumber} of the checksum file cannot be read: ${why}.`,
-    "Restore the checksum file from the original package; each line must be '<SHA-256 hex>  <path>'.",
+    tx`Line ${lineNumber} of the checksum file cannot be read: ${why}.`,
+    tx`Restore the checksum file from the original package; each line must be '<SHA-256 hex>  <path>'.`,
     { line: lineNumber },
   );
 }

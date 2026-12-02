@@ -36,6 +36,7 @@ import {
   type ReadContext,
   type SniffResult,
   type TextEncodingName,
+  tx,
 } from '@tw/model';
 import { decodeAll, readZip } from '@tw/io';
 import { esriWkt, supportedCrs } from '@tw/geo';
@@ -46,16 +47,15 @@ export const SHAPEFILE_IMPORT_MAX_BYTES = 1024 ** 3;
 /** Rows in a preview sample (SniffResult.sampleRows). */
 const SAMPLE_ROWS = 1000;
 
-const PARSE_FIX =
-  'Export the layer again as a Shapefile from the GIS tool, zip its files together, then import the archive.';
+const PARSE_FIX = tx`Export the layer again as a Shapefile from the GIS tool, zip its files together, then import the archive.`;
 
 function parseFailed(why: string): EngineError {
-  return new EngineError('PARSE_FAILED', `The Shapefile does not parse: ${why}.`, PARSE_FIX);
+  return new EngineError('PARSE_FAILED', tx`The Shapefile does not parse: ${why}.`, PARSE_FIX);
 }
 
 function aborted(signal: AbortSignal): void {
   if (signal.aborted)
-    throw new EngineError('CANCELLED', 'The import was cancelled.', 'Start the import again when you are ready.');
+    throw new EngineError('CANCELLED', tx`The import was cancelled.`, tx`Start the import again when you are ready.`);
 }
 
 function formatCount(n: number): string {
@@ -86,8 +86,8 @@ async function partsOf(src: ByteSource): Promise<Parts> {
   if (SHP_FILE_CODE.every((b, i) => head[i] === b)) {
     throw new EngineError(
       'FORMAT_UNSUPPORTED',
-      'A Shapefile is several files (.shp, .dbf, .prj and others), and this is its .shp alone.',
-      'Put the Shapefile’s files in one ZIP archive and import the archive.',
+      tx`A Shapefile is several files (.shp, .dbf, .prj and others), and this is its .shp alone.`,
+      tx`Put the Shapefile’s files in one ZIP archive and import the archive.`,
     );
   }
   let zip;
@@ -106,8 +106,8 @@ async function partsOf(src: ByteSource): Promise<Parts> {
   if (total > SHAPEFILE_IMPORT_MAX_BYTES) {
     throw new EngineError(
       'FORMAT_UNSUPPORTED',
-      `The Shapefile's .shp and .dbf are larger than the ${SHAPEFILE_IMPORT_MAX_BYTES / 1024 ** 3} GiB that is read.`,
-      'Export the layer as FlatGeobuf, or split it into smaller Shapefiles, then import those.',
+      tx`The Shapefile's .shp and .dbf are larger than the ${SHAPEFILE_IMPORT_MAX_BYTES / 1024 ** 3} GiB that is read.`,
+      tx`Export the layer as FlatGeobuf, or split it into smaller Shapefiles, then import those.`,
     );
   }
   const read = (path: string | null) => {
@@ -320,8 +320,8 @@ function dbfEncoding(dbf: Uint8Array, d: Dbf, cpg: Uint8Array | null): Detection
     if (value === null) {
       throw new EngineError(
         'FORMAT_UNSUPPORTED',
-        `The Shapefile's .cpg names the encoding "${name}", which is not read.`,
-        'Export the layer again with its attributes in UTF-8, then import it.',
+        tx`The Shapefile's .cpg names the encoding "${name}", which is not read.`,
+        tx`Export the layer again with its attributes in UTF-8, then import it.`,
       );
     }
     return detection(value, 'high', 'cpg', `The .cpg file names the encoding "${name}".`);
@@ -513,8 +513,8 @@ async function* read(src: ByteSource, opts: FormatOptions, ctx: ReadContext): As
   if (opts.format !== 'shapefile') {
     throw new EngineError(
       'INVALID_INPUT',
-      `The Shapefile reader was given options for the "${opts.format}" format.`,
-      'Correct the value passed to the function; this is a defect in the calling code, not in the data.',
+      tx`The Shapefile reader was given options for the "${opts.format}" format.`,
+      tx`Correct the value passed to the function; this is a defect in the calling code, not in the data.`,
     );
   }
   aborted(ctx.signal);

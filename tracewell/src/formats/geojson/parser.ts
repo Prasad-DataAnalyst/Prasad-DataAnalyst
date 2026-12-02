@@ -7,7 +7,7 @@
  * root is emitted as a whole, so each feature is dropped from the parser's tree once it is handed
  * over and memory stays bounded by the largest single feature.
  */
-import { EngineError } from '@tw/model';
+import { EngineError, tx } from '@tw/model';
 import { JSONParser } from '@streamparser/json';
 import { brokenJson, formatCount, notGeoJson } from './errors';
 import { GEOMETRY_TYPES, isRecord } from './json';
@@ -77,7 +77,7 @@ export class GeoJsonTextParser {
   finish(): void {
     if (this.finished) return;
     this.finished = true;
-    if (!this.sawRoot) throw notGeoJson('The file is empty: it holds no GeoJSON object.');
+    if (!this.sawRoot) throw notGeoJson(tx`The file is empty: it holds no GeoJSON object.`);
     if (!this.parser.isEnded) {
       try {
         this.parser.end();
@@ -92,7 +92,7 @@ export class GeoJsonTextParser {
     for (const ch of text) {
       if (WHITESPACE.test(ch)) continue;
       if (ch !== '{') {
-        throw notGeoJson('The file is JSON but not a GeoJSON object: its top level is not an object.', {
+        throw notGeoJson(tx`The file is JSON but not a GeoJSON object: its top level is not an object.`, {
           firstChar: ch,
         });
       }
@@ -116,7 +116,7 @@ export class GeoJsonTextParser {
       return;
     }
     if (!Array.isArray(info.parent)) {
-      throw notGeoJson('The "features" member is not an array.');
+      throw notGeoJson(tx`The "features" member is not an array.`);
     }
     // A top-level "features" array is a foreign member when the type says Feature or Geometry.
     const type = this.root.get('type');
@@ -135,7 +135,7 @@ export class GeoJsonTextParser {
     if (type === 'FeatureCollection') return;
     if (type === 'Feature' || (typeof type === 'string' && GEOMETRY_TYPES.has(type))) {
       if (this.featureCount > 0) {
-        throw notGeoJson(`The top-level object is a ${type} but also holds a "features" array before its type.`);
+        throw notGeoJson(tx`The top-level object is a ${type} but also holds a "features" array before its type.`);
       }
       const single = type === 'Feature' ? this.featureMembers() : { geometry: this.geometryMembers(type) };
       this.emitFeature(single);
@@ -144,8 +144,8 @@ export class GeoJsonTextParser {
     const detail = typeof type === 'string' ? { type } : undefined;
     throw notGeoJson(
       typeof type === 'string'
-        ? `The top-level object has type "${type}", which is not a GeoJSON object type.`
-        : 'The top-level object has no "type" member, so it is not a GeoJSON object.',
+        ? tx`The top-level object has type "${type}", which is not a GeoJSON object type.`
+        : tx`The top-level object has no "type" member, so it is not a GeoJSON object.`,
       detail,
     );
   }

@@ -2,7 +2,7 @@
  * Transports: the same request/response/event messages over a MessagePort, a Web Worker or a
  * direct in-process call, so the UI cannot tell which engine or boundary it is talking to.
  */
-import { EngineError } from '@tw/model';
+import { EngineError, tx } from '@tw/model';
 import {
   closedError,
   execute,
@@ -105,8 +105,8 @@ export function stdioTransport(ch: ByteChannel): Transport {
     connection.failPending(
       new EngineError(
         'INTERNAL',
-        `The engine process stopped: ${reason}.`,
-        'Restart Tracewell to start the engine again, then check the Jobs panel before repeating the operation.',
+        tx`The engine process stopped: ${reason}.`,
+        tx`Restart Tracewell to start the engine again, then check the Jobs panel before repeating the operation.`,
       ),
     ),
   );

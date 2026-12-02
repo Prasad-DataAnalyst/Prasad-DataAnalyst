@@ -4,7 +4,7 @@
  * same types without options. Every column is optional (nullable).
  */
 import { parquetWriteBuffer } from 'hyparquet-writer';
-import { EngineError, type CellValue, type LogicalType } from '@tw/model';
+import { EngineError, type CellValue, type LogicalType, tx } from '@tw/model';
 
 /**
  * The Parquet types of a column: the physical and converted type this writer sets, and every
@@ -43,8 +43,8 @@ const DAY_MS = 86_400_000;
 function mismatch(name: string, type: LogicalType, v: CellValue): EngineError {
   return new EngineError(
     'INTERNAL',
-    `The value ${JSON.stringify(v)} in column "${name}" is not a ${type} value, so it cannot be written to Parquet.`,
-    'Report this problem; the export was not written.',
+    tx`The value ${JSON.stringify(v)} in column "${name}" is not a ${type} value, so it cannot be written to Parquet.`,
+    tx`Report this problem; the export was not written.`,
   );
 }
 
@@ -82,7 +82,11 @@ function stored(col: ParquetColumnIn): unknown[] {
 /** The columns as a Parquet file: one schema element per column, row groups of up to 100,000 rows. */
 export function writeParquet(columns: readonly ParquetColumnIn[], kvMetadata: Record<string, string> = {}): Uint8Array {
   if (columns.length === 0) {
-    throw new EngineError('INVALID_INPUT', 'A Parquet file needs at least one column.', 'Export at least one column.');
+    throw new EngineError(
+      'INVALID_INPUT',
+      tx`A Parquet file needs at least one column.`,
+      tx`Export at least one column.`,
+    );
   }
   const schema = [
     { name: 'root', num_children: columns.length },

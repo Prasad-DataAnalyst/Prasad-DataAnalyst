@@ -5,7 +5,7 @@
  * so a cancelled job leaves no trace.
  */
 import type { EngineEvent } from '@tw/engine-api';
-import { EngineError, type Clock, type JobHandle, type JobId, type JobOutcome, type JobProgress } from '@tw/model';
+import { EngineError, type Clock, type JobHandle, type JobId, type JobOutcome, type JobProgress, tx } from '@tw/model';
 
 export interface JobContext {
   signal: AbortSignal;
@@ -21,7 +21,7 @@ interface Job {
 }
 
 export function cancelledError(what: string): EngineError {
-  return new EngineError('CANCELLED', `The ${what} was cancelled.`, 'Run it again when you are ready.');
+  return new EngineError('CANCELLED', tx`The ${what} was cancelled.`, tx`Run it again when you are ready.`);
 }
 
 export class JobManager {
@@ -61,7 +61,7 @@ export class JobManager {
   private get(jobId: JobId): Job {
     const job = typeof jobId === 'string' ? this.jobs.get(jobId) : undefined;
     if (job === undefined) {
-      throw new EngineError('NOT_FOUND', `There is no job ${String(jobId)}.`, 'Choose a job from the Jobs panel.');
+      throw new EngineError('NOT_FOUND', tx`There is no job ${String(jobId)}.`, tx`Choose a job from the Jobs panel.`);
     }
     return job;
   }

@@ -49,8 +49,8 @@ export { canonicalCell, canonicalJson, canonicalNumber, utf8 } from './canonical
 export type { Assumption, Confidence, Detection } from './detection';
 export { detection, userDetection } from './detection';
 
-export type { EngineErrorData, ErrorCode } from './errors';
-export { EngineError } from './errors';
+export type { EngineErrorData, EngineText, ErrorCode, Msg } from './errors';
+export { EngineError, tx } from './errors';
 export {
   COMBUSTION_TEMPERATURES,
   ENERGY_UNITS,

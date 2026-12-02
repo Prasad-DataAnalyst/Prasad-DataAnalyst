@@ -29,7 +29,19 @@ export type { Command, CommandContext } from './commands';
 export { clearCommands, getCommands, matchShortcut, registerCommands } from './commands';
 export { formatCell, formatCount, cellTooltip } from './format';
 export type { Direction, LocaleInfo, Params, Translate } from './i18n';
-export { DEFAULT_LOCALE, LOCALES, currentLocale, formatList, localeInfo, msg, t, translate, translator } from './i18n';
+export {
+  DEFAULT_LOCALE,
+  LOCALES,
+  currentLocale,
+  engineText,
+  errorText,
+  formatList,
+  localeInfo,
+  msg,
+  t,
+  translate,
+  translator,
+} from './i18n';
 export { richText } from './rich';
 export { EngineProvider, toErrorData, useEngine, useEngineEvents, useJob } from './engine-context';
 export { AboutDialog, ErrorBanner, ReasonDialog, SbomLinks, reasonLength } from './dialogs';

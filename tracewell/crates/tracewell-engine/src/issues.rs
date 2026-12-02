@@ -4,6 +4,7 @@
 
 use crate::error::{EngineError, Result};
 use crate::rules::{Draft, PackSet, RowSet};
+use crate::tx;
 use serde_json::{Value, json};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
@@ -351,8 +352,8 @@ pub fn sort(list: &mut [Listed], sort: &Value) -> Result<()> {
         }
         other => {
             return Err(EngineError::invalid(
-                format!("The issue sort {other} does not exist."),
-                "Sort by one of: severity, rule, count, column.",
+                tx!("The issue sort {} does not exist.", other),
+                tx!("Sort by one of: severity, rule, count, column."),
             ));
         }
     };

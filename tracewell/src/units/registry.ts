@@ -3,7 +3,7 @@
  * unit, factor and alias. Its exact text is stored in each project and hashed into every manifest,
  * so the registry a result was computed with can always be identified and re-checked.
  */
-import { EngineError, schemas, type UnitDef, type UnitInfo } from '@tw/model';
+import { EngineError, schemas, type UnitDef, type UnitInfo, tx } from '@tw/model';
 import { lookupKey } from './names';
 import registryText from './registry-2026.1.json?raw';
 
@@ -15,10 +15,10 @@ export interface Registry {
   byKey: ReadonlyMap<string, UnitDef>;
 }
 
-const BROKEN_FIX = 'The unit registry shipped with Tracewell is damaged; reinstall Tracewell or restore the file.';
+const BROKEN_FIX = tx`The unit registry shipped with Tracewell is damaged; reinstall Tracewell or restore the file.`;
 
 function broken(message: string): EngineError {
-  return new EngineError('INTERNAL', `The unit registry is invalid: ${message}`, BROKEN_FIX);
+  return new EngineError('INTERNAL', tx`The unit registry is invalid: ${message}`, BROKEN_FIX);
 }
 
 /** Freezes the whole definition, so no caller can change a factor that later conversions rely on. */

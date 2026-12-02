@@ -15,6 +15,7 @@ use crate::parse::Kind;
 use crate::project::OriginalSource;
 use crate::sniff::{Source, apply_overrides, plan_spec};
 use crate::steps::StageColumn;
+use crate::tx;
 use duckdb::Connection;
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
@@ -85,8 +86,8 @@ fn stringify(v: &Value) -> String {
 pub fn check_override_value(property: &str, value: &Value) -> Result<()> {
     let bad = |what: &str| {
         Err(EngineError::invalid(
-            format!("{} is not a valid {what}.", stringify(value)),
-            format!("Choose a valid {what}."),
+            tx!("{} is not a valid {}.", stringify(value), what),
+            tx!("Choose a valid {}.", what),
         ))
     };
     let text = value.as_str();
@@ -105,8 +106,8 @@ pub fn check_override_value(property: &str, value: &Value) -> Result<()> {
             } else {
                 Err(EngineError::new(
                     "UNIT_UNKNOWN",
-                    format!("The unit {} is not in the unit registry.", stringify(value)),
-                    "Choose a unit from the list.",
+                    tx!("The unit {} is not in the unit registry.", stringify(value)),
+                    tx!("Choose a unit from the list."),
                 ))
             }
         }
@@ -143,11 +144,12 @@ pub fn with_option(options: &Value, property: &str, value: &Value) -> Result<Val
     let format = options["format"].as_str().unwrap_or("");
     let unsupported = || {
         EngineError::invalid(
-            format!(
-                "The setting \"{property}\" does not apply to {} files.",
+            tx!(
+                "The setting \"{}\" does not apply to {} files.",
+                property,
                 format.to_uppercase()
             ),
-            "Choose a setting that applies to this file.",
+            tx!("Choose a setting that applies to this file."),
         )
     };
     if format == "xlsx" {
@@ -194,10 +196,13 @@ pub fn require_no_work(d: &Dataset, property: &str) -> Result<()> {
         return Ok(());
     }
     Err(EngineError::invalid(
-        format!(
-            "Changing the {property} reads the file into different rows, and this dataset already has edits, exclusions or steps."
+        tx!(
+            "Changing the {} reads the file into different rows, and this dataset already has edits, exclusions or steps.",
+            property
         ),
-        "Import the file again as a new dataset with this setting, so the existing work is kept.",
+        tx!(
+            "Import the file again as a new dataset with this setting, so the existing work is kept."
+        ),
     ))
 }
 
@@ -224,12 +229,12 @@ pub fn old_value(d: &Dataset, property: &str, column: Option<&str>) -> Result<Va
             .find(|c| column.is_some() && c["id"].as_str() == column)
             .ok_or_else(|| {
                 EngineError::not_found(
-                    format!(
+                    tx!(
                         "Dataset {} has no column {}.",
                         d.id,
                         column.unwrap_or("undefined")
                     ),
-                    "Choose a listed column.",
+                    tx!("Choose a listed column."),
                 )
             })?;
         return Ok(if property == "name" {
@@ -423,8 +428,12 @@ pub fn outcome(
             .and_then(|i| d.steps[i]["id"].as_str().map(String::from))
             .unwrap_or_else(|| "a later step".into());
         return Err(EngineError::invalid(
-            format!("Changing the {property} would break step {later}, which uses this column."),
-            format!("Remove step {later} first."),
+            tx!(
+                "Changing the {} would break step {}, which uses this column.",
+                property,
+                later
+            ),
+            tx!("Remove step {} first.", later),
         ));
     }
     let reread = if changes_rows(property) || VALUE_PROPERTIES.contains(&property) {
@@ -447,11 +456,11 @@ pub fn outcome(
         ))?;
         if spec["fileId"].as_str() != Some(imported.sha256.as_str()) {
             return Err(EngineError::invalid(
-                format!(
+                tx!(
                     "The file {} is not the file this import was planned for (its SHA-256 differs).",
                     spec["fileName"].as_str().unwrap_or_default()
                 ),
-                "Import the file again so the plan matches its contents.",
+                tx!("Import the file again so the plan matches its contents."),
             ));
         }
         let mut notes = imported.notes;

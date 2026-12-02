@@ -8,7 +8,7 @@
  * times with local-time getters, which would make the bytes depend on the machine's time zone.
  */
 import { deflateSync } from 'fflate';
-import { utf8 } from '@tw/model';
+import { utf8, tx } from '@tw/model';
 import { crc32 } from './crc32';
 import { formatCount, invalidArgument } from './errors';
 import { comparePaths, hasLoneSurrogate } from './paths';
@@ -58,7 +58,9 @@ interface PreparedEntry {
 export function writeZip(entries: ZipEntryInput[], o: { sort?: boolean } = {}): Uint8Array {
   const ordered = o.sort === true ? [...entries].sort((a, b) => comparePaths(a.path, b.path)) : entries;
   if (ordered.length >= MAX_U16) {
-    throw invalidArgument(`A ZIP archive without ZIP64 holds fewer than 65,535 entries; ${ordered.length} were given.`);
+    throw invalidArgument(
+      tx`A ZIP archive without ZIP64 holds fewer than 65,535 entries; ${ordered.length} were given.`,
+    );
   }
   const seen = new Set<string>();
   return assemble(ordered.map((entry) => prepare(entry, seen)));
@@ -67,9 +69,11 @@ export function writeZip(entries: ZipEntryInput[], o: { sort?: boolean } = {}): 
 function prepare(entry: ZipEntryInput, seen: Set<string>): PreparedEntry {
   checkEntryPath(entry.path, seen);
   const name = utf8(entry.path);
-  if (name.length > MAX_U16) throw invalidArgument(`The ZIP entry path is longer than 65,535 bytes.`);
+  if (name.length > MAX_U16) throw invalidArgument(tx`The ZIP entry path is longer than 65,535 bytes.`);
   if (entry.data.byteLength >= MAX_U32) {
-    throw invalidArgument(`The ZIP entry "${entry.path}" is 4 GiB or larger, which needs ZIP64.`, { path: entry.path });
+    throw invalidArgument(tx`The ZIP entry "${entry.path}" is 4 GiB or larger, which needs ZIP64.`, {
+      path: entry.path,
+    });
   }
   const store = entry.store === true;
   return {
@@ -86,7 +90,7 @@ function prepare(entry: ZipEntryInput, seen: Set<string>): PreparedEntry {
 /** Paths are written as given and later looked up exactly, so only unambiguous relative paths are allowed. */
 function checkEntryPath(path: string, seen: Set<string>): void {
   const reject = (why: string): never => {
-    throw invalidArgument(`The ZIP entry path "${path}" ${why}.`, { path });
+    throw invalidArgument(tx`The ZIP entry path "${path}" ${why}.`, { path });
   };
   if (path === '') reject('is empty');
   if (path.includes('\u0000')) reject('contains a NUL character');
@@ -106,7 +110,7 @@ function assemble(entries: readonly PreparedEntry[]): Uint8Array {
   const centralBytes = sum(entries, (e) => CENTRAL_HEADER_BYTES + e.name.length);
   if (localBytes + centralBytes > MAX_U32) {
     throw invalidArgument(
-      `The ZIP archive would be ${formatCount(localBytes + centralBytes)} bytes; without ZIP64 it must stay below 4 GiB.`,
+      tx`The ZIP archive would be ${formatCount(localBytes + centralBytes)} bytes; without ZIP64 it must stay below 4 GiB.`,
     );
   }
   const out = new Uint8Array(localBytes + centralBytes + END_OF_CENTRAL_DIR_BYTES);

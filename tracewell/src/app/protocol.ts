@@ -3,7 +3,7 @@
  * message shape may differ, so working on would risk silently wrong results.
  */
 import { PROTOCOL_VERSION } from '@tw/engine-api';
-import { EngineError } from '@tw/model';
+import { EngineError, tx } from '@tw/model';
 
 function major(version: string): number | null {
   const m = /^(\d+)\.(\d+)\.(\d+)/.exec(version);
@@ -16,8 +16,8 @@ export function checkProtocol(engineProtocol: string, uiProtocol: string = PROTO
   if (a === null || b === null || a !== b) {
     throw new EngineError(
       'PROTOCOL_MISMATCH',
-      `The engine speaks protocol ${engineProtocol}, but this window speaks ${uiProtocol}.`,
-      'Use a Tracewell window and engine from the same release: reload the page, or reinstall the desktop edition.',
+      tx`The engine speaks protocol ${engineProtocol}, but this window speaks ${uiProtocol}.`,
+      tx`Use a Tracewell window and engine from the same release: reload the page, or reinstall the desktop edition.`,
       { engine: engineProtocol, ui: uiProtocol },
     );
   }

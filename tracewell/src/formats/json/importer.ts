@@ -22,6 +22,7 @@ import {
   type RawRow,
   type ReadContext,
   type SniffResult,
+  tx,
 } from '@tw/model';
 import { JSONParser } from '@streamparser/json';
 import { decodeAll, decodeStream, sniffEncoding } from '@tw/io';
@@ -34,7 +35,7 @@ const SAMPLE_ROWS = 1000;
 
 function jsonOptions(opts: FormatOptions): JsonOptions {
   if (opts.format !== 'json') {
-    throw invalidArgument(`The JSON reader was given options for the "${opts.format}" format.`, {
+    throw invalidArgument(tx`The JSON reader was given options for the "${opts.format}" format.`, {
       format: opts.format,
     });
   }
@@ -89,8 +90,8 @@ export function detectLayout(text: string, complete: boolean): Layout {
   if (first !== '{') {
     throw notRecords(
       first === ''
-        ? 'The file is empty: it holds no JSON.'
-        : 'The file does not start with a JSON array or object, so it holds no records.',
+        ? tx`The file is empty: it holds no JSON.`
+        : tx`The file does not start with a JSON array or object, so it holds no records.`,
     );
   }
   const lines = body.split('\n');
@@ -120,8 +121,8 @@ export function detectLayout(text: string, complete: boolean): Layout {
   }
   throw notRecords(
     complete
-      ? 'The file holds one JSON object with no array of objects in it, so it has no rows to import.'
-      : `The first ${formatCount(text.length)} characters hold one JSON object with no array of objects in them.`,
+      ? tx`The file holds one JSON object with no array of objects in it, so it has no rows to import.`
+      : tx`The first ${formatCount(text.length)} characters hold one JSON object with no array of objects in them.`,
   );
 }
 

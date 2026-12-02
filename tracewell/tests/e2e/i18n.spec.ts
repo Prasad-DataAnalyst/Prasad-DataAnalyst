@@ -93,6 +93,29 @@ test('every message of the frame and the views goes through the translation, the
   await expect(page.locator('[data-menu="file"]')).toHaveText('File');
 });
 
+test('an engine’s refusal shows in the language chosen, with the values as the engine wrote them', async ({
+  app,
+  page,
+}) => {
+  await app.open();
+  await app.importFixture('csv_well_daily_golden.csv');
+  await chooseLanguage(page, 'en-XA');
+  const cell = await app.cell(0, 'Pressure');
+  await cell.click();
+  await page.keyboard.press('Enter');
+  const editor = page.getByTestId('tw-cell-editor');
+  await editor.fill('abc');
+  await editor.press('Enter');
+  await page.getByTestId('tw-reason-input').fill('Typed over the gauge reading');
+  await page.locator('dialog[open] button[type="submit"]').click();
+  // The engine sent its message and fix as templates with values: the text is translated, and the
+  // value typed, the column's type and its name stay as the engine wrote them.
+  const banner = page.locator('.tw-error-banner');
+  await expect(banner.locator('strong')).toHaveText('["abc" îîš ñööţ áá ṽááļîîð number ṽááļûûéé ƒööŕ Pressure.]');
+  await expect(banner.locator('strong + div')).toHaveText('[ÉÉñţééŕ áá ñûûɱƀééŕ šûûçĥ ááš 1205.3.]');
+  await expect(cell).not.toHaveClass(/tw-cell-edited/);
+});
+
 test('a right-to-left language mirrors the frame, its keys follow the eye, and numbers stay left to right', async ({
   app,
   page,

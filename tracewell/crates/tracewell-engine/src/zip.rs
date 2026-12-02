@@ -6,6 +6,7 @@
 //! small entries of a project file, up to a size guard.
 
 use crate::error::{EngineError, Result};
+use crate::tx;
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
@@ -99,7 +100,7 @@ pub struct ZipWriter {
     entries: Vec<Central>,
 }
 
-fn invalid(msg: String) -> EngineError {
+fn invalid(msg: impl Into<crate::error::Text>) -> EngineError {
     EngineError::internal(msg)
 }
 
@@ -185,7 +186,7 @@ impl ZipWriter {
             progress(copied);
         }
         if copied != size {
-            return Err(invalid(format!("{name} changed while it was packaged.")));
+            return Err(invalid(tx!("{} changed while it was packaged.", name)));
         }
         self.out.flush()?;
         let file = self.out.get_mut();
@@ -237,7 +238,7 @@ impl ZipWriter {
             }
         }
         if copied != size {
-            return Err(invalid(format!("{name} changed while it was packaged.")));
+            return Err(invalid(tx!("{} changed while it was packaged.", name)));
         }
         self.out.flush()?;
         let file = self.out.get_mut();
@@ -409,8 +410,8 @@ fn u64_at(b: &[u8], i: usize) -> u64 {
 fn broken(why: &str) -> EngineError {
     EngineError::new(
         "PARSE_FAILED",
-        format!("The package is not a valid ZIP archive: {why}."),
-        "Export the data again.",
+        tx!("The package is not a valid ZIP archive: {}.", why),
+        tx!("Export the data again."),
     )
 }
 

@@ -12,6 +12,7 @@
 
 use crate::error::{EngineError, Result};
 use crate::parse::Raw;
+use crate::tx;
 use crate::xlsx::xml::{Attrs, Handler, parse_text};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -32,19 +33,19 @@ const PARSE_FIX: &str = "Open the file in Google Earth or a GIS tool and save it
 fn parse_failed(why: impl std::fmt::Display) -> EngineError {
     EngineError::new(
         "PARSE_FAILED",
-        format!("The KML file does not parse: {why}."),
-        PARSE_FIX,
+        tx!("The KML file does not parse: {}.", why),
+        tx!(PARSE_FIX),
     )
 }
 
 fn too_large() -> EngineError {
     EngineError::new(
         "FORMAT_UNSUPPORTED",
-        format!(
+        tx!(
             "The KML document is larger than the {} MiB that is read.",
             KML_MAX_BYTES / (1024 * 1024)
         ),
-        "Split the layer into smaller files, or export it as FlatGeobuf, then import those.",
+        tx!("Split the layer into smaller files, or export it as FlatGeobuf, then import those."),
     )
 }
 
@@ -177,8 +178,11 @@ pub fn kml_encoding(head: &[u8]) -> Result<(&'static str, u64, Value)> {
         _ => {
             return Err(EngineError::new(
                 "FORMAT_UNSUPPORTED",
-                format!("The KML file declares the encoding \"{declared}\", which is not read."),
-                "Save the file again as UTF-8 KML, then import the new copy.",
+                tx!(
+                    "The KML file declares the encoding \"{}\", which is not read.",
+                    declared
+                ),
+                tx!("Save the file again as UTF-8 KML, then import the new copy."),
             ));
         }
     };
@@ -696,8 +700,8 @@ pub fn read_rows(
         if n.is_multiple_of(1024) && cancel.load(Ordering::Relaxed) {
             return Err(EngineError::new(
                 "CANCELLED",
-                "The import was cancelled.",
-                "Start the import again when you are ready.",
+                tx!("The import was cancelled."),
+                tx!("Start the import again when you are ready."),
             ));
         }
         n += 1;

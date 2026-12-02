@@ -1,7 +1,7 @@
 /** Small building blocks shared by the views: modal frame, badges, reason prompt, downloads. */
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { ColumnRole, Confidence, Detection, EngineErrorData, LogicalType, Severity } from '@tw/model';
-import { ReasonDialog, msg, t, useT } from '@tw/ui-shell';
+import { ReasonDialog, errorText, msg, t, useT } from '@tw/ui-shell';
 import { TID } from './testids';
 
 /** A native modal dialog: focus is trapped, Escape closes it, and it sits above everything else. */
@@ -132,11 +132,12 @@ export function display(v: unknown): string {
 }
 
 export function ErrorNote(p: { error: EngineErrorData | null | undefined }): React.JSX.Element | null {
+  const tr = useT();
   if (p.error === null || p.error === undefined) return null;
   return (
     <div className="tw-error-note" role="alert">
-      <strong>{p.error.message}</strong>
-      <div>{p.error.fix}</div>
+      <strong>{errorText(p.error, tr).message}</strong>
+      <div>{errorText(p.error, tr).fix}</div>
     </div>
   );
 }

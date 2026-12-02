@@ -25,6 +25,7 @@ import {
   type SheetInfo,
   type SniffResult,
   type XlsxOptions,
+  tx,
 } from '@tw/model';
 import { invalidArgument, throwIfAborted } from './errors';
 import { isBlank, SheetGrid } from './grid';
@@ -268,7 +269,7 @@ function isWholeNumber(n: unknown): n is number {
 
 function xlsxOptionsOf(opts: FormatOptions): XlsxOptions {
   if (opts.format !== 'xlsx') {
-    throw invalidArgument(`The XLSX reader was given options for the format "${opts.format}".`, {
+    throw invalidArgument(tx`The XLSX reader was given options for the format "${opts.format}".`, {
       format: opts.format,
     });
   }
@@ -285,8 +286,7 @@ function xlsxOptionsOf(opts: FormatOptions): XlsxOptions {
     o.dataStartRow <= MAX_ROWS;
   if (!valid) {
     throw invalidArgument(
-      'The XLSX options must give whole, 0-based rows and columns within the 1,048,576 rows and 16,384 ' +
-        'columns of a sheet, with the header before the data and the last column not before the first.',
+      tx`The XLSX options must give whole, 0-based rows and columns within the 1,048,576 rows and 16,384 columns of a sheet, with the header before the data and the last column not before the first.`,
       { ...o },
     );
   }
@@ -326,7 +326,7 @@ async function sniff(src: ByteSource): Promise<SniffResult> {
   const layouts = book.sheets.map((s) => layoutOf(book, s.name));
   const chosen = defaultSheet(layouts);
   if (chosen === undefined) {
-    throw invalidArgument('The workbook has no sheets.');
+    throw invalidArgument(tx`The workbook has no sheets.`);
   }
   const table = chosen.tables[0];
   const rows = table === undefined ? emptyChosen() : chosenFromTable(table);

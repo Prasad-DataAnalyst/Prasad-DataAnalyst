@@ -12,6 +12,7 @@ use crate::import::quote_text;
 use crate::parse::Kind;
 use crate::rules::{Draft, Pack, PackSet, RowSet, Rule, Var, render_message};
 use crate::stream::each_batch;
+use crate::tx;
 use crate::units::{is_js_space, js_trim, physical_bounds, split_value_unit};
 use duckdb::Connection;
 use duckdb::arrow::array::{Array, AsArray};
@@ -136,8 +137,8 @@ fn run_rules(packs: &PackSet) -> Vec<(&Pack, &Rule)> {
 fn cancelled_run() -> EngineError {
     EngineError::new(
         "CANCELLED",
-        "The check run was cancelled.",
-        "Run the checks again when you are ready.",
+        tx!("The check run was cancelled."),
+        tx!("Run the checks again when you are ready."),
     )
 }
 

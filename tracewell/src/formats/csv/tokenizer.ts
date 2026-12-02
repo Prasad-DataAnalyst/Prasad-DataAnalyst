@@ -14,7 +14,7 @@
  * MAX_FIELD_CHARS stops tokenizing: that only happens when a quote is never closed, and reading on
  * would hold the rest of the file in memory as one field.
  */
-import { EngineError } from '@tw/model';
+import { EngineError, tx } from '@tw/model';
 import { formatCount, invalidArgument } from './errors';
 
 export interface CsvRecord {
@@ -45,12 +45,12 @@ type State = typeof FIELD_START | typeof UNQUOTED | typeof QUOTED | typeof QUOTE
 
 function checkDialect(d: CsvDialect): void {
   if (!CSV_DELIMITERS.includes(d.delimiter)) {
-    throw invalidArgument(`The CSV delimiter ${JSON.stringify(d.delimiter)} is not one of , ; tab or |.`, {
+    throw invalidArgument(tx`The CSV delimiter ${JSON.stringify(d.delimiter)} is not one of , ; tab or |.`, {
       delimiter: String(d.delimiter),
     });
   }
   if (d.quote !== '"') {
-    throw invalidArgument(`The CSV quote ${JSON.stringify(d.quote)} is not supported; only " is.`, {
+    throw invalidArgument(tx`The CSV quote ${JSON.stringify(d.quote)} is not supported; only " is.`, {
       quote: String(d.quote),
     });
   }
@@ -229,10 +229,8 @@ export class CsvTokenizer {
     const line = formatCount(this.#recordLine);
     return new EngineError(
       'PARSE_FAILED',
-      `Field ${field} of the record that starts on line ${line} is longer than ` +
-        `${formatCount(MAX_FIELD_CHARS)} characters, so the file cannot be read as CSV.`,
-      `This usually means a quote is not closed. Check the quotes on and after line ${line}, ` +
-        'or choose a different delimiter in the import settings.',
+      tx`Field ${field} of the record that starts on line ${line} is longer than ${formatCount(MAX_FIELD_CHARS)} characters, so the file cannot be read as CSV.`,
+      tx`This usually means a quote is not closed. Check the quotes on and after line ${line}, or choose a different delimiter in the import settings.`,
       { line: this.#recordLine, field, maxFieldChars: MAX_FIELD_CHARS },
     );
   }

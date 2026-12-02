@@ -95,6 +95,7 @@ import {
   type UnitInfo,
   type UserProfile,
   type RulePackPolicy,
+  tx,
 } from '@tw/model';
 import { supportedCrs } from '@tw/geo';
 import { suggestedFileName } from '@tw/project';
@@ -227,11 +228,11 @@ function userActor(p: UserProfile): Actor {
 /** The new project's creator: an Analyst, since only an Analyst creates projects (FR-AUD-03). */
 function requireProjectOptions(o: { name: string; profile: UserProfile; unitSystem?: 'SI' | 'Oilfield' }): UserProfile {
   if (typeof o?.name !== 'string' || o.name.trim() === '' || o.name.trim().length > 200) {
-    throw invalid('A project name must be text of 1 to 200 characters.', 'Type a name for the project.');
+    throw invalid(tx`A project name must be text of 1 to 200 characters.`, tx`Type a name for the project.`);
   }
   const profile = checkedProfile(o.profile);
   if (o.unitSystem !== undefined && o.unitSystem !== 'SI' && o.unitSystem !== 'Oilfield') {
-    throw invalid(`The unit system ${String(o.unitSystem)} is not supported.`, 'Choose SI or Oilfield.');
+    throw invalid(tx`The unit system ${String(o.unitSystem)} is not supported.`, tx`Choose SI or Oilfield.`);
   }
   const refused = roleRefusal(profile, 'create_project');
   if (refused !== null) throw refused;
@@ -305,7 +306,8 @@ function packRefsOf(state: ProjectState, ds?: DatasetState): RulePackRef[] {
 function overrideList(
   overrides: ColumnOverride[],
 ): { columnId: ColumnId; property: OverridableProperty; value: JsonValue }[] {
-  if (!Array.isArray(overrides)) throw invalid('Column overrides must be a list.', 'Pass a list of column overrides.');
+  if (!Array.isArray(overrides))
+    throw invalid(tx`Column overrides must be a list.`, tx`Pass a list of column overrides.`);
   return overrides.flatMap((o) =>
     OVERRIDE_ORDER.flatMap((property) => {
       const value = o[property];
@@ -485,16 +487,16 @@ export class LocalEngine implements EngineImpl {
     if (chosen === undefined) {
       throw new EngineError(
         'NOT_FOUND',
-        `There is no mapping template ${String(choice)}.`,
-        'Choose a template from the list, or import without one.',
+        tx`There is no mapping template ${String(choice)}.`,
+        tx`Choose a template from the list, or import without one.`,
       );
     }
     const applied = applyTemplate(chosen, plans);
     if (applied === null) {
       throw new EngineError(
         'INVALID_INPUT',
-        `The mapping template "${chosen.name}" does not fit this file: some of its columns are not in it.`,
-        'Import without the template, or choose one saved from a file with the same columns.',
+        tx`The mapping template "${chosen.name}" does not fit this file: some of its columns are not in it.`,
+        tx`Import without the template, or choose one saved from a file with the same columns.`,
         { templateId: chosen.id },
       );
     }
@@ -534,8 +536,8 @@ export class LocalEngine implements EngineImpl {
           if (!chosen.spec.columns.some((c) => c.id === x.columnId)) {
             throw new EngineError(
               'NOT_FOUND',
-              `The file has no column ${String(x.columnId)}.`,
-              'Choose a column shown in the preview.',
+              tx`The file has no column ${String(x.columnId)}.`,
+              tx`Choose a column shown in the preview.`,
             );
           }
         }
@@ -649,8 +651,8 @@ export class LocalEngine implements EngineImpl {
         if (store === undefined || found === null) {
           throw new EngineError(
             'NOT_FOUND',
-            'There is no unsaved work to recover.',
-            'Start a new project or open one.',
+            tx`There is no unsaved work to recover.`,
+            tx`Start a new project or open one.`,
           );
         }
         ctx.progress({ phase: `Recovering ${found.name}`, done: 0, unit: 'items' });
@@ -700,14 +702,17 @@ export class LocalEngine implements EngineImpl {
     const ds = datasetOf(state, o?.datasetId);
     const name = typeof o.name === 'string' ? o.name.normalize('NFC').trim() : '';
     if (name === '' || name.length > 200) {
-      throw invalid('A mapping template name must be text of 1 to 200 characters.', 'Type a name for the template.');
+      throw invalid(
+        tx`A mapping template name must be text of 1 to 200 characters.`,
+        tx`Type a name for the template.`,
+      );
     }
     const schema = viewFor(ds, 'working').schema;
     const columns = templateColumns(schema);
     if (columns.length === 0) {
       throw invalid(
-        `${schema.name} has no columns read from its source file, so there is nothing to save.`,
-        'Save a template from a dataset imported from a file.',
+        tx`${schema.name} has no columns read from its source file, so there is nothing to save.`,
+        tx`Save a template from a dataset imported from a file.`,
       );
     }
     const template: MappingTemplate = {
@@ -722,8 +727,8 @@ export class LocalEngine implements EngineImpl {
     if (!checked.success) {
       throw new EngineError(
         'INTERNAL',
-        `The mapping template "${name}" could not be saved: ${checked.error.issues[0]?.message ?? 'it is not valid'}.`,
-        'Report this problem; no template was saved.',
+        tx`The mapping template "${name}" could not be saved: ${checked.error.issues[0]?.message ?? 'it is not valid'}.`,
+        tx`Report this problem; no template was saved.`,
       );
     }
     const kept = (await this.templates.load()).filter((t) => t.id !== template.id);
@@ -739,8 +744,8 @@ export class LocalEngine implements EngineImpl {
     if (gone === undefined) {
       throw new EngineError(
         'NOT_FOUND',
-        `There is no mapping template ${String(id)}.`,
-        'Choose a template from the list.',
+        tx`There is no mapping template ${String(id)}.`,
+        tx`Choose a template from the list.`,
       );
     }
     await this.templates.save(templates.filter((t) => t !== gone));
@@ -760,7 +765,7 @@ export class LocalEngine implements EngineImpl {
     const ds = datasetOf(state, o?.datasetId);
     const name = typeof o.name === 'string' ? o.name.normalize('NFC').trim() : '';
     if (name === '' || name.length > 200) {
-      throw invalid('A recipe name must be text of 1 to 200 characters.', 'Type a name for the recipe.');
+      throw invalid(tx`A recipe name must be text of 1 to 200 characters.`, tx`Type a name for the recipe.`);
     }
     const exported = o.export ?? null;
     if (
@@ -768,14 +773,14 @@ export class LocalEngine implements EngineImpl {
       (!EXPORT_PROFILES.some((p) => p.id === exported.profile) || typeof exported.neutralizeFormulas !== 'boolean')
     ) {
       throw invalid(
-        `The export profile ${String(exported.profile)} does not exist.`,
-        'Choose a listed export profile, or none.',
+        tx`The export profile ${String(exported.profile)} does not exist.`,
+        tx`Choose a listed export profile, or none.`,
       );
     }
     if (!ds.checked && ds.steps.length === 0 && exported === null) {
       throw invalid(
-        `${ds.dataset.schema.name} has not been checked and has no steps, so a recipe of it would do nothing.`,
-        'Run checks or apply a step first, then save the recipe.',
+        tx`${ds.dataset.schema.name} has not been checked and has no steps, so a recipe of it would do nothing.`,
+        tx`Run checks or apply a step first, then save the recipe.`,
       );
     }
     const issues = [...ds.issues].map(([id, st]) => toIssue(id, st, ds, checkPacksOf(state)));
@@ -791,8 +796,8 @@ export class LocalEngine implements EngineImpl {
     if (!checked.success) {
       throw new EngineError(
         'INTERNAL',
-        `The recipe "${name}" could not be saved: ${checked.error.issues[0]?.message ?? 'it is not valid'}.`,
-        'Report this problem; no recipe was saved.',
+        tx`The recipe "${name}" could not be saved: ${checked.error.issues[0]?.message ?? 'it is not valid'}.`,
+        tx`Report this problem; no recipe was saved.`,
       );
     }
     this.log('info', `Saved the recipe "${name}" version ${recipe.version} from ${ds.dataset.schema.name}.`);
@@ -826,8 +831,8 @@ export class LocalEngine implements EngineImpl {
         if (!plan.fits) {
           throw new EngineError(
             'INVALID_INPUT',
-            `The recipe "${recipe.name}" does not fit ${ds.dataset.schema.name}: ${plan.problems[0] ?? ''}`,
-            'Set the dataset up as the recipe expects (column names, types and units), or choose another recipe.',
+            tx`The recipe "${recipe.name}" does not fit ${ds.dataset.schema.name}: ${plan.problems[0] ?? ''}`,
+            tx`Set the dataset up as the recipe expects (column names, types and units), or choose another recipe.`,
             { problems: plan.problems },
           );
         }
@@ -1104,7 +1109,7 @@ export class LocalEngine implements EngineImpl {
     });
     const step = ds.steps.find((x) => x.id === stepId);
     if (step === undefined)
-      throw new EngineError('INTERNAL', `Step ${stepId} was not applied.`, 'Apply the step again.');
+      throw new EngineError('INTERNAL', tx`Step ${stepId} was not applied.`, tx`Apply the step again.`);
     return { input, step, entry, description, method };
   }
 
@@ -1119,8 +1124,8 @@ export class LocalEngine implements EngineImpl {
       if (step === undefined) {
         throw new EngineError(
           'NOT_FOUND',
-          `Dataset ${datasetId} has no step ${String(stepId)}.`,
-          'Choose a listed step.',
+          tx`Dataset ${datasetId} has no step ${String(stepId)}.`,
+          tx`Choose a listed step.`,
         );
       }
       requireStepsBuild(
@@ -1182,8 +1187,8 @@ export class LocalEngine implements EngineImpl {
     const ds = datasetOf(this.writable(), req?.datasetId);
     if (!EXPORT_PROFILES.some((p) => p.id === req.profile)) {
       throw invalid(
-        `The export profile ${String(req.profile)} does not exist.`,
-        'Choose Excel, CSV, Parquet or GeoJSON.',
+        tx`The export profile ${String(req.profile)} does not exist.`,
+        tx`Choose Excel, CSV, Parquet or GeoJSON.`,
       );
     }
     this.requireTarget(req.target);
@@ -1192,8 +1197,8 @@ export class LocalEngine implements EngineImpl {
     if (!plan.available) {
       throw new EngineError(
         'EXPORT_REFUSED',
-        plan.reason ?? 'This export is not available.',
-        plan.fix ?? 'Choose another export profile.',
+        plan.reason ?? tx`This export is not available.`,
+        plan.fix ?? tx`Choose another export profile.`,
         {
           profile: req.profile,
         },
@@ -1276,7 +1281,11 @@ export class LocalEngine implements EngineImpl {
 
   private project(): ProjectState {
     if (this.state === null) {
-      throw new EngineError('NOT_FOUND', 'No project is open.', 'Create a new project or open a .twp project file.');
+      throw new EngineError(
+        'NOT_FOUND',
+        tx`No project is open.`,
+        tx`Create a new project or open a .twp project file.`,
+      );
     }
     return this.state;
   }
@@ -1286,8 +1295,8 @@ export class LocalEngine implements EngineImpl {
     if (state.readOnly) {
       throw new EngineError(
         'READ_ONLY_PROJECT',
-        'This project opened read-only because its integrity checks failed, so it cannot be changed.',
-        'Review the Open report and the project issues. To continue working, import the original files into a new project.',
+        tx`This project opened read-only because its integrity checks failed, so it cannot be changed.`,
+        tx`Review the Open report and the project issues. To continue working, import the original files into a new project.`,
       );
     }
     return state;
@@ -1352,8 +1361,8 @@ export class LocalEngine implements EngineImpl {
       kind !== 'resample'
     ) {
       throw invalid(
-        `The step kind ${String(kind)} does not exist.`,
-        'Choose a unit conversion, a coordinate transformation, a calculated column, a join, a filter, a column selection or a resample.',
+        tx`The step kind ${String(kind)} does not exist.`,
+        tx`Choose a unit conversion, a coordinate transformation, a calculated column, a join, a filter, a column selection or a resample.`,
       );
     }
     requireNothingAfterResample(ds.steps);
@@ -1456,7 +1465,7 @@ export class LocalEngine implements EngineImpl {
           ? file.name
           : undefined;
     if (typeof name !== 'string' || name.trim() === '') {
-      throw invalid('The file has no name.', 'Pass a file input with a name, as the file picker provides.');
+      throw invalid(tx`The file has no name.`, tx`Pass a file input with a name, as the file picker provides.`);
     }
     if (file.kind === 'path' && this.o.fs === undefined) this.fs();
     return name;
@@ -1465,8 +1474,8 @@ export class LocalEngine implements EngineImpl {
   private fs(): FileSystem {
     if (this.o.fs === undefined) {
       throw invalid(
-        'This edition cannot read or write files by path.',
-        'Choose the file with the file picker instead.',
+        tx`This edition cannot read or write files by path.`,
+        tx`Choose the file with the file picker instead.`,
       );
     }
     return this.o.fs;
@@ -1478,7 +1487,7 @@ export class LocalEngine implements EngineImpl {
       this.fs();
       return;
     }
-    throw invalid('The save target is not valid.', "Pass { kind: 'return-bytes' } or a file path.");
+    throw invalid(tx`The save target is not valid.`, tx`Pass a target of kind return-bytes, or a file path.`);
   }
 
   private async source(file: FileInput): Promise<ByteSource> {
@@ -1491,7 +1500,7 @@ export class LocalEngine implements EngineImpl {
   private async readAll(file: FileInput): Promise<Uint8Array> {
     if (file.kind === 'bytes') {
       if (!(file.bytes instanceof Uint8Array))
-        throw invalid('The file bytes are missing.', 'Pass the file contents as bytes.');
+        throw invalid(tx`The file bytes are missing.`, tx`Pass the file contents as bytes.`);
       return file.bytes;
     }
     if (file.kind === 'blob') return new Uint8Array(await file.blob.arrayBuffer());
@@ -1500,8 +1509,8 @@ export class LocalEngine implements EngineImpl {
     if (size > MAX_WHOLE_FILE_BYTES) {
       throw new EngineError(
         'MEMORY_BUDGET',
-        `The file ${this.fileName(file)} is ${size} bytes, more than this edition can hold in memory.`,
-        'Open it with the desktop edition, which reads files of any size.',
+        tx`The file ${this.fileName(file)} is ${size} bytes, more than this edition can hold in memory.`,
+        tx`Open it with the desktop edition, which reads files of any size.`,
         { size, limit: MAX_WHOLE_FILE_BYTES },
       );
     }

@@ -19,6 +19,7 @@ import {
   type ProjectId,
   type ProjectManifest,
   type RulePackRef,
+  tx,
 } from '@tw/model';
 import { readTwp, writeTwp } from '@tw/project';
 import { BUILTIN_PACK_JSON, systemIssue } from '@tw/rules';
@@ -50,8 +51,8 @@ function packJson(state: ProjectState, ref: RulePackRef): string {
   if (json === undefined) {
     throw new EngineError(
       'INTERNAL',
-      `The rule pack ${ref.id} ${ref.version} is not available to save.`,
-      'Run the checks again with the built-in rule packs, then save.',
+      tx`The rule pack ${ref.id} ${ref.version} is not available to save.`,
+      tx`Run the checks again with the built-in rule packs, then save.`,
     );
   }
   return json;

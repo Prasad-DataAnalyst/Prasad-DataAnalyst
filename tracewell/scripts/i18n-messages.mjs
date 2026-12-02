@@ -1,16 +1,21 @@
 // @ts-check
 /**
  * The interface's messages for translators (UI-09, SAD decision D-29): every message written as a
- * literal in a call to t() or msg() in the interface's code. `node scripts/i18n-messages.mjs --write`
+ * literal in a call to t() or msg() in the interface's code, and every message the engines write
+ * with tx (the TypeScript engine's tx`…` and the native engine's tx!(…)). `node scripts/i18n-messages.mjs --write`
  * (npm run i18n:template) writes them, sorted, to src/ui-shell/locales/template.json, from which a
  * translation starts; a unit test fails when the template is not current.
  */
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 import { isEntryScript } from './is-entry.mjs';
 
 export const SOURCE_ROOTS = ['src/ui-shell', 'src/ui-views', 'src/app'];
+/** The engines' code: the TypeScript engine and its modules, and the native engine (D-29). */
+export const ENGINE_ROOT = 'src';
+export const RUST_ROOT = 'crates/tracewell-engine/src';
 export const TEMPLATE = 'src/ui-shell/locales/template.json';
 
 const SKIP = /\.test\.tsx?$|[/\\]i18n\.ts$/;
@@ -49,6 +54,104 @@ function sourceFiles(dir) {
 }
 
 /**
+ * The templates of tx`…` in a TypeScript file, numbered as tx numbers them: "Row ${n} of ${m}"
+ * gives "Row {0} of {1}".
+ * @param {string} file
+ * @returns {string[]}
+ */
+function engineTemplatesTs(file) {
+  const src = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+  /** @type {string[]} */
+  const out = [];
+  /** @param {import('typescript').Node} n */
+  const visit = (n) => {
+    if (ts.isTaggedTemplateExpression(n) && ts.isIdentifier(n.tag) && n.tag.text === 'tx') {
+      const tpl = n.template;
+      if (ts.isNoSubstitutionTemplateLiteral(tpl)) out.push(tpl.text);
+      else out.push(tpl.head.text + tpl.templateSpans.map((span, i) => `{${i}}${span.literal.text}`).join(''));
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(src);
+  return out;
+}
+
+/**
+ * A Rust string literal's text: its escapes read, and a backslash at a line's end joined to the
+ * next line without its leading space.
+ * @param {string} body the literal without its quotes
+ */
+function rustText(body) {
+  return body.replace(
+    /\\(?:\r?\n\s*|u\{([0-9a-fA-F]+)\}|(.))/g,
+    (_, /** @type {string} */ hex, /** @type {string} */ c) => {
+      if (hex !== undefined) return String.fromCodePoint(parseInt(hex, 16));
+      if (c === undefined) return '';
+      /** @type {Record<string, string>} */
+      const named = { n: '\n', t: '\t', r: '\r', 0: '\0' };
+      return named[c] ?? c;
+    },
+  );
+}
+
+/**
+ * The templates of tx!(…) in a Rust file, numbered as Text::numbered numbers them; tx!(NAME) is
+ * the text of the constant NAME in the same file.
+ * @param {string} file
+ * @returns {string[]}
+ */
+function engineTemplatesRust(file) {
+  // A module's tests, at its end, are not messages the engine writes.
+  const text = readFileSync(file, 'utf8').split('#[cfg(test)]')[0] ?? '';
+  /** @type {string[]} */
+  const out = [];
+  /** @param {string} fmt */
+  const number = (fmt) => {
+    let i = 0;
+    return fmt.replace(/\{\{|\}\}|\{\}/g, (m) => (m === '{{' ? '{' : m === '}}' ? '}' : `{${i++}}`));
+  };
+  for (const m of text.matchAll(/tx!\(\s*"((?:\\.|[^"\\])*)"/gs)) out.push(number(rustText(m[1] ?? '')));
+  for (const m of text.matchAll(/tx!\(\s*([A-Z][A-Z0-9_]*)\s*\)/g)) {
+    const def = new RegExp(`const ${m[1]}: &str =\\s*"((?:\\\\.|[^"\\\\])*)"`, 's').exec(text);
+    if (def !== null) out.push(rustText(def[1] ?? ''));
+  }
+  return out;
+}
+
+/**
+ * The engines' messages, written with tx, and the files that write them.
+ * @param {string} root
+ * @returns {Map<string, string[]>}
+ */
+export function extractEngineMessages(root) {
+  /** @type {Map<string, string[]>} */
+  const found = new Map();
+  /**
+   * @param {string} message
+   * @param {string} file
+   */
+  const add = (message, file) => {
+    // An empty text, such as an error used only to stop a scan, has nothing to translate.
+    if (message === '') return;
+    const where = relative(root, file).replaceAll('\\', '/');
+    const list = found.get(message) ?? [];
+    if (!list.includes(where)) list.push(where);
+    found.set(message, list);
+  };
+  for (const file of sourceFiles(join(root, ENGINE_ROOT))) {
+    if (SOURCE_ROOTS.some((r) => file.startsWith(join(root, r)))) continue;
+    for (const m of engineTemplatesTs(file)) add(m, file);
+  }
+  const rust = join(root, RUST_ROOT);
+  if (existsSync(rust)) {
+    for (const entry of readdirSync(rust).sort()) {
+      if (entry.endsWith('.rs')) for (const m of engineTemplatesRust(join(rust, entry))) add(m, join(rust, entry));
+    }
+  }
+  return found;
+}
+
+/**
  * Each message and the files that use it, from the code under `root`.
  * @param {string} root
  * @returns {Map<string, string[]>}
@@ -67,6 +170,11 @@ export function extractMessages(root) {
         found.set(message, list);
       }
     }
+  }
+  for (const [message, where] of extractEngineMessages(root)) {
+    const list = found.get(message) ?? [];
+    for (const f of where) if (!list.includes(f)) list.push(f);
+    found.set(message, list);
   }
   return new Map([...found.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 }

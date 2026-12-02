@@ -2,7 +2,7 @@
  * Cell edits on top of a dataset, keyed by (row, column) and stamped with the audit entry that made
  * them, so lineage can say which decision produced a value. The dataset itself is never mutated.
  */
-import type { AuditSeq, CellValue, ColumnId, RowId } from '@tw/model';
+import { tx, type AuditSeq, type CellValue, type ColumnId, type RowId } from '@tw/model';
 import { invalidArgument } from './errors';
 
 interface Edit {
@@ -15,9 +15,9 @@ export class Overlay {
   private readonly byColumn = new Map<ColumnId, Map<RowId, Edit>>();
 
   set(r: RowId, c: ColumnId, v: CellValue, seq: AuditSeq): void {
-    if (!Number.isInteger(r) || r < 0) throw invalidArgument(`An edit was given the invalid row ${String(r)}.`);
+    if (!Number.isInteger(r) || r < 0) throw invalidArgument(tx`An edit was given the invalid row ${String(r)}.`);
     if (!Number.isSafeInteger(seq) || seq < 1) {
-      throw invalidArgument(`An edit was given the invalid audit sequence ${String(seq)}.`);
+      throw invalidArgument(tx`An edit was given the invalid audit sequence ${String(seq)}.`);
     }
     let rows = this.byColumn.get(c);
     if (rows === undefined) {

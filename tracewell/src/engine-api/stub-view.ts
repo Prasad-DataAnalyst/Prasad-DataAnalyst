@@ -21,6 +21,7 @@ import {
   type RowId,
   type Step,
   type StepInput,
+  tx,
 } from '@tw/model';
 import { findUnit, SOURCE_ROWS, STUB_REGISTRY_VERSION, type StubUnit } from './stub-data';
 
@@ -186,8 +187,8 @@ export function findColumn(view: StubView, columnId: ColumnId): ViewColumn {
   if (column === undefined) {
     throw new EngineError(
       'NOT_FOUND',
-      `There is no column ${columnId} in this view.`,
-      'Choose a column shown in the grid.',
+      tx`There is no column ${columnId} in this view.`,
+      tx`Choose a column shown in the grid.`,
     );
   }
   return column;
@@ -242,22 +243,22 @@ export function conversionMethod(column: ColumnSchema, toUnit: string): Conversi
   if (column.type.value !== 'number' && column.type.value !== 'integer') {
     throw new EngineError(
       'INVALID_INPUT',
-      `${column.name} is not a numeric column.`,
-      'Choose a numeric column to convert.',
+      tx`${column.name} is not a numeric column.`,
+      tx`Choose a numeric column to convert.`,
     );
   }
   if (from === undefined) {
     throw new EngineError(
       'UNIT_UNKNOWN',
-      `${column.name} has no recognised unit to convert from.`,
-      'Set the column unit first (override the unit detection), then convert.',
+      tx`${column.name} has no recognised unit to convert from.`,
+      tx`Set the column unit first (override the unit detection), then convert.`,
     );
   }
   if (to === undefined) {
     throw new EngineError(
       'UNIT_UNKNOWN',
-      `The unit '${toUnit}' is not in the unit registry.`,
-      'Choose a unit from the list.',
+      tx`The unit '${toUnit}' is not in the unit registry.`,
+      tx`Choose a unit from the list.`,
     );
   }
   guardCompatible(from, to);
@@ -276,28 +277,32 @@ export function conversionMethod(column: ColumnSchema, toUnit: string): Conversi
 
 function guardCompatible(from: StubUnit, to: StubUnit): void {
   if (from.code === to.code) {
-    throw new EngineError('INVALID_INPUT', `The column is already in ${to.code}.`, 'Choose a different target unit.');
+    throw new EngineError(
+      'INVALID_INPUT',
+      tx`The column is already in ${to.code}.`,
+      tx`Choose a different target unit.`,
+    );
   }
   const kinds = new Set([from.quantity, to.quantity]);
   if (kinds.has('pressure_abs') && kinds.has('pressure_gauge')) {
     throw new EngineError(
       'UNIT_GAUGE_ABSOLUTE',
-      `${from.code} and ${to.code} differ by the atmospheric pressure, which the data does not record.`,
-      'Convert to a unit of the same kind (gauge to gauge, absolute to absolute).',
+      tx`${from.code} and ${to.code} differ by the atmospheric pressure, which the data does not record.`,
+      tx`Convert to a unit of the same kind (gauge to gauge, absolute to absolute).`,
     );
   }
   if (from.convention !== to.convention && kinds.size === 2 && [...kinds].some((k) => k.startsWith('std_'))) {
     throw new EngineError(
       'UNIT_CONVENTION',
-      `${from.code} and ${to.code} are measured at different reference conditions.`,
-      'Convert between units with the same reference conditions; conversions between conventions come later.',
+      tx`${from.code} and ${to.code} are measured at different reference conditions.`,
+      tx`Convert between units with the same reference conditions; conversions between conventions come later.`,
     );
   }
   if (from.quantity !== to.quantity) {
     throw new EngineError(
       'UNIT_DIMENSION',
-      `${from.code} (${from.quantity}) and ${to.code} (${to.quantity}) measure different things.`,
-      `Choose a ${from.quantity.replace(/_/g, ' ')} unit.`,
+      tx`${from.code} (${from.quantity}) and ${to.code} (${to.quantity}) measure different things.`,
+      tx`Choose a ${from.quantity.replace(/_/g, ' ')} unit.`,
     );
   }
 }
@@ -309,20 +314,20 @@ export function validateStep(ds: StubDataset, s: StepInput): void {
     case 'resample':
       throw new EngineError(
         'INVALID_INPUT',
-        'The stub engine does not resample.',
-        'Use the Lite or the desktop engine to resample a time series.',
+        tx`The stub engine does not resample.`,
+        tx`Use the Lite or the desktop engine to resample a time series.`,
       );
     case 'calculate':
       throw new EngineError(
         'INVALID_INPUT',
-        'The stub engine does not calculate columns.',
-        'Use the Lite or the desktop engine to calculate a column.',
+        tx`The stub engine does not calculate columns.`,
+        tx`Use the Lite or the desktop engine to calculate a column.`,
       );
     case 'join':
       throw new EngineError(
         'INVALID_INPUT',
-        'The stub engine does not join datasets.',
-        'Use the Lite or the desktop engine to join datasets.',
+        tx`The stub engine does not join datasets.`,
+        tx`Use the Lite or the desktop engine to join datasets.`,
       );
     case 'convert_unit': {
       conversionMethod(findColumn(view, s.columnId).schema, s.toUnit);
@@ -330,8 +335,8 @@ export function validateStep(ds: StubDataset, s: StepInput): void {
       if (view.columns.some((c) => c.schema.id === target)) {
         throw new EngineError(
           'INVALID_INPUT',
-          `The column ${target} already exists.`,
-          'Use the existing converted column, or remove the step that made it first.',
+          tx`The column ${target} already exists.`,
+          tx`Use the existing converted column, or remove the step that made it first.`,
         );
       }
       if (s.mode === 'replace') guardReaders(ds, s.columnId);
@@ -342,7 +347,7 @@ export function validateStep(ds: StubDataset, s: StepInput): void {
       return;
     case 'select_columns':
       if (s.columnIds.length === 0) {
-        throw new EngineError('INVALID_INPUT', 'No columns were selected.', 'Select at least one column to keep.');
+        throw new EngineError('INVALID_INPUT', tx`No columns were selected.`, tx`Select at least one column to keep.`);
       }
       for (const id of s.columnIds) findColumn(view, id);
       guardSelectable(ds, s.columnIds);
@@ -359,8 +364,8 @@ function guardReaders(ds: StubDataset, columnId: ColumnId): void {
   if (reader !== undefined) {
     throw new EngineError(
       'INVALID_INPUT',
-      `Step ${reader.id} uses column ${columnId}, which converting it in replace mode would remove.`,
-      `Convert it as a new column instead, or remove step ${reader.id} first.`,
+      tx`Step ${reader.id} uses column ${columnId}, which converting it in replace mode would remove.`,
+      tx`Convert it as a new column instead, or remove step ${reader.id} first.`,
     );
   }
 }
@@ -372,8 +377,8 @@ function guardSelectable(ds: StubDataset, columnIds: ColumnId[]): void {
   if (missing.length > 0) {
     throw new EngineError(
       'INVALID_INPUT',
-      `An earlier column selection left out ${missing.join(', ')}, so the output would not contain it.`,
-      'Change or remove the earlier Columns step, then select the columns again.',
+      tx`An earlier column selection left out ${missing.join(', ')}, so the output would not contain it.`,
+      tx`Change or remove the earlier Columns step, then select the columns again.`,
     );
   }
 }

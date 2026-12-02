@@ -4,7 +4,7 @@
  * not base64-inflated. The engine protocol's values are plain data; what JSON cannot say directly
  * (byte arrays, `undefined` inside arrays) is written as a marker object under a key no data uses.
  */
-import { EngineError } from '@tw/model';
+import { EngineError, tx } from '@tw/model';
 import type { MessagePortLike } from './protocol';
 
 /** A duplex byte stream, such as a child process's stdout and stdin. */
@@ -23,8 +23,8 @@ type Encoded = null | boolean | number | string | Encoded[] | { [k: string]: Enc
 function unsendable(what: string): EngineError {
   return new EngineError(
     'INVALID_INPUT',
-    `A ${what} cannot be sent to an engine in another process.`,
-    'Pass files to such an engine by path or as bytes, and pass only plain data.',
+    tx`A ${what} cannot be sent to an engine in another process.`,
+    tx`Pass files to such an engine by path or as bytes, and pass only plain data.`,
   );
 }
 

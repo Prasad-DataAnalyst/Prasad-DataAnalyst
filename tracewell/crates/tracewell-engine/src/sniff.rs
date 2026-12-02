@@ -17,6 +17,7 @@ use crate::encoding::TextDecoder;
 use crate::error::{EngineError, Result};
 use crate::import::column_parser;
 use crate::parse::{Parsed, Raw};
+use crate::tx;
 use crate::units::{get_unit, js_trim};
 use duckdb::Connection;
 use regex::Regex;
@@ -1790,10 +1791,12 @@ fn read_head(src: &Source) -> Result<Vec<u8>> {
     Ok(head)
 }
 
-fn csv_options_invalid(message: String) -> EngineError {
+fn csv_options_invalid(message: impl Into<crate::error::Text>) -> EngineError {
     EngineError::invalid(
         message,
-        "Correct the value passed to the function; this is a defect in the calling code, not in the data.",
+        tx!(
+            "Correct the value passed to the function; this is a defect in the calling code, not in the data."
+        ),
     )
 }
 
@@ -1802,8 +1805,9 @@ fn user_csv(options: &Value) -> Result<(String, u64, Overrides)> {
     let csv = &options["csv"];
     let count = |name: &str| -> Result<u64> {
         csv[name].as_u64().ok_or_else(|| {
-            csv_options_invalid(format!(
-                "The CSV option {name} must be a whole number of 0 or more, not {}.",
+            csv_options_invalid(tx!(
+                "The CSV option {} must be a whole number of 0 or more, not {}.",
+                name,
                 csv[name]
             ))
         })
@@ -1813,14 +1817,14 @@ fn user_csv(options: &Value) -> Result<(String, u64, Overrides)> {
     let d = match delimiter.as_str() {
         "," | ";" | "\t" | "|" => delimiter.as_bytes()[0],
         _ => {
-            return Err(csv_options_invalid(format!(
+            return Err(csv_options_invalid(tx!(
                 "The CSV delimiter {} is not one of , ; tab or |.",
                 quoted(&delimiter)
             )));
         }
     };
     if text("quote") != "\"" {
-        return Err(csv_options_invalid(format!(
+        return Err(csv_options_invalid(tx!(
             "The CSV quote {} is not supported; only \" is.",
             quoted(&text("quote"))
         )));
@@ -1830,20 +1834,20 @@ fn user_csv(options: &Value) -> Result<(String, u64, Overrides)> {
     let header_rows = count("headerRows")?;
     let decimal = text("decimalSeparator");
     if decimal != "." && decimal != "," {
-        return Err(csv_options_invalid(format!(
+        return Err(csv_options_invalid(tx!(
             "The decimal separator {} is not '.' or ','.",
             quoted(&decimal)
         )));
     }
     let thousands = text("thousandsSeparator");
     if !["", ",", ".", " "].contains(&thousands.as_str()) {
-        return Err(csv_options_invalid(format!(
+        return Err(csv_options_invalid(tx!(
             "The thousands separator {} is not '', ',', '.' or ' '.",
             quoted(&thousands)
         )));
     }
     if thousands == decimal {
-        return Err(csv_options_invalid(format!(
+        return Err(csv_options_invalid(tx!(
             "The thousands and decimal separators are both {}.",
             quoted(&decimal)
         )));
@@ -2280,8 +2284,8 @@ pub fn apply_overrides(plans: Vec<Value>, overrides: &[Value]) -> Result<Vec<Val
         if !plans.iter().any(|p| p["id"] == o["columnId"]) {
             let id = o["columnId"].as_str().unwrap_or("");
             return Err(EngineError::not_found(
-                format!("There is no column {id} in this import."),
-                "Refresh the preview and choose a listed column.",
+                tx!("There is no column {} in this import.", id),
+                tx!("Refresh the preview and choose a listed column."),
             ));
         }
     }
@@ -2294,11 +2298,11 @@ pub fn apply_overrides(plans: Vec<Value>, overrides: &[Value]) -> Result<Vec<Val
                 let name = js_trim(name.as_str().unwrap_or(""));
                 if name.is_empty() {
                     return Err(EngineError::invalid(
-                        format!(
+                        tx!(
                             "The new name for column {} is empty.",
                             plan["id"].as_str().unwrap_or("")
                         ),
-                        "Type a column name.",
+                        tx!("Type a column name."),
                     ));
                 }
                 plan["name"] = json!(name);
@@ -2315,8 +2319,8 @@ pub fn apply_overrides(plans: Vec<Value>, overrides: &[Value]) -> Result<Vec<Val
                     let Some(u) = get_unit(code) else {
                         return Err(EngineError::new(
                             "UNIT_UNKNOWN",
-                            format!("The unit \"{code}\" is not in the unit registry."),
-                            "Choose a unit from the list, or leave the column without a unit.",
+                            tx!("The unit \"{}\" is not in the unit registry.", code),
+                            tx!("Choose a unit from the list, or leave the column without a unit."),
                         ));
                     };
                     plan["unit"] = user(&json!(u.code));

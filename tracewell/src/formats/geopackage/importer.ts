@@ -31,6 +31,7 @@ import {
   type RawRow,
   type ReadContext,
   type SniffResult,
+  tx,
 } from '@tw/model';
 import { readGeoPackage, readGpkgGeometry, type GpkgFile, type GpkgLayer } from './gpkg';
 import { SqliteFormatError, columnValue, sqlUpper, type SqlValue, type SqliteColumn } from './sqlite';
@@ -41,16 +42,15 @@ export const GEOPACKAGE_IMPORT_MAX_BYTES = 1024 ** 3;
 /** Rows in a preview sample (SniffResult.sampleRows). */
 const SAMPLE_ROWS = 1000;
 
-const PARSE_FIX =
-  'Save the layer again as a GeoPackage from the GIS tool (in QGIS: Export › Save Features As), then import the new file.';
+const PARSE_FIX = tx`Save the layer again as a GeoPackage from the GIS tool (in QGIS: Export › Save Features As), then import the new file.`;
 
 function parseFailed(why: string): EngineError {
-  return new EngineError('PARSE_FAILED', `The GeoPackage does not parse: ${why}.`, PARSE_FIX);
+  return new EngineError('PARSE_FAILED', tx`The GeoPackage does not parse: ${why}.`, PARSE_FIX);
 }
 
 function aborted(signal: AbortSignal): void {
   if (signal.aborted)
-    throw new EngineError('CANCELLED', 'The import was cancelled.', 'Start the import again when you are ready.');
+    throw new EngineError('CANCELLED', tx`The import was cancelled.`, tx`Start the import again when you are ready.`);
 }
 
 function formatCount(n: number): string {
@@ -71,8 +71,8 @@ async function open(src: ByteSource): Promise<GpkgFile> {
   if (src.size > GEOPACKAGE_IMPORT_MAX_BYTES) {
     throw new EngineError(
       'FORMAT_UNSUPPORTED',
-      `The GeoPackage is larger than the ${GEOPACKAGE_IMPORT_MAX_BYTES / 1024 ** 3} GiB that is read.`,
-      'Open it with the desktop edition, which reads it a page at a time, or save the layer alone as a GeoPackage and import that.',
+      tx`The GeoPackage is larger than the ${GEOPACKAGE_IMPORT_MAX_BYTES / 1024 ** 3} GiB that is read.`,
+      tx`Open it with the desktop edition, which reads it a page at a time, or save the layer alone as a GeoPackage and import that.`,
     );
   }
   const bytes = await src.slice(0, src.size);
@@ -101,8 +101,8 @@ function layerOf(file: GpkgFile, wanted: string | null): GpkgLayer {
   if (found === undefined) {
     throw new EngineError(
       'INVALID_INPUT',
-      `The GeoPackage has no layer named ${JSON.stringify(wanted)}.`,
-      `Choose one of its layers: ${layers.map((l) => l.table).join(', ')}.`,
+      tx`The GeoPackage has no layer named ${JSON.stringify(wanted)}.`,
+      tx`Choose one of its layers: ${layers.map((l) => l.table).join(', ')}.`,
     );
   }
   return found;
@@ -307,8 +307,8 @@ async function* read(src: ByteSource, opts: FormatOptions, ctx: ReadContext): As
   if (opts.format !== 'geopackage') {
     throw new EngineError(
       'INVALID_INPUT',
-      `The GeoPackage reader was given options for the "${opts.format}" format.`,
-      'Correct the value passed to the function; this is a defect in the calling code, not in the data.',
+      tx`The GeoPackage reader was given options for the "${opts.format}" format.`,
+      tx`Correct the value passed to the function; this is a defect in the calling code, not in the data.`,
     );
   }
   aborted(ctx.signal);

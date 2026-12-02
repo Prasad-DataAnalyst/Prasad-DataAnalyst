@@ -6,7 +6,7 @@
  * inflated only when read, never beyond their declared size, and checked against their CRC-32, so
  * a zip bomb fails with a clear error instead of exhausting memory.
  */
-import { EngineError, type JsonValue } from '@tw/model';
+import { EngineError, type JsonValue, tx, type Msg } from '@tw/model';
 import { copyBytes } from './bytes';
 import { crc32 } from './crc32';
 import { formatCount, invalidArgument } from './errors';
@@ -81,27 +81,21 @@ interface Directory {
 // ---------------------------------------------------------------------------------------------
 // Errors
 
-const DAMAGED_FIX =
-  'The file was damaged or changed after it was written, or it was not written by a ZIP tool. ' +
-  'Use an intact copy of the file, for example the original from its source.';
-const UNSUPPORTED_FIX =
-  'Save the file again with a standard ZIP tool or with the program that created it, without encryption ' +
-  'or a password, then open the new copy.';
-const LIMIT_FIX =
-  'This limit protects against malicious archives (zip bombs). If the file is genuine, split its contents ' +
-  'into smaller files and open those.';
+const DAMAGED_FIX = tx`The file was damaged or changed after it was written, or it was not written by a ZIP tool. Use an intact copy of the file, for example the original from its source.`;
+const UNSUPPORTED_FIX = tx`Save the file again with a standard ZIP tool or with the program that created it, without encryption or a password, then open the new copy.`;
+const LIMIT_FIX = tx`This limit protects against malicious archives (zip bombs). If the file is genuine, split its contents into smaller files and open those.`;
 
-const MULTI_DISK = 'The archive is split across several files (a multi-disk ZIP), which cannot be read.';
+const MULTI_DISK = tx`The archive is split across several files (a multi-disk ZIP), which cannot be read.`;
 
 function damaged(message: string, detail?: JsonValue): EngineError {
-  return new EngineError('PROJECT_INVALID', `The archive is damaged: ${message}`, DAMAGED_FIX, detail);
+  return new EngineError('PROJECT_INVALID', tx`The archive is damaged: ${message}`, DAMAGED_FIX, detail);
 }
 
-function unsupported(message: string, detail?: JsonValue): EngineError {
+function unsupported(message: string | Msg, detail?: JsonValue): EngineError {
   return new EngineError('FORMAT_UNSUPPORTED', message, UNSUPPORTED_FIX, detail);
 }
 
-function overLimit(message: string, detail: JsonValue): EngineError {
+function overLimit(message: string | Msg, detail: JsonValue): EngineError {
   return new EngineError('PROJECT_INVALID', message, LIMIT_FIX, detail);
 }
 
@@ -122,7 +116,7 @@ export function readZip(data: Uint8Array, o: ZipReadOptions = {}): ZipReader {
   const directory = locateDirectory(data, view);
   if (directory.count > maxEntries) {
     throw overLimit(
-      `The archive has ${formatCount(directory.count)} entries, more than the limit of ${formatCount(maxEntries)}.`,
+      tx`The archive has ${formatCount(directory.count)} entries, more than the limit of ${formatCount(maxEntries)}.`,
       { reason: 'entry-count', entries: directory.count, limit: maxEntries },
     );
   }
@@ -134,7 +128,9 @@ export function readZip(data: Uint8Array, o: ZipReadOptions = {}): ZipReader {
 function limit(value: number | undefined, fallback: number, name: string): number {
   if (value === undefined) return fallback;
   if (!Number.isSafeInteger(value) || value < 0) {
-    throw invalidArgument(`The ZIP option ${name} must be a whole number of zero or more.`, { [name]: String(value) });
+    throw invalidArgument(tx`The ZIP option ${name} must be a whole number of zero or more.`, {
+      [name]: String(value),
+    });
   }
   return value;
 }
@@ -143,8 +139,7 @@ function checkInflatedTotal(entries: readonly Entry[], maxInflatedBytes: number)
   const total = entries.reduce((sum, e) => sum + e.size, 0);
   if (total <= maxInflatedBytes) return;
   throw overLimit(
-    `The archive would expand to ${formatCount(total)} bytes, more than the limit of ` +
-      `${formatCount(maxInflatedBytes)} bytes.`,
+    tx`The archive would expand to ${formatCount(total)} bytes, more than the limit of ${formatCount(maxInflatedBytes)} bytes.`,
     { reason: 'inflated-size', declaredBytes: total, limit: maxInflatedBytes },
   );
 }
@@ -154,7 +149,7 @@ function checkInflatedTotal(entries: readonly Entry[], maxInflatedBytes: number)
 
 function locateDirectory(data: Uint8Array, view: DataView): Directory {
   const end = findEndRecord(data, view);
-  if (end < 0) throw unsupported('The file is not a ZIP archive: it has no ZIP end-of-central-directory record.');
+  if (end < 0) throw unsupported(tx`The file is not a ZIP archive: it has no ZIP end-of-central-directory record.`);
   const disk = view.getUint16(end + 4, true);
   const directoryDisk = view.getUint16(end + 6, true);
   const countOnDisk = view.getUint16(end + 8, true);
@@ -290,11 +285,11 @@ function entrySizes(view: DataView, pos: number, path: string, method: number, e
 
 function checkSupported(path: string, flags: number, method: number): void {
   if ((flags & (FLAG_ENCRYPTED | FLAG_STRONG_ENCRYPTION)) !== 0) {
-    throw unsupported(`The archive entry "${path}" is encrypted, which is not supported.`, { path });
+    throw unsupported(tx`The archive entry "${path}" is encrypted, which is not supported.`, { path });
   }
   if (method !== METHOD_STORED && method !== METHOD_DEFLATE) {
     throw unsupported(
-      `The archive entry "${path}" uses compression method ${method}; only STORED (0) and DEFLATE (8) are supported.`,
+      tx`The archive entry "${path}" uses compression method ${method}; only STORED (0) and DEFLATE (8) are supported.`,
       { path, method },
     );
   }
@@ -409,8 +404,8 @@ function reader(data: Uint8Array, entries: readonly Entry[]): ZipReader {
     if (found === undefined) {
       throw new EngineError(
         'NOT_FOUND',
-        `The archive has no entry named "${path}".`,
-        'Check that the file is of the expected kind and was saved completely.',
+        tx`The archive has no entry named "${path}".`,
+        tx`Check that the file is of the expected kind and was saved completely.`,
         { path },
       );
     }
@@ -450,7 +445,7 @@ function inflated(compressed: Uint8Array, entry: Entry): Uint8Array {
       return outcome.data;
     case 'oversize':
       throw overLimit(
-        `The archive entry "${entry.path}" expands to more than its declared ${formatCount(entry.size)} bytes.`,
+        tx`The archive entry "${entry.path}" expands to more than its declared ${formatCount(entry.size)} bytes.`,
         { ...detail, reason: 'entry-oversize' },
       );
     case 'undersize':

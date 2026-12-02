@@ -11,7 +11,7 @@
  * bounded by the largest single record.
  */
 import { JSONParser } from '@streamparser/json';
-import { EngineError, type JsonOptions } from '@tw/model';
+import { EngineError, type JsonOptions, tx } from '@tw/model';
 import { brokenJson, formatCount, notRecords } from './errors';
 
 export interface ParsedRecord {
@@ -39,7 +39,7 @@ function kindOf(v: unknown): string {
 }
 
 function notAnObject(where: string, value: unknown): EngineError {
-  return notRecords(`${where} is ${kindOf(value)}, not an object, so it cannot be read as a row.`, {
+  return notRecords(tx`${where} is ${kindOf(value)}, not an object, so it cannot be read as a row.`, {
     found: kindOf(value),
   });
 }
@@ -85,7 +85,7 @@ class TreeRecords implements RecordParser {
   finish(): void {
     if (this.finished) return;
     this.finished = true;
-    if (!this.sawRoot) throw notRecords('The file is empty: it holds no JSON.');
+    if (!this.sawRoot) throw notRecords(tx`The file is empty: it holds no JSON.`);
     if (!this.parser.isEnded) {
       try {
         this.parser.end();
@@ -102,8 +102,8 @@ class TreeRecords implements RecordParser {
     if (first !== expected) {
       throw notRecords(
         this.options.layout === 'array'
-          ? 'The file was read as an array of records, but its top level is not an array.'
-          : `The file was read as an object holding records under "${this.options.member}", but its top level is not an object.`,
+          ? tx`The file was read as an array of records, but its top level is not an array.`
+          : tx`The file was read as an object holding records under "${this.options.member}", but its top level is not an object.`,
         { firstChar: first },
       );
     }
@@ -115,7 +115,7 @@ class TreeRecords implements RecordParser {
       // '$.*.*' also passes the children of other members; only the chosen array's elements count.
       if (info.stack[1]?.key !== this.options.member) return;
       if (!Array.isArray(info.parent)) {
-        throw notRecords(`The member "${this.options.member}" is not an array.`, { member: this.options.member });
+        throw notRecords(tx`The member "${this.options.member}" is not an array.`, { member: this.options.member });
       }
     }
     if (!isRecord(info.value)) throw notAnObject(`Record ${formatCount(this.count)}`, info.value);
@@ -152,7 +152,7 @@ class LineRecords implements RecordParser {
   finish(): void {
     if (this.carry !== '') this.take(this.carry);
     this.carry = '';
-    if (this.count === 0) throw notRecords('The file holds no JSON records: every line is blank.');
+    if (this.count === 0) throw notRecords(tx`The file holds no JSON records: every line is blank.`);
   }
 
   private take(text: string): void {

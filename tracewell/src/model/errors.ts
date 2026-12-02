@@ -25,12 +25,59 @@ export type ErrorCode =
   | 'PROTOCOL_MISMATCH'
   | 'INTERNAL';
 
+/**
+ * A message as an engine wrote it, for the interface to translate (UI-09, SAD decision D-29): the
+ * English template with numbered placeholders, {0}, {1}…, and the values that fill them, as text.
+ */
+export interface EngineText {
+  template: string;
+  values: string[];
+}
+
 /** The structured-clone-safe form of an EngineError, as sent over the engine protocol. */
 export interface EngineErrorData {
   code: ErrorCode;
   message: string;
   fix: string;
   detail?: JsonValue;
+  /** The message as a template and its values, when the engine wrote it with `tx`. */
+  messageText?: EngineText;
+  fixText?: EngineText;
+}
+
+/** A message an engine writes: its English text, and its template and values for translation. */
+export interface Msg {
+  readonly text: string;
+  readonly template: string;
+  readonly values: readonly string[];
+}
+
+/**
+ * Writes an engine's message so the interface can translate it: tx`Dataset ${id} has no row ${row}.`
+ * gives that English text, the template "Dataset {0} has no row {1}." and the values as text, so a
+ * number such as an EPSG code reads exactly as the engine wrote it.
+ */
+export function tx(strings: TemplateStringsArray, ...values: readonly unknown[]): Msg {
+  let text = strings[0] ?? '';
+  let template = text;
+  const written: string[] = [];
+  values.forEach((v, i) => {
+    const s = String(v);
+    const after = strings[i + 1] ?? '';
+    written.push(s);
+    text += s + after;
+    template += `{${i}}${after}`;
+  });
+  return { text, template, values: written };
+}
+
+function isEngineText(v: unknown): v is EngineText {
+  return (
+    isRecord(v) &&
+    typeof v['template'] === 'string' &&
+    Array.isArray(v['values']) &&
+    v['values'].every((x) => typeof x === 'string')
+  );
 }
 
 const ERROR_CODES: ReadonlySet<string> = new Set(
@@ -56,12 +103,10 @@ const ERROR_CODES: ReadonlySet<string> = new Set(
   ]),
 );
 
-const INTERNAL_FIX =
-  'Try the operation again. If it fails again, save the project and report the steps that led to this error, ' +
-  'together with the project file.';
+const INTERNAL_FIX = tx`Try the operation again. If it fails again, save the project and report the steps that led to this error, together with the project file.`;
 
-const CANCELLED_MESSAGE = 'The operation was cancelled.';
-const CANCELLED_FIX = 'Start the operation again when you are ready.';
+const CANCELLED_MESSAGE = tx`The operation was cancelled.`;
+const CANCELLED_FIX = tx`Start the operation again when you are ready.`;
 
 function isErrorCode(v: unknown): v is ErrorCode {
   return typeof v === 'string' && ERROR_CODES.has(v);
@@ -74,9 +119,13 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 /** Recognises EngineErrorData, including an EngineError that lost its class in a structured clone. */
 function asErrorData(v: unknown): EngineErrorData | null {
   if (!isRecord(v)) return null;
-  const { code, message, fix, detail } = v;
+  const { code, message, fix, detail, messageText, fixText } = v;
   if (!isErrorCode(code) || typeof message !== 'string' || typeof fix !== 'string') return null;
-  return detail === undefined ? { code, message, fix } : { code, message, fix, detail: detail as JsonValue };
+  const data: EngineErrorData = { code, message, fix };
+  if (detail !== undefined) data.detail = detail as JsonValue;
+  if (isEngineText(messageText)) data.messageText = { template: messageText.template, values: [...messageText.values] };
+  if (isEngineText(fixText)) data.fixText = { template: fixText.template, values: [...fixText.values] };
+  return data;
 }
 
 function isAbort(e: unknown): boolean {
@@ -88,18 +137,25 @@ export class EngineError extends Error {
   readonly fix: string;
   // Declared, not defined, so an error without detail has no `detail` key at all.
   declare readonly detail?: JsonValue;
+  declare readonly messageText?: EngineText;
+  declare readonly fixText?: EngineText;
 
-  constructor(code: ErrorCode, message: string, fix: string, detail?: JsonValue) {
-    super(message);
+  /** A message and fix written with `tx` carry their templates, so the interface can translate them. */
+  constructor(code: ErrorCode, message: string | Msg, fix: string | Msg, detail?: JsonValue) {
+    super(typeof message === 'string' ? message : message.text);
     this.name = 'EngineError';
     this.code = code;
-    this.fix = fix;
+    this.fix = typeof fix === 'string' ? fix : fix.text;
     if (detail !== undefined) this.detail = detail;
+    if (typeof message !== 'string') this.messageText = { template: message.template, values: [...message.values] };
+    if (typeof fix !== 'string') this.fixText = { template: fix.template, values: [...fix.values] };
   }
 
   toData(): EngineErrorData {
     const data: EngineErrorData = { code: this.code, message: this.message, fix: this.fix };
     if (this.detail !== undefined) data.detail = this.detail;
+    if (this.messageText !== undefined) data.messageText = this.messageText;
+    if (this.fixText !== undefined) data.fixText = this.fixText;
     return data;
   }
 
@@ -111,7 +167,16 @@ export class EngineError extends Error {
   static from(e: unknown): EngineError {
     if (e instanceof EngineError) return e;
     const data = asErrorData(e);
-    if (data !== null) return new EngineError(data.code, data.message, data.fix, data.detail);
+    if (data !== null) {
+      const text = (plain: string, t: EngineText | undefined): string | Msg =>
+        t === undefined ? plain : { text: plain, template: t.template, values: t.values };
+      return new EngineError(
+        data.code,
+        text(data.message, data.messageText),
+        text(data.fix, data.fixText),
+        data.detail,
+      );
+    }
     if (isAbort(e)) return withCause(new EngineError('CANCELLED', CANCELLED_MESSAGE, CANCELLED_FIX), e);
     return withCause(internalError(e), e);
   }
@@ -129,8 +194,8 @@ function internalError(e: unknown): EngineError {
     : new EngineError('INTERNAL', text, kept);
 }
 
-function internalMessage(text: string): string {
-  return text === '' ? 'An internal error occurred.' : `An internal error occurred: ${text}`;
+function internalMessage(text: string): Msg {
+  return text === '' ? tx`An internal error occurred.` : tx`An internal error occurred: ${text}`;
 }
 
 function withCause(error: EngineError, cause: unknown): EngineError {

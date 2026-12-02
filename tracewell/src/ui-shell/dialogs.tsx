@@ -1,6 +1,7 @@
 /** Dialogs and banners shared by every view. */
 import { useEffect, useId, useRef, useState } from 'react';
 import { MIN_REASON_LENGTH, type EngineErrorData } from '@tw/model';
+import { errorText } from './i18n';
 import { LIBRARIES, LICENCE_TEXTS_FILE, SBOM_FILE } from './licences';
 import { richText } from './rich';
 import { useT } from './store';
@@ -102,8 +103,8 @@ export function ErrorBanner(p: { error: EngineErrorData | null; onDismiss(): voi
   return (
     <div className="tw-error-banner" role="alert">
       <div>
-        <strong>{p.error.message}</strong>
-        <div>{p.error.fix}</div>
+        <strong>{errorText(p.error, t).message}</strong>
+        <div>{errorText(p.error, t).fix}</div>
       </div>
       <button type="button" aria-label={t('Dismiss message')} onClick={p.onDismiss}>
         ×

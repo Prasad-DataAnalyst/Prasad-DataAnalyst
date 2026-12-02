@@ -16,6 +16,7 @@ import {
   type StepInput,
   type StepPreview,
   type TableSchema,
+  tx,
 } from '@tw/model';
 import { CRS_REGISTRY_SOURCE, CRS_REGISTRY_VERSION, crsTransformer, type CrsTransformer } from '@tw/geo';
 import { RowSet, View, type Dataset, type DerivedColumn, type Overlay } from '@tw/table';
@@ -69,8 +70,8 @@ function joinTableOf(st: Pick<StepState, 'joins' | 'other'>, step: JoinStep & { 
   if (other === undefined) {
     throw new EngineError(
       'NOT_FOUND',
-      `There is no dataset ${String(step.datasetId)} in this project.`,
-      'Choose a listed dataset.',
+      tx`There is no dataset ${String(step.datasetId)} in this project.`,
+      tx`Choose a listed dataset.`,
     );
   }
   return readJoin(step, other);
@@ -89,16 +90,13 @@ export function derivedColumnId(columnId: ColumnId, toUnit: string): ColumnId {
 }
 
 function toErrorData(e: unknown): EngineErrorData {
-  const err = EngineError.from(e);
-  return err.detail === undefined
-    ? { code: err.code, message: err.message, fix: err.fix }
-    : { code: err.code, message: err.message, fix: err.fix, detail: err.detail };
+  return EngineError.from(e).toData();
 }
 
 function findColumn(schema: TableSchema, id: ColumnId): ColumnSchema {
   const c = schema.columns.find((x) => x.id === id);
   if (c === undefined) {
-    throw new EngineError('NOT_FOUND', `There is no column ${id} at this step.`, 'Choose a listed column.', {
+    throw new EngineError('NOT_FOUND', tx`There is no column ${id} at this step.`, tx`Choose a listed column.`, {
       column: id,
     });
   }
@@ -110,8 +108,8 @@ export function conversionFor(s: ConvertStep, schema: TableSchema): ConversionMe
   if (c.type.value !== 'number' && c.type.value !== 'integer') {
     throw new EngineError(
       'INVALID_INPUT',
-      `${c.name} holds ${c.type.value} values; only number columns can be converted.`,
-      'Choose a numeric column, or change the column type first.',
+      tx`${c.name} holds ${c.type.value} values; only number columns can be converted.`,
+      tx`Choose a numeric column, or change the column type first.`,
       { column: c.id },
     );
   }
@@ -119,8 +117,8 @@ export function conversionFor(s: ConvertStep, schema: TableSchema): ConversionMe
   if (from === null) {
     throw new EngineError(
       'UNIT_UNKNOWN',
-      `${c.name} has no unit, so it cannot be converted.`,
-      'Set the column unit first.',
+      tx`${c.name} has no unit, so it cannot be converted.`,
+      tx`Set the column unit first.`,
       {
         column: c.id,
       },
@@ -170,15 +168,15 @@ export function crsPlanFor(s: CrsStep, schema: TableSchema): CrsPlan {
   if (from === undefined || from === 'unknown') {
     throw new EngineError(
       'INVALID_INPUT',
-      'The coordinate reference system of the data is not known, so its coordinates cannot be transformed.',
-      'Set the coordinate reference system of the dataset first.',
+      tx`The coordinate reference system of the data is not known, so its coordinates cannot be transformed.`,
+      tx`Set the coordinate reference system of the dataset first.`,
     );
   }
   if (from === s.toCrs) {
     throw new EngineError(
       'INVALID_INPUT',
-      `The coordinates are already in ${from}.`,
-      'Choose another coordinate reference system.',
+      tx`The coordinates are already in ${from}.`,
+      tx`Choose another coordinate reference system.`,
     );
   }
   const transformer = crsTransformer(from, s.toCrs);
@@ -188,8 +186,8 @@ export function crsPlanFor(s: CrsStep, schema: TableSchema): CrsPlan {
     const pair = pairName(geographic);
     throw new EngineError(
       'INVALID_INPUT',
-      `The data has no geometry column and no numeric ${pair} columns to transform from ${from}.`,
-      `Set the ${pair} roles on the coordinate columns first.`,
+      tx`The data has no geometry column and no numeric ${pair} columns to transform from ${from}.`,
+      tx`Set the ${pair} roles on the coordinate columns first.`,
     );
   }
   return 'geometry' in src
@@ -219,8 +217,8 @@ export function validateStep(
         if (schema.columns.some((c) => c.id === id)) {
           throw new EngineError(
             'INVALID_INPUT',
-            `The column is already converted to ${s.toUnit}.`,
-            'Remove the earlier conversion first.',
+            tx`The column is already converted to ${s.toUnit}.`,
+            tx`Remove the earlier conversion first.`,
             {
               column: id,
             },
@@ -239,10 +237,14 @@ export function validateStep(
         break;
       case 'select_columns': {
         if (s.columnIds.length === 0) {
-          throw new EngineError('INVALID_INPUT', 'Select at least one column to keep.', 'Tick the columns to keep.');
+          throw new EngineError(
+            'INVALID_INPUT',
+            tx`Select at least one column to keep.`,
+            tx`Tick the columns to keep.`,
+          );
         }
         if (new Set(s.columnIds).size !== s.columnIds.length) {
-          throw new EngineError('INVALID_INPUT', 'A column is selected twice.', 'Select each column once.');
+          throw new EngineError('INVALID_INPUT', tx`A column is selected twice.`, tx`Select each column once.`);
         }
         for (const id of s.columnIds) findColumn(schema, id);
         break;
@@ -567,8 +569,8 @@ export function requireNextStepBuilds(ds: Dataset, st: StepState, s: StepInput):
   const broken = st.steps.find((_, i) => !builds(st.steps.slice(0, i + 1)))?.id ?? 'a later step';
   throw new EngineError(
     'INVALID_INPUT',
-    `This step would break step ${broken}, which uses a column it replaces.`,
-    `Remove step ${broken} first, then apply it again after this step.`,
+    tx`This step would break step ${broken}, which uses a column it replaces.`,
+    tx`Remove step ${broken} first, then apply it again after this step.`,
   );
 }
 

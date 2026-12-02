@@ -6,7 +6,7 @@
  * cached results and are never evaluated. Excel 5.0/95 files and encrypted ones are refused with
  * what to do instead.
  */
-import { EngineError, type RawField } from '@tw/model';
+import { EngineError, type RawField, tx } from '@tw/model';
 import { CompoundFile } from './cfb';
 import { serialToDateValue } from './dates';
 import { damagedWorkbook, notAWorkbook } from './errors';
@@ -49,8 +49,7 @@ const ERRORS: Readonly<Record<number, string>> = {
   0x2b: '#GETTING_DATA',
 };
 
-const RESAVE_FIX =
-  'Open the file in Excel or LibreOffice and save it as an Excel workbook (.xlsx), then import the new copy.';
+const RESAVE_FIX = tx`Open the file in Excel or LibreOffice and save it as an Excel workbook (.xlsx), then import the new copy.`;
 
 interface BiffRecord {
   type: number;
@@ -234,7 +233,7 @@ class LegacyWorkbook implements XlsxWorkbook {
         first = false;
         if (r.type !== BOF || u16(r.data, 0) !== BIFF8) {
           throw notAWorkbook(
-            'The file is an Excel workbook from before Excel 97 (BIFF5 or older), which cannot be read.',
+            tx`The file is an Excel workbook from before Excel 97 (BIFF5 or older), which cannot be read.`,
             RESAVE_FIX,
           );
         }
@@ -244,8 +243,8 @@ class LegacyWorkbook implements XlsxWorkbook {
       switch (r.type) {
         case FILEPASS:
           throw notAWorkbook(
-            'The workbook is protected with a password, so it cannot be read.',
-            RESAVE_FIX.replace('(.xlsx)', '(.xlsx) without a password'),
+            tx`The workbook is protected with a password, so it cannot be read.`,
+            tx`Open the file in Excel or LibreOffice and save it as an Excel workbook (.xlsx) without a password, then import the new copy.`,
           );
         case DATEMODE:
           date1904 = u16(r.data, 0) === 1;
@@ -291,8 +290,8 @@ class LegacyWorkbook implements XlsxWorkbook {
     if (entry === undefined) {
       throw new EngineError(
         'NOT_FOUND',
-        `The workbook has no sheet named "${name}".`,
-        `Choose one of the workbook's sheets: ${this.sheets.map((s) => `"${s.name}"`).join(', ')}.`,
+        tx`The workbook has no sheet named "${name}".`,
+        tx`Choose one of the workbook's sheets: ${this.sheets.map((s) => `"${s.name}"`).join(', ')}.`,
         { sheet: name },
       );
     }
@@ -459,17 +458,17 @@ export function openLegacyWorkbook(bytes: Uint8Array): XlsxWorkbook {
   const cfb = new CompoundFile(bytes);
   if (cfb.has('EncryptedPackage') || cfb.has('EncryptionInfo')) {
     throw notAWorkbook(
-      'The file is a password-protected workbook, which cannot be read.',
-      'Open the file in Excel or LibreOffice and save it as an Excel workbook (.xlsx) without a password, then import the new copy.',
+      tx`The file is a password-protected workbook, which cannot be read.`,
+      tx`Open the file in Excel or LibreOffice and save it as an Excel workbook (.xlsx) without a password, then import the new copy.`,
     );
   }
   const stream = cfb.stream('Workbook');
   if (stream !== null) return new LegacyWorkbook(stream);
   if (cfb.has('Book')) {
-    throw notAWorkbook('The file is an Excel 5.0/95 workbook, which is too old to be read.', RESAVE_FIX);
+    throw notAWorkbook(tx`The file is an Excel 5.0/95 workbook, which is too old to be read.`, RESAVE_FIX);
   }
   throw notAWorkbook(
-    'The file is an Office 97-2003 document but not an Excel workbook (it may be a Word or PowerPoint file).',
-    'Choose an Excel workbook (.xls or .xlsx), a CSV, GeoJSON, JSON or Parquet file.',
+    tx`The file is an Office 97-2003 document but not an Excel workbook (it may be a Word or PowerPoint file).`,
+    tx`Choose an Excel workbook (.xls or .xlsx), a CSV, GeoJSON, JSON or Parquet file.`,
   );
 }

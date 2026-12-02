@@ -12,6 +12,7 @@ use crate::error::{EngineError, Result};
 use crate::geodesy::{Transformer, crs_definition};
 use crate::import::{quote_ident, quote_text};
 use crate::parse::Kind;
+use crate::tx;
 use crate::units::{Unit, all_units, get_unit, quantity_label, registry_version, same_family};
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -133,11 +134,14 @@ fn choose_from(u: &Unit, qualifier: &str) -> String {
 fn unknown_unit(code: &str) -> EngineError {
     EngineError::new(
         "UNIT_UNKNOWN",
-        format!(
-            "\"{code}\" is not a unit code in the Tracewell unit registry {}.",
+        tx!(
+            "\"{}\" is not a unit code in the Tracewell unit registry {}.",
+            code,
             registry_version()
         ),
-        "Choose a unit from the registry's list, or first set the column's unit to a unit from that list.",
+        tx!(
+            "Choose a unit from the registry's list, or first set the column's unit to a unit from that list."
+        ),
     )
 }
 
@@ -172,16 +176,17 @@ fn refusal_for(from: &Unit, to: &Unit) -> Option<EngineError> {
         let (fk, tk) = (pressure_kind(from), pressure_kind(to));
         return Some(EngineError::new(
             "UNIT_GAUGE_ABSOLUTE",
-            format!(
+            tx!(
                 "{} is {} pressure and {} is {} pressure. Converting between them needs the local atmospheric pressure, which Tracewell does not assume.",
                 from.code,
                 with_article(fk),
                 to.code,
                 with_article(tk)
             ),
-            format!(
-                "{}. If the values are really {tk} readings, change the column's unit to {} instead of converting.",
+            tx!(
+                "{}. If the values are really {} readings, change the column's unit to {} instead of converting.",
                 choose_from(from, &format!("that is also {fk}")),
+                tk,
                 to.code
             ),
         ));
@@ -198,15 +203,16 @@ fn refusal_for(from: &Unit, to: &Unit) -> Option<EngineError> {
         };
         return Some(EngineError::new(
             "UNIT_CONVENTION",
-            format!(
+            tx!(
                 "{} measures volume at the conditions where it was measured and {} measures volume at {}. Converting needs the measured pressure and temperature, which Tracewell does not assume.",
                 actual.code,
                 standard.code,
                 conditions_of(standard)
             ),
-            format!(
-                "{}. If the values are {really}, change the column's unit to {} instead of converting.",
+            tx!(
+                "{}. If the values are {}, change the column's unit to {} instead of converting.",
                 choose_from(from, "of the same kind"),
+                really,
                 to.code
             ),
         ));
@@ -225,19 +231,21 @@ fn refusal_for(from: &Unit, to: &Unit) -> Option<EngineError> {
         let from_kind = quantity_label(&from.quantity);
         return Some(EngineError::new(
             "UNIT_DIMENSION",
-            format!(
-                "{} measures {from_kind} and {} measures {}, so one cannot be converted to the other.{note}",
+            tx!(
+                "{} measures {} and {} measures {}, so one cannot be converted to the other.{}",
                 from.code,
+                from_kind,
                 to.code,
-                quantity_label(&to.quantity)
+                quantity_label(&to.quantity),
+                note
             ),
-            format!("{}.", choose_from(from, &format!("of {from_kind}"))),
+            tx!("{}.", choose_from(from, &format!("of {from_kind}"))),
         ));
     }
     if from.convention != to.convention {
         return Some(EngineError::new(
             "UNIT_CONVENTION",
-            format!(
+            tx!(
                 "{} is a {} at {} and {} is at {}. Changing the reference conditions needs a correction for the fluid, which Tracewell does not apply silently.",
                 from.code,
                 quantity_label(&from.quantity),
@@ -245,7 +253,7 @@ fn refusal_for(from: &Unit, to: &Unit) -> Option<EngineError> {
                 to.code,
                 conditions_of(to)
             ),
-            format!(
+            tx!(
                 "{}. Conversions between reference conditions are not supported in this version.",
                 choose_from(from, &format!("at {}", conditions_of(from)))
             ),
@@ -312,15 +320,21 @@ pub fn conversion_method(from: &str, to: &str) -> Result<Method> {
 // ---------------------------------------------------------------------------------------------
 // Predicates (predicate.ts), as SQL
 
-fn invalid(message: String, fix: &str) -> EngineError {
+fn invalid(
+    message: impl Into<crate::error::Text>,
+    fix: impl Into<crate::error::Text>,
+) -> EngineError {
     EngineError::invalid(message, fix)
 }
 
 fn column_of<'a>(cols: &'a [StageColumn], id: &str) -> Result<&'a StageColumn> {
     cols.iter().find(|c| c.id() == id).ok_or_else(|| {
         invalid(
-            format!("The filter refers to column {id}, which is not in the data at this step."),
-            "Choose a listed column.",
+            tx!(
+                "The filter refers to column {}, which is not in the data at this step.",
+                id
+            ),
+            tx!("Choose a listed column."),
         )
     })
 }
@@ -346,13 +360,13 @@ fn check_value(c: &StageColumn, v: &Value) -> Result<()> {
         return Ok(());
     }
     Err(invalid(
-        format!(
+        tx!(
             "The value {} cannot be compared with {}, which holds {} values.",
             serde_json::to_string(v).unwrap_or_default(),
             c.name(),
             c.typ()
         ),
-        &format!("Enter a {} value.", c.typ()),
+        tx!("Enter a {} value.", c.typ()),
     ))
 }
 
@@ -414,8 +428,8 @@ pub fn predicate_sql(p: &Value, cols: &[StageColumn]) -> Result<String> {
             let g = column_of(cols, g.as_str().unwrap_or_default())?;
             if g.typ() != "geometry" {
                 return Err(invalid(
-                    format!("{} does not hold geometries.", g.name()),
-                    "Choose the geometry column.",
+                    tx!("{} does not hold geometries.", g.name()),
+                    tx!("Choose the geometry column."),
                 ));
             }
             // A value with the shape of a geometry that shares a point with the box (geofn.rs).
@@ -433,11 +447,11 @@ pub fn predicate_sql(p: &Value, cols: &[StageColumn]) -> Result<String> {
         for c in [lat, lon] {
             if c.typ() != "number" && c.typ() != "integer" {
                 return Err(invalid(
-                    format!(
+                    tx!(
                         "{} does not hold numbers, so it cannot be used as a coordinate.",
                         c.name()
                     ),
-                    "Choose the latitude and longitude columns.",
+                    tx!("Choose the latitude and longitude columns."),
                 ));
             }
         }
@@ -469,11 +483,11 @@ pub fn predicate_sql(p: &Value, cols: &[StageColumn]) -> Result<String> {
             check_value(c, &p["value"])?;
             if c.typ() == "boolean" && op != "eq" && op != "ne" {
                 return Err(invalid(
-                    format!(
+                    tx!(
                         "{} holds true/false values, which can only be tested for equal or not equal.",
                         c.name()
                     ),
-                    "Use = or ≠.",
+                    tx!("Use = or ≠."),
                 ));
             }
             let sql_op = match op {
@@ -513,12 +527,12 @@ pub fn predicate_sql(p: &Value, cols: &[StageColumn]) -> Result<String> {
         "contains" => {
             if c.typ() != "string" {
                 return Err(invalid(
-                    format!(
+                    tx!(
                         "\"Contains\" works on text columns; {} holds {} values.",
                         c.name(),
                         c.typ()
                     ),
-                    "Use a comparison instead.",
+                    tx!("Use a comparison instead."),
                 ));
             }
             let text = p["text"].as_str().unwrap_or_default();
@@ -533,8 +547,8 @@ pub fn predicate_sql(p: &Value, cols: &[StageColumn]) -> Result<String> {
         }
         other => {
             return Err(invalid(
-                format!("The filter operator {other} does not exist."),
-                "Choose one of the listed comparisons.",
+                tx!("The filter operator {} does not exist.", other),
+                tx!("Choose one of the listed comparisons."),
             ));
         }
     })
@@ -647,8 +661,8 @@ pub fn derived_id(column: &str, to_unit: &str) -> String {
 fn find_column<'a>(cols: &'a [StageColumn], id: &str) -> Result<&'a StageColumn> {
     cols.iter().find(|c| c.id() == id).ok_or_else(|| {
         EngineError::not_found(
-            format!("There is no column {id} at this step."),
-            "Choose a listed column.",
+            tx!("There is no column {} at this step.", id),
+            tx!("Choose a listed column."),
         )
     })
 }
@@ -658,19 +672,19 @@ pub fn conversion_for(step: &Value, cols: &[StageColumn]) -> Result<Method> {
     let c = find_column(cols, step["columnId"].as_str().unwrap_or_default())?;
     if c.typ() != "number" && c.typ() != "integer" {
         return Err(EngineError::invalid(
-            format!(
+            tx!(
                 "{} holds {} values; only number columns can be converted.",
                 c.name(),
                 c.typ()
             ),
-            "Choose a numeric column, or change the column type first.",
+            tx!("Choose a numeric column, or change the column type first."),
         ));
     }
     let Some(from) = c.schema["unit"]["value"].as_str() else {
         return Err(EngineError::new(
             "UNIT_UNKNOWN",
-            format!("{} has no unit, so it cannot be converted.", c.name()),
-            "Set the column unit first.",
+            tx!("{} has no unit, so it cannot be converted.", c.name()),
+            tx!("Set the column unit first."),
         ));
     };
     conversion_method(from, step["toUnit"].as_str().unwrap_or_default())
@@ -689,8 +703,11 @@ pub struct CrsPlan {
 
 fn unknown_crs(code: &str) -> EngineError {
     EngineError::invalid(
-        format!("{code} is not a coordinate reference system this edition can transform."),
-        "Choose a listed coordinate reference system.",
+        tx!(
+            "{} is not a coordinate reference system this edition can transform.",
+            code
+        ),
+        tx!("Choose a listed coordinate reference system."),
     )
 }
 
@@ -701,15 +718,17 @@ pub fn crs_plan(step: &Value, cols: &[StageColumn], places: &Places) -> Result<C
         Some(code) if code != "unknown" => code,
         _ => {
             return Err(EngineError::invalid(
-                "The coordinate reference system of the data is not known, so its coordinates cannot be transformed.",
-                "Set the coordinate reference system of the dataset first.",
+                tx!(
+                    "The coordinate reference system of the data is not known, so its coordinates cannot be transformed."
+                ),
+                tx!("Set the coordinate reference system of the dataset first."),
             ));
         }
     };
     if from == to {
         return Err(EngineError::invalid(
-            format!("The coordinates are already in {from}."),
-            "Choose another coordinate reference system.",
+            tx!("The coordinates are already in {}.", from),
+            tx!("Choose another coordinate reference system."),
         ));
     }
     if crs_definition(from).is_none() {
@@ -730,10 +749,12 @@ pub fn crs_plan(step: &Value, cols: &[StageColumn], places: &Places) -> Result<C
         None => {
             let pair = pair_name(transformer.from.geographic);
             Err(EngineError::invalid(
-                format!(
-                    "The data has no geometry column and no numeric {pair} columns to transform from {from}."
+                tx!(
+                    "The data has no geometry column and no numeric {} columns to transform from {}.",
+                    pair,
+                    from
                 ),
-                format!("Set the {pair} roles on the coordinate columns first."),
+                tx!("Set the {} roles on the coordinate columns first.", pair),
             ))
         }
     }
@@ -1015,7 +1036,7 @@ pub fn build(
             let join = joins
                 .get(step["id"].as_str().unwrap_or_default())
                 .ok_or_else(|| {
-                    EngineError::internal(format!(
+                    EngineError::internal(tx!(
                         "Step {} joins a dataset whose rows were not read.",
                         step["id"].as_str().unwrap_or_default()
                     ))
@@ -1227,8 +1248,14 @@ pub fn require_next_step_builds(
         broken
     };
     Err(EngineError::invalid(
-        format!("This step would break step {broken}, which uses a column it replaces."),
-        format!("Remove step {that} first, then apply it again after this step."),
+        tx!(
+            "This step would break step {}, which uses a column it replaces.",
+            broken
+        ),
+        tx!(
+            "Remove step {} first, then apply it again after this step.",
+            that
+        ),
     ))
 }
 
@@ -1247,20 +1274,20 @@ pub fn validate(step: &Value, stages: &Stages) -> Result<()> {
             );
             if stages.working.iter().any(|c| c.id() == id) {
                 return Err(EngineError::invalid(
-                    format!(
+                    tx!(
                         "The column is already converted to {}.",
                         step["toUnit"].as_str().unwrap_or_default()
                     ),
-                    "Remove the earlier conversion first.",
+                    tx!("Remove the earlier conversion first."),
                 ));
             }
         }
         Some("calculate") => crate::calculate::validate(step, &stages.working)?,
         // A join is checked against its other dataset, which the engine holds (join.rs).
         Some("join") => {
-            return Err(EngineError::internal(
-                "A join is checked against its other dataset.",
-            ));
+            return Err(EngineError::internal(tx!(
+                "A join is checked against its other dataset."
+            )));
         }
         Some("filter") => {
             predicate_sql(&step["predicate"], &stages.output)?;
@@ -1270,15 +1297,15 @@ pub fn validate(step: &Value, stages: &Stages) -> Result<()> {
             let ids: Vec<&Value> = step["columnIds"].as_array().into_iter().flatten().collect();
             if ids.is_empty() {
                 return Err(EngineError::invalid(
-                    "Select at least one column to keep.",
-                    "Tick the columns to keep.",
+                    tx!("Select at least one column to keep."),
+                    tx!("Tick the columns to keep."),
                 ));
             }
             let distinct: HashSet<String> = ids.iter().map(|v| v.to_string()).collect();
             if distinct.len() != ids.len() {
                 return Err(EngineError::invalid(
-                    "A column is selected twice.",
-                    "Select each column once.",
+                    tx!("A column is selected twice."),
+                    tx!("Select each column once."),
                 ));
             }
             for id in ids {
@@ -1287,11 +1314,13 @@ pub fn validate(step: &Value, stages: &Stages) -> Result<()> {
         }
         other => {
             return Err(EngineError::invalid(
-                format!(
+                tx!(
                     "The step kind {} does not exist.",
                     other.unwrap_or("undefined")
                 ),
-                "Choose a unit conversion, a coordinate transformation, a calculated column, a join, a filter, a column selection or a resample.",
+                tx!(
+                    "Choose a unit conversion, a coordinate transformation, a calculated column, a join, a filter, a column selection or a resample."
+                ),
             ));
         }
     }

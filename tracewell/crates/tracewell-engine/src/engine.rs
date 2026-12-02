@@ -21,6 +21,7 @@ use crate::parse::Raw;
 use crate::rules::{Draft, Installed, PackSet, RowSet, check_packs, find_rule};
 use crate::steps::{Places, Resampled, StageColumn, Stages};
 use crate::time::{Clock, IdSource, MS_PER_DAY, date_text, iso_from_millis};
+use crate::tx;
 use duckdb::Connection;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -470,13 +471,18 @@ fn count(v: &Value, name: &str, default: u64, max: u64) -> Result<u64> {
         Value::Number(n) => match n.as_f64() {
             Some(x) if x >= 0.0 && x.fract() == 0.0 && x <= max as f64 => Ok(x as u64),
             _ => Err(EngineError::invalid(
-                format!("{name} must be a whole number from 0 to {max}; it was {n}."),
-                format!("Pass a valid {name}."),
+                tx!(
+                    "{} must be a whole number from 0 to {}; it was {}.",
+                    name,
+                    max,
+                    n
+                ),
+                tx!("Pass a valid {}.", name),
             )),
         },
         other => Err(EngineError::invalid(
-            format!("{name} must be a whole number; it was {other}."),
-            format!("Pass a valid {name}."),
+            tx!("{} must be a whole number; it was {}.", name, other),
+            tx!("Pass a valid {}.", name),
         )),
     }
 }
@@ -496,11 +502,13 @@ fn require_box(q: &Value) -> Result<Option<[f64; 4]>> {
             Ok(Some([b[0], b[1], b[2], b[3]]))
         }
         _ => Err(EngineError::invalid(
-            format!(
+            tx!(
                 "The box must be four finite numbers [west, south, east, north] with west ≤ east and south ≤ north; it was {}.",
                 crate::canonical::stringify(v)
             ),
-            "Pass the box as WGS 84 longitude and latitude, from west to east and south to north.",
+            tx!(
+                "Pass the box as WGS 84 longitude and latitude, from west to east and south to north."
+            ),
         )),
     }
 }
@@ -578,9 +586,9 @@ impl Engine {
             threads,
             ..
         } = self;
-        let p = project
-            .as_mut()
-            .ok_or_else(|| EngineError::internal("The project disappeared during the decision."))?;
+        let p = project.as_mut().ok_or_else(|| {
+            EngineError::internal(tx!("The project disappeared during the decision."))
+        })?;
         let env = ReadEnv {
             workdir,
             threads: *threads,
@@ -623,8 +631,8 @@ impl Engine {
     pub(crate) fn project(&self) -> Result<&Project> {
         self.project.as_ref().ok_or_else(|| {
             EngineError::not_found(
-                "No project is open.",
-                "Create a new project or open a .twp project file.",
+                tx!("No project is open."),
+                tx!("Create a new project or open a .twp project file."),
             )
         })
     }
@@ -656,8 +664,12 @@ impl Engine {
         if p.read_only {
             return Err(EngineError::new(
                 "READ_ONLY_PROJECT",
-                "This project opened read-only because its integrity checks failed, so it cannot be changed.",
-                "Review the Open report and the project issues. To continue working, import the original files into a new project.",
+                tx!(
+                    "This project opened read-only because its integrity checks failed, so it cannot be changed."
+                ),
+                tx!(
+                    "Review the Open report and the project issues. To continue working, import the original files into a new project."
+                ),
             ));
         }
         Ok(p)
@@ -671,8 +683,8 @@ impl Engine {
             .find(|d| d.id == id)
             .ok_or_else(|| {
                 EngineError::not_found(
-                    format!("There is no dataset {id} in this project."),
-                    "Choose a listed dataset.",
+                    tx!("There is no dataset {} in this project.", id),
+                    tx!("Choose a listed dataset."),
                 )
             })
     }
@@ -680,7 +692,10 @@ impl Engine {
     fn append(&mut self, d: Map<String, Value>, actor: Option<Value>) -> Result<Value> {
         let at = self.clock.now_iso();
         let p = self.project.as_mut().ok_or_else(|| {
-            EngineError::not_found("No project is open.", "Create a new project first.")
+            EngineError::not_found(
+                tx!("No project is open."),
+                tx!("Create a new project first."),
+            )
         })?;
         let actor = actor.unwrap_or_else(|| user_actor(self.user.as_ref().unwrap_or(&p.profile)));
         Ok(p.log.append(d, at, actor))
@@ -705,16 +720,16 @@ impl Engine {
         let name = o["name"].as_str().map(str::trim).unwrap_or("");
         if name.is_empty() || name.chars().count() > 200 {
             return Err(EngineError::invalid(
-                "A project name must be text of 1 to 200 characters.",
-                "Type a name for the project.",
+                tx!("A project name must be text of 1 to 200 characters."),
+                tx!("Type a name for the project."),
             ));
         }
         let profile = crate::roles::checked_profile(&o["profile"])?;
         let unit_system = o["unitSystem"].as_str().unwrap_or("SI");
         if unit_system != "SI" && unit_system != "Oilfield" {
             return Err(EngineError::invalid(
-                format!("The unit system {unit_system} is not supported."),
-                "Choose SI or Oilfield.",
+                tx!("The unit system {} is not supported.", unit_system),
+                tx!("Choose SI or Oilfield."),
             ));
         }
         // Only an Analyst creates projects (FR-AUD-03).
@@ -814,13 +829,13 @@ impl Engine {
             Some("output") => true,
             _ => {
                 return Err(EngineError::invalid(
-                    format!(
+                    tx!(
                         "The stage {} does not exist.",
                         stage
                             .as_str()
                             .map_or_else(|| stage.to_string(), String::from)
                     ),
-                    "Ask for the 'working' or the 'output' stage.",
+                    tx!("Ask for the 'working' or the 'output' stage."),
                 ));
             }
         };
@@ -879,8 +894,8 @@ impl Engine {
         let stage = q["stage"].as_str().unwrap_or("");
         if stage != "working" && stage != "output" {
             return Err(EngineError::invalid(
-                format!("The stage {stage} does not exist."),
-                "Ask for the 'working' or the 'output' stage.",
+                tx!("The stage {} does not exist.", stage),
+                tx!("Ask for the 'working' or the 'output' stage."),
             ));
         }
         let stages = d.stages()?;
@@ -1029,18 +1044,20 @@ impl Engine {
         let level = match q.get("level") {
             None => {
                 return Err(EngineError::invalid(
-                    format!(
-                        "level must be a whole number from 0 to {DENSITY_LEVEL_MAX}; it was undefined."
+                    tx!(
+                        "level must be a whole number from 0 to {}; it was undefined.",
+                        DENSITY_LEVEL_MAX
                     ),
-                    "Pass a valid level.",
+                    tx!("Pass a valid level."),
                 ));
             }
             Some(v) if v.is_null() => {
                 return Err(EngineError::invalid(
-                    format!(
-                        "level must be a whole number from 0 to {DENSITY_LEVEL_MAX}; it was null."
+                    tx!(
+                        "level must be a whole number from 0 to {}; it was null.",
+                        DENSITY_LEVEL_MAX
                     ),
-                    "Pass a valid level.",
+                    tx!("Pass a valid level."),
                 ));
             }
             Some(v) => count(v, "level", 0, DENSITY_LEVEL_MAX)? as u32,
@@ -1098,8 +1115,8 @@ impl Engine {
         let stage = q["stage"].as_str().unwrap_or("");
         if stage != "working" && stage != "output" {
             return Err(EngineError::invalid(
-                format!("The stage {stage} does not exist."),
-                "Ask for the 'working' or the 'output' stage.",
+                tx!("The stage {} does not exist.", stage),
+                tx!("Ask for the 'working' or the 'output' stage."),
             ));
         }
         let offset = count(&q["offset"], "offset", 0, u64::MAX >> 11)?;
@@ -1121,8 +1138,8 @@ impl Engine {
         for id in &wanted {
             let c = at_stage.iter().find(|c| c.id() == id).ok_or_else(|| {
                 EngineError::not_found(
-                    format!("Dataset {} has no column {id} at this stage.", d.id),
-                    "Choose a listed column.",
+                    tx!("Dataset {} has no column {} at this stage.", d.id, id),
+                    tx!("Choose a listed column."),
                 )
             })?;
             cols.push((id.clone(), c.kind, c.schema.clone()));
@@ -1247,8 +1264,8 @@ impl Engine {
             .map(|c| c.kind)
             .ok_or_else(|| {
                 EngineError::not_found(
-                    format!("Dataset {} has no column {id} at this stage.", d.id),
-                    "Choose a listed column.",
+                    tx!("Dataset {} has no column {} at this stage.", d.id, id),
+                    tx!("Choose a listed column."),
                 )
             })?;
         let (v, view, exc) = (
@@ -1419,8 +1436,8 @@ impl Engine {
             .find_map(|d| d.issues.iter().find(|s| s.id == id).map(|s| (d, s)))
             .ok_or_else(|| {
                 EngineError::not_found(
-                    format!("There is no issue {id}."),
-                    "Refresh the issues list and choose a listed issue.",
+                    tx!("There is no issue {}.", id),
+                    tx!("Refresh the issues list and choose a listed issue."),
                 )
             })?;
         let first = st.draft.columns.first();
@@ -1621,8 +1638,8 @@ impl Engine {
         let id = id.as_str().unwrap_or("");
         self.jobs.get(id).cloned().ok_or_else(|| {
             EngineError::not_found(
-                format!("There is no job {id}."),
-                "Choose a job from the Jobs panel.",
+                tx!("There is no job {}.", id),
+                tx!("Choose a job from the Jobs panel."),
             )
         })
     }
@@ -1747,7 +1764,7 @@ fn resampler(conn: &Connection, before: &str, r: &Resampled) -> Result<crate::re
             .iter()
             .find(|c| Some(c.id()) == id.as_str())
             .ok_or_else(|| {
-                EngineError::internal(format!(
+                EngineError::internal(tx!(
                     "The resample reads column {}, which the output does not have.",
                     id.as_str().unwrap_or_default()
                 ))
@@ -1839,7 +1856,7 @@ fn write_periods(
         values.push(duckdb::types::Value::BigInt(i as i64 + 1));
         for (v, c) in row.iter().zip(cols) {
             values.push(stored_value(v, c.kind).ok_or_else(|| {
-                EngineError::internal(format!(
+                EngineError::internal(tx!(
                     "A resampled value of column {} does not fit its type.",
                     c.id()
                 ))
@@ -1901,8 +1918,9 @@ fn install_views(conn: &Connection, d: &mut Dataset) -> Result<()> {
                 let mut keys = Vec::with_capacity(chunk.len());
                 for (r, v) in chunk {
                     let lit = sql_literal(v, *kind).ok_or_else(|| {
-                        EngineError::internal(format!(
-                            "An edit of column {col} does not fit its type."
+                        EngineError::internal(tx!(
+                            "An edit of column {} does not fit its type.",
+                            col
                         ))
                     })?;
                     values.push(format!("({r}, {lit})"));
@@ -2250,8 +2268,8 @@ fn system_to_issue(d: &Draft, seq: u64) -> Value {
 fn dataset_mut<'a>(p: &'a mut Project, id: &str) -> Result<&'a mut Dataset> {
     p.datasets.iter_mut().find(|d| d.id == id).ok_or_else(|| {
         EngineError::not_found(
-            format!("There is no dataset {id} in this project."),
-            "Choose a listed dataset.",
+            tx!("There is no dataset {} in this project.", id),
+            tx!("Choose a listed dataset."),
         )
     })
 }
@@ -2279,21 +2297,21 @@ fn override_outcome(
     seq: u64,
 ) -> Result<Outcome> {
     let (property, column, value) = override_of(e, reverted)
-        .ok_or_else(|| EngineError::internal("The entry is not a detection override."))?;
+        .ok_or_else(|| EngineError::internal(tx!("The entry is not a detection override.")))?;
     let source = reverted.unwrap_or(e);
     let id = source["target"]["datasetId"].as_str().unwrap_or("");
     let d = p.datasets.iter().find(|d| d.id == id).ok_or_else(|| {
         EngineError::not_found(
-            format!("There is no dataset {id} in this project."),
-            "Choose a listed dataset.",
+            tx!("There is no dataset {} in this project.", id),
+            tx!("Choose a listed dataset."),
         )
     })?;
     let file_id = d.spec["fileId"].as_str().unwrap_or_default();
     let original = p.original_paths.get(file_id).ok_or_else(|| {
         EngineError::new(
             "PROJECT_INVALID",
-            format!("The original file of dataset {} is missing.", d.id),
-            "Open the project from a complete .twp file.",
+            tx!("The original file of dataset {} is missing.", d.id),
+            tx!("Open the project from a complete .twp file."),
         )
     })?;
     let path = original_file(original, env.workdir, file_id)?;
@@ -2557,12 +2575,15 @@ fn apply_decision(
             if !crate::rulepacks::pack_valid(&pack) {
                 return Err(EngineError::new(
                     "INTERNAL",
-                    format!(
-                        "The rule-pack {} {} recorded in entry {seq} does not follow the rule-pack format.",
+                    tx!(
+                        "The rule-pack {} {} recorded in entry {} does not follow the rule-pack format.",
                         info["id"].as_str().unwrap_or(""),
-                        info["version"].as_str().unwrap_or("")
+                        info["version"].as_str().unwrap_or(""),
+                        seq
                     ),
-                    "Open the project file this project was saved as, or install the rule-pack again.",
+                    tx!(
+                        "Open the project file this project was saved as, or install the rule-pack again."
+                    ),
                 ));
             }
             p.pack_texts.insert(
@@ -2723,10 +2744,11 @@ fn reason_of(v: &Value) -> Result<String> {
     if length < MIN_REASON_LENGTH {
         return Err(EngineError::new(
             "REASON_REQUIRED",
-            format!(
-                "A reason of at least {MIN_REASON_LENGTH} characters is required; it is recorded in the audit log."
+            tx!(
+                "A reason of at least {} characters is required; it is recorded in the audit log.",
+                MIN_REASON_LENGTH
             ),
-            "Say briefly why, for example \"Re-sent value; the field sheet confirms 1205.3\".",
+            tx!("Say briefly why, for example \"Re-sent value; the field sheet confirms 1205.3\"."),
         ));
     }
     Ok(text)
@@ -2746,8 +2768,8 @@ fn issue_of<'a>(p: &'a Project, id: &Value) -> Result<(&'a Dataset, &'a IssueSta
         .find_map(|d| d.issues.iter().find(|s| s.id == id).map(|s| (d, s)))
         .ok_or_else(|| {
             EngineError::not_found(
-                format!("There is no issue {id}."),
-                "Refresh the issues list and choose a listed issue.",
+                tx!("There is no issue {}.", id),
+                tx!("Refresh the issues list and choose a listed issue."),
             )
         })
 }
@@ -2779,16 +2801,17 @@ const REVERTIBLE: [&str; 9] = [
     "dataset.contract",
 ];
 
-/// What a value of each type looks like, for the fix of a refused edit (decisions.ts EXAMPLES).
-fn example(typ: &str) -> &'static str {
+/// How to enter a value of each type, for the fix of a refused edit (decisions.ts EXAMPLES); each
+/// a whole message to translate.
+fn example(typ: &str) -> crate::error::Text {
     match typ {
-        "string" => "any text",
-        "integer" => "a whole number such as 42",
-        "number" => "a number such as 1205.3",
-        "boolean" => "true or false",
-        "date" => "a date such as 2026-01-31",
-        "datetime" => "a date and time such as 2026-01-31T06:00:00Z",
-        _ => "a GeoJSON geometry",
+        "string" => tx!("Enter any text."),
+        "integer" => tx!("Enter a whole number such as 42."),
+        "number" => tx!("Enter a number such as 1205.3."),
+        "boolean" => tx!("Enter true or false."),
+        "date" => tx!("Enter a date such as 2026-01-31."),
+        "datetime" => tx!("Enter a date and time such as 2026-01-31T06:00:00Z."),
+        _ => tx!("Enter a GeoJSON geometry."),
     }
 }
 
@@ -2812,8 +2835,8 @@ fn edit_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<String, V
     let id = d["datasetId"].as_str().unwrap_or("");
     let ds = p.datasets.iter().find(|x| x.id == id).ok_or_else(|| {
         EngineError::not_found(
-            format!("There is no dataset {id} in this project."),
-            "Choose a listed dataset.",
+            tx!("There is no dataset {} in this project.", id),
+            tx!("Choose a listed dataset."),
         )
     })?;
     let row = d["rowId"]
@@ -2821,8 +2844,8 @@ fn edit_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<String, V
         .and_then(|r| row_id(r, ds.row_count))
         .ok_or_else(|| {
             EngineError::not_found(
-                format!("Dataset {} has no row {}.", ds.id, js_number(&d["rowId"])),
-                "Choose a row shown in the data grid.",
+                tx!("Dataset {} has no row {}.", ds.id, js_number(&d["rowId"])),
+                tx!("Choose a row shown in the data grid."),
             )
         })?;
     let col = d["columnId"].as_str().unwrap_or("");
@@ -2835,13 +2858,13 @@ fn edit_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<String, V
                 .is_ok_and(|s| s.working.iter().any(|c| c.id() == col))
             {
                 EngineError::invalid(
-                    "A converted column is calculated from its source and cannot be edited.",
-                    "Edit the value in the source column instead.",
+                    tx!("A converted column is calculated from its source and cannot be edited."),
+                    tx!("Edit the value in the source column instead."),
                 )
             } else {
                 EngineError::not_found(
-                    format!("Dataset {} has no column {col}.", ds.id),
-                    "Choose a listed column.",
+                    tx!("Dataset {} has no column {}.", ds.id, col),
+                    tx!("Choose a listed column."),
                 )
             }
         })?;
@@ -2850,7 +2873,7 @@ fn edit_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<String, V
         .iter()
         .find(|(c, _)| c == col)
         .map(|(_, k)| *k)
-        .ok_or_else(|| EngineError::internal(format!("Column {col} has no type.")))?;
+        .ok_or_else(|| EngineError::internal(tx!("Column {} has no type.", col)))?;
     let typ = plan["type"]["value"].as_str().unwrap_or("string");
     let name = plan["name"].as_str().unwrap_or(col);
     let input = &d["value"];
@@ -2860,14 +2883,14 @@ fn edit_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<String, V
             .columns
             .iter()
             .find(|c| c.id == col)
-            .ok_or_else(|| EngineError::internal(format!("Column {col} has no parser.")))?
+            .ok_or_else(|| EngineError::internal(tx!("Column {} has no parser.", col)))?
             .parser;
         match parser.parse(Some(text)) {
             crate::parse::Parsed::Value(cell, _) => cell_json(&cell),
             crate::parse::Parsed::Failed(_) => {
                 return Err(EngineError::invalid(
-                    format!("\"{text}\" is not a valid {typ} value for {name}."),
-                    format!("Enter {}.", example(typ)),
+                    tx!("\"{}\" is not a valid {} value for {}.", text, typ, name),
+                    example(typ),
                 ));
             }
         }
@@ -2889,16 +2912,20 @@ fn edit_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<String, V
         };
         if !fits {
             return Err(EngineError::invalid(
-                format!("The value does not fit {name}, which holds {typ} values."),
-                format!("Enter {}.", example(typ)),
+                tx!(
+                    "The value does not fit {}, which holds {} values.",
+                    name,
+                    typ
+                ),
+                example(typ),
             ));
         }
         v
     } else {
         // An edit that names no value is not one that empties the cell.
         return Err(EngineError::invalid(
-            format!("The edit gives no value for {name}."),
-            "Give the new value as text or as a typed value.",
+            tx!("The edit gives no value for {}.", name),
+            tx!("Give the new value as text or as a typed value."),
         ));
     };
     let mut stmt = conn.prepare(&format!(
@@ -2910,8 +2937,9 @@ fn edit_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<String, V
     let (loc, old) = match rows.next()? {
         Some(r) => (r.get::<_, i64>(0)?, Engine::cell(r, 1, kind)?),
         None => {
-            return Err(EngineError::internal(format!(
-                "Row {row} of dataset {} is missing.",
+            return Err(EngineError::internal(tx!(
+                "Row {} of dataset {} is missing.",
+                row,
                 ds.id
             )));
         }
@@ -2946,8 +2974,8 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
             let rows = if st.draft.scope != "rows" {
                 if !st.present || st.accepted_whole {
                     return Err(EngineError::invalid(
-                        "This issue is not open.",
-                        "Choose an open issue.",
+                        tx!("This issue is not open."),
+                        tx!("Choose an open issue."),
                     ));
                 }
                 json!("all")
@@ -2965,17 +2993,17 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                     .collect();
                 if !not_open.is_empty() {
                     return Err(EngineError::invalid(
-                        format!(
+                        tx!(
                             "Rows {} are not open in this issue.",
                             not_open[..not_open.len().min(5)].join(", ")
                         ),
-                        "Choose rows the issue currently flags.",
+                        tx!("Choose rows the issue currently flags."),
                     ));
                 }
                 if rows.is_empty() {
                     return Err(EngineError::invalid(
-                        "The issue has no open rows to accept.",
-                        "Choose an issue with open rows.",
+                        tx!("The issue has no open rows to accept."),
+                        tx!("Choose an issue with open rows."),
                     ));
                 }
                 json!(rows.iter().map(|&r| r as u64).collect::<Vec<_>>())
@@ -2993,16 +3021,16 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
             let id = d["datasetId"].as_str().unwrap_or("");
             let ds = p.datasets.iter().find(|x| x.id == id).ok_or_else(|| {
                 EngineError::not_found(
-                    format!("There is no dataset {id} in this project."),
-                    "Choose a listed dataset.",
+                    tx!("There is no dataset {} in this project.", id),
+                    tx!("Choose a listed dataset."),
                 )
             })?;
             let rows: Vec<u64> = if d["rows"].is_array() {
                 let rows = distinct_rows(&d["rows"]);
                 if let Some(bad) = rows.iter().find(|&&r| row_id(r, ds.row_count).is_none()) {
                     return Err(EngineError::not_found(
-                        format!("Dataset {} has no row {}.", ds.id, js_number(&json!(bad))),
-                        "Choose rows shown in the data grid.",
+                        tx!("Dataset {} has no row {}.", ds.id, js_number(&json!(bad))),
+                        tx!("Choose rows shown in the data grid."),
                     ));
                 }
                 rows.iter().map(|&r| r as u64).collect()
@@ -3010,8 +3038,8 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                 let (owner, st) = issue_of(p, &d["rows"]["issueId"])?;
                 if owner.id != ds.id {
                     return Err(EngineError::invalid(
-                        "The issue belongs to another dataset.",
-                        "Choose an issue of this dataset.",
+                        tx!("The issue belongs to another dataset."),
+                        tx!("Choose an issue of this dataset."),
                     ));
                 }
                 open_rows(st, &ds.excluded).iter().collect()
@@ -3022,8 +3050,8 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                 .collect();
             if rows.is_empty() {
                 return Err(EngineError::invalid(
-                    "Every chosen row is already excluded.",
-                    "Choose rows that are still included.",
+                    tx!("Every chosen row is already excluded."),
+                    tx!("Choose rows that are still included."),
                 ));
             }
             let mut e = draft("rows.exclude", json!({ "datasetId": ds.id }));
@@ -3042,8 +3070,8 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                 .trim_matches(crate::units::is_js_space);
             if text.is_empty() {
                 return Err(EngineError::invalid(
-                    "The comment is empty.",
-                    "Type a comment.",
+                    tx!("The comment is empty."),
+                    tx!("Type a comment."),
                 ));
             }
             let mut e = draft(
@@ -3067,19 +3095,22 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
             };
             let Some(next) = next else {
                 return Err(EngineError::invalid(
-                    format!("An assignee is a name of 1 to {max} characters, or no one."),
-                    "Type the name of the person to assign the issue to, or choose no one.",
+                    tx!(
+                        "An assignee is a name of 1 to {} characters, or no one.",
+                        max
+                    ),
+                    tx!("Type the name of the person to assign the issue to, or choose no one."),
                 ));
             };
             if next == st.assignee {
                 return Err(match &next {
                     None => EngineError::invalid(
-                        "The issue is not assigned to anyone.",
-                        "Choose someone to assign it to.",
+                        tx!("The issue is not assigned to anyone."),
+                        tx!("Choose someone to assign it to."),
                     ),
                     Some(n) => EngineError::invalid(
-                        format!("The issue is already assigned to {n}."),
-                        "Choose someone else, or close the dialog.",
+                        tx!("The issue is already assigned to {}.", n),
+                        tx!("Choose someone else, or close the dialog."),
                     ),
                 });
             }
@@ -3097,8 +3128,8 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
             let id = d["datasetId"].as_str().unwrap_or("");
             let ds = p.datasets.iter().find(|x| x.id == id).ok_or_else(|| {
                 EngineError::not_found(
-                    format!("There is no dataset {id} in this project."),
-                    "Choose a listed dataset.",
+                    tx!("There is no dataset {} in this project.", id),
+                    tx!("Choose a listed dataset."),
                 )
             })?;
             let status = d.get("status");
@@ -3109,19 +3140,20 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                 let shown =
                     status.map_or_else(|| "undefined".to_string(), crate::canonical::stringify);
                 return Err(EngineError::invalid(
-                    format!(
-                        "The sign-off status {shown} is not \"approved\" or \"changes_requested\"."
+                    tx!(
+                        "The sign-off status {} is not \"approved\" or \"changes_requested\".",
+                        shown
                     ),
-                    "Approve the dataset, or request changes.",
+                    tx!("Approve the dataset, or request changes."),
                 ));
             }
             if !ds.checked() {
                 return Err(EngineError::invalid(
-                    format!(
+                    tx!(
                         "{} has not been checked, so it cannot be signed off.",
                         ds.name
                     ),
-                    "Ask the analyst to run the checks first.",
+                    tx!("Ask the analyst to run the checks first."),
                 ));
             }
             let previous = crate::roles::sign_offs(p.log.entries())
@@ -3148,8 +3180,8 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                 });
                 if !valid {
                     return Err(EngineError::invalid(
-                        "The project area is not a valid longitude/latitude box.",
-                        "Enter west, south, east and north in degrees (south ≤ north).",
+                        tx!("The project area is not a valid longitude/latitude box."),
+                        tx!("Enter west, south, east and north in degrees (south ≤ north)."),
                     ));
                 }
             }
@@ -3163,8 +3195,10 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
             let reason = reason_of(&d["reason"])?;
             if let Some(problem) = crate::conventions::problem(&d["conventions"]) {
                 return Err(EngineError::invalid(
-                    format!("The conventions are not valid: {problem}."),
-                    "Choose each convention from its list or leave it unset, and give a tonne-to-energy factor greater than 0 with its unit and its source.",
+                    tx!("The conventions are not valid: {}.", problem),
+                    tx!(
+                        "Choose each convention from its list or leave it unset, and give a tonne-to-energy factor greater than 0 with its unit and its source."
+                    ),
                 ));
             }
             let next = crate::conventions::recorded(&d["conventions"]);
@@ -3172,8 +3206,8 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                 == crate::canonical::canonical_json(&p.conventions)
             {
                 return Err(EngineError::invalid(
-                    "The project already works to these conventions.",
-                    "Change at least one convention, or close the dialog.",
+                    tx!("The project already works to these conventions."),
+                    tx!("Change at least one convention, or close the dialog."),
                 ));
             }
             let mut e = draft("project.conventions", json!({}));
@@ -3190,15 +3224,15 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                 .filter(|n| !n.is_empty())
             else {
                 return Err(EngineError::invalid(
-                    "Name the contract.",
-                    "Type the contract's name.",
+                    tx!("Name the contract."),
+                    tx!("Type the contract's name."),
                 ));
             };
             let max = crate::conventions::MAX_CONTRACT_NAME;
             if name.encode_utf16().count() > max {
                 return Err(EngineError::invalid(
-                    format!("The contract's name is longer than {max} characters."),
-                    "Shorten the name.",
+                    tx!("The contract's name is longer than {} characters.", max),
+                    tx!("Shorten the name."),
                 ));
             }
             let existing = p.contracts.iter().find(|c| c["name"] == name).cloned();
@@ -3206,8 +3240,8 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
             if d.get("conventions") == Some(&Value::Null) {
                 let Some(existing) = existing else {
                     return Err(EngineError::not_found(
-                        format!("There is no contract named {name}."),
-                        "Choose a listed contract.",
+                        tx!("There is no contract named {}.", name),
+                        tx!("Choose a listed contract."),
                     ));
                 };
                 if let Some(under) = p
@@ -3216,11 +3250,14 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                     .find(|x| x.contract.as_deref() == Some(name))
                 {
                     return Err(EngineError::invalid(
-                        format!(
-                            "Dataset {} works to contract {name}, so the contract cannot be removed.",
-                            under.id
+                        tx!(
+                            "Dataset {} works to contract {}, so the contract cannot be removed.",
+                            under.id,
+                            name
                         ),
-                        "Place the dataset under another contract or the project's conventions first.",
+                        tx!(
+                            "Place the dataset under another contract or the project's conventions first."
+                        ),
                     ));
                 }
                 e.insert("old".into(), existing);
@@ -3228,8 +3265,10 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
             } else {
                 if let Some(problem) = crate::conventions::problem(&d["conventions"]) {
                     return Err(EngineError::invalid(
-                        format!("The conventions are not valid: {problem}."),
-                        "Choose each convention from its list or leave it unset, and give a tonne-to-energy factor greater than 0 with its unit and its source.",
+                        tx!("The conventions are not valid: {}.", problem),
+                        tx!(
+                            "Choose each convention from its list or leave it unset, and give a tonne-to-energy factor greater than 0 with its unit and its source."
+                        ),
                     ));
                 }
                 let next = json!({
@@ -3241,8 +3280,8 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                         == crate::canonical::canonical_json(&next["conventions"])
                 }) {
                     return Err(EngineError::invalid(
-                        format!("Contract {name} already works to these conventions."),
-                        "Change at least one convention, or close the dialog.",
+                        tx!("Contract {} already works to these conventions.", name),
+                        tx!("Change at least one convention, or close the dialog."),
                     ));
                 }
                 e.insert("old".into(), existing.unwrap_or(Value::Null));
@@ -3259,11 +3298,11 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                 .find(|x| d["datasetId"] == x.id.as_str())
                 .ok_or_else(|| {
                     EngineError::not_found(
-                        format!(
+                        tx!(
                             "There is no dataset {} in this project.",
                             crate::join::js_text(d.get("datasetId"))
                         ),
-                        "Choose a listed dataset.",
+                        tx!("Choose a listed dataset."),
                     )
                 })?;
             let contract = d.get("contract");
@@ -3274,17 +3313,17 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                 }
                 _ => {
                     return Err(EngineError::not_found(
-                        format!(
+                        tx!(
                             "There is no contract named {}.",
                             crate::join::js_text(contract)
                         ),
-                        "Choose a listed contract.",
+                        tx!("Choose a listed contract."),
                     ));
                 }
             };
             if ds.contract == named {
                 return Err(EngineError::invalid(
-                    format!(
+                    tx!(
                         "Dataset {} already works to {}.",
                         ds.id,
                         named.as_ref().map_or_else(
@@ -3292,7 +3331,7 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                             |n| format!("contract {n}")
                         )
                     ),
-                    "Choose another contract, or close the dialog.",
+                    tx!("Choose another contract, or close the dialog."),
                 ));
             }
             let mut e = draft("dataset.contract", json!({ "datasetId": ds.id }));
@@ -3311,22 +3350,24 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                 .find(|e| seq.is_some() && e["seq"].as_u64() == seq)
                 .ok_or_else(|| {
                     EngineError::not_found(
-                        format!("There is no audit entry {}.", js_number(&d["seq"])),
-                        "Choose an entry from the log.",
+                        tx!("There is no audit entry {}.", js_number(&d["seq"])),
+                        tx!("Choose an entry from the log."),
                     )
                 })?;
             let seq = seq.unwrap_or(0);
             let action = target["action"].as_str().unwrap_or("");
             if !REVERTIBLE.contains(&action) {
                 return Err(EngineError::invalid(
-                    format!("A {action} entry cannot be reverted."),
-                    "Revert an edit, acceptance, exclusion, step, override or project-area change.",
+                    tx!("A {} entry cannot be reverted.", action),
+                    tx!(
+                        "Revert an edit, acceptance, exclusion, step, override or project-area change."
+                    ),
                 ));
             }
             if p.reverted.contains(&seq) {
                 return Err(EngineError::invalid(
-                    format!("Entry {seq} is already reverted."),
-                    "Choose another entry.",
+                    tx!("Entry {} is already reverted.", seq),
+                    tx!("Choose another entry."),
                 ));
             }
             let dataset = &target["target"]["datasetId"];
@@ -3339,12 +3380,14 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                     .find(|x| x.contract.as_deref().is_some_and(|c| *added == c))
                 {
                     return Err(EngineError::invalid(
-                        format!(
+                        tx!(
                             "Dataset {} works to contract {}, which the revert would remove.",
                             under.id,
                             added.as_str().unwrap_or_default()
                         ),
-                        "Place the dataset under another contract or the project's conventions first.",
+                        tx!(
+                            "Place the dataset under another contract or the project's conventions first."
+                        ),
                     ));
                 }
             }
@@ -3354,8 +3397,8 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                 && !p.datasets.iter().any(|x| *dataset == x.id.as_str())
             {
                 return Err(EngineError::not_found(
-                    format!("The dataset of entry {seq} is no longer in the project."),
-                    "Choose another entry.",
+                    tx!("The dataset of entry {} is no longer in the project.", seq),
+                    tx!("Choose another entry."),
                 ));
             }
             if action == "step.apply" {
@@ -3363,11 +3406,11 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                 let ds = p.datasets.iter().find(|x| *dataset == x.id.as_str());
                 if !ds.is_some_and(|x| x.steps.iter().any(|st| st["id"] == *step_id)) {
                     return Err(EngineError::invalid(
-                        format!(
+                        tx!(
                             "Step {} has already been removed.",
                             step_id.as_str().unwrap_or_default()
                         ),
-                        "Choose another entry.",
+                        tx!("Choose another entry."),
                     ));
                 }
                 if let Some(ds) = ds {
@@ -3387,11 +3430,12 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                 && !p.contracts.iter().any(|c| c["name"] == old)
             {
                 return Err(EngineError::invalid(
-                    format!(
-                        "Contract {old} no longer exists, so dataset {} cannot go back under it.",
+                    tx!(
+                        "Contract {} no longer exists, so dataset {} cannot go back under it.",
+                        old,
                         dataset.as_str().unwrap_or_default()
                     ),
-                    "Choose another entry.",
+                    tx!("Choose another entry."),
                 ));
             }
             if action == "detection.override" {
@@ -3418,11 +3462,12 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                     .map(|(_, by)| *by);
                 if current != Some(seq) {
                     return Err(EngineError::invalid(
-                        format!(
-                            "A later change (entry {}) replaced the value entry {seq} wrote.",
-                            current.map_or("unknown".to_string(), |s| s.to_string())
+                        tx!(
+                            "A later change (entry {}) replaced the value entry {} wrote.",
+                            current.map_or("unknown".to_string(), |s| s.to_string()),
+                            seq
                         ),
-                        "Revert the later change first, or edit the cell again.",
+                        tx!("Revert the later change first, or edit the cell again."),
                     ));
                 }
             }
@@ -3439,8 +3484,8 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
             let id = d["datasetId"].as_str().unwrap_or("");
             let ds = p.datasets.iter().find(|x| x.id == id).ok_or_else(|| {
                 EngineError::not_found(
-                    format!("There is no dataset {id} in this project."),
-                    "Choose a listed dataset.",
+                    tx!("There is no dataset {} in this project.", id),
+                    tx!("Choose a listed dataset."),
                 )
             })?;
             let property = d["property"].as_str().unwrap_or("");
@@ -3460,8 +3505,8 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
         }
         other => {
             return Err(EngineError::invalid(
-                format!("There is no decision of kind {other}."),
-                "Send one of the decisions the protocol lists.",
+                tx!("There is no decision of kind {}.", other),
+                tx!("Send one of the decisions the protocol lists."),
             ));
         }
     };
@@ -3480,11 +3525,12 @@ fn require_steps_build(d: &Dataset, steps: Vec<Value>, what: &str) -> Result<()>
         .find(|&i| crate::steps::build(&base, &steps[..=i], &places, &d.joins).is_err())
         .and_then(|i| steps[i]["id"].as_str().map(String::from));
     Err(EngineError::invalid(
-        format!(
-            "{what} would break step {}, which uses a column it creates.",
+        tx!(
+            "{} would break step {}, which uses a column it creates.",
+            what,
             later.as_deref().unwrap_or("a later step")
         ),
-        format!(
+        tx!(
             "Remove step {} first.",
             later.as_deref().unwrap_or("the later step")
         ),
@@ -3506,13 +3552,15 @@ fn require_step_kind(s: &Value) -> Result<()> {
         return Ok(());
     }
     Err(EngineError::invalid(
-        format!(
+        tx!(
             "The step kind {} does not exist.",
             s["kind"]
                 .as_str()
                 .map_or_else(|| "undefined".to_string(), String::from)
         ),
-        "Choose a unit conversion, a coordinate transformation, a calculated column, a join, a filter, a column selection or a resample.",
+        tx!(
+            "Choose a unit conversion, a coordinate transformation, a calculated column, a join, a filter, a column selection or a resample."
+        ),
     ))
 }
 
@@ -3583,7 +3631,9 @@ fn check_join(
         }),
     )?;
     let (Some(o), Some(st)) = (other, stages) else {
-        return Err(EngineError::internal("The joined dataset disappeared."));
+        return Err(EngineError::internal(tx!(
+            "The joined dataset disappeared."
+        )));
     };
     if o.output_rows > crate::join::MAX_ROWS {
         return Err(too_large(&o.name, o.output_rows));
@@ -3594,7 +3644,7 @@ fn check_join(
             .iter()
             .find(|c| c.id() == id)
             .cloned()
-            .ok_or_else(|| EngineError::internal(format!("The joined output has no column {id}.")))
+            .ok_or_else(|| EngineError::internal(tx!("The joined output has no column {}.", id)))
     };
     let key_columns = keys.iter().map(column).collect::<Result<Vec<_>>>()?;
     let out = quote_ident(&o.out_view());
@@ -3639,11 +3689,11 @@ fn snapshot_join(
         .find(|x| step["datasetId"] == x.id.as_str())
         .ok_or_else(|| {
             EngineError::not_found(
-                format!(
+                tx!(
                     "There is no dataset {} in this project.",
                     crate::join::js_text(step.get("datasetId"))
                 ),
-                "Choose a listed dataset.",
+                tx!("Choose a listed dataset."),
             )
         })?;
     let st = o.stages()?;
@@ -3679,7 +3729,7 @@ fn snapshot_join(
                 .find(|c| c.id() == id)
                 .cloned()
                 .ok_or_else(|| {
-                    EngineError::internal(format!("The joined output has no column {id}."))
+                    EngineError::internal(tx!("The joined output has no column {}.", id))
                 })
         })
         .collect::<Result<Vec<_>>>()?;
@@ -3793,7 +3843,9 @@ impl Engine {
                     (Some(g), _) => g,
                     (None, Some((x, _))) => x,
                     (None, None) => {
-                        return Err(EngineError::internal("The transformation reads no column."));
+                        return Err(EngineError::internal(tx!(
+                            "The transformation reads no column."
+                        )));
                     }
                 };
                 let id =
@@ -3812,7 +3864,7 @@ impl Engine {
             .find(|der| der.id == id)
             .zip(after.every.iter().find(|c| c.id() == id))
             .map(|(der, c)| (der.sql.clone(), c.kind))
-            .ok_or_else(|| EngineError::internal("The step derives no column."))?;
+            .ok_or_else(|| EngineError::internal(tx!("The step derives no column.")))?;
         let source_kind = stages
             .working
             .iter()
@@ -3877,7 +3929,7 @@ impl Engine {
             .iter()
             .map(|text| {
                 serde_json::from_str::<Value>(text)
-                    .map_err(|_| EngineError::internal("A built-in rule pack is not JSON."))
+                    .map_err(|_| EngineError::internal(tx!("A built-in rule pack is not JSON.")))
             })
             .collect::<Result<Vec<_>>>()?;
         if let Some(p) = &self.project {
@@ -3900,8 +3952,8 @@ impl Engine {
             let u = get_unit(code).ok_or_else(|| {
                 EngineError::new(
                     "UNIT_UNKNOWN",
-                    format!("The unit '{code}' is not in the unit registry."),
-                    "Choose a unit from the list.",
+                    tx!("The unit '{}' is not in the unit registry.", code),
+                    tx!("Choose a unit from the list."),
                 )
             })?;
             units.retain(|v| same_family(&u.quantity, &v.quantity) && v.convention == u.convention);
@@ -3982,8 +4034,9 @@ impl Engine {
             std::fs::create_dir_all(dir)?;
         }
         let doc = json!({ "format": TEMPLATE_FORMAT, "version": 1, "templates": templates });
-        let text = serde_json::to_string_pretty(&doc)
-            .map_err(|_| EngineError::internal("The mapping templates could not be written."))?;
+        let text = serde_json::to_string_pretty(&doc).map_err(|_| {
+            EngineError::internal(tx!("The mapping templates could not be written."))
+        })?;
         // Written whole, then renamed over the old file, so a crash never leaves half a store.
         let tmp = self.templates.with_extension("json.tmp");
         std::fs::write(&tmp, format!("{text}\n"))?;
@@ -4017,17 +4070,14 @@ impl Engine {
         let shown = id.as_str().map_or_else(|| id.to_string(), String::from);
         let chosen = templates.iter().find(|t| &t["id"] == id).ok_or_else(|| {
             EngineError::not_found(
-                format!("There is no mapping template {shown}."),
-                "Choose a template from the list, or import without one.",
+                tx!("There is no mapping template {}.", shown),
+                tx!("Choose a template from the list, or import without one."),
             )
         })?;
         let applied = apply_template(chosen, plans).ok_or_else(|| {
             EngineError::invalid(
-                format!(
-                    "The mapping template \"{}\" does not fit this file: some of its columns are not in it.",
-                    chosen["name"].as_str().unwrap_or("")
-                ),
-                "Import without the template, or choose one saved from a file with the same columns.",
+                tx!("The mapping template \"{}\" does not fit this file: some of its columns are not in it.", chosen["name"].as_str().unwrap_or("")),
+                tx!("Import without the template, or choose one saved from a file with the same columns."),
             )
         })?;
         Ok(Some(applied))
@@ -4080,8 +4130,8 @@ impl Engine {
             .to_string();
         if name.is_empty() || name.encode_utf16().count() > 200 {
             return Err(EngineError::invalid(
-                "A mapping template name must be text of 1 to 200 characters.",
-                "Type a name for the template.",
+                tx!("A mapping template name must be text of 1 to 200 characters."),
+                tx!("Type a name for the template."),
             ));
         }
         let stages = d.stages()?;
@@ -4109,11 +4159,11 @@ impl Engine {
             .collect();
         if columns.is_empty() {
             return Err(EngineError::invalid(
-                format!(
+                tx!(
                     "{} has no columns read from its source file, so there is nothing to save.",
                     d.name
                 ),
-                "Save a template from a dataset imported from a file.",
+                tx!("Save a template from a dataset imported from a file."),
             ));
         }
         let template = json!({
@@ -4125,8 +4175,9 @@ impl Engine {
             "savedBy": self.acting().map_or(Value::Null, |p| p["name"].clone()),
         });
         if !valid_template(&template) {
-            return Err(EngineError::internal(format!(
-                "The mapping template \"{name}\" could not be saved: it is not valid."
+            return Err(EngineError::internal(tx!(
+                "The mapping template \"{}\" could not be saved: it is not valid.",
+                name
             )));
         }
         let mut kept: Vec<Value> = self
@@ -4145,11 +4196,11 @@ impl Engine {
         let templates = self.load_templates();
         if !templates.iter().any(|t| t["id"] == *id) {
             return Err(EngineError::not_found(
-                format!(
+                tx!(
                     "There is no mapping template {}.",
                     id.as_str().map_or_else(|| id.to_string(), String::from)
                 ),
-                "Choose a template from the list.",
+                tx!("Choose a template from the list."),
             ));
         }
         let kept: Vec<Value> = templates.into_iter().filter(|t| t["id"] != *id).collect();
@@ -4237,7 +4288,7 @@ pub fn recover_project(shared: &Arc<Shared>) -> Result<Value> {
     let mut engine = shared
         .engine
         .lock()
-        .map_err(|_| EngineError::internal("The engine lock is poisoned."))?;
+        .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
     let (job, cancel) = engine.start_job();
     drop(engine);
     let shared = shared.clone();
@@ -4247,15 +4298,15 @@ pub fn recover_project(shared: &Arc<Shared>) -> Result<Value> {
             let mut engine = shared
                 .engine
                 .lock()
-                .map_err(|_| EngineError::internal("The engine lock is poisoned."))?;
+                .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
             let found = engine
                 .journal
                 .as_mut()
                 .and_then(|j| j.find_orphan())
                 .ok_or_else(|| {
                     EngineError::not_found(
-                        "There is no unsaved work to recover.",
-                        "Start a new project or open one.",
+                        tx!("There is no unsaved work to recover."),
+                        tx!("Start a new project or open one."),
                     )
                 })?;
             let fail = |id: &str, detail: String, rule: &str, target: Option<&str>| {
@@ -4398,7 +4449,7 @@ pub fn recover_project(shared: &Arc<Shared>) -> Result<Value> {
             let mut engine = shared
                 .engine
                 .lock()
-                .map_err(|_| EngineError::internal("The engine lock is poisoned."))?;
+                .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
             engine.project = Some(p);
             engine.journal_now();
             if let Some(j) = engine.journal.as_mut() {
@@ -4455,8 +4506,8 @@ impl Engine {
             .and_then(|x| row_id(x, d.row_count))
             .ok_or_else(|| {
                 EngineError::not_found(
-                    format!("Dataset {} has no row {}.", d.id, js_number(row)),
-                    "Choose a row shown in the data grid.",
+                    tx!("Dataset {} has no row {}.", d.id, js_number(row)),
+                    tx!("Choose a row shown in the data grid."),
                 )
             })?;
         let stages = d.stages()?;
@@ -4467,8 +4518,8 @@ impl Engine {
             .find(|c| c.id() == col)
             .ok_or_else(|| {
                 EngineError::not_found(
-                    format!("Dataset {} has no column {col} at this stage.", d.id),
-                    "Choose a listed column.",
+                    tx!("Dataset {} has no column {} at this stage.", d.id, col),
+                    tx!("Choose a listed column."),
                 )
             })?;
         // The conversion steps the column's values went through.
@@ -4510,8 +4561,9 @@ impl Engine {
             match rows.next()? {
                 Some(x) => (x.get(0)?, Self::cell(x, 1, shown.kind)?),
                 None => {
-                    return Err(EngineError::internal(format!(
-                        "Row {r} of dataset {} is missing.",
+                    return Err(EngineError::internal(tx!(
+                        "Row {} of dataset {} is missing.",
+                        r,
                         d.id
                     )));
                 }
@@ -4857,7 +4909,7 @@ fn commit_step(
     } = &mut *engine;
     let p = project
         .as_mut()
-        .ok_or_else(|| EngineError::internal("The project disappeared during the step."))?;
+        .ok_or_else(|| EngineError::internal(tx!("The project disappeared during the step.")))?;
     let env = ReadEnv {
         workdir,
         threads: *threads,
@@ -4868,7 +4920,7 @@ fn commit_step(
         .iter()
         .find(|st| st["id"] == step_id.as_str())
         .cloned()
-        .ok_or_else(|| EngineError::internal(format!("Step {step_id} was not applied.")))?;
+        .ok_or_else(|| EngineError::internal(tx!("Step {} was not applied.", step_id)))?;
     Ok((step, appended, description, method))
 }
 
@@ -4920,8 +4972,8 @@ impl Engine {
             .to_string();
         if name.is_empty() || name.encode_utf16().count() > 200 {
             return Err(EngineError::invalid(
-                "A recipe name must be text of 1 to 200 characters.",
-                "Type a name for the recipe.",
+                tx!("A recipe name must be text of 1 to 200 characters."),
+                tx!("Type a name for the recipe."),
             ));
         }
         let exported = o.get("export").cloned().unwrap_or(Value::Null);
@@ -4931,23 +4983,23 @@ impl Engine {
                 .is_some_and(crate::export::profile_exists);
             if !known || !exported["neutralizeFormulas"].is_boolean() {
                 return Err(EngineError::invalid(
-                    format!(
+                    tx!(
                         "The export profile {} does not exist.",
                         exported["profile"]
                             .as_str()
                             .map_or_else(|| exported["profile"].to_string(), String::from)
                     ),
-                    "Choose a listed export profile, or none.",
+                    tx!("Choose a listed export profile, or none."),
                 ));
             }
         }
         if !d.checked() && d.steps.is_empty() && exported.is_null() {
             return Err(EngineError::invalid(
-                format!(
+                tx!(
                     "{} has not been checked and has no steps, so a recipe of it would do nothing.",
                     d.name
                 ),
-                "Run checks or apply a step first, then save the recipe.",
+                tx!("Run checks or apply a step first, then save the recipe."),
             ));
         }
         let packs = &self.project()?.packs;
@@ -5031,7 +5083,7 @@ pub fn plan_recipe(
     let engine = shared
         .engine
         .lock()
-        .map_err(|_| EngineError::internal("The engine lock is poisoned."))?;
+        .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
     let (bytes, name) = input_bytes(&engine, msg, file)?;
     engine.plan_recipe(dataset, &bytes, &name)
 }
@@ -5050,7 +5102,7 @@ pub fn apply_recipe(
     let mut engine = shared
         .engine
         .lock()
-        .map_err(|_| EngineError::internal("The engine lock is poisoned."))?;
+        .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
     engine.allow("run_recipe")?;
     let text = reason_of(reason)?;
     engine.writable()?;
@@ -5065,7 +5117,7 @@ pub fn apply_recipe(
             let mut engine = shared
                 .engine
                 .lock()
-                .map_err(|_| EngineError::internal("The engine lock is poisoned."))?;
+                .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
             engine.writable()?;
             let recipe = crate::recipes::parse(&bytes, &file_name)?;
             let d = engine.dataset(&json!(dataset_id))?;
@@ -5086,13 +5138,15 @@ pub fn apply_recipe(
             );
             if plan["fits"] != true {
                 return Err(EngineError::invalid(
-                    format!(
+                    tx!(
                         "The recipe \"{}\" does not fit {}: {}",
                         recipe["name"].as_str().unwrap_or(""),
                         d.name,
                         plan["problems"][0].as_str().unwrap_or("")
                     ),
-                    "Set the dataset up as the recipe expects (column names, types and units), or choose another recipe.",
+                    tx!(
+                        "Set the dataset up as the recipe expects (column names, types and units), or choose another recipe."
+                    ),
                 ));
             }
             let mut entry = draft("recipe.apply", json!({ "datasetId": dataset_id }));
@@ -5111,7 +5165,7 @@ pub fn apply_recipe(
                     ..
                 } = &mut *engine;
                 let p = project.as_mut().ok_or_else(|| {
-                    EngineError::internal("The project disappeared during the recipe.")
+                    EngineError::internal(tx!("The project disappeared during the recipe."))
                 })?;
                 let env = ReadEnv {
                     workdir,
@@ -5129,8 +5183,8 @@ pub fn apply_recipe(
                 if cancel.load(Ordering::Relaxed) {
                     return Err(EngineError::new(
                         "CANCELLED",
-                        "The recipe was cancelled.",
-                        "Run the recipe again when you are ready.",
+                        tx!("The recipe was cancelled."),
+                        tx!("Run the recipe again when you are ready."),
                     ));
                 }
                 let (step, _, _, _) = commit_step(&mut engine, &dataset_id, input, &label)?;
@@ -5147,7 +5201,7 @@ pub fn apply_recipe(
                 let run = engine.append(run, None)?;
                 let seq = run["seq"].as_u64().unwrap_or(0);
                 let p = engine.project.as_mut().ok_or_else(|| {
-                    EngineError::internal("The project disappeared during the recipe.")
+                    EngineError::internal(tx!("The project disappeared during the recipe."))
                 })?;
                 let d = dataset_mut(p, &dataset_id)?;
                 let n = d.row_count;
@@ -5219,7 +5273,7 @@ pub fn apply_step(
     let mut engine = shared
         .engine
         .lock()
-        .map_err(|_| EngineError::internal("The engine lock is poisoned."))?;
+        .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
     engine.allow("apply_step")?;
     let text = reason_of(reason)?;
     engine.writable()?;
@@ -5236,13 +5290,13 @@ pub fn apply_step(
             let mut engine = shared
                 .engine
                 .lock()
-                .map_err(|_| EngineError::internal("The engine lock is poisoned."))?;
+                .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
             let (step, appended, description, method) =
                 commit_step(&mut engine, &dataset_id, &input, &text)?;
             let Engine { conn, project, .. } = &mut *engine;
-            let p = project
-                .as_mut()
-                .ok_or_else(|| EngineError::internal("The project disappeared during the step."))?;
+            let p = project.as_mut().ok_or_else(|| {
+                EngineError::internal(tx!("The project disappeared during the step."))
+            })?;
             let d = dataset_mut(p, &dataset_id)?;
             let mut result = json!({
                 "step": step,
@@ -5288,7 +5342,7 @@ pub fn remove_step(
     let mut engine = shared
         .engine
         .lock()
-        .map_err(|_| EngineError::internal("The engine lock is poisoned."))?;
+        .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
     engine.allow("remove_step")?;
     let text = reason_of(reason)?;
     engine.writable()?;
@@ -5301,14 +5355,14 @@ pub fn remove_step(
         .cloned()
         .ok_or_else(|| {
             EngineError::not_found(
-                format!(
+                tx!(
                     "Dataset {} has no step {}.",
                     d.id,
                     step_id
                         .as_str()
                         .map_or_else(|| step_id.to_string(), String::from)
                 ),
-                "Choose a listed step.",
+                tx!("Choose a listed step."),
             )
         })?;
     require_steps_build(
@@ -5340,9 +5394,9 @@ pub fn remove_step(
         threads,
         ..
     } = &mut *engine;
-    let p = project
-        .as_mut()
-        .ok_or_else(|| EngineError::internal("The project disappeared while removing the step."))?;
+    let p = project.as_mut().ok_or_else(|| {
+        EngineError::internal(tx!("The project disappeared while removing the step."))
+    })?;
     let env = ReadEnv {
         workdir,
         threads: *threads,
@@ -5361,7 +5415,7 @@ pub fn decide(shared: &Arc<Shared>, d: &Value) -> Result<Value> {
     let mut engine = shared
         .engine
         .lock()
-        .map_err(|_| EngineError::internal("The engine lock is poisoned."))?;
+        .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
     if let Some(op) = d["kind"]
         .as_str()
         .and_then(crate::roles::decision_operation)
@@ -5386,7 +5440,7 @@ pub fn compare_datasets(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
     let mut engine = shared
         .engine
         .lock()
-        .map_err(|_| EngineError::internal("The engine lock is poisoned."))?;
+        .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
     engine.project()?;
     let (job, cancel) = engine.start_job();
     drop(engine);
@@ -5397,7 +5451,7 @@ pub fn compare_datasets(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
         let outcome = shared
             .engine
             .lock()
-            .map_err(|_| EngineError::internal("The engine lock is poisoned."))
+            .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))
             .and_then(|engine| crate::compare::compare(&engine, &req, &cancel));
         finish_job(&shared, &job_id, outcome, &[], "");
     });
@@ -5410,7 +5464,7 @@ pub fn set_profile(shared: &Arc<Shared>, profile: &Value) -> Result<Value> {
     let mut engine = shared
         .engine
         .lock()
-        .map_err(|_| EngineError::internal("The engine lock is poisoned."))?;
+        .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
     let open = engine.set_profile(profile)?;
     drop(engine);
     if open {
@@ -5432,7 +5486,7 @@ pub fn install_rule_pack(
     let mut engine = shared
         .engine
         .lock()
-        .map_err(|_| EngineError::internal("The engine lock is poisoned."))?;
+        .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
     engine.allow("install_rulepack")?;
     engine.writable()?;
     let why = reason_of(reason)?;
@@ -5460,7 +5514,7 @@ pub fn install_rule_pack(
     } = &mut *engine;
     let p = project
         .as_mut()
-        .ok_or_else(|| EngineError::internal("The project disappeared during the install."))?;
+        .ok_or_else(|| EngineError::internal(tx!("The project disappeared during the install.")))?;
     let env = ReadEnv {
         workdir,
         threads: *threads,
@@ -5477,7 +5531,7 @@ pub fn run_checks(shared: &Arc<Shared>, dataset: &Value) -> Result<Value> {
     let mut engine = shared
         .engine
         .lock()
-        .map_err(|_| EngineError::internal("The engine lock is poisoned."))?;
+        .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
     engine.allow("check")?;
     let project_id = engine.writable()?.id.clone();
     let d = engine.dataset(dataset)?;
@@ -5538,12 +5592,12 @@ pub fn run_checks(shared: &Arc<Shared>, dataset: &Value) -> Result<Value> {
             let mut engine = shared
                 .engine
                 .lock()
-                .map_err(|_| EngineError::internal("The engine lock is poisoned."))?;
+                .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
             if engine.project.as_ref().map(|p| p.id.as_str()) != Some(project_id.as_str()) {
                 return Err(EngineError::new(
                     "CANCELLED",
-                    "The project was closed before the checks finished.",
-                    "Run the checks again in the open project.",
+                    tx!("The project was closed before the checks finished."),
+                    tx!("Run the checks again in the open project."),
                 ));
             }
             let packs = packs.references();
@@ -5559,7 +5613,7 @@ pub fn run_checks(shared: &Arc<Shared>, dataset: &Value) -> Result<Value> {
                 .as_mut()
                 .and_then(|p| p.datasets.iter_mut().find(|d| d.id == dataset_id))
                 .ok_or_else(|| {
-                    EngineError::internal("The dataset disappeared during the checks.")
+                    EngineError::internal(tx!("The dataset disappeared during the checks."))
                 })?;
             merge_check_run(&mut ds.issues, drafts, seq, row_count);
             ds.check_packs = recorded_packs(&run);
@@ -5589,14 +5643,14 @@ pub fn export_data(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
     let mut engine = shared
         .engine
         .lock()
-        .map_err(|_| EngineError::internal("The engine lock is poisoned."))?;
+        .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
     engine.allow("export")?;
     let project_id = engine.writable()?.id.clone();
     let profile = req["profile"].as_str().unwrap_or("").to_string();
     let d = engine.dataset(&req["datasetId"])?;
     if !crate::export::profile_exists(&profile) {
         return Err(EngineError::invalid(
-            format!(
+            tx!(
                 "The export profile {} does not exist.",
                 req["profile"].as_str().map_or_else(
                     || if req["profile"].is_null() {
@@ -5607,7 +5661,7 @@ pub fn export_data(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
                     String::from
                 )
             ),
-            "Choose Excel, CSV, Parquet or GeoJSON.",
+            tx!("Choose Excel, CSV, Parquet or GeoJSON."),
         ));
     }
     let target = target_path(&req["target"])?;
@@ -5730,13 +5784,13 @@ pub fn export_data(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
                 let mut engine = shared
                     .engine
                     .lock()
-                    .map_err(|_| EngineError::internal("The engine lock is poisoned."))?;
+                    .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
                 if let Some(record) = out.record {
                     if engine.project.as_ref().map(|p| p.id.as_str()) != Some(project_id.as_str()) {
                         return Err(EngineError::new(
                             "CANCELLED",
-                            "The project was closed before the export finished.",
-                            "Export again from the open project.",
+                            tx!("The project was closed before the export finished."),
+                            tx!("Export again from the open project."),
                         ));
                     }
                     let mut entry =
@@ -5822,8 +5876,8 @@ fn target_path(target: &Value) -> Result<Option<PathBuf>> {
             Ok(Some(PathBuf::from(t["path"].as_str().unwrap_or_default())))
         }
         _ => Err(EngineError::invalid(
-            "The save target is not valid.",
-            "Pass { kind: 'return-bytes' } or a file path.",
+            tx!("The save target is not valid."),
+            tx!("Pass a target of kind return-bytes, or a file path."),
         )),
     }
 }
@@ -5877,7 +5931,7 @@ pub fn save_project(shared: &Arc<Shared>, target: &Value) -> Result<Value> {
     let mut engine = shared
         .engine
         .lock()
-        .map_err(|_| EngineError::internal("The engine lock is poisoned."))?;
+        .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
     engine.allow("save")?;
     let target = target_path(target)?;
     let p = engine.writable()?;
@@ -5919,9 +5973,9 @@ pub fn save_project(shared: &Arc<Shared>, target: &Value) -> Result<Value> {
         })
         .collect();
     if originals.len() != p.originals.len() {
-        return Err(EngineError::internal(
-            "An original file of the project has no known location.",
-        ));
+        return Err(EngineError::internal(tx!(
+            "An original file of the project has no known location."
+        )));
     }
     let conn = engine.conn.try_clone()?;
     let threads = engine.threads;
@@ -5953,8 +6007,8 @@ pub fn save_project(shared: &Arc<Shared>, target: &Value) -> Result<Value> {
         let cancelled = || {
             EngineError::new(
                 "CANCELLED",
-                "The save was cancelled.",
-                "Save again when you are ready.",
+                tx!("The save was cancelled."),
+                tx!("Save again when you are ready."),
             )
         };
         let out = target
@@ -5991,17 +6045,20 @@ pub fn save_project(shared: &Arc<Shared>, target: &Value) -> Result<Value> {
                 };
                 let sha = crate::project::hash_source(source).map_err(|_| {
                     EngineError::not_found(
-                        format!("The original file {place} can no longer be read."),
-                        "Put the original file back where it was imported from, then save again.",
+                        tx!("The original file {} can no longer be read.", place),
+                        tx!("Put the original file back where it was imported from, then save again."),
                     )
                 })?;
                 if info["fileId"].as_str() != Some(sha.as_str()) {
                     return Err(EngineError::new(
                         "INVALID_INPUT",
-                        format!(
-                            "{place} has changed since it was imported, so it cannot be saved as the project's original."
+                        tx!(
+                            "{} has changed since it was imported, so it cannot be saved as the project's original.",
+                            place
                         ),
-                        "Put the original file back as it was, or import the changed file as a new source.",
+                        tx!(
+                            "Put the original file back as it was, or import the changed file as a new source."
+                        ),
                     ));
                 }
                 if cancel.load(Ordering::Relaxed) {
@@ -6011,12 +6068,12 @@ pub fn save_project(shared: &Arc<Shared>, target: &Value) -> Result<Value> {
             let mut engine = shared
                 .engine
                 .lock()
-                .map_err(|_| EngineError::internal("The engine lock is poisoned."))?;
+                .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
             if engine.project.as_ref().map(|p| p.id.as_str()) != Some(project_id.as_str()) {
                 return Err(EngineError::new(
                     "CANCELLED",
-                    "The project was closed before it was saved.",
-                    "Save the open project again.",
+                    tx!("The project was closed before it was saved."),
+                    tx!("Save the open project again."),
                 ));
             }
             let file_name = crate::project::suggested_file_name(&engine.project()?.name);
@@ -6026,10 +6083,9 @@ pub fn save_project(shared: &Arc<Shared>, target: &Value) -> Result<Value> {
             let saved = engine.append(entry, None)?;
             let saved_at = saved["at"].as_str().unwrap_or_default().to_string();
             let version = engine.version.clone();
-            let p = engine
-                .project
-                .as_mut()
-                .ok_or_else(|| EngineError::internal("The project disappeared during the save."))?;
+            let p = engine.project.as_mut().ok_or_else(|| {
+                EngineError::internal(tx!("The project disappeared during the save."))
+            })?;
             p.last_saved_at = Some(saved_at.clone());
             let (seq, hash) = p.log.head();
             let packs = rule_packs_of(&p.log);
@@ -6041,7 +6097,7 @@ pub fn save_project(shared: &Arc<Shared>, target: &Value) -> Result<Value> {
                     None => crate::rules::pack_json(r["id"].as_str().unwrap_or(""))
                         .map(String::from)
                         .ok_or_else(|| {
-                            EngineError::internal(format!(
+                            EngineError::internal(tx!(
                                 "The rule pack {} is neither built in nor installed.",
                                 r["id"]
                             ))
@@ -6225,8 +6281,8 @@ fn input_path(engine: &Engine, msg: &Incoming, file: &Value) -> Result<(PathBuf,
                 .unwrap_or_default();
             if !path.is_file() {
                 return Err(EngineError::not_found(
-                    format!("The file {} does not exist.", path.display()),
-                    "Choose an existing file.",
+                    tx!("The file {} does not exist.", path.display()),
+                    tx!("Choose an existing file."),
                 ));
             }
             Ok((path, name))
@@ -6234,8 +6290,8 @@ fn input_path(engine: &Engine, msg: &Incoming, file: &Value) -> Result<(PathBuf,
         Some("bytes") => {
             let bytes = msg.bytes(&file["bytes"]).ok_or_else(|| {
                 EngineError::invalid(
-                    "The file bytes are missing.",
-                    "Pass the file contents as bytes.",
+                    tx!("The file bytes are missing."),
+                    tx!("Pass the file contents as bytes."),
                 )
             })?;
             let name = file["name"].as_str().unwrap_or("upload").to_string();
@@ -6277,7 +6333,7 @@ pub fn import_file(shared: &Arc<Shared>, msg: &Incoming, file: &Value, o: &Value
     let mut engine = shared
         .engine
         .lock()
-        .map_err(|_| EngineError::internal("The engine lock is poisoned."))?;
+        .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
     engine.allow("import")?;
     let project_id = engine.writable()?.id.clone();
     // As in the TypeScript engine, the import plans the file again rather than trusting a preview
@@ -6291,8 +6347,8 @@ pub fn import_file(shared: &Arc<Shared>, msg: &Incoming, file: &Value, o: &Value
     // Column overrides are checked before anything is read (overrideList, checkOverrideValue).
     if !o["columnOverrides"].is_null() && !o["columnOverrides"].is_array() {
         return Err(EngineError::invalid(
-            "Column overrides must be a list.",
-            "Pass a list of column overrides.",
+            tx!("Column overrides must be a list."),
+            tx!("Pass a list of column overrides."),
         ));
     }
     let overrides = override_list(&o["columnOverrides"]);
@@ -6352,11 +6408,11 @@ pub fn import_file(shared: &Arc<Shared>, msg: &Incoming, file: &Value, o: &Value
                 .any(|c| c["id"].as_str() == column.as_deref())
             {
                 return Err(EngineError::not_found(
-                    format!(
+                    tx!(
                         "The file has no column {}.",
                         column.as_deref().unwrap_or("undefined")
                     ),
-                    "Choose a column shown in the preview.",
+                    tx!("Choose a column shown in the preview."),
                 ));
             }
         }
@@ -6423,8 +6479,8 @@ pub fn import_file(shared: &Arc<Shared>, msg: &Incoming, file: &Value, o: &Value
             if cancel.load(Ordering::Relaxed) {
                 return Err(EngineError::new(
                     "CANCELLED",
-                    "The import was cancelled.",
-                    "Run it again when you are ready.",
+                    tx!("The import was cancelled."),
+                    tx!("Run it again when you are ready."),
                 ));
             }
             let summary = commit_import(
@@ -6444,7 +6500,7 @@ pub fn import_file(shared: &Arc<Shared>, msg: &Incoming, file: &Value, o: &Value
             let mut engine = shared
                 .engine
                 .lock()
-                .map_err(|_| EngineError::internal("The engine lock is poisoned."))?;
+                .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
             for (column, property, value, reason) in decisions {
                 let mut d = json!({
                     "kind": "override_detection",
@@ -6524,12 +6580,12 @@ fn commit_import(
     let mut engine = shared
         .engine
         .lock()
-        .map_err(|_| EngineError::internal("The engine lock is poisoned."))?;
+        .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
     if engine.project.as_ref().map(|p| p.id.as_str()) != Some(project_id) {
         return Err(EngineError::new(
             "CANCELLED",
-            "The project was closed before the import finished.",
-            "Import the file again into the open project.",
+            tx!("The project was closed before the import finished."),
+            tx!("Import the file again into the open project."),
         ));
     }
     let dataset_id = format!("d{}", engine.project.as_ref().map_or(1, |p| p.next_dataset));
@@ -6627,7 +6683,7 @@ fn commit_import(
     let p = engine
         .project
         .as_mut()
-        .ok_or_else(|| EngineError::internal("The project disappeared during the import."))?;
+        .ok_or_else(|| EngineError::internal(tx!("The project disappeared during the import.")))?;
     if let Some(id) = file_id.as_str() {
         p.original_paths
             .entry(id.to_string())
@@ -6693,7 +6749,9 @@ fn restore_cache(
     extract(archive, &exc, &exceptions_file)?;
     let notes: Value = serde_json::from_slice(&crate::project::entry_bytes(archive, &notes)?)
         .map_err(|_| {
-            EngineError::internal("The notes of a dataset in the project file are not JSON.")
+            EngineError::internal(tx!(
+                "The notes of a dataset in the project file are not JSON."
+            ))
         })?;
     let row_count: i64 = conn.query_row(
         &format!(
@@ -6766,8 +6824,8 @@ impl Reopen<'_> {
             if self.cancel.load(Ordering::Relaxed) {
                 return Err(EngineError::new(
                     "CANCELLED",
-                    "Opening the project was cancelled.",
-                    "Open it again when you are ready.",
+                    tx!("Opening the project was cancelled."),
+                    tx!("Open it again when you are ready."),
                 ));
             }
             let at = e["seq"].clone();
@@ -6897,8 +6955,8 @@ impl Reopen<'_> {
         let missing = || {
             EngineError::new(
                 "PROJECT_INVALID",
-                format!("The original file {file_name} is missing."),
-                "Open the project from a complete .twp file.",
+                tx!("The original file {} is missing.", file_name),
+                tx!("Open the project from a complete .twp file."),
             )
         };
         let (source, cached) = match &self.journal {
@@ -6910,10 +6968,11 @@ impl Reopen<'_> {
                     None | Some(None) => return Err(missing()),
                     Some(Some(sha)) if *sha != file_id => {
                         return Err(EngineError::invalid(
-                            format!(
-                                "The file {file_name} is not the file this import was planned for (its SHA-256 differs)."
+                            tx!(
+                                "The file {} is not the file this import was planned for (its SHA-256 differs).",
+                                file_name
                             ),
-                            "Import the file again so the plan matches its contents.",
+                            tx!("Import the file again so the plan matches its contents."),
                         ));
                     }
                     Some(Some(_)) => {}
@@ -7104,7 +7163,7 @@ impl Reopen<'_> {
         let seq = e["seq"].as_u64().unwrap_or(0);
         let id = e["target"]["datasetId"].as_str().unwrap_or("");
         let d = p.datasets.iter_mut().find(|d| d.id == id).ok_or_else(|| {
-            EngineError::internal(format!("The log checks dataset {id} before importing it."))
+            EngineError::internal(tx!("The log checks dataset {} before importing it.", id))
         })?;
         if e["payload"]["packs"].as_array() != Some(&with.packs_for(d).references()) {
             return Err(EngineError::unsupported(
@@ -7134,7 +7193,7 @@ pub fn open_project(shared: &Arc<Shared>, msg: &Incoming, file: &Value) -> Resul
     let mut engine = shared
         .engine
         .lock()
-        .map_err(|_| EngineError::internal("The engine lock is poisoned."))?;
+        .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
     let (archive, name) = input_path(&engine, msg, file)?;
     let conn = engine.conn.try_clone()?;
     let workdir = engine.workdir.clone();
@@ -7388,7 +7447,7 @@ pub fn open_project(shared: &Arc<Shared>, msg: &Incoming, file: &Value) -> Resul
             let mut engine = shared
                 .engine
                 .lock()
-                .map_err(|_| EngineError::internal("The engine lock is poisoned."))?;
+                .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
             engine.project = Some(p);
             let summary = engine.summary()?;
             Ok(json!({ "project": summary, "readOnly": read_only, "checks": checks }))

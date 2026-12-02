@@ -3,7 +3,7 @@
  * TW-DQ-005 checks, and the default target units of the SI and Oilfield unit systems. The table is
  * one JSON file, quantities-2026.1.json, so both engines check the same bounds.
  */
-import { EngineError, type QuantityKind, type UnitDef } from '@tw/model';
+import { EngineError, type QuantityKind, type UnitDef, tx } from '@tw/model';
 import quantitiesText from './quantities-2026.1.json?raw';
 import { getUnit } from './registry';
 
@@ -58,8 +58,8 @@ const QUANTITY_KINDS: readonly QuantityKind[] = [
 function broken(message: string): EngineError {
   return new EngineError(
     'INTERNAL',
-    `The quantity table is invalid: ${message}`,
-    'The quantity table shipped with Tracewell is damaged; reinstall Tracewell or restore the file.',
+    tx`The quantity table is invalid: ${message}`,
+    tx`The quantity table shipped with Tracewell is damaged; reinstall Tracewell or restore the file.`,
   );
 }
 

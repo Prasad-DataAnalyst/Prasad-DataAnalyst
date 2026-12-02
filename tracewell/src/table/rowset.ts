@@ -4,6 +4,7 @@
  */
 import type { RowId, RowRanges } from '@tw/model';
 import { invalidArgument } from './errors';
+import { tx } from '@tw/model';
 
 /** The transport cap on ranges (RowRanges in the model): the count stays exact beyond it. */
 const DEFAULT_MAX_RANGES = 1000;
@@ -25,7 +26,9 @@ export class RowSet {
 
   constructor(capacity: number) {
     if (!Number.isSafeInteger(capacity) || capacity < 0 || capacity > 0xffffffff) {
-      throw invalidArgument(`A row set capacity must be a whole number from 0 to 4294967295, not ${String(capacity)}.`);
+      throw invalidArgument(
+        tx`A row set capacity must be a whole number from 0 to 4294967295, not ${String(capacity)}.`,
+      );
     }
     this.capacity = capacity;
     this.words = new Uint32Array(wordCount(capacity));
@@ -51,7 +54,7 @@ export class RowSet {
     for (const [lo, hi] of ranges) {
       set.checkRow(lo);
       set.checkRow(hi);
-      if (hi < lo) throw invalidArgument(`The row range [${lo}, ${hi}] ends before it starts.`);
+      if (hi < lo) throw invalidArgument(tx`The row range [${lo}, ${hi}] ends before it starts.`);
       set.fillRange(lo, hi);
     }
     set.recount();
@@ -140,7 +143,7 @@ export class RowSet {
   /** Inclusive runs in ascending order, at most `maxRanges` of them; `count` is always the exact size. */
   toRanges(maxRanges: number = DEFAULT_MAX_RANGES): RowRanges {
     if (!Number.isSafeInteger(maxRanges) || maxRanges < 0) {
-      throw invalidArgument(`maxRanges must be a whole number of at least 0, not ${String(maxRanges)}.`);
+      throw invalidArgument(tx`maxRanges must be a whole number of at least 0, not ${String(maxRanges)}.`);
     }
     const ranges: [RowId, RowId][] = [];
     let start = -1;
@@ -161,7 +164,7 @@ export class RowSet {
   private combine(o: RowSet, op: (a: number, b: number) => number): RowSet {
     if (o.capacity !== this.capacity) {
       throw invalidArgument(
-        `Row sets of different capacities (${this.capacity} and ${o.capacity}) cannot be combined.`,
+        tx`Row sets of different capacities (${this.capacity} and ${o.capacity}) cannot be combined.`,
       );
     }
     const out = new RowSet(this.capacity);
@@ -176,7 +179,7 @@ export class RowSet {
 
   private checkRow(r: RowId): void {
     if (!this.inRange(r)) {
-      throw invalidArgument(`Row ${String(r)} is outside a row set of capacity ${this.capacity}.`, {
+      throw invalidArgument(tx`Row ${String(r)} is outside a row set of capacity ${this.capacity}.`, {
         row: Number.isFinite(r) ? r : String(r),
         capacity: this.capacity,
       });

@@ -7,6 +7,7 @@
 //! batch being filled, so a row costs no allocation of its own.
 
 use crate::error::{EngineError, Result};
+use crate::tx;
 use memchr::memchr3;
 use serde_json::{Value, json};
 
@@ -403,11 +404,11 @@ impl TableReader {
         u32::try_from(self.batch.text.len()).map_err(|_| {
             EngineError::new(
                 "PARSE_FAILED",
-                format!(
+                tx!(
                     "The record that starts on line {} is too large to read as CSV.",
                     format_count(self.record_line + self.line_offset)
                 ),
-                "Check the quotes and the delimiter in the import settings.",
+                tx!("Check the quotes and the delimiter in the import settings."),
             )
         })
     }
@@ -441,12 +442,15 @@ impl TableReader {
         let line = format_count(self.record_line + self.line_offset);
         EngineError::new(
             "PARSE_FAILED",
-            format!(
-                "Field {field} of the record that starts on line {line} is longer than {} characters, so the file cannot be read as CSV.",
+            tx!(
+                "Field {} of the record that starts on line {} is longer than {} characters, so the file cannot be read as CSV.",
+                field,
+                line,
                 format_count(MAX_FIELD_CHARS as u64)
             ),
-            format!(
-                "This usually means a quote is not closed. Check the quotes on and after line {line}, or choose a different delimiter in the import settings."
+            tx!(
+                "This usually means a quote is not closed. Check the quotes on and after line {}, or choose a different delimiter in the import settings.",
+                line
             ),
         )
     }

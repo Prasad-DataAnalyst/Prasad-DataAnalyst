@@ -8,7 +8,7 @@
  * Every operation is one of methods.ts, so the native engine (geodesy.rs, which reads the same
  * registry) gives the same bits for the same input.
  */
-import { EngineError } from '@tw/model';
+import { EngineError, tx } from '@tw/model';
 import { PI } from './exact';
 import {
   ellipsoid,
@@ -251,8 +251,8 @@ export interface CrsTransformer {
 function unknownCrs(code: string): EngineError {
   return new EngineError(
     'INVALID_INPUT',
-    `${code} is not a coordinate reference system this edition can transform.`,
-    'Choose a listed coordinate reference system.',
+    tx`${code} is not a coordinate reference system this edition can transform.`,
+    tx`Choose a listed coordinate reference system.`,
   );
 }
 

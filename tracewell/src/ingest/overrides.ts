@@ -3,7 +3,7 @@
  * only how a column is interpreted; the original bytes never change. Values set here are the
  * user's, so they are never shown as assumed.
  */
-import { EngineError, type ColumnOverride, type ColumnPlan, type Detection } from '@tw/model';
+import { EngineError, type ColumnOverride, type ColumnPlan, type Detection, tx } from '@tw/model';
 import { unitQuantity } from '@tw/detect';
 import type { ImportSpec } from './spec';
 
@@ -23,9 +23,14 @@ function applyOne(plan: ColumnPlan, o: ColumnOverride): ColumnPlan {
   if (o.name !== undefined) {
     const name = o.name.trim();
     if (name === '') {
-      throw new EngineError('INVALID_INPUT', `The new name for column ${plan.id} is empty.`, 'Type a column name.', {
-        columnId: plan.id,
-      });
+      throw new EngineError(
+        'INVALID_INPUT',
+        tx`The new name for column ${plan.id} is empty.`,
+        tx`Type a column name.`,
+        {
+          columnId: plan.id,
+        },
+      );
     }
     next.name = name;
   }
@@ -39,8 +44,8 @@ function applyOne(plan: ColumnPlan, o: ColumnOverride): ColumnPlan {
       if (unit === null) {
         throw new EngineError(
           'UNIT_UNKNOWN',
-          `The unit "${o.unit}" is not in the unit registry.`,
-          'Choose a unit from the list, or leave the column without a unit.',
+          tx`The unit "${o.unit}" is not in the unit registry.`,
+          tx`Choose a unit from the list, or leave the column without a unit.`,
           { unit: o.unit },
         );
       }
@@ -64,8 +69,8 @@ export function applyOverrides(
     if (!known.has(o.columnId)) {
       throw new EngineError(
         'NOT_FOUND',
-        `There is no column ${o.columnId} in this import.`,
-        'Refresh the preview and choose a listed column.',
+        tx`There is no column ${o.columnId} in this import.`,
+        tx`Refresh the preview and choose a listed column.`,
         { columnId: o.columnId },
       );
     }

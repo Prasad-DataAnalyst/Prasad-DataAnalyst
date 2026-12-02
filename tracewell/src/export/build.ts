@@ -28,6 +28,7 @@ import {
   type Step,
   type ValidationCheck,
   type Conventions,
+  tx,
 } from '@tw/model';
 import { layoutReport } from '@tw/formats-pdf';
 import { esriWkt } from '@tw/geo';
@@ -112,7 +113,7 @@ export interface ExportInput {
 const encoder = new TextEncoder();
 
 function cancelled(): EngineError {
-  return new EngineError('CANCELLED', 'The export was cancelled.', 'Start the export again when you are ready.');
+  return new EngineError('CANCELLED', tx`The export was cancelled.`, tx`Start the export again when you are ready.`);
 }
 
 // Characters file systems refuse, plus control characters.
@@ -242,7 +243,7 @@ function writeFiles(input: ExportInput, plan: ExportPlan, writers: ExportWriters
         const columns = f.columns.map((id) => view.columnSchema(id));
         const srs = gpkgSrs(code);
         if (srs === null)
-          throw new EngineError('INTERNAL', `No description of ${code} to write.`, 'Report this problem.');
+          throw new EngineError('INTERNAL', tx`No description of ${code} to write.`, tx`Report this problem.`);
         const fields = gpkgColumns(columns);
         const own = gpkgOwnColumns(fields.map((c) => c.name));
         const header = {
@@ -392,8 +393,8 @@ export async function buildExport(
   if (!plan.available) {
     throw new EngineError(
       'EXPORT_REFUSED',
-      plan.reason ?? 'This export is not available.',
-      plan.fix ?? 'Choose another export profile.',
+      plan.reason ?? tx`This export is not available.`,
+      plan.fix ?? tx`Choose another export profile.`,
       {
         profile: input.profile,
       },
@@ -472,8 +473,8 @@ export async function buildExport(
   if (!checkedManifest.success) {
     throw new EngineError(
       'INTERNAL',
-      `The export manifest is not valid: ${checkedManifest.error.issues[0]?.message ?? 'invalid'}.`,
-      'Report this problem; the export was not written.',
+      tx`The export manifest is not valid: ${checkedManifest.error.issues[0]?.message ?? 'invalid'}.`,
+      tx`Report this problem; the export was not written.`,
     );
   }
   const manifestBytes = encoder.encode(`${canonicalJson(manifest as unknown as JsonValue)}\n`);

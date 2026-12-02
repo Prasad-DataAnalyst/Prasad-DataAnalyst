@@ -17,6 +17,7 @@ import {
   type StepInput,
   type StepPreview,
   type StepResult,
+  tx,
 } from '@tw/model';
 import { requireReason } from './stub-decisions';
 import { asJson, type StubProject } from './stub-project';
@@ -41,8 +42,8 @@ export function parseStep(input: unknown): StepInput {
   const first = parsed.error.issues[0];
   throw new EngineError(
     'INVALID_INPUT',
-    `The step is not valid: ${first?.message ?? 'unknown problem'}.`,
-    'Build the step with the Convert units, Filter or Columns dialog.',
+    tx`The step is not valid: ${first?.message ?? 'unknown problem'}.`,
+    tx`Build the step with the Convert units, Filter or Columns dialog.`,
   );
 }
 
@@ -150,8 +151,8 @@ function guardDependents(ds: StubDataset, step: Step): void {
     const ids = later.map((s) => s.id).join(', ');
     throw new EngineError(
       'INVALID_INPUT',
-      `Step ${step.id} makes a column that step ${ids} uses.`,
-      `Remove step ${ids} first, then step ${step.id}.`,
+      tx`Step ${step.id} makes a column that step ${ids} uses.`,
+      tx`Remove step ${ids} first, then step ${step.id}.`,
     );
   }
 }
@@ -231,8 +232,8 @@ export function removeStep(project: StubProject, ds: StubDataset, stepId: StepId
   if (step === undefined) {
     throw new EngineError(
       'NOT_FOUND',
-      `There is no step ${stepId} in dataset ${ds.id}.`,
-      'Choose a step from the dataset steps list.',
+      tx`There is no step ${stepId} in dataset ${ds.id}.`,
+      tx`Choose a step from the dataset steps list.`,
     );
   }
   guardDependents(ds, step);

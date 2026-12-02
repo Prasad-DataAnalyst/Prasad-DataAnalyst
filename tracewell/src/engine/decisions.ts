@@ -23,7 +23,9 @@ import {
   type Decision,
   type JsonValue,
   type LogicalType,
+  type Msg,
   type OverridableProperty,
+  tx,
 } from '@tw/model';
 import { buildOutputView } from '@tw/steps';
 import { locator } from '@tw/table';
@@ -66,8 +68,8 @@ export function requireReason(reason: string | undefined): string {
   if (reasonLength(text) < MIN_REASON_LENGTH) {
     throw new EngineError(
       'REASON_REQUIRED',
-      `A reason of at least ${MIN_REASON_LENGTH} characters is required; it is recorded in the audit log.`,
-      'Say briefly why, for example "Re-sent value; the field sheet confirms 1205.3".',
+      tx`A reason of at least ${MIN_REASON_LENGTH} characters is required; it is recorded in the audit log.`,
+      tx`Say briefly why, for example "Re-sent value; the field sheet confirms 1205.3".`,
     );
   }
   return text;
@@ -76,7 +78,7 @@ export function requireReason(reason: string | undefined): string {
 export function datasetOf(state: ProjectState, id: string): DatasetState {
   const ds = state.datasets.get(id);
   if (ds === undefined)
-    throw new EngineError('NOT_FOUND', `There is no dataset ${id} in this project.`, 'Choose a listed dataset.', {
+    throw new EngineError('NOT_FOUND', tx`There is no dataset ${id} in this project.`, tx`Choose a listed dataset.`, {
       datasetId: id,
     });
   return ds;
@@ -89,8 +91,8 @@ export function issueOf(state: ProjectState, issueId: string): { ds: DatasetStat
   }
   throw new EngineError(
     'NOT_FOUND',
-    `There is no issue ${issueId}.`,
-    'Refresh the issues list and choose a listed issue.',
+    tx`There is no issue ${issueId}.`,
+    tx`Refresh the issues list and choose a listed issue.`,
     { issueId },
   );
 }
@@ -115,14 +117,15 @@ function fits(v: CellValue, type: LogicalType): boolean {
   }
 }
 
-const EXAMPLES: Record<LogicalType, string> = {
-  string: 'any text',
-  integer: 'a whole number such as 42',
-  number: 'a number such as 1205.3',
-  boolean: 'true or false',
-  date: 'a date such as 2026-01-31',
-  datetime: 'a date and time such as 2026-01-31T06:00:00Z',
-  geometry: 'a GeoJSON geometry',
+/** How to enter a value of each type, for the fix of a refused edit; each a whole message to translate. */
+const EXAMPLES: Record<LogicalType, Msg> = {
+  string: tx`Enter any text.`,
+  integer: tx`Enter a whole number such as 42.`,
+  number: tx`Enter a number such as 1205.3.`,
+  boolean: tx`Enter true or false.`,
+  date: tx`Enter a date such as 2026-01-31.`,
+  datetime: tx`Enter a date and time such as 2026-01-31T06:00:00Z.`,
+  geometry: tx`Enter a GeoJSON geometry.`,
 };
 
 function editDraft(state: ProjectState, d: Extract<Decision, { kind: 'edit_cell' }>): AuditDraft {
@@ -131,8 +134,8 @@ function editDraft(state: ProjectState, d: Extract<Decision, { kind: 'edit_cell'
   if (!Number.isSafeInteger(d.rowId) || d.rowId < 0 || d.rowId >= ds.dataset.rowCount) {
     throw new EngineError(
       'NOT_FOUND',
-      `Dataset ${ds.id} has no row ${d.rowId}.`,
-      'Choose a row shown in the data grid.',
+      tx`Dataset ${ds.id} has no row ${d.rowId}.`,
+      tx`Choose a row shown in the data grid.`,
       { rowId: d.rowId },
     );
   }
@@ -142,11 +145,11 @@ function editDraft(state: ProjectState, d: Extract<Decision, { kind: 'edit_cell'
     throw derived
       ? new EngineError(
           'INVALID_INPUT',
-          'A converted column is calculated from its source and cannot be edited.',
-          'Edit the value in the source column instead.',
+          tx`A converted column is calculated from its source and cannot be edited.`,
+          tx`Edit the value in the source column instead.`,
           { columnId: d.columnId },
         )
-      : new EngineError('NOT_FOUND', `Dataset ${ds.id} has no column ${d.columnId}.`, 'Choose a listed column.', {
+      : new EngineError('NOT_FOUND', tx`Dataset ${ds.id} has no column ${d.columnId}.`, tx`Choose a listed column.`, {
           columnId: d.columnId,
         });
   }
@@ -161,8 +164,8 @@ function editDraft(state: ProjectState, d: Extract<Decision, { kind: 'edit_cell'
   if (!named) {
     throw new EngineError(
       'INVALID_INPUT',
-      `The edit gives no value for ${plan.name}.`,
-      'Give the new value as text or as a typed value.',
+      tx`The edit gives no value for ${plan.name}.`,
+      tx`Give the new value as text or as a typed value.`,
       { columnId: plan.id },
     );
   }
@@ -172,8 +175,8 @@ function editDraft(state: ProjectState, d: Extract<Decision, { kind: 'edit_cell'
     if (!parsed.ok) {
       throw new EngineError(
         'INVALID_INPUT',
-        `"${d.value.text}" is not a valid ${type} value for ${plan.name}.`,
-        `Enter ${EXAMPLES[type]}.`,
+        tx`"${d.value.text}" is not a valid ${type} value for ${plan.name}.`,
+        EXAMPLES[type],
         {
           columnId: plan.id,
         },
@@ -185,8 +188,8 @@ function editDraft(state: ProjectState, d: Extract<Decision, { kind: 'edit_cell'
     if (!fits(value, type)) {
       throw new EngineError(
         'INVALID_INPUT',
-        `The value does not fit ${plan.name}, which holds ${type} values.`,
-        `Enter ${EXAMPLES[type]}.`,
+        tx`The value does not fit ${plan.name}, which holds ${type} values.`,
+        EXAMPLES[type],
         { columnId: plan.id },
       );
     }
@@ -220,7 +223,7 @@ function acceptDraft(state: ProjectState, d: Extract<Decision, { kind: 'accept_i
   let rows: number[] | 'all';
   if (st.draft.scope !== 'rows') {
     if (!st.present || st.acceptedWhole)
-      throw new EngineError('INVALID_INPUT', 'This issue is not open.', 'Choose an open issue.');
+      throw new EngineError('INVALID_INPUT', tx`This issue is not open.`, tx`Choose an open issue.`);
     rows = 'all';
   } else {
     const open = new Set(openRows(st, ds));
@@ -229,16 +232,16 @@ function acceptDraft(state: ProjectState, d: Extract<Decision, { kind: 'accept_i
     if (notOpen.length > 0) {
       throw new EngineError(
         'INVALID_INPUT',
-        `Rows ${notOpen.slice(0, 5).join(', ')} are not open in this issue.`,
-        'Choose rows the issue currently flags.',
+        tx`Rows ${notOpen.slice(0, 5).join(', ')} are not open in this issue.`,
+        tx`Choose rows the issue currently flags.`,
         { rows: notOpen.slice(0, 20) },
       );
     }
     if (rows.length === 0)
       throw new EngineError(
         'INVALID_INPUT',
-        'The issue has no open rows to accept.',
-        'Choose an issue with open rows.',
+        tx`The issue has no open rows to accept.`,
+        tx`Choose an issue with open rows.`,
       );
   }
   return { action: 'issue.accept', target: { datasetId: ds.id, issueId: d.issueId }, reason, payload: { rows } };
@@ -254,8 +257,8 @@ function excludeDraft(state: ProjectState, d: Extract<Decision, { kind: 'exclude
     if (bad.length > 0)
       throw new EngineError(
         'NOT_FOUND',
-        `Dataset ${ds.id} has no row ${bad[0]}.`,
-        'Choose rows shown in the data grid.',
+        tx`Dataset ${ds.id} has no row ${bad[0]}.`,
+        tx`Choose rows shown in the data grid.`,
         { rows: bad.slice(0, 20) },
       );
   } else {
@@ -263,8 +266,8 @@ function excludeDraft(state: ProjectState, d: Extract<Decision, { kind: 'exclude
     if (owner.id !== ds.id)
       throw new EngineError(
         'INVALID_INPUT',
-        'The issue belongs to another dataset.',
-        'Choose an issue of this dataset.',
+        tx`The issue belongs to another dataset.`,
+        tx`Choose an issue of this dataset.`,
       );
     rows = openRows(st, ds);
   }
@@ -272,8 +275,8 @@ function excludeDraft(state: ProjectState, d: Extract<Decision, { kind: 'exclude
   if (rows.length === 0)
     throw new EngineError(
       'INVALID_INPUT',
-      'Every chosen row is already excluded.',
-      'Choose rows that are still included.',
+      tx`Every chosen row is already excluded.`,
+      tx`Choose rows that are still included.`,
     );
   return { action: 'rows.exclude', target: { datasetId: ds.id }, reason, payload: { rows, count: rows.length } };
 }
@@ -281,15 +284,20 @@ function excludeDraft(state: ProjectState, d: Extract<Decision, { kind: 'exclude
 function commentDraft(state: ProjectState, d: Extract<Decision, { kind: 'comment_issue' }>): AuditDraft {
   const { ds } = issueOf(state, d.issueId);
   const text = d.text.trim();
-  if (text === '') throw new EngineError('INVALID_INPUT', 'The comment is empty.', 'Type a comment.');
+  if (text === '') throw new EngineError('INVALID_INPUT', tx`The comment is empty.`, tx`Type a comment.`);
   return { action: 'issue.comment', target: { datasetId: ds.id, issueId: d.issueId }, new: text };
 }
 
 export function checkOverrideValue(property: OverridableProperty, value: JsonValue): void {
   const bad = (what: string) =>
-    new EngineError('INVALID_INPUT', `${JSON.stringify(value)} is not a valid ${what}.`, `Choose a valid ${what}.`, {
-      property,
-    });
+    new EngineError(
+      'INVALID_INPUT',
+      tx`${JSON.stringify(value)} is not a valid ${what}.`,
+      tx`Choose a valid ${what}.`,
+      {
+        property,
+      },
+    );
   switch (property) {
     case 'name':
       if (typeof value !== 'string' || value.trim() === '') throw bad('column name');
@@ -301,8 +309,8 @@ export function checkOverrideValue(property: OverridableProperty, value: JsonVal
       if (value !== null && (typeof value !== 'string' || getUnit(value) === undefined)) {
         throw new EngineError(
           'UNIT_UNKNOWN',
-          `The unit ${JSON.stringify(value)} is not in the unit registry.`,
-          'Choose a unit from the list.',
+          tx`The unit ${JSON.stringify(value)} is not in the unit registry.`,
+          tx`Choose a unit from the list.`,
           { unit: value },
         );
       }
@@ -343,8 +351,8 @@ function overrideDraft(state: ProjectState, d: Extract<Decision, { kind: 'overri
     if (plan === undefined)
       throw new EngineError(
         'NOT_FOUND',
-        `Dataset ${ds.id} has no column ${String(d.columnId)}.`,
-        'Choose a listed column.',
+        tx`Dataset ${ds.id} has no column ${String(d.columnId)}.`,
+        tx`Choose a listed column.`,
       );
     old = (
       d.property === 'name'
@@ -377,8 +385,8 @@ function requireNoWork(ds: DatasetState, property: OverridableProperty): void {
   if (!hasWork(ds)) return;
   throw new EngineError(
     'INVALID_INPUT',
-    `Changing the ${property} reads the file into different rows, and this dataset already has edits, exclusions or steps.`,
-    'Import the file again as a new dataset with this setting, so the existing work is kept.',
+    tx`Changing the ${property} reads the file into different rows, and this dataset already has edits, exclusions or steps.`,
+    tx`Import the file again as a new dataset with this setting, so the existing work is kept.`,
     { property },
   );
 }
@@ -403,8 +411,8 @@ export function requireStepsBuild(ds: DatasetState, steps: DatasetState['steps']
     });
     throw new EngineError(
       'INVALID_INPUT',
-      `${what} would break step ${later?.id ?? 'a later step'}, which uses a column it creates.`,
-      `Remove step ${later?.id ?? 'the later step'} first.`,
+      tx`${what} would break step ${later?.id ?? 'a later step'}, which uses a column it creates.`,
+      tx`Remove step ${later?.id ?? 'the later step'} first.`,
       { step: later?.id ?? null, cause: e instanceof Error ? e.message : String(e) },
     );
   }
@@ -428,15 +436,14 @@ function areaDraft(state: ProjectState, d: Extract<Decision, { kind: 'set_projec
     if (!valid)
       throw new EngineError(
         'INVALID_INPUT',
-        'The project area is not a valid longitude/latitude box.',
-        'Enter west, south, east and north in degrees (south ≤ north).',
+        tx`The project area is not a valid longitude/latitude box.`,
+        tx`Enter west, south, east and north in degrees (south ≤ north).`,
       );
   }
   return { action: 'project.area', target: {}, old: state.projectArea, new: b, reason };
 }
 
-const CONVENTIONS_FIX =
-  'Choose each convention from its list or leave it unset, and give a tonne-to-energy factor greater than 0 with its unit and its source.';
+const CONVENTIONS_FIX = tx`Choose each convention from its list or leave it unset, and give a tonne-to-energy factor greater than 0 with its unit and its source.`;
 
 /** The conventions as they are recorded: their members in one order, the factor's source trimmed. */
 export function recordedConventions(c: Conventions): Conventions {
@@ -458,17 +465,17 @@ function assignDraft(state: ProjectState, d: Extract<Decision, { kind: 'assign_i
   if (next !== null && (typeof next !== 'string' || next === '' || next.length > ASSIGNEE_MAX_LENGTH)) {
     throw new EngineError(
       'INVALID_INPUT',
-      `An assignee is a name of 1 to ${ASSIGNEE_MAX_LENGTH} characters, or no one.`,
-      'Type the name of the person to assign the issue to, or choose no one.',
+      tx`An assignee is a name of 1 to ${ASSIGNEE_MAX_LENGTH} characters, or no one.`,
+      tx`Type the name of the person to assign the issue to, or choose no one.`,
     );
   }
   if (next === st.assignee) {
     throw next === null
-      ? new EngineError('INVALID_INPUT', 'The issue is not assigned to anyone.', 'Choose someone to assign it to.')
+      ? new EngineError('INVALID_INPUT', tx`The issue is not assigned to anyone.`, tx`Choose someone to assign it to.`)
       : new EngineError(
           'INVALID_INPUT',
-          `The issue is already assigned to ${next}.`,
-          'Choose someone else, or close the dialog.',
+          tx`The issue is already assigned to ${next}.`,
+          tx`Choose someone else, or close the dialog.`,
         );
   }
   return {
@@ -486,15 +493,15 @@ function signOffDraft(state: ProjectState, d: Extract<Decision, { kind: 'sign_of
   if (!(SIGN_OFF_STATUSES as readonly unknown[]).includes(d.status)) {
     throw new EngineError(
       'INVALID_INPUT',
-      `The sign-off status ${JSON.stringify(d.status)} is not "approved" or "changes_requested".`,
-      'Approve the dataset, or request changes.',
+      tx`The sign-off status ${JSON.stringify(d.status)} is not "approved" or "changes_requested".`,
+      tx`Approve the dataset, or request changes.`,
     );
   }
   if (!ds.checked) {
     throw new EngineError(
       'INVALID_INPUT',
-      `${ds.dataset.schema.name} has not been checked, so it cannot be signed off.`,
-      'Ask the analyst to run the checks first.',
+      tx`${ds.dataset.schema.name} has not been checked, so it cannot be signed off.`,
+      tx`Ask the analyst to run the checks first.`,
     );
   }
   const previous = signOffsOf(state.log.entries()).get(ds.id)?.at(-1)?.status ?? null;
@@ -505,14 +512,14 @@ function conventionsDraft(state: ProjectState, d: Extract<Decision, { kind: 'set
   const reason = requireReason(d.reason);
   const problem = conventionsProblem(d.conventions);
   if (problem !== null) {
-    throw new EngineError('INVALID_INPUT', `The conventions are not valid: ${problem}.`, CONVENTIONS_FIX);
+    throw new EngineError('INVALID_INPUT', tx`The conventions are not valid: ${problem}.`, CONVENTIONS_FIX);
   }
   const next = recordedConventions(d.conventions);
   if (canonicalJson(next as unknown as JsonValue) === canonicalJson(state.conventions as unknown as JsonValue)) {
     throw new EngineError(
       'INVALID_INPUT',
-      'The project already works to these conventions.',
-      'Change at least one convention, or close the dialog.',
+      tx`The project already works to these conventions.`,
+      tx`Change at least one convention, or close the dialog.`,
     );
   }
   return {
@@ -527,34 +534,34 @@ function conventionsDraft(state: ProjectState, d: Extract<Decision, { kind: 'set
 function contractDraft(state: ProjectState, d: Extract<Decision, { kind: 'set_contract' }>): AuditDraft {
   const reason = requireReason(d.reason);
   if (typeof d.name !== 'string' || d.name.trim() === '') {
-    throw new EngineError('INVALID_INPUT', 'Name the contract.', "Type the contract's name.");
+    throw new EngineError('INVALID_INPUT', tx`Name the contract.`, tx`Type the contract's name.`);
   }
   const name = d.name.trim();
   if (name.length > MAX_CONTRACT_NAME) {
     throw new EngineError(
       'INVALID_INPUT',
-      `The contract's name is longer than ${MAX_CONTRACT_NAME} characters.`,
-      'Shorten the name.',
+      tx`The contract's name is longer than ${MAX_CONTRACT_NAME} characters.`,
+      tx`Shorten the name.`,
     );
   }
   const existing = state.contracts.find((c) => c.name === name);
   if (d.conventions === null) {
     if (existing === undefined) {
-      throw new EngineError('NOT_FOUND', `There is no contract named ${name}.`, 'Choose a listed contract.');
+      throw new EngineError('NOT_FOUND', tx`There is no contract named ${name}.`, tx`Choose a listed contract.`);
     }
     const under = [...state.datasets.values()].find((x) => x.contract === name);
     if (under !== undefined) {
       throw new EngineError(
         'INVALID_INPUT',
-        `Dataset ${under.id} works to contract ${name}, so the contract cannot be removed.`,
-        "Place the dataset under another contract or the project's conventions first.",
+        tx`Dataset ${under.id} works to contract ${name}, so the contract cannot be removed.`,
+        tx`Place the dataset under another contract or the project's conventions first.`,
       );
     }
     return { action: 'contract.set', target: {}, old: existing as unknown as JsonValue, new: null, reason };
   }
   const problem = conventionsProblem(d.conventions);
   if (problem !== null) {
-    throw new EngineError('INVALID_INPUT', `The conventions are not valid: ${problem}.`, CONVENTIONS_FIX);
+    throw new EngineError('INVALID_INPUT', tx`The conventions are not valid: ${problem}.`, CONVENTIONS_FIX);
   }
   const next = { name, conventions: recordedConventions(d.conventions) };
   if (
@@ -564,8 +571,8 @@ function contractDraft(state: ProjectState, d: Extract<Decision, { kind: 'set_co
   ) {
     throw new EngineError(
       'INVALID_INPUT',
-      `Contract ${name} already works to these conventions.`,
-      'Change at least one convention, or close the dialog.',
+      tx`Contract ${name} already works to these conventions.`,
+      tx`Change at least one convention, or close the dialog.`,
     );
   }
   return {
@@ -582,13 +589,17 @@ function assignContractDraft(state: ProjectState, d: Extract<Decision, { kind: '
   const ds = datasetOf(state, d.datasetId);
   const contract = d.contract;
   if (contract !== null && !state.contracts.some((c) => c.name === contract)) {
-    throw new EngineError('NOT_FOUND', `There is no contract named ${String(contract)}.`, 'Choose a listed contract.');
+    throw new EngineError(
+      'NOT_FOUND',
+      tx`There is no contract named ${String(contract)}.`,
+      tx`Choose a listed contract.`,
+    );
   }
   if (ds.contract === contract) {
     throw new EngineError(
       'INVALID_INPUT',
-      `Dataset ${ds.id} already works to ${contract === null ? "the project's conventions" : `contract ${contract}`}.`,
-      'Choose another contract, or close the dialog.',
+      tx`Dataset ${ds.id} already works to ${contract === null ? "the project's conventions" : `contract ${contract}`}.`,
+      tx`Choose another contract, or close the dialog.`,
     );
   }
   return { action: 'dataset.contract', target: { datasetId: ds.id }, old: ds.contract, new: contract, reason };
@@ -598,17 +609,17 @@ function revertDraft(state: ProjectState, d: Extract<Decision, { kind: 'revert' 
   const reason = requireReason(d.reason);
   const target = state.log.get(d.seq);
   if (target === undefined)
-    throw new EngineError('NOT_FOUND', `There is no audit entry ${d.seq}.`, 'Choose an entry from the log.');
+    throw new EngineError('NOT_FOUND', tx`There is no audit entry ${d.seq}.`, tx`Choose an entry from the log.`);
   if (!REVERTIBLE.has(target.action)) {
     throw new EngineError(
       'INVALID_INPUT',
-      `A ${target.action} entry cannot be reverted.`,
-      'Revert an edit, acceptance, exclusion, step, override or project-area change.',
+      tx`A ${target.action} entry cannot be reverted.`,
+      tx`Revert an edit, acceptance, exclusion, step, override or project-area change.`,
       { seq: d.seq },
     );
   }
   if (state.reverted.has(d.seq))
-    throw new EngineError('INVALID_INPUT', `Entry ${d.seq} is already reverted.`, 'Choose another entry.');
+    throw new EngineError('INVALID_INPUT', tx`Entry ${d.seq} is already reverted.`, tx`Choose another entry.`);
   requireRevertible(state, target);
   return {
     action: 'entry.revert',
@@ -628,8 +639,8 @@ function requireRevertible(state: ProjectState, target: AuditEntry): void {
     if (under !== undefined) {
       throw new EngineError(
         'INVALID_INPUT',
-        `Dataset ${under.id} works to contract ${added ?? ''}, which the revert would remove.`,
-        "Place the dataset under another contract or the project's conventions first.",
+        tx`Dataset ${under.id} works to contract ${added ?? ''}, which the revert would remove.`,
+        tx`Place the dataset under another contract or the project's conventions first.`,
       );
     }
     return;
@@ -637,8 +648,8 @@ function requireRevertible(state: ProjectState, target: AuditEntry): void {
   if (ds === undefined)
     throw new EngineError(
       'NOT_FOUND',
-      `The dataset of entry ${target.seq} is no longer in the project.`,
-      'Choose another entry.',
+      tx`The dataset of entry ${target.seq} is no longer in the project.`,
+      tx`Choose another entry.`,
     );
   switch (target.action) {
     case 'cell.edit': {
@@ -646,8 +657,8 @@ function requireRevertible(state: ProjectState, target: AuditEntry): void {
       if (edit?.seq !== target.seq) {
         throw new EngineError(
           'INVALID_INPUT',
-          `A later change (entry ${edit?.seq ?? 'unknown'}) replaced the value entry ${target.seq} wrote.`,
-          'Revert the later change first, or edit the cell again.',
+          tx`A later change (entry ${edit?.seq ?? 'unknown'}) replaced the value entry ${target.seq} wrote.`,
+          tx`Revert the later change first, or edit the cell again.`,
           { seq: target.seq, current: edit?.seq ?? null },
         );
       }
@@ -657,8 +668,8 @@ function requireRevertible(state: ProjectState, target: AuditEntry): void {
       if (!ds.steps.some((s) => s.id === target.target.stepId)) {
         throw new EngineError(
           'INVALID_INPUT',
-          `Step ${String(target.target.stepId)} has already been removed.`,
-          'Choose another entry.',
+          tx`Step ${String(target.target.stepId)} has already been removed.`,
+          tx`Choose another entry.`,
         );
       }
       requireStepsBuild(
@@ -678,8 +689,8 @@ function requireRevertible(state: ProjectState, target: AuditEntry): void {
       if (old !== null && !state.contracts.some((c) => c.name === old)) {
         throw new EngineError(
           'INVALID_INPUT',
-          `Contract ${old} no longer exists, so dataset ${ds.id} cannot go back under it.`,
-          'Choose another entry.',
+          tx`Contract ${old} no longer exists, so dataset ${ds.id} cannot go back under it.`,
+          tx`Choose another entry.`,
         );
       }
       return;

@@ -2,7 +2,15 @@
  * The rule runner: selects columns, runs each rule's check over the working view, honours cancel
  * and reports progress. Rules of kind 'system' are raised by the engine itself and skipped here.
  */
-import { EngineError, type ColumnId, type DatasetId, type IssueDraft, type JsonValue, type RulePack } from '@tw/model';
+import {
+  EngineError,
+  type ColumnId,
+  type DatasetId,
+  type IssueDraft,
+  type JsonValue,
+  type RulePack,
+  tx,
+} from '@tw/model';
 import { CHECKS } from './checks';
 import type { RuleContext } from './context';
 import { renderMessage } from './message';
@@ -10,7 +18,7 @@ import { findRule, SYSTEM_RULES } from './packs';
 import { selectColumns } from './select';
 
 function cancelled(): EngineError {
-  return new EngineError('CANCELLED', 'The check run was cancelled.', 'Run the checks again when you are ready.');
+  return new EngineError('CANCELLED', tx`The check run was cancelled.`, tx`Run the checks again when you are ready.`);
 }
 
 /** Lets queued messages (such as a cancel request) through between rules. */
@@ -53,8 +61,8 @@ export function systemIssue(
   if (found === undefined) {
     throw new EngineError(
       'NOT_FOUND',
-      `There is no system rule ${ruleId}.`,
-      'Use a rule ID from the tracewell.system pack.',
+      tx`There is no system rule ${ruleId}.`,
+      tx`Use a rule ID from the tracewell.system pack.`,
       {
         ruleId,
       },

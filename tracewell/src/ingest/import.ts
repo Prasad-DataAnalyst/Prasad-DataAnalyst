@@ -21,6 +21,7 @@ import {
   type JsonValue,
   type Sha256Hex,
   type TableSchema,
+  tx,
 } from '@tw/model';
 import { importerFor } from './format';
 import { geometryColumnOf, rowParser } from './options';
@@ -45,7 +46,7 @@ export interface ImportOutcome {
 }
 
 function cancelled(): EngineError {
-  return new EngineError('CANCELLED', 'The import was cancelled.', 'Start the import again when you are ready.');
+  return new EngineError('CANCELLED', tx`The import was cancelled.`, tx`Start the import again when you are ready.`);
 }
 
 /** Wraps a source so that whatever the reader streams is also hashed, counting the bytes seen. */
@@ -172,8 +173,8 @@ export async function importSource(
   if ('fileId' in spec && spec.fileId !== digest) {
     throw new EngineError(
       'INVALID_INPUT',
-      `The file ${spec.fileName} is not the file this import was planned for (its SHA-256 differs).`,
-      'Import the file again so the plan matches its contents.',
+      tx`The file ${spec.fileName} is not the file this import was planned for (its SHA-256 differs).`,
+      tx`Import the file again so the plan matches its contents.`,
       { expected: spec.fileId, actual: digest },
     );
   }
@@ -210,8 +211,8 @@ export async function reparseColumn(
   if (plan === undefined) {
     throw new EngineError(
       'NOT_FOUND',
-      `There is no column ${columnId} in dataset ${ds.schema.datasetId}.`,
-      'Choose a listed column.',
+      tx`There is no column ${columnId} in dataset ${ds.schema.datasetId}.`,
+      tx`Choose a listed column.`,
       {
         columnId,
       },
@@ -231,8 +232,8 @@ export async function reparseColumn(
   if (cells.length !== ds.rowCount) {
     throw new EngineError(
       'INTERNAL',
-      `Re-reading ${spec.fileName} gave ${cells.length} rows instead of ${ds.rowCount}.`,
-      'Import the file again.',
+      tx`Re-reading ${spec.fileName} gave ${cells.length} rows instead of ${ds.rowCount}.`,
+      tx`Import the file again.`,
       { expected: ds.rowCount, actual: cells.length },
     );
   }

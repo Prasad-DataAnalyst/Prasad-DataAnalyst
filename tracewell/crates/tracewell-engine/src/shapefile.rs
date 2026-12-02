@@ -14,6 +14,7 @@ use crate::import::quote_ident;
 use crate::json::{J, parse};
 use crate::parse::Kind;
 use crate::stream::each_batch;
+use crate::tx;
 use duckdb::Connection;
 use serde_json::{Value, json};
 use std::fs::File;
@@ -752,11 +753,11 @@ fn prepare(
     dbf_columns: &[usize],
 ) -> Result<(ShapeSource, Analysis, Vec<DbfField>)> {
     let source = shape_source(columns, spatial)
-        .ok_or_else(|| EngineError::internal("The Shapefile has no shapes to write."))?;
+        .ok_or_else(|| EngineError::internal(tx!("The Shapefile has no shapes to write.")))?;
     let (survey, _, widths) = survey(conn, view, columns, source, dbf_columns)?;
     let shapes = survey
         .finish()
-        .map_err(|why| EngineError::new("EXPORT_REFUSED", why, "Export as GeoJSON."))?;
+        .map_err(|why| EngineError::new("EXPORT_REFUSED", why, tx!("Export as GeoJSON.")))?;
     Ok((source, shapes, fields_of(columns, dbf_columns, &widths)))
 }
 
@@ -893,8 +894,8 @@ pub fn write(
         if number % 4096 == 0 && cancel.load(std::sync::atomic::Ordering::Relaxed) {
             return Err(EngineError::new(
                 "CANCELLED",
-                "The export was cancelled.",
-                "Start the export again when you are ready.",
+                tx!("The export was cancelled."),
+                tx!("Start the export again when you are ready."),
             ));
         }
         let parts = shape_record(
@@ -989,7 +990,7 @@ pub fn write(
 // ---------------------------------------------------------------------------------------------
 // The reader and the read-back (shapefile-reader.ts, readback.ts readShapefile)
 
-fn format_error(message: impl Into<String>) -> EngineError {
+fn format_error(message: impl Into<crate::error::Text>) -> EngineError {
     EngineError::new("FORMAT", message, "")
 }
 
@@ -1029,7 +1030,7 @@ struct MainHeader {
 
 fn read_main_header(r: &mut Reader) -> Result<MainHeader> {
     if r.len < 100 {
-        return Err(format_error("it is shorter than its 100-byte header"));
+        return Err(format_error(tx!("it is shorter than its 100-byte header")));
     }
     let h = r.bytes(100)?;
     let be = |o: usize| i32::from_be_bytes(h[o..o + 4].try_into().unwrap_or_default());
@@ -1057,22 +1058,25 @@ struct ShpRecord {
 fn read_record(r: &mut Reader) -> Result<ShpRecord> {
     let start = r.at;
     if start + 8 > r.len {
-        return Err(format_error(format!(
-            "a record header at byte {start} is cut off"
+        return Err(format_error(tx!(
+            "a record header at byte {} is cut off",
+            start
         )));
     }
     let h = r.bytes(8)?;
     let number = i32::from_be_bytes(h[0..4].try_into().unwrap_or_default());
     let words = i32::from_be_bytes(h[4..8].try_into().unwrap_or_default()) as i64;
     if words < 2 || start + 8 + words as u64 * 2 > r.len {
-        return Err(format_error(format!(
-            "a record at byte {start} runs past the end of the file"
+        return Err(format_error(tx!(
+            "a record at byte {} runs past the end of the file",
+            start
         )));
     }
     let c = r.bytes(words as usize * 2)?;
     let short = || {
-        format_error(format!(
-            "a record at byte {start} is shorter than its shape needs"
+        format_error(tx!(
+            "a record at byte {} is shorter than its shape needs",
+            start
         ))
     };
     let f64_at = |o: usize| -> Result<f64> {
@@ -1117,8 +1121,9 @@ fn read_record(r: &mut Reader) -> Result<ShpRecord> {
     ]
     .contains(&typ)
     {
-        return Err(format_error(format!(
-            "a record has shape type {typ}, which this reader does not know"
+        return Err(format_error(tx!(
+            "a record has shape type {}, which this reader does not know",
+            typ
         )));
     }
     let bbox = [f64_at(4)?, f64_at(12)?, f64_at(20)?, f64_at(28)?];
@@ -1127,7 +1132,7 @@ fn read_record(r: &mut Reader) -> Result<ShpRecord> {
     let num_parts = if multipoint { 1 } else { i32_at(36)? };
     let num_points = i32_at(if multipoint { 36 } else { 40 })?;
     if num_parts < 0 || num_points < 0 {
-        return Err(format_error("a record has a negative count"));
+        return Err(format_error(tx!("a record has a negative count")));
     }
     let parts_at = if multipoint { 40 } else { 44 };
     let starts: Vec<i32> = if multipoint {
@@ -1163,9 +1168,9 @@ fn read_record(r: &mut Reader) -> Result<ShpRecord> {
     for (i, &s) in starts.iter().enumerate() {
         let e = starts.get(i + 1).copied().unwrap_or(num_points);
         if s < 0 || e < s || e > num_points {
-            return Err(format_error(
-                "a record has parts that do not divide its points",
-            ));
+            return Err(format_error(tx!(
+                "a record has parts that do not divide its points"
+            )));
         }
         parts.push(xy[s as usize..e as usize].to_vec());
     }
@@ -1192,16 +1197,16 @@ struct DbfReader {
 fn read_dbf_header(path: &Path) -> Result<DbfReader> {
     let mut r = Reader::open(path)?;
     if r.len < 33 {
-        return Err(format_error("it is shorter than a dBASE header"));
+        return Err(format_error(tx!("it is shorter than a dBASE header")));
     }
     let h = r.bytes(32)?;
     let records = u32::from_le_bytes(h[4..8].try_into().unwrap_or_default()) as u64;
     let header_length = u16::from_le_bytes(h[8..10].try_into().unwrap_or_default()) as u64;
     let record_length = u16::from_le_bytes(h[10..12].try_into().unwrap_or_default()) as u64;
     if header_length < 33 || header_length > r.len {
-        return Err(format_error(
-            "its field list does not end with the 0x0D terminator",
-        ));
+        return Err(format_error(tx!(
+            "its field list does not end with the 0x0D terminator"
+        )));
     }
     let rest = r.bytes(header_length as usize - 32)?;
     let mut fields = Vec::new();
@@ -1217,20 +1222,22 @@ fn read_dbf_header(path: &Path) -> Result<DbfReader> {
         at += 32;
     }
     if rest.last() != Some(&0x0d) {
-        return Err(format_error(
-            "its field list does not end with the 0x0D terminator",
-        ));
+        return Err(format_error(tx!(
+            "its field list does not end with the 0x0D terminator"
+        )));
     }
     let width = 1 + fields.iter().map(|f| f.width as u64).sum::<u64>();
     if width != record_length {
-        return Err(format_error(format!(
-            "its fields add up to {width} bytes per record, not the {record_length} it states"
+        return Err(format_error(tx!(
+            "its fields add up to {} bytes per record, not the {} it states",
+            width,
+            record_length
         )));
     }
     if header_length + records * record_length > r.len {
-        return Err(format_error(
-            "it holds fewer records than its header states",
-        ));
+        return Err(format_error(tx!(
+            "it holds fewer records than its header states"
+        )));
     }
     Ok(DbfReader { r, records, fields })
 }

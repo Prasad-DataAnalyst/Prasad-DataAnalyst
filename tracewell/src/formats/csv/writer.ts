@@ -7,6 +7,7 @@
  * a row of one empty field (a blank line, which many readers skip) and a leading U+FEFF in the
  * first field (which readers take for a byte-order mark and drop).
  */
+import { tx } from '@tw/model';
 import { invalidArgument } from './errors';
 
 export interface CsvWriteOptions {
@@ -22,7 +23,7 @@ const CHUNK_CHARS = 1 << 20;
 
 function checkDelimiter(delimiter: string): void {
   if (delimiter.length !== 1 || delimiter === '"' || delimiter === '\r' || delimiter === '\n') {
-    throw invalidArgument(`${JSON.stringify(delimiter)} cannot be a CSV delimiter: it must be one character.`, {
+    throw invalidArgument(tx`${JSON.stringify(delimiter)} cannot be a CSV delimiter: it must be one character.`, {
       delimiter,
     });
   }
@@ -45,12 +46,12 @@ export function csvEscape(field: string, delimiter: string): string {
 
 function checkOptions(o: CsvWriteOptions): void {
   if (o.delimiter !== undefined && o.delimiter !== ',') {
-    throw invalidArgument(`The CSV writer only writes commas, not ${JSON.stringify(o.delimiter)}.`, {
+    throw invalidArgument(tx`The CSV writer only writes commas, not ${JSON.stringify(o.delimiter)}.`, {
       delimiter: String(o.delimiter),
     });
   }
   if (o.lineEnding !== undefined && o.lineEnding !== '\r\n' && o.lineEnding !== '\n') {
-    throw invalidArgument('The CSV line ending must be CRLF or LF.', { lineEnding: String(o.lineEnding) });
+    throw invalidArgument(tx`The CSV line ending must be CRLF or LF.`, { lineEnding: String(o.lineEnding) });
   }
 }
 
@@ -102,7 +103,7 @@ class RecordWriter {
 
   #widthError(found: number, index: number): Error {
     const what = index === 0 ? 'The header' : `Row ${index}`;
-    return invalidArgument(`${what} has ${found} fields, but the CSV has ${this.#width} columns.`, {
+    return invalidArgument(tx`${what} has ${found} fields, but the CSV has ${this.#width} columns.`, {
       row: index,
       expected: this.#width,
       found,
@@ -114,7 +115,7 @@ class RecordWriter {
 export function writeCsv(header: string[], rows: Iterable<string[]>, o: CsvWriteOptions = {}): Uint8Array {
   checkOptions(o);
   if (header.length === 0) {
-    throw invalidArgument('A CSV needs at least one column, but the header is empty.');
+    throw invalidArgument(tx`A CSV needs at least one column, but the header is empty.`);
   }
   const writer = new RecordWriter(header.length, o.delimiter ?? ',', o.lineEnding ?? '\r\n', o.bom ?? false);
   writer.write(header, 0);

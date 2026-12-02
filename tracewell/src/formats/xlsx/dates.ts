@@ -7,7 +7,7 @@
  *   - the 1904 system (old Mac workbooks, workbookPr date1904): days since 1904-01-01.
  * Times are rounded to the millisecond, the precision of DateTimeCell (SAD section 9.4).
  */
-import { EngineError, isDateCell, isDateTimeCell, type DateCell, type DateTimeCell } from '@tw/model';
+import { EngineError, isDateCell, isDateTimeCell, type DateCell, type DateTimeCell, tx } from '@tw/model';
 import { invalidArgument } from './errors';
 import type { DateFormatKind } from './numfmt';
 
@@ -53,7 +53,7 @@ function dateTimeCellAt(unixMs: number): DateTimeCell {
 export function serialToCell(serial: number, date1904: boolean): DateCell | DateTimeCell {
   const unixMs = serialToUnixMs(serial, date1904);
   if (unixMs === null) {
-    throw invalidArgument(`The serial ${String(serial)} is not an Excel date between 1900 and 9999.`, {
+    throw invalidArgument(tx`The serial ${String(serial)} is not an Excel date between 1900 and 9999.`, {
       serial: String(serial),
     });
   }
@@ -95,7 +95,7 @@ function unixMsOf(v: DateCell | DateTimeCell): number | null {
 export function cellToSerial(v: DateCell | DateTimeCell): number {
   const unixMs = unixMsOf(v);
   if (unixMs === null) {
-    throw invalidArgument('The value is not a date (YYYY-MM-DD) or an instant (YYYY-MM-DDTHH:mm:ss.sssZ).');
+    throw invalidArgument(tx`The value is not a date (YYYY-MM-DD) or an instant (YYYY-MM-DDTHH:mm:ss.sssZ).`);
   }
   const unixDays = Math.floor(unixMs / MS_PER_DAY);
   const msOfDay = unixMs - unixDays * MS_PER_DAY;
@@ -105,8 +105,8 @@ export function cellToSerial(v: DateCell | DateTimeCell): number {
     const text = isDateCell(v) ? v.date : (v as DateTimeCell).datetime;
     throw new EngineError(
       'INVALID_INPUT',
-      `Excel cannot store ${text}: its dates start on 1900-01-01.`,
-      'Export this data with the CSV profile, which keeps every date, or exclude the rows dated before 1900.',
+      tx`Excel cannot store ${text}: its dates start on 1900-01-01.`,
+      tx`Export this data with the CSV profile, which keeps every date, or exclude the rows dated before 1900.`,
       { value: text },
     );
   }

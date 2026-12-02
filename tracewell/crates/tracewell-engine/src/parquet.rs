@@ -13,6 +13,7 @@
 use crate::error::{EngineError, Result};
 use crate::import::{quote_ident, quote_text};
 use crate::parse::Raw;
+use crate::tx;
 use duckdb::Connection;
 use duckdb::types::{TimeUnit, ValueRef};
 use serde_json::{Value, json};
@@ -73,8 +74,10 @@ pub struct Meta {
 fn not_parquet(reason: impl std::fmt::Display) -> EngineError {
     EngineError::new(
         "PARSE_FAILED",
-        format!("The file could not be read as Parquet: {reason}"),
-        "Check that the file is a complete Parquet file (it ends with the PAR1 marker), or write it again from the system that produced it.",
+        tx!("The file could not be read as Parquet: {}", reason),
+        tx!(
+            "Check that the file is a complete Parquet file (it ends with the PAR1 marker), or write it again from the system that produced it."
+        ),
     )
 }
 

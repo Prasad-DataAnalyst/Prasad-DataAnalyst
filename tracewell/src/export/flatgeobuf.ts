@@ -16,7 +16,7 @@ import {
   type FgbWriteFeature,
   type FgbWriteValue,
 } from '@tw/formats-flatgeobuf';
-import { EngineError, type CellValue, type ColumnSchema, type Geometry, type Position } from '@tw/model';
+import { EngineError, type CellValue, type ColumnSchema, type Geometry, type Position, tx } from '@tw/model';
 import { crsDefinition } from '@tw/geo';
 import type { View } from '@tw/table';
 import { headerFor } from './profiles';
@@ -135,8 +135,8 @@ export function analyseFgb(view: View, source: ShapeSource): FgbAnalysis {
 function mismatch(column: ColumnSchema, v: CellValue): EngineError {
   return new EngineError(
     'INTERNAL',
-    `The value ${JSON.stringify(v)} in column "${column.name}" is not a ${column.type.value} value, so it cannot be written to FlatGeobuf.`,
-    'Report this problem; the export was not written.',
+    tx`The value ${JSON.stringify(v)} in column "${column.name}" is not a ${column.type.value} value, so it cannot be written to FlatGeobuf.`,
+    tx`Report this problem; the export was not written.`,
   );
 }
 

@@ -17,6 +17,7 @@ use crate::import::{quote_ident, quote_text};
 use crate::json::J;
 use crate::parse::Kind;
 use crate::stream::each_batch;
+use crate::tx;
 use crate::units::REGISTRY_JSON;
 use crate::xlsx::writer::{
     Column as SheetColumn, EXCEL_MAX_CELL_CHARS, EXCEL_MAX_DATA_ROWS, SheetWriter, write_book,
@@ -494,8 +495,8 @@ pub(crate) fn check(id: &str, ok: bool, detail: String, file: Option<&str>) -> V
 fn cancelled() -> EngineError {
     EngineError::new(
         "CANCELLED",
-        "The export was cancelled.",
-        "Start the export again when you are ready.",
+        tx!("The export was cancelled."),
+        tx!("Start the export again when you are ready."),
     )
 }
 
@@ -568,7 +569,7 @@ fn per_column<T: Send>(
     });
     results
         .into_iter()
-        .map(|r| r.unwrap_or_else(|| Err(EngineError::internal("A digest worker stopped."))))
+        .map(|r| r.unwrap_or_else(|| Err(EngineError::internal(tx!("A digest worker stopped.")))))
         .collect()
 }
 
@@ -597,8 +598,9 @@ fn scan_column(
             // The working file is written in row order and read back in it; excluded rows leave
             // gaps, but a row out of order would mean the digest compares the wrong rows.
             if rids.value(i) <= last {
-                return Err(EngineError::internal(format!(
-                    "The working table is out of row order after row {last} of column {}.",
+                return Err(EngineError::internal(tx!(
+                    "The working table is out of row order after row {} of column {}.",
+                    last,
                     c.id
                 )));
             }
@@ -1350,7 +1352,7 @@ fn read_back_csv(
                 Err(e) => {
                     return Err(EngineError::new(
                         "PARSE_FAILED",
-                        format!("The file is not valid UTF-8: {e}"),
+                        tx!("The file is not valid UTF-8: {}", e),
                         "",
                     ));
                 }
@@ -1364,7 +1366,7 @@ fn read_back_csv(
         if !carry.is_empty() {
             return Err(EngineError::new(
                 "PARSE_FAILED",
-                "The file is not valid UTF-8: it ends inside a character.",
+                tx!("The file is not valid UTF-8: it ends inside a character."),
                 "",
             ));
         }
@@ -1898,7 +1900,7 @@ fn write_geojson(
 ) -> Result<()> {
     let columns = &input.columns;
     let source = geometry_source(columns, &input.spatial)
-        .ok_or_else(|| EngineError::internal("The dataset has no geometries to write."))?;
+        .ok_or_else(|| EngineError::internal(tx!("The dataset has no geometries to write.")))?;
     let lat = columns.iter().position(|c| c.role == "latitude");
     let lon = columns.iter().position(|c| c.role == "longitude");
     let props: Vec<usize> = (0..columns.len())
@@ -2692,7 +2694,7 @@ pub fn build_export(
             DataKind::Parquet => write_parquet(conn, input, &path)?,
             DataKind::Pdf => {
                 let report = report.as_ref().ok_or_else(|| {
-                    EngineError::internal("The report was not laid out before it was written.")
+                    EngineError::internal(tx!("The report was not laid out before it was written."))
                 })?;
                 std::fs::write(&path, crate::pdf::write_pdf(&report.layout))?;
             }
@@ -2910,8 +2912,9 @@ pub fn build_export(
                     .find(|(p, _, _)| *p == path)
                     .map(|(_, sha, _)| sha);
                 if written != Some(&copied) {
-                    return Err(EngineError::internal(format!(
-                        "{path} changed while it was packaged."
+                    return Err(EngineError::internal(tx!(
+                        "{} changed while it was packaged.",
+                        path
                     )));
                 }
             }

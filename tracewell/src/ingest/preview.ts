@@ -19,6 +19,7 @@ import {
   type JsonValue,
   type RawRow,
   type SniffResult,
+  tx,
 } from '@tw/model';
 import { FORMAT_SNIFF_BYTES, detectFormat, importerFor } from './format';
 import { detectOptionsFor, rowParser } from './options';
@@ -98,8 +99,8 @@ async function sniffSource(src: ByteSource, options: FormatOptions | undefined):
   if (options.format !== sniff.options.format) {
     throw new EngineError(
       'FORMAT_UNSUPPORTED',
-      `The file was recognised as ${sniff.options.format.toUpperCase()}, so ${options.format.toUpperCase()} settings cannot be applied.`,
-      'Choose settings for the detected format, or check that the right file was selected.',
+      tx`The file was recognised as ${sniff.options.format.toUpperCase()}, so ${options.format.toUpperCase()} settings cannot be applied.`,
+      tx`Choose settings for the detected format, or check that the right file was selected.`,
       { detected: sniff.options.format, requested: options.format },
     );
   }

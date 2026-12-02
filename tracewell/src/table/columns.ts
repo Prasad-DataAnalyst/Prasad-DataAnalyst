@@ -16,6 +16,7 @@ import {
   type Geometry,
   type LogicalType,
   type RowId,
+  tx,
 } from '@tw/model';
 import { invalidArgument, notFound } from './errors';
 import { geometryBytes, RAW_ENTRY_BYTES, STRING_BYTES } from './memory';
@@ -134,7 +135,7 @@ abstract class BaseColumn implements ColumnData {
 
   protected check(r: RowId): void {
     if (!Number.isInteger(r) || r < 0 || r >= this.length) {
-      throw notFound(`Row ${String(r)} does not exist in column ${this.id}, which has ${this.length} rows.`, {
+      throw notFound(tx`Row ${String(r)} does not exist in column ${this.id}, which has ${this.length} rows.`, {
         column: this.id,
         row: Number.isFinite(r) ? r : String(r),
       });
@@ -269,19 +270,19 @@ export abstract class ColumnWriter {
   check(cell: CellParse): void {
     const r = this.length;
     if (!cell.ok) {
-      if (typeof cell.raw !== 'string') throw invalidArgument(`A failed cell in column ${this.id} has no raw text.`);
+      if (typeof cell.raw !== 'string') throw invalidArgument(tx`A failed cell in column ${this.id} has no raw text.`);
       return;
     }
     const { value, nullMarker } = cell;
     if (nullMarker !== undefined && (value !== null || typeof nullMarker !== 'string')) {
-      throw invalidArgument(`Row ${r} of column ${this.id} names a null marker but carries a value.`, {
+      throw invalidArgument(tx`Row ${r} of column ${this.id} names a null marker but carries a value.`, {
         column: this.id,
         row: r,
       });
     }
     if (value !== null && !this.fits(value)) {
       throw invalidArgument(
-        `Row ${r} of column ${this.id} holds ${preview(value)}, which is not a valid ${this.type} value.`,
+        tx`Row ${r} of column ${this.id} holds ${preview(value)}, which is not a valid ${this.type} value.`,
         { column: this.id, row: r, type: this.type },
       );
     }
@@ -457,7 +458,7 @@ export function columnWriter(id: ColumnId, type: LogicalType): ColumnWriter {
     case 'geometry':
       return new GeometryWriter(id);
     default:
-      throw invalidArgument(`Column ${id} has the unknown type ${JSON.stringify(type)}.`);
+      throw invalidArgument(tx`Column ${id} has the unknown type ${JSON.stringify(type)}.`);
   }
 }
 

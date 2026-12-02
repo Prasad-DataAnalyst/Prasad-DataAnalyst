@@ -30,6 +30,7 @@ import {
   type Severity,
   type TableSchema,
   type UserProfile,
+  tx,
 } from '@tw/model';
 import {
   assumptionsOf,
@@ -119,8 +120,8 @@ export class StubProject {
     if (this.readOnly) {
       throw new EngineError(
         'READ_ONLY_PROJECT',
-        'This project is open read-only because it failed an integrity check.',
-        'Review the integrity report, then start a new project from the original files to make changes.',
+        tx`This project is open read-only because it failed an integrity check.`,
+        tx`Review the integrity report, then start a new project from the original files to make changes.`,
       );
     }
   }
@@ -141,7 +142,7 @@ export class StubProject {
   entry(seq: AuditSeq): AuditEntry {
     const found = this.audit[seq - 1];
     if (found === undefined) {
-      throw new EngineError('NOT_FOUND', `There is no audit entry ${seq}.`, 'Choose an entry from the audit log.');
+      throw new EngineError('NOT_FOUND', tx`There is no audit entry ${seq}.`, tx`Choose an entry from the audit log.`);
     }
     return found;
   }
@@ -168,8 +169,8 @@ export class StubProject {
     if (ds === undefined) {
       throw new EngineError(
         'NOT_FOUND',
-        `There is no dataset ${id} in this project.`,
-        'Choose a dataset from the project tree.',
+        tx`There is no dataset ${id} in this project.`,
+        tx`Choose a dataset from the project tree.`,
       );
     }
     return ds;
@@ -180,8 +181,8 @@ export class StubProject {
     if (issue === undefined) {
       throw new EngineError(
         'NOT_FOUND',
-        `There is no issue ${id} in this project.`,
-        'Run the checks again and choose an issue from the register.',
+        tx`There is no issue ${id} in this project.`,
+        tx`Run the checks again and choose an issue from the register.`,
       );
     }
     return issue;
@@ -281,8 +282,8 @@ export class StubProject {
     if (!Number.isInteger(rowId) || rowId < 0 || rowId >= rowCount()) {
       throw new EngineError(
         'NOT_FOUND',
-        `There is no row ${rowId} in this dataset.`,
-        'Choose a row shown in the grid.',
+        tx`There is no row ${rowId} in this dataset.`,
+        tx`Choose a row shown in the grid.`,
       );
     }
   }

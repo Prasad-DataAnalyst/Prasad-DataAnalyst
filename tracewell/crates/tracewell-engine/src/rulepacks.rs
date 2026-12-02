@@ -8,6 +8,7 @@
 use crate::canonical::{array_index, canonical_json, sha256_hex, stringify};
 use crate::error::{EngineError, Result};
 use crate::rules::{PackSet, base64_decode, check_packs};
+use crate::tx;
 use crate::units::is_js_space;
 use ed25519_dalek::{Signature, VerifyingKey};
 use regex::Regex;
@@ -152,8 +153,10 @@ impl Policy {
 
 fn policy_failed(why: &str) -> EngineError {
     EngineError::invalid(
-        format!("The rule-pack policy is not valid: {why}."),
-        "Correct the policy file, or ask the administrator for one that follows the policy format.",
+        tx!("The rule-pack policy is not valid: {}.", why),
+        tx!(
+            "Correct the policy file, or ask the administrator for one that follows the policy format."
+        ),
     )
 }
 
@@ -240,11 +243,12 @@ pub fn read_policy(path: Option<&Path>) -> Result<Policy> {
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Policy::default()),
         Err(e) => Err(EngineError::invalid(
-            format!(
-                "The rule-pack policy {} could not be read: {e}.",
-                path.display()
+            tx!(
+                "The rule-pack policy {} could not be read: {}.",
+                path.display(),
+                e
             ),
-            "Ask the administrator to check that the policy file can be read.",
+            tx!("Ask the administrator to check that the policy file can be read."),
         )),
     }
 }
@@ -380,7 +384,10 @@ pub struct Verified {
     pub info: Value,
 }
 
-fn refused(message: impl Into<String>, fix: impl Into<String>) -> EngineError {
+fn refused(
+    message: impl Into<crate::error::Text>,
+    fix: impl Into<crate::error::Text>,
+) -> EngineError {
     EngineError::invalid(message, fix)
 }
 
@@ -404,11 +411,11 @@ fn signature_valid(public_key: &str, signature: &str, message: &[u8]) -> bool {
 pub fn verify(bytes: &[u8], policy: &Policy, packs: &PackSet) -> Result<Verified> {
     if bytes.len() > RULEPACK_FILE_MAX_BYTES {
         return Err(refused(
-            format!(
+            tx!(
                 "The rule-pack file is larger than the {} MiB that is read.",
                 RULEPACK_FILE_MAX_BYTES >> 20
             ),
-            FIX_FILE,
+            tx!(FIX_FILE),
         ));
     }
     let v: Value = std::str::from_utf8(without_bom(bytes))
@@ -416,8 +423,8 @@ pub fn verify(bytes: &[u8], policy: &Policy, packs: &PackSet) -> Result<Verified
         .and_then(|t| serde_json::from_str(t).ok())
         .ok_or_else(|| {
             refused(
-                "The file is not a rule-pack: it is not JSON text in UTF-8.",
-                FIX_FILE,
+                tx!("The file is not a rule-pack: it is not JSON text in UTF-8."),
+                tx!(FIX_FILE),
             )
         })?;
     let publisher = &v["publisher"];
@@ -430,30 +437,41 @@ pub fn verify(bytes: &[u8], policy: &Policy, packs: &PackSet) -> Result<Verified
         && publisher.get("keyId").is_some_and(Value::is_string);
     if !envelope {
         return Err(refused(
-            "The file is not a Tracewell rule-pack (.twrules) of format 0.1.",
-            FIX_FILE,
+            tx!("The file is not a Tracewell rule-pack (.twrules) of format 0.1."),
+            tx!(FIX_FILE),
         ));
     }
     let pack = v["pack"].clone();
     let rules = pack["rules"].as_array().cloned().unwrap_or_default();
     if !pack_valid(&pack) || rules.iter().any(|r| r["check"]["kind"] == "system") {
         return Err(refused(
-            "The rule-pack does not follow the rule-pack format.",
-            FIX_FILE,
+            tx!("The rule-pack does not follow the rule-pack format."),
+            tx!(FIX_FILE),
         ));
     }
     let id = pack["id"].as_str().unwrap_or("");
     let ver = pack["version"].as_str().unwrap_or("");
     if BUILTIN_PACK_IDS.contains(&id) {
         return Err(refused(
-            format!("The rule-pack {id} is built into Tracewell, and no file replaces it."),
-            "Install a rule-pack with another ID.",
+            tx!(
+                "The rule-pack {} is built into Tracewell, and no file replaces it.",
+                id
+            ),
+            tx!("Install a rule-pack with another ID."),
         ));
     }
     if let Some(locked) = policy.locked(id).filter(|l| *l != ver) {
         return Err(refused(
-            format!("The policy locks {id} at version {locked}, and this file is version {ver}."),
-            format!("Install version {locked}, or ask the administrator to change the policy."),
+            tx!(
+                "The policy locks {} at version {}, and this file is version {}.",
+                id,
+                locked,
+                ver
+            ),
+            tx!(
+                "Install version {}, or ask the administrator to change the policy.",
+                locked
+            ),
         ));
     }
     let name = publisher["name"]
@@ -467,11 +485,14 @@ pub fn verify(bytes: &[u8], policy: &Policy, packs: &PackSet) -> Result<Verified
         .find(|(_, k)| base64_decode(k).is_some_and(|raw| key_id(&raw) == claimed))
     else {
         return Err(refused(
-            format!(
-                "The rule-pack is signed by {} (key {claimed}), a publisher the policy does not trust.",
-                stringify(&json!(name))
+            tx!(
+                "The rule-pack is signed by {} (key {}), a publisher the policy does not trust.",
+                stringify(&json!(name)),
+                claimed
             ),
-            "Ask the administrator to add the publisher's key to the policy file, or get the pack from a trusted publisher.",
+            tx!(
+                "Ask the administrator to add the publisher's key to the policy file, or get the pack from a trusted publisher."
+            ),
         ));
     };
     let canonical = canonical_json(&pack);
@@ -481,10 +502,12 @@ pub fn verify(bytes: &[u8], policy: &Policy, packs: &PackSet) -> Result<Verified
         canonical.as_bytes(),
     ) {
         return Err(refused(
-            format!(
-                "The signature of the rule-pack {id} {ver} does not verify: the file was changed after it was signed, or signed with another key."
+            tx!(
+                "The signature of the rule-pack {} {} does not verify: the file was changed after it was signed, or signed with another key.",
+                id,
+                ver
             ),
-            FIX_FILE,
+            tx!(FIX_FILE),
         ));
     }
     let others: Vec<(&str, Vec<&str>)> = check_packs()
@@ -506,8 +529,13 @@ pub fn verify(bytes: &[u8], policy: &Policy, packs: &PackSet) -> Result<Verified
         let rule_id = rule["id"].as_str().unwrap_or("");
         if let Some((owner, _)) = others.iter().find(|(_, ids)| ids.contains(&rule_id)) {
             return Err(refused(
-                format!("The rule {rule_id} of {id} has the ID of a rule of {owner}."),
-                "Ask the publisher for a pack whose rule IDs are its own.",
+                tx!(
+                    "The rule {} of {} has the ID of a rule of {}.",
+                    rule_id,
+                    id,
+                    owner
+                ),
+                tx!("Ask the publisher for a pack whose rule IDs are its own."),
             ));
         }
     }
@@ -516,8 +544,8 @@ pub fn verify(bytes: &[u8], policy: &Policy, packs: &PackSet) -> Result<Verified
         .any(|i| i.pack.id == id && i.pack.version == ver)
     {
         return Err(refused(
-            format!("The rule-pack {id} {ver} is installed already."),
-            "Install another version, or close the dialog.",
+            tx!("The rule-pack {} {} is installed already.", id, ver),
+            tx!("Install another version, or close the dialog."),
         ));
     }
     let info = json!({

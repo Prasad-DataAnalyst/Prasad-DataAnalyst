@@ -13,6 +13,7 @@ use crate::import::quote_ident;
 use crate::json::{J, parse};
 use crate::parse::Kind;
 use crate::stream::each_batch;
+use crate::tx;
 use crate::xlsx::xml::{Attrs, Handler};
 use duckdb::Connection;
 use serde_json::{Value, json};
@@ -205,7 +206,7 @@ pub fn plan(
     spatial: &Spatial,
 ) -> Result<KmlPlan> {
     let s = source(columns, spatial)
-        .ok_or_else(|| EngineError::internal("The KML profile has no places to write."))?;
+        .ok_or_else(|| EngineError::internal(tx!("The KML profile has no places to write.")))?;
     let src = source_columns(s);
     let attrs = attributes(columns, s);
     let picked: Vec<usize> = src.iter().chain(&attrs).copied().collect();
@@ -405,7 +406,7 @@ pub fn write(
     path: &Path,
 ) -> Result<()> {
     let s = source(columns, spatial)
-        .ok_or_else(|| EngineError::internal("The KML profile has no places to write."))?;
+        .ok_or_else(|| EngineError::internal(tx!("The KML profile has no places to write.")))?;
     let src = source_columns(s);
     let picked: Vec<usize> = src.iter().chain(attributes).copied().collect();
     let named = attributes.iter().position(|&j| columns[j].role == "id");
@@ -570,7 +571,7 @@ fn parse_positions(text: &str) -> Result<Vec<Value>> {
                         .ok_or_else(|| {
                             EngineError::new(
                                 "FORMAT",
-                                format!("the coordinates {} are not numbers", json!(t)),
+                                tx!("the coordinates {} are not numbers", json!(t)),
                                 "",
                             )
                         })
@@ -745,7 +746,7 @@ pub fn read_back(
     file: &str,
 ) -> Result<Vec<Value>> {
     let s = source(columns, spatial)
-        .ok_or_else(|| EngineError::internal("The KML profile has no places to read back."))?;
+        .ok_or_else(|| EngineError::internal(tx!("The KML profile has no places to read back.")))?;
     let mut want = ColumnDigest::default();
     each_row(
         conn,

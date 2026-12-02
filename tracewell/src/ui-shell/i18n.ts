@@ -5,7 +5,8 @@
  * English interface needs no catalog. A translation maps English messages to their translations;
  * a message it lacks shows in English.
  *
- * Messages use a small part of ICU MessageFormat: `{name}` puts in a value, and
+ * Messages use a small part of ICU MessageFormat: `{name}` (or `{0}`, as the engines write their
+ * messages) puts in a value, and
  * `{count, plural, =0 {…} one {…} other {…}}` chooses by number, with `#` for the number itself.
  * Unlike full ICU, an apostrophe is an ordinary character, and a message has no literal braces.
  *
@@ -13,6 +14,8 @@
  * every message, so text that does not change was missed and text that is cut short shows; the
  * other is written right to left, so the whole frame is mirrored.
  */
+
+import type { EngineErrorData, EngineText } from '@tw/model';
 
 export type Direction = 'ltr' | 'rtl';
 
@@ -111,7 +114,8 @@ function parseMessage(message: string): Node[] {
     return out;
   };
   const name = (): string => {
-    const m = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*/.exec(message.slice(i));
+    // A name, or a number for the engines' templates, whose values come in order (D-29).
+    const m = /^\s*([A-Za-z_][A-Za-z0-9_]*|\d+)\s*/.exec(message.slice(i));
     if (m === null) return fail('A placeholder name is expected');
     i += m[0].length;
     return m[1] as string;
@@ -353,4 +357,21 @@ export const t: Translate = (message, params) => translate(current, message, par
 /** Items joined as a list in the language in use. */
 export function formatList(items: readonly string[]): string {
   return formatListFor(current, items);
+}
+
+/**
+ * A message an engine wrote, in the language in use: from its template and values when the engine
+ * wrote it with `tx`, else as it was written (UI-09, D-29).
+ */
+export function engineText(plain: string, text: EngineText | undefined, tr: Translate = t): string {
+  if (text === undefined || messageProblem(text.template) !== null) return plain;
+  return tr(text.template, Object.fromEntries(text.values.map((v, i) => [String(i), v])));
+}
+
+/** An engine error's message and fix in the language in use. */
+export function errorText(
+  e: Pick<EngineErrorData, 'message' | 'fix' | 'messageText' | 'fixText'>,
+  tr: Translate = t,
+): { message: string; fix: string } {
+  return { message: engineText(e.message, e.messageText, tr), fix: engineText(e.fix, e.fixText, tr) };
 }

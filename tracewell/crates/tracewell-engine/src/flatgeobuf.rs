@@ -15,6 +15,7 @@ use crate::shapefile::{
     Geom, Pos, ShapeSource, each_position, each_row, js_max, js_min, known_crs, row_geometry,
     shape_source, source_columns,
 };
+use crate::tx;
 use serde_json::{Value, json};
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
@@ -432,13 +433,13 @@ fn build_simple(
 fn mismatch(column: &OutColumn, cell: &Cell) -> EngineError {
     EngineError::new(
         "INTERNAL",
-        format!(
+        tx!(
             "The value {} in column \"{}\" is not a {} value, so it cannot be written to FlatGeobuf.",
             json!(cell.text()),
             column.name,
             column.typ
         ),
-        "Report this problem; the export was not written.",
+        tx!("Report this problem; the export was not written."),
     )
 }
 
@@ -655,8 +656,9 @@ pub fn write(
     path: &Path,
     cancel: &AtomicBool,
 ) -> Result<()> {
-    let source = shape_source(columns, spatial)
-        .ok_or_else(|| EngineError::internal("The FlatGeobuf file has no geometries to write."))?;
+    let source = shape_source(columns, spatial).ok_or_else(|| {
+        EngineError::internal(tx!("The FlatGeobuf file has no geometries to write."))
+    })?;
     let a = analyse(conn, view, columns, source)?;
     let attrs: Vec<&OutColumn> = attributes.iter().map(|&j| &columns[j]).collect();
     let mut out = BufWriter::with_capacity(1 << 20, File::create(path)?);
@@ -681,8 +683,8 @@ pub fn write(
         if n.is_multiple_of(4096) && cancel.load(Ordering::Relaxed) {
             return Err(EngineError::new(
                 "CANCELLED",
-                "The export was cancelled.",
-                "Start the export again when you are ready.",
+                tx!("The export was cancelled."),
+                tx!("Start the export again when you are ready."),
             ));
         }
         n += 1;
@@ -1235,7 +1237,7 @@ pub fn read_back(
     file: &str,
 ) -> Result<Vec<Value>> {
     let source = shape_source(columns, spatial).ok_or_else(|| {
-        EngineError::internal("The FlatGeobuf file has no geometries to read back.")
+        EngineError::internal(tx!("The FlatGeobuf file has no geometries to read back."))
     })?;
     let a = analyse(conn, view, columns, source)?;
     let crs = fgb_crs(known_crs(spatial).unwrap_or_default());
@@ -1474,8 +1476,8 @@ const PARSE_FIX: &str =
 fn parse_failed(why: impl std::fmt::Display) -> EngineError {
     EngineError::new(
         "PARSE_FAILED",
-        format!("The FlatGeobuf file does not parse: {why}."),
-        PARSE_FIX,
+        tx!("The FlatGeobuf file does not parse: {}.", why),
+        tx!(PARSE_FIX),
     )
 }
 
@@ -1603,8 +1605,8 @@ pub fn read_rows(
         if n.is_multiple_of(1024) && cancel.load(Ordering::Relaxed) {
             return Err(EngineError::new(
                 "CANCELLED",
-                "The import was cancelled.",
-                "Start the import again when you are ready.",
+                tx!("The import was cancelled."),
+                tx!("Start the import again when you are ready."),
             ));
         }
         if r.fill_buf()?.is_empty() {

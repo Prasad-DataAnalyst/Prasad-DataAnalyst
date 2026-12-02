@@ -18,6 +18,7 @@ import {
   type Page,
   type ProjectId,
   type Sha256Hex,
+  tx,
 } from '@tw/model';
 import { broken, verifyChain } from './chain';
 import { genesisHash, hashEntry } from './hash';
@@ -112,8 +113,8 @@ function normalise(candidate: AuditEntry): AuditEntry {
     const where = issue === undefined || issue.path.length === 0 ? 'entry' : issue.path.join('.');
     throw new EngineError(
       'INVALID_INPUT',
-      `The audit entry is not well formed at ${where}: ${issue?.message ?? 'invalid value'}.`,
-      'Correct the entry so it matches the audit entry schema before appending it.',
+      tx`The audit entry is not well formed at ${where}: ${issue?.message ?? 'invalid value'}.`,
+      tx`Correct the entry so it matches the audit entry schema before appending it.`,
       { path: where },
     );
   }

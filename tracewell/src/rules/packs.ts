@@ -3,7 +3,7 @@
  * recorded in every project and export so a reviewer can see exactly which rules were applied.
  */
 import { sha256Hex } from '@tw/io';
-import { EngineError, schemas, type RuleDef, type RulePack, type RulePackRef } from '@tw/model';
+import { EngineError, schemas, type RuleDef, type RulePack, type RulePackRef, tx } from '@tw/model';
 import genericText from './packs/generic-dq-0.1.0.json?raw';
 import systemText from './packs/system-0.1.0.json?raw';
 
@@ -14,8 +14,8 @@ export function parseRulePack(json: unknown): RulePack {
   const where = issue === undefined || issue.path.length === 0 ? 'the top level' : issue.path.join('.');
   throw new EngineError(
     'INVALID_INPUT',
-    `The rule pack is not valid at ${where}: ${issue?.message ?? 'invalid value'}.`,
-    'Correct the rule pack so it matches the rule-pack format.',
+    tx`The rule pack is not valid at ${where}: ${issue?.message ?? 'invalid value'}.`,
+    tx`Correct the rule pack so it matches the rule-pack format.`,
     { path: where },
   );
 }

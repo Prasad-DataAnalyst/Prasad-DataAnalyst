@@ -29,6 +29,7 @@ import {
   type RawRow,
   type ReadContext,
   type SniffResult,
+  tx,
 } from '@tw/model';
 import {
   FgbStreamReader,
@@ -59,14 +60,14 @@ function parseFailed(e: unknown): EngineError {
   const why = e instanceof Error ? e.message : String(e);
   return new EngineError(
     'PARSE_FAILED',
-    `The FlatGeobuf file does not parse: ${why}.`,
-    'Export the layer again as FlatGeobuf from the GIS tool, then import the new copy.',
+    tx`The FlatGeobuf file does not parse: ${why}.`,
+    tx`Export the layer again as FlatGeobuf from the GIS tool, then import the new copy.`,
   );
 }
 
 function aborted(signal: AbortSignal): void {
   if (signal.aborted)
-    throw new EngineError('CANCELLED', 'The import was cancelled.', 'Start the import again when you are ready.');
+    throw new EngineError('CANCELLED', tx`The import was cancelled.`, tx`Start the import again when you are ready.`);
 }
 
 function formatCount(n: number | bigint): string {
@@ -251,8 +252,8 @@ async function* read(src: ByteSource, opts: FormatOptions, ctx: ReadContext): As
   if (opts.format !== 'flatgeobuf') {
     throw new EngineError(
       'INVALID_INPUT',
-      `The FlatGeobuf reader was given options for the "${opts.format}" format.`,
-      'Correct the value passed to the function; this is a defect in the calling code, not in the data.',
+      tx`The FlatGeobuf reader was given options for the "${opts.format}" format.`,
+      tx`Correct the value passed to the function; this is a defect in the calling code, not in the data.`,
     );
   }
   aborted(ctx.signal);

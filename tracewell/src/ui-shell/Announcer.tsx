@@ -4,7 +4,7 @@
  * 4.1.3, Status Messages). The message sits in a polite live region and is not shown on screen.
  */
 import { useEffect, useRef, useState } from 'react';
-import { t as translateNow, type Translate } from './i18n';
+import { engineText, t as translateNow, type Translate } from './i18n';
 import { useT, type TrackedJob } from './store';
 
 /** What is said when a job ends; null while it runs. */
@@ -13,7 +13,10 @@ export function jobAnnouncement(job: TrackedJob, t: Translate = translateNow): s
     case 'done':
       return t('{job}: finished.', { job: job.label });
     case 'failed':
-      return t('{job}: failed. {error}', { job: job.label, error: job.error?.message ?? '' }).trim();
+      return t('{job}: failed. {error}', {
+        job: job.label,
+        error: job.error === undefined ? '' : engineText(job.error.message, job.error.messageText, t),
+      }).trim();
     case 'cancelled':
       return t('{job}: cancelled.', { job: job.label });
     case 'running':

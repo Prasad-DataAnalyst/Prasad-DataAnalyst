@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EngineError, type EngineErrorData } from './errors';
+import { EngineError, tx, type EngineErrorData } from './errors';
 
 const DEFAULT_INTERNAL_FIX_START = 'Try the operation again.';
 
@@ -109,5 +109,55 @@ describe('EngineError.from', () => {
     const e = EngineError.from({ code: 'EVERYTHING_FINE', message: 'ok', fix: 'none' });
     expect(e.code).toBe('INTERNAL');
     expect(e.fix).toBe('none');
+  });
+});
+
+describe('tx', () => {
+  it('writes the English text, a template with numbered placeholders, and the values as text', () => {
+    expect(tx`Dataset ${'d1'} has no row ${1234}.`).toEqual({
+      text: 'Dataset d1 has no row 1234.',
+      template: 'Dataset {0} has no row {1}.',
+      values: ['d1', '1234'],
+    });
+    expect(tx`Choose a listed dataset.`).toEqual({
+      text: 'Choose a listed dataset.',
+      template: 'Choose a listed dataset.',
+      values: [],
+    });
+  });
+
+  it('gives an error the templates of its message and fix, which travel with its data', () => {
+    const e = new EngineError('NOT_FOUND', tx`There is no dataset ${'d9'}.`, tx`Choose a listed dataset.`);
+    expect(e.message).toBe('There is no dataset d9.');
+    expect(e.fix).toBe('Choose a listed dataset.');
+    expect(e.toData()).toEqual({
+      code: 'NOT_FOUND',
+      message: 'There is no dataset d9.',
+      fix: 'Choose a listed dataset.',
+      messageText: { template: 'There is no dataset {0}.', values: ['d9'] },
+      fixText: { template: 'Choose a listed dataset.', values: [] },
+    });
+    expect(EngineError.from(JSON.parse(JSON.stringify(e.toData())) as unknown).toData()).toEqual(e.toData());
+    expect(EngineError.from(structuredClone(e.toData())).toData()).toEqual(e.toData());
+    // A message written as plain text has no template, so it shows as written.
+    expect(Object.keys(new EngineError('NOT_FOUND', 'Plain.', tx`Fix it.`).toData())).toEqual([
+      'code',
+      'message',
+      'fix',
+      'fixText',
+    ]);
+  });
+
+  it('drops a template that is not text with text values', () => {
+    const e = EngineError.from({
+      code: 'NOT_FOUND',
+      message: 'm 1',
+      fix: 'f',
+      messageText: { template: 'm {0}', values: [1] },
+      fixText: { template: 7, values: [] },
+    });
+    expect(e.message).toBe('m 1');
+    expect(e.messageText).toBeUndefined();
+    expect(e.fixText).toBeUndefined();
   });
 });

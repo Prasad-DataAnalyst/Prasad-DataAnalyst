@@ -3,7 +3,7 @@
  * read-back and `.twp` replay all compare these strings, and the Python oracle
  * (tests/oracle/canonical.py) reimplements them, so any change here is a format change.
  */
-import { EngineError } from './errors';
+import { EngineError, tx, type Msg } from './errors';
 import type { JsonValue } from './ids';
 import { isPlainObject, MAX_JSON_DEPTH } from './json';
 import { isDateCell, isDateText, isDateTimeCell, isDateTimeText, isGeometryCell, type CellValue } from './values';
@@ -13,14 +13,11 @@ const NULL_CELL = '\u0000N';
 
 const encoder = new TextEncoder();
 
-const ENCODABLE_FIX =
-  'Only finite numbers, strings, booleans, null, arrays and plain objects can be encoded; correct the value first.';
-const CELL_FORM_FIX =
-  'Write date cells as YYYY-MM-DD and datetime cells as YYYY-MM-DDTHH:mm:ss.sssZ in UTC, naming a day and time ' +
-  'that exist, where the value is created.';
-const DEPTH_FIX = `Keep arrays and objects nested at most ${MAX_JSON_DEPTH} levels deep.`;
+const ENCODABLE_FIX = tx`Only finite numbers, strings, booleans, null, arrays and plain objects can be encoded; correct the value first.`;
+const CELL_FORM_FIX = tx`Write date cells as YYYY-MM-DD and datetime cells as YYYY-MM-DDTHH:mm:ss.sssZ in UTC, naming a day and time that exist, where the value is created.`;
+const DEPTH_FIX = tx`Keep arrays and objects nested at most ${MAX_JSON_DEPTH} levels deep.`;
 
-function invalid(message: string, detail?: JsonValue, fix: string = ENCODABLE_FIX): EngineError {
+function invalid(message: string | Msg, detail?: JsonValue, fix: string | Msg = ENCODABLE_FIX): EngineError {
   return new EngineError('INVALID_INPUT', message, fix, detail);
 }
 
@@ -29,7 +26,7 @@ function invalid(message: string, detail?: JsonValue, fix: string = ENCODABLE_FI
  * Throws INVALID_INPUT for NaN and the infinities, which have no canonical form.
  */
 export function canonicalNumber(n: number): string {
-  if (!Number.isFinite(n)) throw invalid(`The number ${String(n)} has no canonical form.`);
+  if (!Number.isFinite(n)) throw invalid(tx`The number ${String(n)} has no canonical form.`);
   // String(-0) is already '0'; the explicit test documents the rule rather than relying on it.
   return Object.is(n, -0) ? '0' : String(n);
 }
@@ -57,22 +54,22 @@ function encodeJson(v: unknown, ancestors: Set<object>): string {
       if (v === null) return 'null';
       return encodeContainer(v, ancestors);
     default:
-      throw invalid(`A value of type ${typeof v} cannot be encoded as JSON.`);
+      throw invalid(tx`A value of type ${typeof v} cannot be encoded as JSON.`);
   }
 }
 
 function encodeContainer(v: object, ancestors: Set<object>): string {
-  if (ancestors.has(v)) throw invalid('The value contains a reference cycle and cannot be encoded as JSON.');
+  if (ancestors.has(v)) throw invalid(tx`The value contains a reference cycle and cannot be encoded as JSON.`);
   // The open containers are exactly the ancestors, so their count is the nesting depth.
   if (ancestors.size >= MAX_JSON_DEPTH) {
-    const message = `The value nests arrays and objects more than ${MAX_JSON_DEPTH} levels deep.`;
+    const message = tx`The value nests arrays and objects more than ${MAX_JSON_DEPTH} levels deep.`;
     throw invalid(message, { maxDepth: MAX_JSON_DEPTH }, DEPTH_FIX);
   }
   ancestors.add(v);
   try {
     if (Array.isArray(v)) return encodeArray(v, ancestors);
     if (isPlainObject(v)) return encodeObject(v, ancestors);
-    throw invalid(`A ${v.constructor?.name ?? 'non-plain'} object cannot be encoded as JSON.`);
+    throw invalid(tx`A ${v.constructor?.name ?? 'non-plain'} object cannot be encoded as JSON.`);
   } finally {
     ancestors.delete(v);
   }
@@ -82,7 +79,7 @@ function encodeArray(items: readonly unknown[], ancestors: Set<object>): string 
   const parts: string[] = [];
   for (let i = 0; i < items.length; i++) {
     const item: unknown = items[i];
-    if (item === undefined) throw invalid(`Array element ${i} is undefined, which JSON cannot represent.`);
+    if (item === undefined) throw invalid(tx`Array element ${i} is undefined, which JSON cannot represent.`);
     parts.push(encodeJson(item, ancestors));
   }
   return `[${parts.join(',')}]`;
@@ -122,13 +119,13 @@ export function canonicalCell(v: CellValue): string {
   if (isDateCell(v)) return `d:${inForm(v.date, isDateText, 'YYYY-MM-DD')}`;
   if (isDateTimeCell(v)) return `t:${inForm(v.datetime, isDateTimeText, 'YYYY-MM-DDTHH:mm:ss.sssZ')}`;
   if (isGeometryCell(v)) return `g:${canonicalJson(v.geometry as unknown as JsonValue)}`;
-  throw invalid('The value is not a cell value (null, string, number, boolean, date, datetime or geometry).');
+  throw invalid(tx`The value is not a cell value (null, string, number, boolean, date, datetime or geometry).`);
 }
 
 function inForm(text: string, isCanonical: (s: string) => boolean, pattern: string): string {
   if (isCanonical(text)) return text;
   throw invalid(
-    `The cell text "${text}" is not a real day or time written as ${pattern}.`,
+    tx`The cell text "${text}" is not a real day or time written as ${pattern}.`,
     { text, expected: pattern },
     CELL_FORM_FIX,
   );

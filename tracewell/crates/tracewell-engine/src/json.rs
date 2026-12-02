@@ -12,6 +12,7 @@ use crate::canonical::array_index;
 use crate::csv::format_count;
 use crate::error::{EngineError, Result};
 use crate::parse::Raw;
+use crate::tx;
 use serde_json::{Value, json};
 
 /// A JSON value as JavaScript holds it.
@@ -35,13 +36,13 @@ const NOT_RECORDS_FIX: &str = "Import an array of objects, one object per line (
 pub fn broken_json(message: impl std::fmt::Display) -> EngineError {
     EngineError::new(
         "PARSE_FAILED",
-        format!("The JSON file is not valid JSON: {message}"),
-        BROKEN_JSON_FIX,
+        tx!("The JSON file is not valid JSON: {}", message),
+        tx!(BROKEN_JSON_FIX),
     )
 }
 
-pub fn not_records(message: impl Into<String>) -> EngineError {
-    EngineError::new("FORMAT_UNSUPPORTED", message, NOT_RECORDS_FIX)
+pub fn not_records(message: impl Into<crate::error::Text>) -> EngineError {
+    EngineError::new("FORMAT_UNSUPPORTED", message, tx!(NOT_RECORDS_FIX))
 }
 
 fn kind_of(v: &J) -> &'static str {
@@ -56,8 +57,9 @@ fn kind_of(v: &J) -> &'static str {
 }
 
 fn not_an_object(place: &str, v: &J) -> EngineError {
-    not_records(format!(
-        "{place} is {}, not an object, so it cannot be read as a row.",
+    not_records(tx!(
+        "{} is {}, not an object, so it cannot be read as a row.",
+        place,
         kind_of(v)
     ))
 }
@@ -487,9 +489,9 @@ pub fn detect_layout(text: &str, complete: bool) -> Result<Detected> {
     }
     if first != Some('{') {
         return Err(not_records(if first.is_none() {
-            "The file is empty: it holds no JSON."
+            tx!("The file is empty: it holds no JSON.")
         } else {
-            "The file does not start with a JSON array or object, so it holds no records."
+            tx!("The file does not start with a JSON array or object, so it holds no records.")
         }));
     }
     let mut lines = body.split('\n');
@@ -527,9 +529,11 @@ pub fn detect_layout(text: &str, complete: bool) -> Result<Detected> {
         });
     }
     Err(not_records(if complete {
-        "The file holds one JSON object with no array of objects in it, so it has no rows to import.".to_string()
+        tx!(
+            "The file holds one JSON object with no array of objects in it, so it has no rows to import."
+        )
     } else {
-        format!(
+        tx!(
             "The first {} characters hold one JSON object with no array of objects in them.",
             format_count(text.encode_utf16().count() as u64)
         )
@@ -674,7 +678,7 @@ impl TreeScan {
         let mut answer = None;
         self.run(true, out, &mut answer)?;
         match self.at {
-            At::Root => Err(not_records("The file is empty: it holds no JSON.")),
+            At::Root => Err(not_records(tx!("The file is empty: it holds no JSON."))),
             At::Done => Ok(()),
             _ => Err(broken_json(format!(
                 "Unexpected end of JSON input (after {} records).",
@@ -742,10 +746,13 @@ impl TreeScan {
                     let object = self.member.is_some() || self.on_member_element.is_some();
                     if c != if object { b'{' } else { b'[' } {
                         return Err(not_records(match &self.member {
-                            Some(m) => format!(
-                                "The file was read as an object holding records under \"{m}\", but its top level is not an object."
+                            Some(m) => tx!(
+                                "The file was read as an object holding records under \"{}\", but its top level is not an object.",
+                                m
                             ),
-                            None => "The file was read as an array of records, but its top level is not an array.".to_string(),
+                            None => tx!(
+                                "The file was read as an array of records, but its top level is not an array."
+                            ),
                         }));
                     }
                     i += 1;
@@ -825,9 +832,7 @@ impl TreeScan {
                     };
                     let value = self.element(j, end)?;
                     if records_here && matches!(value, J::Obj(_)) {
-                        return Err(not_records(format!(
-                            "The member \"{key}\" is not an array."
-                        )));
+                        return Err(not_records(tx!("The member \"{}\" is not an array.", key)));
                     }
                     i = end;
                     self.at = At::RootObject { first: false };
@@ -898,9 +903,9 @@ impl LineScan {
             self.take(&line, out)?;
         }
         if self.count == 0 {
-            return Err(not_records(
-                "The file holds no JSON records: every line is blank.",
-            ));
+            return Err(not_records(tx!(
+                "The file holds no JSON records: every line is blank."
+            )));
         }
         Ok(())
     }

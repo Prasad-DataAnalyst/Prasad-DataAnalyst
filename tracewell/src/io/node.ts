@@ -4,7 +4,7 @@
  */
 import { open, readFile, stat, writeFile, type FileHandle } from 'node:fs/promises';
 import { basename } from 'node:path';
-import { EngineError, type ByteSource } from '@tw/model';
+import { EngineError, type ByteSource, tx } from '@tw/model';
 import { clampRange, STREAM_CHUNK_BYTES } from './source';
 
 /**
@@ -18,8 +18,8 @@ function isMissingFile(e: unknown): boolean {
 }
 
 function notFound(path: string): EngineError {
-  const message = `The file "${path}" does not exist or is not a regular file.`;
-  return new EngineError('NOT_FOUND', message, 'Check the path and try again.', { path });
+  const message = tx`The file "${path}" does not exist or is not a regular file.`;
+  return new EngineError('NOT_FOUND', message, tx`Check the path and try again.`, { path });
 }
 
 /**

@@ -2,7 +2,7 @@
  * The stub's jobs: each one reports a few progress steps on later tasks, then applies its whole
  * effect at once, so a cancelled job leaves no trace, as SAD section 8.2 requires of real jobs.
  */
-import { EngineError, type JobHandle, type JobId, type JobOutcome, type JobProgress } from '@tw/model';
+import { EngineError, type JobHandle, type JobId, type JobOutcome, type JobProgress, tx } from '@tw/model';
 import type { EngineEvent } from './protocol';
 
 /** Progress events per job: enough for a progress bar to move, few enough to stay quick. */
@@ -50,7 +50,7 @@ export class StubJobs {
   private get(jobId: JobId): JobOutcome<unknown> {
     const outcome = this.outcomes.get(jobId);
     if (outcome === undefined) {
-      throw new EngineError('NOT_FOUND', `There is no job ${jobId}.`, 'Choose a job from the Jobs panel.');
+      throw new EngineError('NOT_FOUND', tx`There is no job ${jobId}.`, tx`Choose a job from the Jobs panel.`);
     }
     return outcome;
   }

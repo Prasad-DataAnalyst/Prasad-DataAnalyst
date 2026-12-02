@@ -16,6 +16,8 @@ import {
   type RowWindow,
   type RowWindowRequest,
   type Severity,
+  tx,
+  type Msg,
 } from '@tw/model';
 import { locator, type View } from '@tw/table';
 import { worse } from './issues-state';
@@ -26,13 +28,13 @@ import { viewFor, workingView } from './views';
 const DISTINCT_CAP = 10_000;
 const TOP_VALUES = 5;
 
-export function invalid(message: string, fix: string): EngineError {
+export function invalid(message: string | Msg, fix: string | Msg): EngineError {
   return new EngineError('INVALID_INPUT', message, fix);
 }
 
 export function requireCount(v: unknown, name: string, max = Number.MAX_SAFE_INTEGER): number {
   if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0 || v > max) {
-    throw invalid(`${name} must be a whole number from 0 to ${max}; it was ${String(v)}.`, `Pass a valid ${name}.`);
+    throw invalid(tx`${name} must be a whole number from 0 to ${max}; it was ${String(v)}.`, tx`Pass a valid ${name}.`);
   }
   return v;
 }
@@ -47,8 +49,8 @@ export function requireBox(v: unknown): [number, number, number, number] {
     (v[1] as number) <= (v[3] as number);
   if (!ok) {
     throw invalid(
-      `The box must be four finite numbers [west, south, east, north] with west ≤ east and south ≤ north; it was ${JSON.stringify(v) ?? String(v)}.`,
-      'Pass the box as WGS 84 longitude and latitude, from west to east and south to north.',
+      tx`The box must be four finite numbers [west, south, east, north] with west ≤ east and south ≤ north; it was ${JSON.stringify(v) ?? String(v)}.`,
+      tx`Pass the box as WGS 84 longitude and latitude, from west to east and south to north.`,
     );
   }
   return v as [number, number, number, number];
@@ -56,7 +58,7 @@ export function requireBox(v: unknown): [number, number, number, number] {
 
 export function requireStage(stage: unknown): 'working' | 'output' {
   if (stage === 'working' || stage === 'output') return stage;
-  throw invalid(`The stage ${String(stage)} does not exist.`, "Ask for the 'working' or the 'output' stage.");
+  throw invalid(tx`The stage ${String(stage)} does not exist.`, tx`Ask for the 'working' or the 'output' stage.`);
 }
 
 /** The source column a column comes from: itself, or the column a conversion step derived it from. */
@@ -74,8 +76,8 @@ export function requireVisibleColumn(view: View, columnId: ColumnId): ColumnSche
   if (schema === undefined) {
     throw new EngineError(
       'NOT_FOUND',
-      `Dataset ${view.schema.datasetId} has no column ${String(columnId)} at this stage.`,
-      'Choose a listed column.',
+      tx`Dataset ${view.schema.datasetId} has no column ${String(columnId)} at this stage.`,
+      tx`Choose a listed column.`,
       { columnId: String(columnId) },
     );
   }

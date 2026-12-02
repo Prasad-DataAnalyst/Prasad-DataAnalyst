@@ -7,6 +7,7 @@
 
 use crate::canonical::{canonical_json, sha256_hex};
 use crate::error::{EngineError, Result};
+use crate::tx;
 use crate::units::is_js_space;
 use crate::zip::ZipWriter;
 use serde_json::{Map, Value, json};
@@ -349,9 +350,9 @@ pub fn write_twp(
     ));
     items.sort_by(|a, b| a.path.as_bytes().cmp(b.path.as_bytes()));
     if items.windows(2).any(|w| w[0].path == w[1].path) {
-        return Err(EngineError::internal(
-            "Two entries of the project file have the same path.",
-        ));
+        return Err(EngineError::internal(tx!(
+            "Two entries of the project file have the same path."
+        )));
     }
     manifest.insert(
         "entries".into(),
@@ -409,11 +410,13 @@ pub fn write_twp(
                 if sha != item.sha256 {
                     return Err(EngineError::new(
                         "INVALID_INPUT",
-                        format!(
+                        tx!(
                             "{} has changed since it was imported, so it cannot be saved as the project's original.",
                             from.display()
                         ),
-                        "Put the original file back as it was, or import the changed file as a new source.",
+                        tx!(
+                            "Put the original file back as it was, or import the changed file as a new source."
+                        ),
                     ));
                 }
             }

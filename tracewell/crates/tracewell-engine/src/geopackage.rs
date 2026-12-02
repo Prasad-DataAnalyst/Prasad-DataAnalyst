@@ -18,6 +18,7 @@ use crate::sqlite::{
     Database, SqlValue, SqliteHeader, TableTree, Writer, column_value, encode_record,
     parse_create_table, sql_upper,
 };
+use crate::tx;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -760,13 +761,13 @@ pub fn plan(
 fn mismatch(column: &OutColumn, cell: &Cell) -> EngineError {
     EngineError::new(
         "INTERNAL",
-        format!(
+        tx!(
             "The value {} in column \"{}\" is not a {} value, so it cannot be written to a GeoPackage.",
             json!(cell.text()),
             column.name,
             column.typ
         ),
-        "Report this problem; the export was not written.",
+        tx!("Report this problem; the export was not written."),
     )
 }
 
@@ -852,10 +853,10 @@ pub fn write(
     cancel: &AtomicBool,
 ) -> Result<()> {
     let source = shape_source(columns, spatial)
-        .ok_or_else(|| EngineError::internal("The GeoPackage has no geometries to write."))?;
+        .ok_or_else(|| EngineError::internal(tx!("The GeoPackage has no geometries to write.")))?;
     let code = known_crs(spatial).unwrap_or_default();
     let srs = gpkg_srs(code)
-        .ok_or_else(|| EngineError::internal(format!("No description of {code} to write.")))?;
+        .ok_or_else(|| EngineError::internal(tx!("No description of {} to write.", code)))?;
     let a = analyse(conn, view, columns, source)?;
     let attrs: Vec<&OutColumn> = attributes.iter().map(|&j| &columns[j]).collect();
     let headers: Vec<String> = attrs.iter().map(|c| c.header()).collect();
@@ -967,8 +968,8 @@ pub fn write(
         if n % 4096 == 0 && cancel.load(Ordering::Relaxed) {
             return Err(EngineError::new(
                 "CANCELLED",
-                "The export was cancelled.",
-                "Start the export again when you are ready.",
+                tx!("The export was cancelled."),
+                tx!("Start the export again when you are ready."),
             ));
         }
         n += 1;
@@ -1123,8 +1124,9 @@ pub fn read_back(
     path: &Path,
     file: &str,
 ) -> Result<Vec<Value>> {
-    let source = shape_source(columns, spatial)
-        .ok_or_else(|| EngineError::internal("The GeoPackage has no geometries to read back."))?;
+    let source = shape_source(columns, spatial).ok_or_else(|| {
+        EngineError::internal(tx!("The GeoPackage has no geometries to read back."))
+    })?;
     let a = analyse(conn, view, columns, source)?;
     let srs = gpkg_srs(known_crs(spatial).unwrap_or_default());
     let mut want = ColumnDigest::default();

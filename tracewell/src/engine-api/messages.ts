@@ -2,7 +2,7 @@
  * Internal helpers shared by the transports and serve(): recognising RPC messages, finding the
  * buffers a result can hand over without copying, and the errors the RPC layer itself raises.
  */
-import { EngineError, type EngineErrorData } from '@tw/model';
+import { EngineError, type EngineErrorData, tx } from '@tw/model';
 import {
   isEngineMethod,
   type EngineApi,
@@ -73,8 +73,8 @@ function ownsWholeBuffer(bytes: Uint8Array): bytes is Uint8Array<ArrayBuffer> {
 export function closedError(method: keyof EngineApi): EngineError {
   return new EngineError(
     'PROTOCOL_MISMATCH',
-    `The connection to the engine was closed before the call ${method} finished.`,
-    'Reload Tracewell to restart the engine, then repeat the operation.',
+    tx`The connection to the engine was closed before the call ${method} finished.`,
+    tx`Reload Tracewell to restart the engine, then repeat the operation.`,
   );
 }
 
@@ -82,8 +82,8 @@ export function closedError(method: keyof EngineApi): EngineError {
 export function jobClosedError(jobId: string): EngineError {
   return new EngineError(
     'PROTOCOL_MISMATCH',
-    `The connection to the engine was closed before job ${jobId} finished.`,
-    'Reload Tracewell to restart the engine, then check the Jobs panel before repeating the operation.',
+    tx`The connection to the engine was closed before job ${jobId} finished.`,
+    tx`Reload Tracewell to restart the engine, then check the Jobs panel before repeating the operation.`,
   );
 }
 
@@ -91,8 +91,8 @@ export function jobClosedError(jobId: string): EngineError {
 export function unexpectedOutcomeError(jobId: string): EngineError {
   return new EngineError(
     'PROTOCOL_MISMATCH',
-    `The engine answered with an outcome for job ${jobId} that this version of Tracewell does not understand.`,
-    'Use a Tracewell user interface built for the same engine protocol version as the engine.',
+    tx`The engine answered with an outcome for job ${jobId} that this version of Tracewell does not understand.`,
+    tx`Use a Tracewell user interface built for the same engine protocol version as the engine.`,
   );
 }
 
@@ -100,31 +100,31 @@ export function unknownMethodError(method: unknown): EngineError {
   const name = typeof method === 'string' ? method : String(typeof method);
   return new EngineError(
     'PROTOCOL_MISMATCH',
-    `The engine does not support the call '${name}'.`,
-    'Use a Tracewell user interface built for the same engine protocol version as the engine.',
+    tx`The engine does not support the call '${name}'.`,
+    tx`Use a Tracewell user interface built for the same engine protocol version as the engine.`,
   );
 }
 
 export function unsendableCallError(method: keyof EngineApi, e: unknown): EngineError {
   return new EngineError(
     'INVALID_INPUT',
-    `The call ${method} could not be sent to the engine: ${describe(e)}`,
-    'Pass only plain data, files and byte arrays to the engine; functions and class instances cannot be sent.',
+    tx`The call ${method} could not be sent to the engine: ${describe(e)}`,
+    tx`Pass only plain data, files and byte arrays to the engine; functions and class instances cannot be sent.`,
   );
 }
 
 export function unsendableResultError(method: keyof EngineApi, e: unknown): EngineError {
   return new EngineError(
     'INTERNAL',
-    `The engine could not send the result of ${method}: ${describe(e)}`,
-    'Try the operation again. If it fails again, save the project and report the steps that led to this error.',
+    tx`The engine could not send the result of ${method}: ${describe(e)}`,
+    tx`Try the operation again. If it fails again, save the project and report the steps that led to this error.`,
   );
 }
 
 export function workerError(message: string): EngineError {
   const text =
-    message === '' ? 'The engine worker reported an error.' : `The engine worker reported an error: ${message}`;
-  return new EngineError('INTERNAL', text, 'Reload Tracewell to restart the engine, then repeat the operation.');
+    message === '' ? tx`The engine worker reported an error.` : tx`The engine worker reported an error: ${message}`;
+  return new EngineError('INTERNAL', text, tx`Reload Tracewell to restart the engine, then repeat the operation.`);
 }
 
 function describe(e: unknown): string {
@@ -162,7 +162,8 @@ function sendableError(error: EngineErrorData): EngineErrorData {
     structuredClone(error.detail);
     return error;
   } catch {
-    return { code: error.code, message: error.message, fix: error.fix };
+    const { detail: _unsendable, ...rest } = error;
+    return rest;
   }
 }
 

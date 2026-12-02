@@ -64,6 +64,8 @@ import {
   type TemplateId,
   type UnitInfo,
   type UserProfile,
+  tx,
+  type Msg,
 } from '@tw/model';
 import { Listeners } from './messages';
 import { PROTOCOL_VERSION, type EngineEvent, type EngineImpl, type EngineInfo } from './protocol';
@@ -100,22 +102,22 @@ const CANNED_DATASET = 'well_daily';
 const EVERYTHING: ProjectChange[] = ['project', 'datasets', 'schema', 'issues', 'audit', 'steps', 'exports'];
 const OVERRIDE_ORDER = ['name', 'type', 'unit', 'role', 'nullMarkers', 'dateFormat', 'timezone'] as const;
 
-function invalid(message: string, fix: string): EngineError {
+function invalid(message: string | Msg, fix: string | Msg): EngineError {
   return new EngineError('INVALID_INPUT', message, fix);
 }
 
 /** The name of a file passed by reference; the stub never reads the file itself. */
 /** The recipe in a file of bytes; the stub reads no other kind of file. */
 function stubRecipe(file: FileInput): Recipe {
-  const fix = 'Choose a .twr file saved by Tracewell.';
-  if (file?.kind !== 'bytes') throw invalid('The stub reads recipes from bytes only.', fix);
+  const fix = tx`Choose a .twr file saved by Tracewell.`;
+  if (file?.kind !== 'bytes') throw invalid(tx`The stub reads recipes from bytes only.`, fix);
   try {
     const doc = JSON.parse(new TextDecoder().decode(file.bytes)) as Recipe;
     if (doc.format === 'tracewell-recipe') return doc;
   } catch {
     // Reported below.
   }
-  throw new EngineError('FORMAT_UNSUPPORTED', `${fileName(file)} is not a Tracewell recipe.`, fix);
+  throw new EngineError('FORMAT_UNSUPPORTED', tx`${fileName(file)} is not a Tracewell recipe.`, fix);
 }
 
 function fileName(file: FileInput): string {
@@ -126,7 +128,7 @@ function fileName(file: FileInput): string {
         ? file.name
         : undefined;
   if (typeof name !== 'string' || name.trim() === '') {
-    throw invalid('The file has no name.', 'Pass a file input with a name, as the file picker provides.');
+    throw invalid(tx`The file has no name.`, tx`Pass a file input with a name, as the file picker provides.`);
   }
   return name;
 }
@@ -143,24 +145,24 @@ function withoutExtension(name: string): string {
 function requireSourceOptions(options: FormatOptions | undefined): void {
   if (options !== undefined && !isSourceOptions(options)) {
     throw invalid(
-      'The stub engine can only read the file with the options it detected; other options need the file read again.',
-      'Import with the detected options from the preview, or use the full engine.',
+      tx`The stub engine can only read the file with the options it detected; other options need the file read again.`,
+      tx`Import with the detected options from the preview, or use the full engine.`,
     );
   }
 }
 
 function requireStage(stage: unknown): 'working' | 'output' {
   if (stage === 'working' || stage === 'output') return stage;
-  throw invalid(`The stage ${String(stage)} does not exist.`, "Ask for the 'working' or the 'output' stage.");
+  throw invalid(tx`The stage ${String(stage)} does not exist.`, tx`Ask for the 'working' or the 'output' stage.`);
 }
 
 function requireProjectOptions(o: { name: string; profile: UserProfile; unitSystem?: 'SI' | 'Oilfield' }): void {
   if (typeof o.name !== 'string' || o.name.trim() === '' || o.name.length > 200) {
-    throw invalid('A project name must be text of 1 to 200 characters.', 'Type a name for the project.');
+    throw invalid(tx`A project name must be text of 1 to 200 characters.`, tx`Type a name for the project.`);
   }
   const profile = checkedProfile(o.profile);
   if (o.unitSystem !== undefined && o.unitSystem !== 'SI' && o.unitSystem !== 'Oilfield') {
-    throw invalid(`The unit system ${String(o.unitSystem)} is not supported.`, 'Choose SI or Oilfield.');
+    throw invalid(tx`The unit system ${String(o.unitSystem)} is not supported.`, tx`Choose SI or Oilfield.`);
   }
   const refused = roleRefusal(profile, 'create_project');
   if (refused !== null) throw refused;
@@ -407,8 +409,8 @@ class StubEngine implements EngineImpl {
   async installRulePack(_file: FileInput, _reason: string): Promise<AuditEntry[]> {
     throw new EngineError(
       'INVALID_INPUT',
-      'No rule-pack publisher is trusted on this installation.',
-      'Ask the administrator to list trusted publishers in the policy file.',
+      tx`No rule-pack publisher is trusted on this installation.`,
+      tx`Ask the administrator to list trusted publishers in the policy file.`,
     );
   }
 
@@ -470,8 +472,8 @@ class StubEngine implements EngineImpl {
   async compareDatasets(_req: CompareRequest): Promise<JobHandle> {
     throw new EngineError(
       'INVALID_INPUT',
-      'The stub engine does not compare datasets.',
-      'Use the Lite or the desktop engine to compare datasets.',
+      tx`The stub engine does not compare datasets.`,
+      tx`Use the Lite or the desktop engine to compare datasets.`,
     );
   }
 
@@ -514,7 +516,8 @@ class StubEngine implements EngineImpl {
   async saveMappingTemplate(o: { datasetId: DatasetId; name: string }): Promise<MappingTemplate> {
     const schema = await this.getSchema(o?.datasetId);
     const name = typeof o.name === 'string' ? o.name.trim() : '';
-    if (name === '') throw new EngineError('INVALID_INPUT', 'A mapping template needs a name.', 'Type a name for it.');
+    if (name === '')
+      throw new EngineError('INVALID_INPUT', tx`A mapping template needs a name.`, tx`Type a name for it.`);
     const template: MappingTemplate = {
       id: `mt_${stubHex(`template:${name}`, 12)}`,
       name,
@@ -547,7 +550,7 @@ class StubEngine implements EngineImpl {
   }): Promise<SavedRecipe> {
     this.project.dataset(o?.datasetId);
     const name = typeof o.name === 'string' ? o.name.trim() : '';
-    if (name === '') throw new EngineError('INVALID_INPUT', 'A recipe needs a name.', 'Type a name for it.');
+    if (name === '') throw new EngineError('INVALID_INPUT', tx`A recipe needs a name.`, tx`Type a name for it.`);
     const recipe: Recipe = {
       format: 'tracewell-recipe',
       formatVersion: 1,
@@ -601,7 +604,7 @@ class StubEngine implements EngineImpl {
   }
 
   async recoverProject(): Promise<JobHandle> {
-    throw new EngineError('NOT_FOUND', 'There is no unsaved work to recover.', 'Start a new project or open one.');
+    throw new EngineError('NOT_FOUND', tx`There is no unsaved work to recover.`, tx`Start a new project or open one.`);
   }
 
   async discardRecovery(): Promise<void> {}
@@ -610,8 +613,8 @@ class StubEngine implements EngineImpl {
     if (!this.templates.some((t) => t.id === id)) {
       throw new EngineError(
         'NOT_FOUND',
-        `There is no mapping template ${String(id)}.`,
-        'Choose a template from the list.',
+        tx`There is no mapping template ${String(id)}.`,
+        tx`Choose a template from the list.`,
       );
     }
     this.templates = this.templates.filter((t) => t.id !== id);
@@ -640,8 +643,8 @@ class StubEngine implements EngineImpl {
     if (project !== this.project) {
       throw new EngineError(
         'CANCELLED',
-        'The project was closed before the operation finished.',
-        'Run the operation again on the project that is open now.',
+        tx`The project was closed before the operation finished.`,
+        tx`Run the operation again on the project that is open now.`,
       );
     }
     project.assertWritable();

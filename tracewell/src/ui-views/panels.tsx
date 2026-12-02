@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import type { EngineClient } from '@tw/engine-api';
 import type { AuditAction, AuditEntry, JsonValue } from '@tw/model';
-import { msg, useT, useWorkbench, type Translate } from '@tw/ui-shell';
+import { engineText, msg, useT, useWorkbench, type Translate } from '@tw/ui-shell';
 import { ErrorNote, Progress } from './common';
 import { useEngineQuery, useProject } from './hooks';
 import { TID } from './testids';
@@ -204,7 +204,9 @@ export function JobsPanel(p: { engine: EngineClient }): React.JSX.Element {
                 <td>{j.label}</td>
                 <td>
                   <span className={`tw-job tw-job-${j.state}`}>{t(JOB_STATE_TEXT[j.state] ?? j.state)}</span>
-                  {j.error !== undefined && <div className="tw-fail">{j.error.message}</div>}
+                  {j.error !== undefined && (
+                    <div className="tw-fail">{engineText(j.error.message, j.error.messageText, t)}</div>
+                  )}
                 </td>
                 <td>
                   {j.state === 'running' ? (

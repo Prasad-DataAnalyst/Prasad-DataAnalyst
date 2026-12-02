@@ -4,6 +4,7 @@
  * property values exactly as parsed, so read-back can compare them with what was written.
  */
 import { decodeAll, sniffEncoding } from '@tw/io';
+import { tx } from '@tw/model';
 import { brokenJson, notGeoJson } from './errors';
 import { GEOMETRY_TYPES, isRecord } from './json';
 
@@ -32,16 +33,16 @@ function featuresOf(root: Record<string, unknown>): GeoJsonDocument['features'] 
   const type = root['type'];
   if (type === 'FeatureCollection') {
     const features = root['features'] ?? [];
-    if (!Array.isArray(features)) throw notGeoJson('The "features" member is not an array.');
+    if (!Array.isArray(features)) throw notGeoJson(tx`The "features" member is not an array.`);
     return features.map(featureOf);
   }
   if (type === 'Feature') return [featureOf(root)];
   if (typeof type === 'string' && GEOMETRY_TYPES.has(type)) return [{ geometry: root, properties: {} }];
-  throw notGeoJson('The top-level object is not a GeoJSON FeatureCollection, Feature or Geometry.');
+  throw notGeoJson(tx`The top-level object is not a GeoJSON FeatureCollection, Feature or Geometry.`);
 }
 
 export function readGeoJsonAll(bytes: Uint8Array): GeoJsonDocument {
   const root = parse(bytes);
-  if (!isRecord(root)) throw notGeoJson('The file is JSON but not a GeoJSON object: its top level is not an object.');
+  if (!isRecord(root)) throw notGeoJson(tx`The file is JSON but not a GeoJSON object: its top level is not an object.`);
   return { features: featuresOf(root), crs: root['crs'] ?? null };
 }

@@ -17,11 +17,13 @@ import {
   type Predicate,
   type PredicateValue,
   type TableSchema,
+  tx,
+  type Msg,
 } from '@tw/model';
 
 export type CompiledPredicate = (get: (c: ColumnId) => CellValue) => boolean;
 
-function invalid(message: string, fix: string, detail?: Record<string, string>): EngineError {
+function invalid(message: string | Msg, fix: string | Msg, detail?: Record<string, string>): EngineError {
   return new EngineError('INVALID_INPUT', message, fix, detail);
 }
 
@@ -29,8 +31,8 @@ function columnOf(schema: TableSchema, id: ColumnId): ColumnSchema {
   const c = schema.columns.find((x) => x.id === id);
   if (c === undefined) {
     throw invalid(
-      `The filter refers to column ${id}, which is not in the data at this step.`,
-      'Choose a listed column.',
+      tx`The filter refers to column ${id}, which is not in the data at this step.`,
+      tx`Choose a listed column.`,
       {
         column: id,
       },
@@ -62,8 +64,8 @@ function comparable(type: LogicalType, v: CellValue | PredicateValue): number | 
 function checkValue(c: ColumnSchema, v: PredicateValue): void {
   if (comparable(c.type.value, v) === null) {
     throw invalid(
-      `The value ${JSON.stringify(v)} cannot be compared with ${c.name}, which holds ${c.type.value} values.`,
-      `Enter a ${c.type.value} value.`,
+      tx`The value ${JSON.stringify(v)} cannot be compared with ${c.name}, which holds ${c.type.value} values.`,
+      tx`Enter a ${c.type.value} value.`,
       { column: c.id },
     );
   }
@@ -105,8 +107,8 @@ export function compilePredicate(p: Predicate, schema: TableSchema): CompiledPre
       checkValue(c, p.value);
       if (type === 'boolean' && p.op !== 'eq' && p.op !== 'ne') {
         throw invalid(
-          `${c.name} holds true/false values, which can only be tested for equal or not equal.`,
-          'Use = or ≠.',
+          tx`${c.name} holds true/false values, which can only be tested for equal or not equal.`,
+          tx`Use = or ≠.`,
         );
       }
       const target = comparable(type, p.value) as number | string | boolean;
@@ -145,8 +147,8 @@ export function compilePredicate(p: Predicate, schema: TableSchema): CompiledPre
     case 'contains': {
       if (type !== 'string') {
         throw invalid(
-          `"Contains" works on text columns; ${c.name} holds ${type} values.`,
-          'Use a comparison instead.',
+          tx`"Contains" works on text columns; ${c.name} holds ${type} values.`,
+          tx`Use a comparison instead.`,
           {
             column: c.id,
           },
@@ -167,7 +169,7 @@ function compileBbox(p: Extract<Predicate, { bbox: unknown }>, schema: TableSche
   if ('geometry' in p) {
     const g = columnOf(schema, p.geometry);
     if (g.type.value !== 'geometry') {
-      throw invalid(`${g.name} does not hold geometries.`, 'Choose the geometry column.', { column: g.id });
+      throw invalid(tx`${g.name} does not hold geometries.`, tx`Choose the geometry column.`, { column: g.id });
     }
     // A value without the shape of a geometry (a missing or misplaced array, an unknown type) has
     // no place, so it is in no box; the test itself trusts the shape.
@@ -181,8 +183,8 @@ function compileBbox(p: Extract<Predicate, { bbox: unknown }>, schema: TableSche
   for (const c of [lat, lon]) {
     if (c.type.value !== 'number' && c.type.value !== 'integer') {
       throw invalid(
-        `${c.name} does not hold numbers, so it cannot be used as a coordinate.`,
-        'Choose the latitude and longitude columns.',
+        tx`${c.name} does not hold numbers, so it cannot be used as a coordinate.`,
+        tx`Choose the latitude and longitude columns.`,
         {
           column: c.id,
         },

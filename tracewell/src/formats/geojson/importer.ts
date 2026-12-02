@@ -24,6 +24,7 @@ import {
   type RawRow,
   type ReadContext,
   type SniffResult,
+  tx,
 } from '@tw/model';
 import { decodeAll, decodeStream, sniffEncoding } from '@tw/io';
 import { crsDetectionOf, defaultCrsDetection } from './crs';
@@ -38,7 +39,7 @@ const OPTIONS: FormatOptions = { format: 'geojson', geojson: { nested: 'json-tex
 
 function geojsonOptions(opts: FormatOptions): void {
   if (opts.format !== 'geojson') {
-    throw invalidArgument(`The GeoJSON reader was given options for the "${opts.format}" format.`, {
+    throw invalidArgument(tx`The GeoJSON reader was given options for the "${opts.format}" format.`, {
       format: opts.format,
     });
   }

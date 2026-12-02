@@ -14,6 +14,7 @@ import {
   type QuantityKind,
   type RuleCategory,
   type UnitInfo,
+  tx,
 } from '@tw/model';
 import { locator, RowSet } from '@tw/table';
 import { allUnits, compatibleUnits, getUnit, unitInfo } from '@tw/units';
@@ -80,8 +81,8 @@ function issueOrder(sort: IssueQuery['sort']): (a: Row, b: Row) => number {
   const key = sort ?? 'severity';
   if (!Object.hasOwn(ORDERS, key)) {
     throw invalid(
-      `The issue sort ${JSON.stringify(sort)} does not exist.`,
-      `Sort by one of: ${Object.keys(ORDERS).join(', ')}.`,
+      tx`The issue sort ${JSON.stringify(sort)} does not exist.`,
+      tx`Sort by one of: ${Object.keys(ORDERS).join(', ')}.`,
     );
   }
   // Ties fall back to severity, rule and ID, so every sort is a total order.
@@ -138,8 +139,8 @@ export function listIssues(state: ProjectState, q: IssueQuery): Page<Issue> {
   if (q.datasetId !== undefined && !state.datasets.has(q.datasetId)) {
     throw new EngineError(
       'NOT_FOUND',
-      `There is no dataset ${q.datasetId} in this project.`,
-      'Choose a listed dataset.',
+      tx`There is no dataset ${q.datasetId} in this project.`,
+      tx`Choose a listed dataset.`,
     );
   }
   const rows: Row[] = [];
@@ -181,8 +182,8 @@ export function listOccurrences(state: ProjectState, id: string, p: PageRequest)
     if (state.systemIssues.some((d) => issueId(d) === id)) return { items: [], total: 0, offset };
     throw new EngineError(
       'NOT_FOUND',
-      `There is no issue ${id}.`,
-      'Refresh the issues list and choose a listed issue.',
+      tx`There is no issue ${id}.`,
+      tx`Refresh the issues list and choose a listed issue.`,
     );
   }
   const { ds, st } = found;
@@ -233,8 +234,8 @@ export function listUnits(q: { quantity?: QuantityKind; compatibleWith?: string 
     if (getUnit(q.compatibleWith) === undefined) {
       throw new EngineError(
         'UNIT_UNKNOWN',
-        `The unit '${q.compatibleWith}' is not in the unit registry.`,
-        'Choose a unit from the list.',
+        tx`The unit '${q.compatibleWith}' is not in the unit registry.`,
+        tx`Choose a unit from the list.`,
       );
     }
     const allowed = new Set(compatibleUnits(q.compatibleWith).map((u) => u.code));

@@ -22,6 +22,8 @@ import {
   type CompareRequest,
   type LogicalType,
   type RowId,
+  tx,
+  type Msg,
 } from '@tw/model';
 import type { View } from '@tw/table';
 import { datasetOf } from './decisions';
@@ -58,7 +60,7 @@ interface Entry {
   value(column: string): CellValue;
 }
 
-function invalid(message: string, fix: string): EngineError {
+function invalid(message: string | Msg, fix: string | Msg): EngineError {
   return new EngineError('INVALID_INPUT', message, fix);
 }
 
@@ -86,15 +88,15 @@ function readSide(state: ProjectState, name: SideName, raw: unknown): Side {
   const ds = datasetOf(state, typeof s.datasetId === 'string' ? s.datasetId : '');
   if (s.stage !== 'working' && s.stage !== 'output') {
     throw invalid(
-      `The ${name} side's stage is not "working" or "output".`,
-      "Ask for the 'working' or the 'output' stage.",
+      tx`The ${name} side's stage is not "working" or "output".`,
+      tx`Ask for the 'working' or the 'output' stage.`,
     );
   }
   const view = viewFor(ds, s.stage);
   if (view.rowCount > MAX_COMPARE_ROWS) {
     throw invalid(
-      `The ${name} side has ${view.rowCount} rows; a comparison reads at most ${MAX_COMPARE_ROWS} rows a side.`,
-      'Compare the output of a filter that keeps fewer rows.',
+      tx`The ${name} side has ${view.rowCount} rows; a comparison reads at most ${MAX_COMPARE_ROWS} rows a side.`,
+      tx`Compare the output of a filter that keeps fewer rows.`,
     );
   }
   const columns = view.columnIds().map((id): Column => {
@@ -109,12 +111,12 @@ function readSide(state: ProjectState, name: SideName, raw: unknown): Side {
     const to = p?.to;
     if (typeof from !== 'string' || typeof to !== 'string' || !isDateTimeText(from) || !isDateTimeText(to)) {
       throw invalid(
-        `The ${name} period is not two UTC instants (YYYY-MM-DDTHH:mm:ss.sssZ).`,
-        'Give the period as its first instant and the instant after its end.',
+        tx`The ${name} period is not two UTC instants (YYYY-MM-DDTHH:mm:ss.sssZ).`,
+        tx`Give the period as its first instant and the instant after its end.`,
       );
     }
     if (!(from < to)) {
-      throw invalid(`The ${name} period does not end after it starts.`, 'Give an end after the start.');
+      throw invalid(tx`The ${name} period does not end after it starts.`, tx`Give an end after the start.`);
     }
     const t = view
       .columnIds()
@@ -122,8 +124,8 @@ function readSide(state: ProjectState, name: SideName, raw: unknown): Side {
       .find((c) => c.role.value === 'time' && (c.type.value === 'date' || c.type.value === 'datetime'));
     if (t === undefined) {
       throw invalid(
-        `${ds.dataset.schema.name} has no date or date-time column with the time role, so it has no periods.`,
-        "Set a column's role to time, or compare without a period.",
+        tx`${ds.dataset.schema.name} has no date or date-time column with the time role, so it has no periods.`,
+        tx`Set a column's role to time, or compare without a period.`,
       );
     }
     period = { from, to };
@@ -145,14 +147,14 @@ function readSide(state: ProjectState, name: SideName, raw: unknown): Side {
 function readKey(raw: unknown): string[] {
   if (!Array.isArray(raw) || raw.some((k) => typeof k !== 'string')) {
     throw invalid(
-      'The key is not a list of column names.',
-      'Give the key as the names of columns both sides have, or none.',
+      tx`The key is not a list of column names.`,
+      tx`Give the key as the names of columns both sides have, or none.`,
     );
   }
   const key = raw as string[];
   const twice = key.find((k, i) => key.indexOf(k) !== i);
   if (twice !== undefined) {
-    throw invalid(`The key names ${twice} more than once.`, 'Name each key column once.');
+    throw invalid(tx`The key names ${twice} more than once.`, tx`Name each key column once.`);
   }
   return key;
 }
@@ -210,8 +212,8 @@ function indexByKey(entries: Entry[], side: SideName, key: string[], unique: boo
       if (!unique) return;
       const text = key.map((n, j) => `${n} ${cellText(e.key[j] ?? null)}`).join(', ');
       throw invalid(
-        `The key ${key.join(', ')} does not identify each row on the ${side} side: ${text} is on more than one row.`,
-        'Choose key columns that identify each row, or compare totals.',
+        tx`The key ${key.join(', ')} does not identify each row on the ${side} side: ${text} is on more than one row.`,
+        tx`Choose key columns that identify each row, or compare totals.`,
       );
     }
     index.set(k, i);
@@ -262,7 +264,7 @@ export function compareDatasets(state: ProjectState, req: CompareRequest, ctx?: 
   const r = (req ?? {}) as Partial<CompareRequest>;
   const key = readKey(r.key);
   if (r.totals !== undefined && typeof r.totals !== 'boolean') {
-    throw invalid('The totals option is not true or false.', 'Ask for totals with true, or rows with false.');
+    throw invalid(tx`The totals option is not true or false.`, tx`Ask for totals with true, or rows with false.`);
   }
   const totals = r.totals === true;
   const left = readSide(state, 'left', r.left);
@@ -270,7 +272,10 @@ export function compareDatasets(state: ProjectState, req: CompareRequest, ctx?: 
   for (const k of key) {
     for (const side of [left, right]) {
       if (!side.byName.has(k)) {
-        throw invalid(`The key column ${k} is not on the ${side.name} side.`, 'Choose key columns both sides have.');
+        throw invalid(
+          tx`The key column ${k} is not on the ${side.name} side.`,
+          tx`Choose key columns both sides have.`,
+        );
       }
     }
   }

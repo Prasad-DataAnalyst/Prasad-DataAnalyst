@@ -22,6 +22,7 @@ import {
   type ProjectOpenReport,
   type SaveResult,
   type ValidationReport,
+  tx,
 } from '@tw/model';
 import {
   STUB_ENGINE_VERSION,
@@ -35,7 +36,7 @@ import { asJson, type StubProject } from './stub-project';
 import { outputView, workingView, type StubDataset, type StubView, type ViewColumn } from './stub-view';
 
 const NO_GEOMETRY_REASON = 'The dataset has no geometry column and no latitude/longitude columns.';
-const NO_GEOMETRY_FIX = 'Set the roles of the latitude and longitude columns, or export as Excel or CSV.';
+const NO_GEOMETRY_FIX = tx`Set the roles of the latitude and longitude columns, or export as Excel or CSV.`;
 const CANNED = 'Stub engine: canned result; nothing was read back or verified.';
 
 /** Keeps letters, digits, '-' and '_' so the name is safe on every file system. */
@@ -52,8 +53,8 @@ export function requireReturnBytes(target: FileTarget | undefined, what: string)
   if (target !== undefined && target.kind !== 'return-bytes') {
     throw new EngineError(
       'INVALID_INPUT',
-      `The stub engine cannot write ${what} to ${target.path}: it has no file system.`,
-      'Ask for the bytes instead (target kind return-bytes), or use the full engine.',
+      tx`The stub engine cannot write ${what} to ${target.path}: it has no file system.`,
+      tx`Ask for the bytes instead (target kind return-bytes), or use the full engine.`,
     );
   }
 }
@@ -68,8 +69,8 @@ function profile(id: ExportProfile['id']): ExportProfile {
   if (found === undefined) {
     throw new EngineError(
       'NOT_FOUND',
-      `There is no export profile ${String(id)}.`,
-      'Choose a profile listed in the Export centre.',
+      tx`There is no export profile ${String(id)}.`,
+      tx`Choose a profile listed in the Export centre.`,
     );
   }
   return found;
@@ -138,7 +139,7 @@ export function planExport(project: StubProject, ds: StubDataset, req: ExportReq
   return () => {
     project.assertWritable();
     if (p.id === 'geojson' && !hasCoordinates(ds)) {
-      throw new EngineError('EXPORT_REFUSED', `GeoJSON export refused: ${NO_GEOMETRY_REASON}`, NO_GEOMETRY_FIX);
+      throw new EngineError('EXPORT_REFUSED', tx`GeoJSON export refused: ${NO_GEOMETRY_REASON}`, NO_GEOMETRY_FIX);
     }
     return writeExport(project, ds, p, safeName(req.baseName ?? ds.name));
   };

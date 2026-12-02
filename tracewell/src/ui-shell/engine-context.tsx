@@ -27,11 +27,9 @@ export function useEngineEvents(cb: (e: EngineEvent) => void): void {
 
 type JobState = 'idle' | 'running' | 'done' | 'failed' | 'cancelled';
 
+/** An error as data, with the templates that let the interface translate it (UI-09, D-29). */
 export function toErrorData(e: unknown): EngineErrorData {
-  const err = EngineError.from(e);
-  return err.detail === undefined
-    ? { code: err.code, message: err.message, fix: err.fix }
-    : { code: err.code, message: err.message, fix: err.fix, detail: err.detail };
+  return EngineError.from(e).toData();
 }
 
 interface JobView<T> {

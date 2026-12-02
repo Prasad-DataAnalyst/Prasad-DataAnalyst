@@ -5,7 +5,7 @@
  */
 import { sha256 as nobleSha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
-import { utf8, type ByteSource, type Sha256Hex } from '@tw/model';
+import { utf8, type ByteSource, type Sha256Hex, tx } from '@tw/model';
 import { misuse } from './errors';
 import { forEachChunk } from './streams';
 
@@ -21,7 +21,7 @@ export function sha256(): Sha256 {
   let digest: Sha256Hex | null = null;
   const hasher: Sha256 = {
     update(chunk: Uint8Array): Sha256 {
-      if (digest !== null) throw misuse('Bytes were added to a SHA-256 hash after its digest was taken.');
+      if (digest !== null) throw misuse(tx`Bytes were added to a SHA-256 hash after its digest was taken.`);
       state.update(chunk);
       return hasher;
     },

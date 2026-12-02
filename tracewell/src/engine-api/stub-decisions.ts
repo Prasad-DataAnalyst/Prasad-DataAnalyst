@@ -16,6 +16,8 @@ import {
   type DatasetId,
   type Decision,
   type RowId,
+  tx,
+  type Msg,
 } from '@tw/model';
 import type { EngineEvent } from './protocol';
 import { sourceLine } from './stub-data';
@@ -47,7 +49,7 @@ const REVERTIBLE: ReadonlySet<AuditAction> = new Set([
 
 const MAX_COMMENT_LENGTH = 5000;
 
-function invalid(message: string, fix: string): EngineError {
+function invalid(message: string | Msg, fix: string | Msg): EngineError {
   return new EngineError('INVALID_INPUT', message, fix);
 }
 
@@ -60,8 +62,8 @@ export function requireReason(reason: string, action: string): string {
   if ([...reason.replace(/[\s\p{Cf}]/gu, '')].length < MIN_REASON_LENGTH) {
     throw new EngineError(
       'REASON_REQUIRED',
-      `A reason is required to ${action}.`,
-      `Write why you are making this change, in at least ${MIN_REASON_LENGTH} characters.`,
+      tx`A reason is required to ${action}.`,
+      tx`Write why you are making this change, in at least ${MIN_REASON_LENGTH} characters.`,
     );
   }
   return reason.trim();
@@ -74,8 +76,8 @@ function parseDecision(d: unknown): Decision {
   const first = parsed.error.issues[0];
   const where = first === undefined || first.path.length === 0 ? '' : ` (at ${first.path.join('.')})`;
   throw invalid(
-    `The decision is not valid${where}: ${first?.message ?? 'unknown problem'}.`,
-    'Send a decision in the form the engine protocol defines.',
+    tx`The decision is not valid${where}: ${first?.message ?? 'unknown problem'}.`,
+    tx`Send a decision in the form the engine protocol defines.`,
   );
 }
 
@@ -100,12 +102,15 @@ export function decide(project: StubProject, input: unknown): Applied {
     case 'assign_issue':
     case 'sign_off':
       throw invalid(
-        'The stub engine does not record assignments or sign-offs.',
-        'Use the Lite or the desktop engine to assign issues and sign off datasets.',
+        tx`The stub engine does not record assignments or sign-offs.`,
+        tx`Use the Lite or the desktop engine to assign issues and sign off datasets.`,
       );
     case 'set_contract':
     case 'assign_contract':
-      throw invalid('The stub engine does not keep contracts.', 'Use the Lite or the desktop engine to set contracts.');
+      throw invalid(
+        tx`The stub engine does not keep contracts.`,
+        tx`Use the Lite or the desktop engine to set contracts.`,
+      );
     case 'revert':
       return revert(project, d);
   }
@@ -120,14 +125,14 @@ function editableColumn(ds: StubDataset, columnId: string): ColumnSchema {
   if (column !== undefined) return column;
   if (columnId.includes('~')) {
     throw invalid(
-      `The column ${columnId} is computed by a step, so its cells cannot be edited.`,
-      `Edit the source column ${rootColumn(columnId)}; the step recomputes this column.`,
+      tx`The column ${columnId} is computed by a step, so its cells cannot be edited.`,
+      tx`Edit the source column ${rootColumn(columnId)}; the step recomputes this column.`,
     );
   }
   throw new EngineError(
     'NOT_FOUND',
-    `There is no column ${columnId} in dataset ${ds.id}.`,
-    'Choose a column shown in the grid.',
+    tx`There is no column ${columnId} in dataset ${ds.id}.`,
+    tx`Choose a column shown in the grid.`,
   );
 }
 
@@ -136,15 +141,18 @@ function editCell(project: StubProject, d: DecisionOf<'edit_cell'>): Applied {
   project.checkRow(d.rowId);
   const column = editableColumn(ds, d.columnId);
   if (ds.excluded.has(d.rowId)) {
-    throw invalid(`Row ${d.rowId} is excluded.`, 'Revert the exclusion first if the row should be kept and corrected.');
+    throw invalid(
+      tx`Row ${d.rowId} is excluded.`,
+      tx`Revert the exclusion first if the row should be kept and corrected.`,
+    );
   }
   if (d.issueId !== undefined && project.issue(d.issueId).datasetId !== ds.id) {
-    throw invalid(`Issue ${d.issueId} belongs to another dataset.`, 'Choose an issue of this dataset.');
+    throw invalid(tx`Issue ${d.issueId} belongs to another dataset.`, tx`Choose an issue of this dataset.`);
   }
   const reason = requireReason(d.reason, 'edit a cell');
   const value = cellFromInput(column, d.value);
   const old = currentValue(ds, column, d.rowId);
-  if (sameCell(old, value)) throw invalid('The cell already holds this value.', 'Enter a different value.');
+  if (sameCell(old, value)) throw invalid(tx`The cell already holds this value.`, tx`Enter a different value.`);
 
   const target: AuditTarget = {
     datasetId: ds.id,
@@ -165,8 +173,8 @@ function editCell(project: StubProject, d: DecisionOf<'edit_cell'>): Applied {
     check: () => {
       if (laterEditInEffect(project, target, entry.seq)) {
         throw invalid(
-          `A later edit changed this cell after entry ${entry.seq}.`,
-          'Revert the later edit first, then this one.',
+          tx`A later edit changed this cell after entry ${entry.seq}.`,
+          tx`Revert the later edit first, then this one.`,
         );
       }
     },
@@ -192,12 +200,12 @@ function laterEditInEffect(project: StubProject, cell: AuditTarget, seq: number)
   );
 }
 
-const TYPE_HINTS: Record<string, string> = {
-  number: 'Type a number with a decimal point, such as 151.2.',
-  integer: 'Type a whole number, such as 42.',
-  boolean: 'Type true or false.',
-  date: 'Type a date as YYYY-MM-DD, such as 2026-01-31.',
-  datetime: 'Type a UTC date-time as YYYY-MM-DDTHH:mm:ss.sssZ.',
+const TYPE_HINTS: Record<string, Msg> = {
+  number: tx`Type a number with a decimal point, such as 151.2.`,
+  integer: tx`Type a whole number, such as 42.`,
+  boolean: tx`Type true or false.`,
+  date: tx`Type a date as YYYY-MM-DD, such as 2026-01-31.`,
+  datetime: tx`Type a UTC date-time as YYYY-MM-DDTHH:mm:ss.sssZ.`,
 };
 
 /** Text is parsed as the import would; a typed value must already fit the column type. */
@@ -208,16 +216,16 @@ function cellFromInput(column: ColumnSchema, input: CellInput): CellValue {
     const value = parseText(type === 'string' ? input.text : text, column);
     if (value === null && text !== '' && !column.nullMarkers.value.includes(text)) {
       throw invalid(
-        `"${input.text}" is not a valid ${type} for ${column.name}.`,
-        TYPE_HINTS[type] ?? 'Enter a value of the column type.',
+        tx`"${input.text}" is not a valid ${type} for ${column.name}.`,
+        TYPE_HINTS[type] ?? tx`Enter a value of the column type.`,
       );
     }
     return value;
   }
   if (!fitsType(input.value, type)) {
     throw invalid(
-      `The value does not fit the ${type} column ${column.name}.`,
-      TYPE_HINTS[type] ?? 'Enter a value of the column type.',
+      tx`The value does not fit the ${type} column ${column.name}.`,
+      TYPE_HINTS[type] ?? tx`Enter a value of the column type.`,
     );
   }
   return input.value;
@@ -233,13 +241,13 @@ function acceptIssue(project: StubProject, d: DecisionOf<'accept_issue'>): Appli
   const open = openRows(issue);
   const rows = d.rows === 'all' ? open : uniqueSorted(d.rows);
   if (rows.length === 0)
-    throw invalid(`Issue ${issue.id} has no open rows to accept.`, 'Choose an issue that is still open.');
+    throw invalid(tx`Issue ${issue.id} has no open rows to accept.`, tx`Choose an issue that is still open.`);
   const openSet = new Set(open);
   const notOpen = rows.filter((r) => !openSet.has(r));
   if (notOpen.length > 0) {
     throw invalid(
-      `Rows ${notOpen.join(', ')} are not open in issue ${issue.id}.`,
-      'Accept only rows listed as open for the issue.',
+      tx`Rows ${notOpen.join(', ')} are not open in issue ${issue.id}.`,
+      tx`Accept only rows listed as open for the issue.`,
     );
   }
   const entry = project.append({
@@ -270,19 +278,19 @@ function excludeRows(project: StubProject, d: DecisionOf<'exclude_rows'>): Appli
   } else {
     const issue = project.issue(d.rows.issueId);
     if (issue.datasetId !== ds.id)
-      throw invalid(`Issue ${issue.id} belongs to another dataset.`, 'Choose an issue of this dataset.');
+      throw invalid(tx`Issue ${issue.id} belongs to another dataset.`, tx`Choose an issue of this dataset.`);
     rows = openRows(issue);
     target.issueId = issue.id;
     if (rows.length === 0) {
       throw invalid(
-        `Issue ${issue.id} has no open rows to exclude.`,
-        'Choose an issue that still has open rows, or choose the rows themselves.',
+        tx`Issue ${issue.id} has no open rows to exclude.`,
+        tx`Choose an issue that still has open rows, or choose the rows themselves.`,
       );
     }
   }
   const fresh = rows.filter((r) => !ds.excluded.has(r));
   if (fresh.length === 0)
-    throw invalid('Every chosen row is already excluded.', 'Choose rows that are still in the dataset.');
+    throw invalid(tx`Every chosen row is already excluded.`, tx`Choose rows that are still in the dataset.`);
 
   const entry = project.append({
     action: 'rows.exclude',
@@ -306,7 +314,10 @@ function commentIssue(project: StubProject, d: DecisionOf<'comment_issue'>): App
   const issue = project.issue(d.issueId);
   const text = d.text.trim();
   if (text === '' || text.length > MAX_COMMENT_LENGTH) {
-    throw invalid(`A comment needs 1 to ${MAX_COMMENT_LENGTH} characters of text.`, 'Type the comment, then add it.');
+    throw invalid(
+      tx`A comment needs 1 to ${MAX_COMMENT_LENGTH} characters of text.`,
+      tx`Type the comment, then add it.`,
+    );
   }
   const entry = project.append({
     action: 'issue.comment',
@@ -341,7 +352,7 @@ function setProjectArea(project: StubProject, d: DecisionOf<'set_project_area'>)
   const old = project.area;
   const next = d.bbox === null ? null : d.bbox;
   if (JSON.stringify(old) === JSON.stringify(next)) {
-    throw invalid('The project area is already set to this box.', 'Draw or type a different box.');
+    throw invalid(tx`The project area is already set to this box.`, tx`Draw or type a different box.`);
   }
   const entry = project.append({ action: 'project.area', target: {}, old: asJson(old), new: asJson(next), reason });
   project.area = next;
@@ -349,8 +360,8 @@ function setProjectArea(project: StubProject, d: DecisionOf<'set_project_area'>)
     check: () => {
       if (JSON.stringify(project.area) !== JSON.stringify(next)) {
         throw invalid(
-          `A later change replaced the project area set in entry ${entry.seq}.`,
-          'Revert the later change first.',
+          tx`A later change replaced the project area set in entry ${entry.seq}.`,
+          tx`Revert the later change first.`,
         );
       }
     },
@@ -367,8 +378,8 @@ function setConventions(project: StubProject, d: DecisionOf<'set_conventions'>):
   const next = structuredClone(d.conventions);
   if (JSON.stringify(old) === JSON.stringify(next)) {
     throw invalid(
-      'The project already works to these conventions.',
-      'Change at least one convention, or close the dialog.',
+      tx`The project already works to these conventions.`,
+      tx`Change at least one convention, or close the dialog.`,
     );
   }
   const entry = project.append({
@@ -383,8 +394,8 @@ function setConventions(project: StubProject, d: DecisionOf<'set_conventions'>):
     check: () => {
       if (JSON.stringify(project.conventions) !== JSON.stringify(next)) {
         throw invalid(
-          `A later change replaced the conventions set in entry ${entry.seq}.`,
-          'Revert the later change first.',
+          tx`A later change replaced the conventions set in entry ${entry.seq}.`,
+          tx`Revert the later change first.`,
         );
       }
     },
@@ -400,13 +411,13 @@ function revert(project: StubProject, d: DecisionOf<'revert'>): Applied {
   const reverted = project.entry(d.seq);
   if (!REVERTIBLE.has(reverted.action)) {
     throw invalid(
-      `Entry ${d.seq} (${reverted.action}) cannot be reverted.`,
-      'Only edits, accepts, exclusions, steps, detection overrides and project-area changes can be reverted.',
+      tx`Entry ${d.seq} (${reverted.action}) cannot be reverted.`,
+      tx`Only edits, accepts, exclusions, steps, detection overrides and project-area changes can be reverted.`,
     );
   }
   const undo = project.undo.get(d.seq);
   if (undo === undefined) {
-    throw invalid(`Entry ${d.seq} has already been undone.`, 'Choose an entry whose change is still in effect.');
+    throw invalid(tx`Entry ${d.seq} has already been undone.`, tx`Choose an entry whose change is still in effect.`);
   }
   undo.check();
   const datasetId = reverted.target.datasetId;

@@ -2,6 +2,7 @@ import { describe, expect, expectTypeOf, it } from 'vitest';
 import type { z } from 'zod';
 import * as model from './index';
 import type {
+  Msg,
   Actor,
   Assumption,
   AuditAction,
@@ -346,6 +347,7 @@ describe('model public API', () => {
         'schemas',
         'signOffText',
         'signOffsOf',
+        'tx',
         'userDetection',
         'utf8',
       ].sort(),
@@ -390,8 +392,9 @@ describe('model public API', () => {
     expectTypeOf(model.isDateTimeCell).toEqualTypeOf<(v: unknown) => v is DateTimeCell>();
     expectTypeOf(model.isGeometryCell).toEqualTypeOf<(v: unknown) => v is GeometryCell>();
     expectTypeOf(model.EngineError).constructorParameters.toEqualTypeOf<
-      [code: ErrorCode, message: string, fix: string, detail?: JsonValue | undefined]
+      [code: ErrorCode, message: string | Msg, fix: string | Msg, detail?: JsonValue | undefined]
     >();
+    expectTypeOf(model.tx).toEqualTypeOf<(strings: TemplateStringsArray, ...values: readonly unknown[]) => Msg>();
     expectTypeOf<model.EngineError['toData']>().toEqualTypeOf<() => EngineErrorData>();
     expectTypeOf(model.schemas).toEqualTypeOf<{
       auditEntry: z.ZodType<AuditEntry>;

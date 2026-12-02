@@ -22,6 +22,7 @@ import {
   type RulePackRef,
   type StepInput,
   type TableSchema,
+  tx,
 } from '@tw/model';
 import { sha256Hex } from '@tw/io';
 import {
@@ -160,7 +161,7 @@ export function buildRecipe(
   const columns: RecipeColumn[] = keys.map((key) => {
     const c = schema.columns.find((x) => x.id === key);
     if (c === undefined) {
-      throw new EngineError('INTERNAL', `Step column ${key} is not in ${schema.name}.`, 'Report this problem.');
+      throw new EngineError('INTERNAL', tx`Step column ${key} is not in ${schema.name}.`, tx`Report this problem.`);
     }
     return { key, name: c.name, type: c.type.value, unit: c.unit.value };
   });
@@ -196,12 +197,12 @@ export function recipeBytes(recipe: Recipe): Uint8Array {
 
 /** Reads a .twr file; anything that is not a valid recipe is refused with what is wrong. */
 export function parseRecipe(bytes: Uint8Array, fileName: string): Recipe {
-  const fix = 'Choose a .twr file saved by Tracewell, or ask its author to save it again.';
+  const fix = tx`Choose a .twr file saved by Tracewell, or ask its author to save it again.`;
   let doc: unknown;
   try {
     doc = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   } catch {
-    throw new EngineError('FORMAT_UNSUPPORTED', `${fileName} is not a Tracewell recipe: it is not JSON text.`, fix);
+    throw new EngineError('FORMAT_UNSUPPORTED', tx`${fileName} is not a Tracewell recipe: it is not JSON text.`, fix);
   }
   const parsed = schemas.recipe.safeParse(doc);
   if (!parsed.success) {
@@ -209,14 +210,14 @@ export function parseRecipe(bytes: Uint8Array, fileName: string): Recipe {
     const where = first === undefined || first.path.length === 0 ? '' : ` at ${first.path.join('.')}`;
     throw new EngineError(
       'FORMAT_UNSUPPORTED',
-      `${fileName} is not a valid Tracewell recipe${where}: ${first?.message ?? 'its structure is wrong'}.`,
+      tx`${fileName} is not a valid Tracewell recipe${where}: ${first?.message ?? 'its structure is wrong'}.`,
       fix,
     );
   }
   if (parsed.data.id !== recipeId(parsed.data.name)) {
     throw new EngineError(
       'FORMAT_UNSUPPORTED',
-      `${fileName} has an ID that does not belong to its name "${parsed.data.name}", so it was changed by hand.`,
+      tx`${fileName} has an ID that does not belong to its name "${parsed.data.name}", so it was changed by hand.`,
       fix,
     );
   }

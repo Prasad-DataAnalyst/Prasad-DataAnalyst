@@ -7,6 +7,7 @@
 use crate::canonical::{in_order, sha256_hex};
 use crate::error::{EngineError, Result};
 use crate::steps::StageColumn;
+use crate::tx;
 use serde_json::{Value, json};
 
 /// The recipe of the same name keeps its ID through every version.
@@ -219,10 +220,7 @@ pub fn build(
         .iter()
         .map(|key| {
             let c = src.base.iter().find(|c| c.id() == key).ok_or_else(|| {
-                EngineError::internal(format!(
-                    "Step column {key} is not in {}.",
-                    src.dataset_name
-                ))
+                EngineError::internal(tx!("Step column {} is not in {}.", key, src.dataset_name))
             })?;
             Ok(json!({ "key": key, "name": c.schema["name"], "type": c.schema["type"]["value"], "unit": c.schema["unit"]["value"] }))
         })
@@ -277,8 +275,8 @@ pub fn bytes(recipe: &Value) -> Vec<u8> {
     text.into_bytes()
 }
 
-fn fix() -> &'static str {
-    "Choose a .twr file saved by Tracewell, or ask its author to save it again."
+fn fix() -> crate::error::Text {
+    tx!("Choose a .twr file saved by Tracewell, or ask its author to save it again.")
 }
 
 fn shape_problem(r: &Value) -> Option<String> {
@@ -337,7 +335,10 @@ pub fn parse(bytes: &[u8], file_name: &str) -> Result<Value> {
         .ok_or_else(|| {
             EngineError::new(
                 "FORMAT_UNSUPPORTED",
-                format!("{file_name} is not a Tracewell recipe: it is not JSON text."),
+                tx!(
+                    "{} is not a Tracewell recipe: it is not JSON text.",
+                    file_name
+                ),
                 fix(),
             )
         })?;
@@ -345,7 +346,12 @@ pub fn parse(bytes: &[u8], file_name: &str) -> Result<Value> {
         let (path, message) = problem.split_once(": ").unwrap_or(("", problem.as_str()));
         return Err(EngineError::new(
             "FORMAT_UNSUPPORTED",
-            format!("{file_name} is not a valid Tracewell recipe at {path}: {message}."),
+            tx!(
+                "{} is not a valid Tracewell recipe at {}: {}.",
+                file_name,
+                path,
+                message
+            ),
             fix(),
         ));
     }
@@ -353,8 +359,10 @@ pub fn parse(bytes: &[u8], file_name: &str) -> Result<Value> {
     if doc["id"] != recipe_id(name).as_str() {
         return Err(EngineError::new(
             "FORMAT_UNSUPPORTED",
-            format!(
-                "{file_name} has an ID that does not belong to its name \"{name}\", so it was changed by hand."
+            tx!(
+                "{} has an ID that does not belong to its name \"{}\", so it was changed by hand.",
+                file_name,
+                name
             ),
             fix(),
         ));

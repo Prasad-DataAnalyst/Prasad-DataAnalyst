@@ -1,5 +1,5 @@
 /** Walking the positions of a geometry, and building a point from latitude and longitude. */
-import { EngineError, type Geometry, type Position } from '@tw/model';
+import { EngineError, type Geometry, type Position, tx } from '@tw/model';
 
 function* walk(g: Geometry): Generator<Position, void, undefined> {
   switch (g.type) {
@@ -43,8 +43,8 @@ export function pointFromLatLon(lat: number, lon: number): Geometry {
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
     throw new EngineError(
       'INVALID_INPUT',
-      `A point needs a finite latitude and longitude, but got latitude ${String(lat)} and longitude ${String(lon)}.`,
-      'Leave the geometry empty for rows whose latitude or longitude is missing or not a number.',
+      tx`A point needs a finite latitude and longitude, but got latitude ${String(lat)} and longitude ${String(lon)}.`,
+      tx`Leave the geometry empty for rows whose latitude or longitude is missing or not a number.`,
     );
   }
   return { type: 'Point', coordinates: [lon, lat] };

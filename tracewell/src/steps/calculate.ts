@@ -25,6 +25,8 @@ import {
   type StepId,
   type StepInput,
   type TableSchema,
+  tx,
+  type Msg,
 } from '@tw/model';
 import { getUnit, quantityLabel, sameFamily } from '@tw/units';
 
@@ -52,14 +54,14 @@ const DIFFERENCE_OF: Readonly<Partial<Record<QuantityKind, QuantityKind>>> = {
   pressure_gauge: 'pressure_diff',
 };
 
-function invalid(message: string, fix: string): EngineError {
+function invalid(message: string | Msg, fix: string | Msg): EngineError {
   return new EngineError('INVALID_INPUT', message, fix);
 }
 
 function findColumn(schema: TableSchema, id: ColumnId): ColumnSchema {
   const c = schema.columns.find((x) => x.id === id);
   if (c === undefined) {
-    throw new EngineError('NOT_FOUND', `There is no column ${id} at this step.`, 'Choose a listed column.');
+    throw new EngineError('NOT_FOUND', tx`There is no column ${id} at this step.`, tx`Choose a listed column.`);
   }
   return c;
 }
@@ -114,22 +116,22 @@ function partText(e: Calculation, schema: TableSchema): string {
 function checkShape(e: unknown, schema: TableSchema, ops: { n: number }): void {
   if (!isObject(e)) {
     throw invalid(
-      'A part of the calculation is not a column, a number or an operation on two parts.',
-      'Build the calculation from columns, numbers and operations.',
+      tx`A part of the calculation is not a column, a number or an operation on two parts.`,
+      tx`Build the calculation from columns, numbers and operations.`,
     );
   }
   if (has(e, 'op')) {
     ops.n += 1;
     if (ops.n > MAX_CALCULATION_OPS) {
       throw invalid(
-        `The calculation has more than ${MAX_CALCULATION_OPS} operations.`,
-        'Split it into calculated columns that build on each other.',
+        tx`The calculation has more than ${MAX_CALCULATION_OPS} operations.`,
+        tx`Split it into calculated columns that build on each other.`,
       );
     }
     if (!(OPS as readonly unknown[]).includes(e.op)) {
       throw invalid(
-        `The operation ${e.op === undefined ? 'undefined' : JSON.stringify(e.op)} is not add, subtract, multiply or divide.`,
-        'Choose an operation.',
+        tx`The operation ${e.op === undefined ? 'undefined' : JSON.stringify(e.op)} is not add, subtract, multiply or divide.`,
+        tx`Choose an operation.`,
       );
     }
     checkShape(e.left, schema, ops);
@@ -140,8 +142,8 @@ function checkShape(e: unknown, schema: TableSchema, ops: { n: number }): void {
     const c = findColumn(schema, typeof e.column === 'string' ? e.column : String(e.column));
     if (c.type.value !== 'number' && c.type.value !== 'integer') {
       throw invalid(
-        `${c.name} holds ${c.type.value} values, and a calculation reads numbers.`,
-        'Choose a number column.',
+        tx`${c.name} holds ${c.type.value} values, and a calculation reads numbers.`,
+        tx`Choose a number column.`,
       );
     }
     return;
@@ -149,15 +151,15 @@ function checkShape(e: unknown, schema: TableSchema, ops: { n: number }): void {
   if (has(e, 'value')) {
     if (typeof e.value !== 'number' || !Number.isFinite(e.value)) {
       throw invalid(
-        `${e.value === undefined ? 'undefined' : JSON.stringify(e.value)} is not a number.`,
-        'Type a number.',
+        tx`${e.value === undefined ? 'undefined' : JSON.stringify(e.value)} is not a number.`,
+        tx`Type a number.`,
       );
     }
     return;
   }
   throw invalid(
-    'A part of the calculation is not a column, a number or an operation on two parts.',
-    'Build the calculation from columns, numbers and operations.',
+    tx`A part of the calculation is not a column, a number or an operation on two parts.`,
+    tx`Build the calculation from columns, numbers and operations.`,
   );
 }
 
@@ -175,12 +177,12 @@ function isReading(q: QuantityKind | null): q is 'temperature' | 'pressure_abs' 
 }
 
 /** The fix for a difference in another unit than its reading's. */
-function scaleFix(reading: string, q: QuantityKind): string {
+function scaleFix(reading: string, q: QuantityKind): Msg {
   const d = DIFFERENCE_UNIT[reading];
-  if (d !== undefined) return `Convert the difference to ${d} first.`;
+  if (d !== undefined) return tx`Convert the difference to ${d} first.`;
   return q === 'pressure_gauge'
-    ? 'Convert the pressure to kPag or psig first.'
-    : 'Convert the pressure to kPa or psia first.';
+    ? tx`Convert the pressure to kPag or psig first.`
+    : tx`Convert the pressure to kPa or psia first.`;
 }
 
 function addedUnit(
@@ -200,8 +202,8 @@ function addedUnit(
   if (u === null && v === null) return { kind: 'unit', code: null };
   if (u === null || v === null) {
     throw invalid(
-      `${ta} ${phrase(u)} and ${tb} ${phrase(v)}: they cannot be ${verbed}.`,
-      'Set the unit of the column that has none first.',
+      tx`${ta} ${phrase(u)} and ${tb} ${phrase(v)}: they cannot be ${verbed}.`,
+      tx`Set the unit of the column that has none first.`,
     );
   }
   const [qu, qv] = [quantityOf(u), quantityOf(v)];
@@ -210,53 +212,53 @@ function addedUnit(
       const d = DIFFERENCE_UNIT[u];
       if (d !== undefined) return { kind: 'unit', code: d };
       throw invalid(
-        `A difference of two ${quantityLabel(qu)} values in ${u} has no unit in the registry.`,
-        qu === 'pressure_gauge' ? 'Convert both to kPag or psig first.' : 'Convert both to kPa or psia first.',
+        tx`A difference of two ${quantityLabel(qu)} values in ${u} has no unit in the registry.`,
+        qu === 'pressure_gauge' ? tx`Convert both to kPag or psig first.` : tx`Convert both to kPa or psia first.`,
       );
     }
     return { kind: 'unit', code: u };
   }
   if (qu === null || qv === null) {
     throw invalid(
-      `${ta} is in ${u} and ${tb} is in ${v}: they cannot be ${verbed}.`,
-      'Calculate with values in one unit.',
+      tx`${ta} is in ${u} and ${tb} is in ${v}: they cannot be ${verbed}.`,
+      tx`Calculate with values in one unit.`,
     );
   }
   if (isReading(qu) && DIFFERENCE_OF[qu] === qv) {
     if (DIFFERENCE_UNIT[u] === v) return { kind: 'unit', code: u };
     throw invalid(
-      `${ta} is in ${u} and ${tb} is in ${v}: the difference must match the unit of the ${quantityLabel(qu)}.`,
+      tx`${ta} is in ${u} and ${tb} is in ${v}: the difference must match the unit of the ${quantityLabel(qu)}.`,
       scaleFix(u, qu),
     );
   }
   if (isReading(qv) && DIFFERENCE_OF[qv] === qu) {
     if (op === 'subtract') {
       throw invalid(
-        `${ta} measures ${quantityLabel(qu)} and ${tb} measures ${quantityLabel(qv)}: a reading cannot be subtracted from a difference.`,
-        'Subtract the difference from the reading instead.',
+        tx`${ta} measures ${quantityLabel(qu)} and ${tb} measures ${quantityLabel(qv)}: a reading cannot be subtracted from a difference.`,
+        tx`Subtract the difference from the reading instead.`,
       );
     }
     if (DIFFERENCE_UNIT[v] === u) return { kind: 'unit', code: v };
     throw invalid(
-      `${ta} is in ${u} and ${tb} is in ${v}: the difference must match the unit of the ${quantityLabel(qv)}.`,
+      tx`${ta} is in ${u} and ${tb} is in ${v}: the difference must match the unit of the ${quantityLabel(qv)}.`,
       scaleFix(v, qv),
     );
   }
   if ((qu === 'pressure_abs' && qv === 'pressure_gauge') || (qu === 'pressure_gauge' && qv === 'pressure_abs')) {
     throw invalid(
-      `${ta} is in ${u} and ${tb} is in ${v}: absolute and gauge pressures differ by the atmospheric pressure, which the data does not give.`,
-      'Calculate with pressures of one kind.',
+      tx`${ta} is in ${u} and ${tb} is in ${v}: absolute and gauge pressures differ by the atmospheric pressure, which the data does not give.`,
+      tx`Calculate with pressures of one kind.`,
     );
   }
   if (sameFamily(qu, qv)) {
     throw invalid(
-      `${ta} is in ${u} and ${tb} is in ${v}: they cannot be ${verbed} until one is converted.`,
-      "Convert one of them to the other's unit first.",
+      tx`${ta} is in ${u} and ${tb} is in ${v}: they cannot be ${verbed} until one is converted.`,
+      tx`Convert one of them to the other's unit first.`,
     );
   }
   throw invalid(
-    `${ta} measures ${quantityLabel(qu)} and ${tb} measures ${quantityLabel(qv)}: they cannot be ${verbed}.`,
-    'Calculate with values of one quantity.',
+    tx`${ta} measures ${quantityLabel(qu)} and ${tb} measures ${quantityLabel(qv)}: they cannot be ${verbed}.`,
+    tx`Calculate with values of one quantity.`,
   );
 }
 
@@ -294,16 +296,16 @@ export function calculationUnit(e: Calculation, schema: TableSchema): string | n
 /** Checks a calculation against the working view (validateStep). */
 export function validateCalculation(s: CalculateStep, schema: TableSchema): void {
   if (typeof s.name !== 'string' || s.name.trim() === '') {
-    throw invalid('Name the calculated column.', 'Type a name for the new column.');
+    throw invalid(tx`Name the calculated column.`, tx`Type a name for the new column.`);
   }
   const name = s.name.trim();
   if (schema.columns.some((c) => c.name === name)) {
-    throw invalid(`There is already a column named ${name}.`, 'Choose another name.');
+    throw invalid(tx`There is already a column named ${name}.`, tx`Choose another name.`);
   }
   checkShape(s.expression as unknown, schema, { n: 0 });
   const first = calculationColumns(s.expression)[0];
   if (first === undefined) {
-    throw invalid('A calculated column reads at least one column.', 'Use a column in the calculation.');
+    throw invalid(tx`A calculated column reads at least one column.`, tx`Use a column in the calculation.`);
   }
   // One calculation never mixes standard volumes at two reference conditions (FR-CNV-03).
   const conditions: [StandardConditions, string][] = [];
@@ -316,15 +318,15 @@ export function validateCalculation(s: CalculateStep, schema: TableSchema): void
   const [a, b] = conditions;
   if (a !== undefined && b !== undefined) {
     throw invalid(
-      `${a[1]} is at ${standardConditionsText(a[0])} and ${b[1]} at ${standardConditionsText(b[0])}: one calculation cannot mix standard conditions.`,
-      'Calculate with standard volumes at one set of conditions.',
+      tx`${a[1]} is at ${standardConditionsText(a[0])} and ${b[1]} at ${standardConditionsText(b[0])}: one calculation cannot mix standard conditions.`,
+      tx`Calculate with standard volumes at one set of conditions.`,
     );
   }
   calculationUnit(s.expression, schema);
   const id = calculatedColumnId(first, name);
   const other = schema.columns.find((c) => c.id === id);
   if (other !== undefined) {
-    throw invalid(`${name} would have the same column ID as ${other.name}.`, 'Choose another name.');
+    throw invalid(tx`${name} would have the same column ID as ${other.name}.`, tx`Choose another name.`);
   }
 }
 

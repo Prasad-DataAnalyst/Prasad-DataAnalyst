@@ -10,6 +10,7 @@ use crate::canonical::canonical_number;
 use crate::error::{EngineError, Result};
 use crate::import::quote_ident;
 use crate::steps::{StageColumn, derived_id};
+use crate::tx;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashSet};
 
@@ -37,7 +38,10 @@ pub struct Other<'a> {
     pub output: &'a [StageColumn],
 }
 
-fn invalid(message: impl Into<String>, fix: &str) -> EngineError {
+fn invalid(
+    message: impl Into<crate::error::Text>,
+    fix: impl Into<crate::error::Text>,
+) -> EngineError {
     EngineError::invalid(message, fix)
 }
 
@@ -93,8 +97,8 @@ pub fn key_text(v: &Value) -> String {
 fn find<'a>(cols: &'a [StageColumn], id: &str) -> Result<&'a StageColumn> {
     cols.iter().find(|c| c.id() == id).ok_or_else(|| {
         EngineError::not_found(
-            format!("There is no column {id} at this step."),
-            "Choose a listed column.",
+            tx!("There is no column {} at this step.", id),
+            tx!("Choose a listed column."),
         )
     })
 }
@@ -103,34 +107,34 @@ fn find<'a>(cols: &'a [StageColumn], id: &str) -> Result<&'a StageColumn> {
 pub fn validate(s: &Value, cols: &[StageColumn], here: &str, other: Option<Other>) -> Result<()> {
     let Some(other) = other else {
         return Err(EngineError::not_found(
-            format!(
+            tx!(
                 "There is no dataset {} in this project.",
                 js_text(s.get("datasetId"))
             ),
-            "Choose a listed dataset.",
+            tx!("Choose a listed dataset."),
         ));
     };
     if other.id == here {
         return Err(invalid(
-            "A dataset cannot be joined to itself.",
-            "Choose another dataset.",
+            tx!("A dataset cannot be joined to itself."),
+            tx!("Choose another dataset."),
         ));
     }
     let find_there = |id: &str| {
         other.output.iter().find(|c| c.id() == id).ok_or_else(|| {
             EngineError::not_found(
-                format!("{} has no column {id} in its output.", other.name),
-                "Choose a listed column.",
+                tx!("{} has no column {} in its output.", other.name, id),
+                tx!("Choose a listed column."),
             )
         })
     };
-    let pair_fix = "Pair a column here with a column of the other dataset.";
+    const PAIR_FIX: &str = "Pair a column here with a column of the other dataset.";
     let keys = match s.get("keys").and_then(Value::as_array) {
         Some(keys) if !keys.is_empty() => keys,
         _ => {
             return Err(invalid(
-                "Choose at least one pair of key columns.",
-                pair_fix,
+                tx!("Choose at least one pair of key columns."),
+                tx!(PAIR_FIX),
             ));
         }
     };
@@ -141,31 +145,31 @@ pub fn validate(s: &Value, cols: &[StageColumn], here: &str, other: Option<Other
             k.get("right").and_then(Value::as_str),
         ) else {
             return Err(invalid(
-                "A key pair is not a column here and a column of the other dataset.",
-                pair_fix,
+                tx!("A key pair is not a column here and a column of the other dataset."),
+                tx!(PAIR_FIX),
             ));
         };
         let l = find(cols, left)?;
         let r = find_there(right)?;
         if l.typ() == "geometry" {
             return Err(invalid(
-                format!("{} holds geometries, which cannot be matched.", l.name()),
-                "Choose another key column.",
+                tx!("{} holds geometries, which cannot be matched.", l.name()),
+                tx!("Choose another key column."),
             ));
         }
         if r.typ() == "geometry" {
             return Err(invalid(
-                format!(
+                tx!(
                     "{} of {} holds geometries, which cannot be matched.",
                     r.name(),
                     other.name
                 ),
-                "Choose another key column.",
+                tx!("Choose another key column."),
             ));
         }
         if family(l.typ()) != family(r.typ()) {
             return Err(invalid(
-                format!(
+                tx!(
                     "{} holds {} values and {} of {} holds {} values: they cannot be matched.",
                     l.name(),
                     l.typ(),
@@ -173,19 +177,19 @@ pub fn validate(s: &Value, cols: &[StageColumn], here: &str, other: Option<Other
                     other.name,
                     r.typ()
                 ),
-                "Change the type of one of them first.",
+                tx!("Change the type of one of them first."),
             ));
         }
         if !lefts.insert(l.id()) {
             return Err(invalid(
-                format!("{} is named twice as a key.", l.name()),
-                "Name each key column once.",
+                tx!("{} is named twice as a key.", l.name()),
+                tx!("Name each key column once."),
             ));
         }
         if !rights.insert(r.id()) {
             return Err(invalid(
-                format!("{} of {} is named twice as a key.", r.name(), other.name),
-                "Name each key column once.",
+                tx!("{} of {} is named twice as a key.", r.name(), other.name),
+                tx!("Name each key column once."),
             ));
         }
     }
@@ -193,8 +197,8 @@ pub fn validate(s: &Value, cols: &[StageColumn], here: &str, other: Option<Other
         Some(columns) if !columns.is_empty() => columns,
         _ => {
             return Err(invalid(
-                "Choose at least one column to add.",
-                "Tick the columns to add.",
+                tx!("Choose at least one column to add."),
+                tx!("Tick the columns to add."),
             ));
         }
     };
@@ -206,52 +210,59 @@ pub fn validate(s: &Value, cols: &[StageColumn], here: &str, other: Option<Other
             a.get("name").and_then(Value::as_str),
         ) else {
             return Err(invalid(
-                "A column to add is not a column of the other dataset and a name.",
-                "Tick the columns to add.",
+                tx!("A column to add is not a column of the other dataset and a name."),
+                tx!("Tick the columns to add."),
             ));
         };
         let c = find_there(column)?;
         if c.typ() == "geometry" {
             return Err(invalid(
-                format!(
+                tx!(
                     "{} of {} holds geometries, which a join does not add.",
                     c.name(),
                     other.name
                 ),
-                "Add its coordinate columns instead.",
+                tx!("Add its coordinate columns instead."),
             ));
         }
         if !added.insert(c.id()) {
             return Err(invalid(
-                format!("{} of {} is added twice.", c.name(), other.name),
-                "Add each column once.",
+                tx!("{} of {} is added twice.", c.name(), other.name),
+                tx!("Add each column once."),
             ));
         }
         let name = name.trim();
         if name.is_empty() {
             return Err(invalid(
-                format!("Name the column {} is added as.", c.name()),
-                "Type a name for it.",
+                tx!("Name the column {} is added as.", c.name()),
+                tx!("Type a name for it."),
             ));
         }
         if names.contains(name) || cols.iter().any(|x| x.name() == name) {
             return Err(invalid(
-                format!("There is already a column named {name}."),
-                "Choose another name.",
+                tx!("There is already a column named {}.", name),
+                tx!("Choose another name."),
             ));
         }
         names.insert(name.to_string());
         let id = joined_id(first, name);
         if let Some(clash) = cols.iter().find(|x| x.id() == id) {
             return Err(invalid(
-                format!("{name} would have the same column ID as {}.", clash.name()),
-                "Choose another name.",
+                tx!(
+                    "{} would have the same column ID as {}.",
+                    name,
+                    clash.name()
+                ),
+                tx!("Choose another name."),
             ));
         }
         if !ids.insert(id) {
             return Err(invalid(
-                format!("{name} would have the same column ID as another column it adds."),
-                "Choose another name.",
+                tx!(
+                    "{} would have the same column ID as another column it adds.",
+                    name
+                ),
+                tx!("Choose another name."),
             ));
         }
     }
@@ -362,12 +373,14 @@ pub fn duplicate(other: &str, names: &[String], values: &[Value]) -> EngineError
         .map(|(n, v)| format!("{n} {}", key_text(v)))
         .collect();
     invalid(
-        format!(
-            "{other} has more than one row with {}, so a row here could match several.",
+        tx!(
+            "{} has more than one row with {}, so a row here could match several.",
+            other,
             which.join(", ")
         ),
-        &format!(
-            "Choose key columns that name one row of {other}, or filter it to one row per key first."
+        tx!(
+            "Choose key columns that name one row of {}, or filter it to one row per key first.",
+            other
         ),
     )
 }
@@ -375,7 +388,12 @@ pub fn duplicate(other: &str, names: &[String], values: &[Value]) -> EngineError
 /// The refusal of an other output too large to read (readJoin).
 pub fn too_large(other: &str, rows: u64) -> EngineError {
     invalid(
-        format!("The output of {other} has {rows} rows; a join reads at most {MAX_ROWS}."),
-        &format!("Filter {other} to the rows to join first."),
+        tx!(
+            "The output of {} has {} rows; a join reads at most {}.",
+            other,
+            rows,
+            MAX_ROWS
+        ),
+        tx!("Filter {} to the rows to join first.", other),
     )
 }
