@@ -1,6 +1,7 @@
 /**
  * State the views share that is not project state: the dialog a command asked for, a pending
- * "go to row", files waiting in the import preview, and the latest export job per destination.
+ * "go to row", files waiting in the import preview, the latest export job per destination and the
+ * changes Redo can make again.
  * A small external store read with useSyncExternalStore, so this module depends on React alone.
  */
 import { useSyncExternalStore } from 'react';
@@ -14,6 +15,7 @@ import type {
   ProjectOpenReport,
   RowId,
 } from '@tw/model';
+import type { RedoStack } from './redo';
 
 export type DialogRequest =
   | { kind: 'convert'; datasetId: DatasetId; columnId?: ColumnId }
@@ -41,6 +43,8 @@ export interface ViewsState {
   exports: Record<string, JobHandle>;
   /** Moves on when Edit › Edit cell asks the grid to edit its active cell. */
   editNonce: number;
+  /** The changes undone in this session that Edit › Redo can make again (decision D-28). */
+  redo: RedoStack | null;
 }
 
 type Listener = () => void;
@@ -69,7 +73,7 @@ export function createStore<T extends object>(initial: T): Store<T> {
   };
 }
 
-export const views = createStore<ViewsState>({ dialog: null, goto: null, exports: {}, editNonce: 0 });
+export const views = createStore<ViewsState>({ dialog: null, goto: null, exports: {}, editNonce: 0, redo: null });
 
 /** Reads one slice of the views store; the selector must return a stored value, not a new object. */
 export function useViews<S>(select: (s: ViewsState) => S): S {

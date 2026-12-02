@@ -10,7 +10,7 @@ import { IssuesPanel, IssuesView } from './IssuesView';
 import { MapView } from './MapView';
 import { JobsPanel, LogPanel } from './panels';
 import { PropertiesPanel } from './PropertiesPanel';
-import { DialogHost } from './dialogs';
+import { ViewsHost } from './dialogs';
 import { RecipesView } from './RecipesView';
 import { TemplatesView } from './TemplatesView';
 import './views.css';
@@ -32,6 +32,7 @@ export {
   FilterDialog,
   OpenReportDialog,
   ProfileSetupDialog,
+  ViewsHost,
 } from './dialogs';
 export { activeDataset, defaultCommands, lastRevertible } from './commands';
 export { RowPageCache } from './row-cache';
@@ -55,5 +56,5 @@ export const SHELL_VIEWS: ShellViews = {
   issuesPanel: IssuesPanel,
   logPanel: LogPanel,
   jobsPanel: JobsPanel,
-  host: DialogHost,
+  host: ViewsHost,
 };

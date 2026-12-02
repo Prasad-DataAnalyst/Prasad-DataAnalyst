@@ -6,7 +6,7 @@ import { defaultCommands, lastRevertible } from './commands';
 /** The menu items of SAD section 15 this module provides; the shell adds theme, density, shortcuts and About. */
 const SAD_MENUS: Record<string, string[]> = {
   file: ['New project…', 'Open project…', 'Save project', 'Import file…', 'Export…', 'Project area…'],
-  edit: ['Edit cell', 'Undo last change…'],
+  edit: ['Edit cell', 'Undo last change…', 'Redo last undone change…'],
   view: ['Issues panel', 'Log panel', 'Jobs panel', 'Map'],
   data: ['Run checks', 'Convert units…', 'Transform coordinates…', 'Filter…', 'Columns…', 'Exclude rows…'],
   help: ['Open-source licences'],
@@ -31,7 +31,7 @@ describe('defaultCommands', () => {
   it('has unique ids and the shortcuts of SAD section 15', () => {
     expect(new Set(commands.map((c) => c.id)).size).toBe(commands.length);
     const shortcuts = commands.flatMap((c) => (c.shortcut === undefined ? [] : [c.shortcut]));
-    expect(shortcuts).toEqual(expect.arrayContaining(['Ctrl+O', 'Ctrl+S', 'Ctrl+I', 'Ctrl+E']));
+    expect(shortcuts).toEqual(expect.arrayContaining(['Ctrl+O', 'Ctrl+S', 'Ctrl+I', 'Ctrl+E', 'Ctrl+Z', 'Ctrl+Y']));
     expect(new Set(shortcuts).size).toBe(shortcuts.length);
   });
 

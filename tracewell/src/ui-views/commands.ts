@@ -4,6 +4,7 @@
  */
 import type { AuditEntry, DatasetId, DatasetSummary, ProjectOpenReport, SaveResult } from '@tw/model';
 import { activeDataset, roleOf, type Command, type CommandContext, type WorkbenchState } from '@tw/ui-shell';
+import { canRedo, heldRedo, newestSeq, redoAction } from './redo';
 import { addPendingImport, openDialog, views } from './store';
 
 const ACCEPT = '.csv,.tsv,.txt,.xlsx,.xls,.geojson,.json,.jsonl,.ndjson,.parquet,.fgb,.kml,.kmz,.zip,.shp,.gpkg';
@@ -215,7 +216,53 @@ export function defaultCommands(): Command[] {
         }
         const reason = await ctx.requestReason(`Undo entry #${target.seq} (${target.action})`);
         if (reason === null) return;
+        const project = ctx.store.project;
+        // The undone changes Redo can still make again, checked before this revert joins the log.
+        const held = await heldRedo(ctx.engine, views.get().redo, project?.id ?? null);
         await ctx.engine.decide({ kind: 'revert', seq: target.seq, reason });
+        if (project === null) return;
+        const validAt = await newestSeq(ctx.engine);
+        views.set({ redo: { projectId: project.id, undone: [...(held?.undone ?? []), target], validAt } });
+      },
+    },
+    {
+      id: 'edit.redo',
+      label: 'Redo last undone change…',
+      menu: 'edit',
+      shortcut: 'Ctrl+Y',
+      enabled: (s) => writable(s) && canRedo(views.get().redo, s.project),
+      run: async (ctx) => {
+        const held = await heldRedo(ctx.engine, views.get().redo, ctx.store.project?.id ?? null);
+        const target = held?.undone.at(-1);
+        if (held === null || target === undefined) {
+          views.set({ redo: null });
+          ctx.store.showError({
+            code: 'NOT_FOUND',
+            message: 'There is no undone change to redo.',
+            fix: 'Redo makes a change undone in this session again, until the project is changed another way.',
+          });
+          return;
+        }
+        const reason = await ctx.requestReason(`Redo entry #${target.seq} (${target.action})`, target.reason);
+        if (reason === null) return;
+        const action = redoAction(target, reason);
+        if (action === null) {
+          ctx.store.showError({
+            code: 'INVALID_INPUT',
+            message: `Entry #${target.seq} (${target.action}) cannot be made again.`,
+            fix: 'Make the change again yourself.',
+          });
+          return;
+        }
+        if (action.kind === 'decide') await ctx.engine.decide(action.decision);
+        else {
+          await runJob(
+            ctx,
+            () => ctx.engine.applyStep(action.datasetId, action.step, action.reason),
+            `Redo entry #${target.seq}`,
+          );
+        }
+        views.set({ redo: { ...held, undone: held.undone.slice(0, -1), validAt: await newestSeq(ctx.engine) } });
       },
     },
 

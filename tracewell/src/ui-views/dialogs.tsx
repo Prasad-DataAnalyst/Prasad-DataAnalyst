@@ -66,7 +66,7 @@ import {
   type CalculateForm,
   type OperandForm,
 } from './calculate-form';
-import { attempt, useEngineQuery, useProject } from './hooks';
+import { attempt, useEngineQuery, useProject, useRedoWatch } from './hooks';
 import { initialJoin, joinStep, type JoinForm } from './join-form';
 import {
   INTERVAL_LABELS,
@@ -80,6 +80,15 @@ import {
 } from './resample-form';
 import { closeDialog, useViews } from './store';
 import { TID } from './testids';
+
+/**
+ * What the views keep mounted whatever the layout (decisions D-27 and D-28): the dialogs commands
+ * open, and the watch that keeps a redo offered across saves and exports.
+ */
+export function ViewsHost(p: { engine: EngineClient }): React.JSX.Element | null {
+  useRedoWatch(p.engine);
+  return <DialogHost engine={p.engine} />;
+}
 
 /** Renders whichever dialog a command asked for. */
 export function DialogHost(p: { engine: EngineClient }): React.JSX.Element | null {

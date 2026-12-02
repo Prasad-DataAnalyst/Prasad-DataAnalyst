@@ -389,6 +389,39 @@ The accessibility audit opens the two new dialogs. Panels stay inside the main w
 - Keeping the layout in the project file. A layout belongs to a person and a screen, not to the data. Each rearrangement would change the project, and the layout would travel to people with other screens.
 - A docking library. The frame's splitter library already sizes the docks, and the rest is a few pure functions over a small model. A library would add drag and drop, which the interface does not need.
 
+### 3.17 Decision D-28 (slice 5): redo makes an undone change again
+
+**Context.** UI-06 asks for undo and redo of every action. Edit › Undo last change… records a revert with a reason (FR-AUD-02), and both engines apply it by taking the change's effect back. There was no redo. The log is append-only, and a revert cannot itself be reverted. So the log reads in one direction: an entry is in force, or a later entry reverted it, and nothing reinstates it.
+
+**Decision.**
+
+- **Redo makes the change again.** Edit › Redo last undone change… (Ctrl+Y) takes the change undone most recently and makes the same decision again, or applies the same step again as a job.
+  - The log records it as a new entry with a reason of its own.
+  - The reason prompt starts with the reason the change first had.
+  - Like Undo, Redo is for an Analyst, on a project that can change.
+- **Nothing new in the engines.** A redo is an ordinary edit, acceptance, exclusion, step, override or project-area change, and both engines check it as one. It needs no new protocol method, no new kind of entry and no reverting of reverts. A redone change can be undone again.
+- **What can be redone.** The changes undone in this session can be redone, the most recently undone first, as long as the project changes in no other way.
+  - Saving and exporting change nothing in the project, so a redo outlasts them.
+  - Any other entry in the log ends the redo, and so does opening another project.
+  - Undo keeps its own rule: it takes back the newest change not yet taken back.
+- **Where it lives.** The interface keeps the stack of undone changes.
+  - A pure module (`ui-views/redo.ts`) turns an entry into its decision or step, and decides whether the stack still holds against the log. Unit tests cover both.
+  - A watch on the head of the log moves the stack on past saves and exports. The menu therefore offers Redo only when it will work.
+
+**Consequences.** In both editions, the browser tests:
+
+- undo an edit, save, and redo it with Ctrl+Y;
+- undo a unit conversion and redo it;
+- check that Redo is no longer offered once another change is made.
+
+The log shows every redo as the change it is, with its reason, after the revert it follows. Redo does not outlast the session. A change undone in an earlier session has to be made again by hand.
+
+**Rejected.**
+
+- Reverting a revert. Both engines would need a new rule for each kind of change: the edit's value put back, the rows excluded again, the step back in its place. The log would also have to say which revert is being taken back. Making the change again gives the same result with the rules the engines already have.
+- Keeping redo across sessions by marking redo entries in the log. That needs a new field on every redo entry and a protocol change, for a feature used straight after an undo.
+- Ending the redo when the project is saved. Saving changes nothing in the project, and people do not expect saving their work to lose a redo.
+
 ## 4. Long-term architecture
 
 ### 4.1 Editions and runtimes
@@ -935,7 +968,7 @@ interface AuditEntry {
 ### 9.2 Rules
 
 - A reason is mandatory, and checked by the engine (at least 3 non-space characters), for edits, accepts, exclusions, overrides, steps, step removal, project-area and convention changes, rule-pack installs, assignments, sign-offs (the reason is the reviewer's statement) and reverts. Comments carry text instead.
-- The engine API has no update or delete method for the log (FR-AUD-02). Undo is a compensating `entry.revert` entry.
+- The engine API has no update or delete method for the log (FR-AUD-02). Undo is a compensating `entry.revert` entry. Redo makes the undone change again as a new entry (decision D-28).
 - Bulk operations write **one** entry. For example, a unit conversion records factor, offset, formula, citation and the count of values converted and nulls skipped, not millions of cell entries.
 - The chain is **tamper-evident, not tamper-proof**. Someone who rewrites the whole chain can recompute it; a signed chain would need a key for every user. Rule-packs are signed (decision D-17), but that proves who published a pack, not who wrote a log. README files state this honestly.
 
@@ -1405,7 +1438,7 @@ Layout follows PRD §11.2. This is the default layout; panels can be docked else
 | Menu   | Items                                                                                                                                                       |
 | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | File   | New project, Open project…, Save project, Import file…, Export…, Project area…, Conventions…, Switch profile…                                               |
-| Edit   | Edit cell, Undo last change (revert with reason)                                                                                                            |
+| Edit   | Edit cell, Undo last change… (Ctrl+Z; a revert with a reason), Redo last undone change… (Ctrl+Y; the change made again, decision D-28)                      |
 | View   | Project, Properties, Issues, Log and Jobs panels; Map, Issues register, Command palette… (Ctrl+Shift+P), Light/Dark theme, Compact/Comfortable density, Panels…, Panel sizes…, Layouts… |
 | Data   | Run checks, Install rule-pack…, Mapping templates…, Recipes…, Convert units…, Transform coordinates…, Calculate column…, Join columns…, Filter…, Columns…, Resample…, Contract…, Exclude rows…, Override detection… |
 | Review | Compare… (two datasets, stages or periods); Sign off dataset… (a Reviewer only); issues are commented on and assigned from their details                    |
@@ -1415,7 +1448,7 @@ Other menus from the PRD (Analysis, Map, Reports, Tools) appear when they have c
 
 **Map view (slice 3; FR-MAP-01 to FR-MAP-04).** View › Map opens a tab for the active dataset. It draws what `getPlaces` gives for the working or the output stage (section 7.6) with MapLibre, as points, lines and polygons in the accent colour, fitted to them when first shown; a status line says how many rows are placed and from which CRS. A stage of more than 20,000 places is first fitted to the box `getDensity` gives at level 0; then, each time the view moves, the view asks `getDensity` for the cells in view at three levels above the zoom. When 20,000 rows or fewer are in view, it draws them from `getPlaces` with the view's box; otherwise it draws the cells, shaded by the logarithm of their count, and the status line says to zoom in or click a cell, which zooms to it. The engine counts the cells on demand, in place of vector tiles made in advance, so nothing is generated or stored and the counts always match the stage. When nothing can be placed, it shows the engine's reason and fix. Clicking a place selects that row's coordinate cell: the properties panel shows its lineage and an open grid scrolls to it; a cell selected anywhere marks its place on the map, larger and in the text colour, since red, amber and green mean status. Without a basemap a graticule every 10° shows where the map is; Basemap chooses a local PMTiles file, raster or vector, and any vector schema is drawn plainly (a fill and a line for each source layer, water as water), with the attribution the archive names. Draw area turns a drag into a box in WGS 84 longitude and latitude; the view previews the filter step it makes (rows whose geometry meets the box, or whose point is inside it) with the rows it keeps, and Filter… asks for a reason and applies it. A box filters only data whose positions needed no transformation; for other data the view says to transform the coordinates to EPSG:4326 first. MapLibre is in its own code-split chunk, so the rest of the application does not load it. The browser tests draw the map with WebGL in headless Chromium (SwiftShader), load a generated PMTiles file, click a place, draw a box and apply the filter, show 25,000 wells as density cells and click one to see its wells, on both engines, and the accessibility scan includes the map.
 
-**Keyboard.** F10 or Alt focuses the menu bar; F6 cycles regions; Ctrl+O, Ctrl+S, Ctrl+I and Ctrl+E; Ctrl+Shift+P opens the command palette; Enter or F2 edits a cell; Esc cancels.
+**Keyboard.** F10 or Alt focuses the menu bar; F6 cycles regions; Ctrl+O, Ctrl+S, Ctrl+I and Ctrl+E; Ctrl+Z undoes the last change and Ctrl+Y redoes it, except in a text field, where they undo and redo the typing; Ctrl+Shift+P opens the command palette; Enter or F2 edits a cell; Esc cancels.
 
 **Command palette (slice 5; UI-06).** Ctrl+Shift+P, or View › Command palette…, lists every command of the menus as "Menu › Label" with its shortcut, and runs the chosen one through the same runner as the menus, so a command does exactly what its menu item does. Typing filters the list: every word of the query must appear in the menu and label. Commands that can run come first; then a label that starts with the query, then one with a word that starts with its first word, then the menus' order. With nothing typed, the commands run from the palette this session come first. A command the state or the role does not allow is listed and marked "not available now", never hidden and never run. The palette is a WAI-ARIA combobox over a listbox: Up and Down move the active option, Enter runs it, Escape closes. The search is a pure function (`ui-shell/palette.ts`) with unit tests; the browser tests run a command from the keyboard in both editions, and the accessibility scan includes the open palette.
 
@@ -1460,7 +1493,7 @@ Other menus from the PRD (Analysis, Map, Reports, Tools) appear when they have c
 | **2**                 | Native headless engine (Rust + DuckDB + Parquet) behind `stdioTransport`; conformance parity on slice 1 scenarios; 10 GB benchmark; Parquet working files and `.twp` caches (FR-IMP-09); recipes `.twr` with "only new or changed issues" (FR-RCP-01..03); autosave/crash recovery journal (OPFS / disk); `.xls`, Parquet and JSON import; Parquet export profile; mapping templates (FR-IMP-06); data health score (FR-VAL-05); CSV formula neutralisation | Parity suite green on both engines; benchmark published                   |
 | **3**                 | CRS transformation (one exact implementation in both engines, decision D-15: done, the `transform_crs` step in both engines and the UI); map view with MapLibre and offline PMTiles, linked to the grid, and the draw-an-area filter (done, section 15); density view for large point sets (FR-MAP-03; done, section 15); the Shapefile export profile for QGIS and ArcGIS with its rules (FR-EXP-04; done, section 10.1); the Google Earth (KML) profile (done, section 10.1); the FlatGeobuf profile, which also replaces a Shapefile past 2 GB (FR-EXP-03; done, section 10.1); the GeoPackage profile on an SQLite file format writer and reader of our own (done, section 10.1, decision D-16); spatial import formats (FlatGeobuf, KML/KMZ, zipped Shapefiles and GeoPackage done, FR-IMP-02)                                                                                                                                                                                                     | Spatial reference cases; GDAL read-back                                   |
 | **4**                 | Conventions engine (FR-CNV; done: project conventions, section 7.5a; per contract and per rule-pack, decision D-23); signed `.twrules` rule-packs with offline install and policy lock (FR-RUL-01/02/04; done, decision D-17); local profiles with roles, Reviewer mode, sign-off stamps, assignment (FR-AUD-03/04; done, decision D-18); comparison view (FR-AUD-05; done, decision D-19); time-series resampling (FR-PRC-03; done, decision D-20); joins and calculated fields (FR-PRC-04; done, decisions D-21 and D-22)                                                                                               | Rule-pack signature tests; method reference cases                         |
-| **5**                 | Tauri desktop shell on a Windows build runner; installers (per-user, MSI, portable); code signing; software bill of materials (NFR-08; done, decision D-24); dockable panels and saved layouts (UI-06; done, decision D-27), command palette (UI-06; done, section 15), i18n/RTL; full WCAG 2.2 AA audit (UI-05; done, decision D-26); PDF report (FR-EXP-01; done, decision D-25)                                                                          | R0 exit: core suite green, 10 GB benchmark met, messy-file library passes |
+| **5**                 | Tauri desktop shell on a Windows build runner; installers (per-user, MSI, portable); code signing; software bill of materials (NFR-08; done, decision D-24); dockable panels and saved layouts (UI-06; done, decision D-27), command palette (UI-06; done, section 15), redo (UI-06; done, decision D-28), i18n/RTL; full WCAG 2.2 AA audit (UI-05; done, decision D-26); PDF report (FR-EXP-01; done, decision D-25)                                       | R0 exit: core suite green, 10 GB benchmark met, messy-file library passes |
 
 ---
 

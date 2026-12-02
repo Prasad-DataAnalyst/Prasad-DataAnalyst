@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { EngineClient, EngineEvent } from '@tw/engine-api';
 import type { DatasetId, EngineErrorData, ProjectSummary } from '@tw/model';
 import { toErrorData, useWorkbench, type CentreTab } from '@tw/ui-shell';
+import { heldRedo } from './redo';
+import { views } from './store';
 
 type Change = Extract<EngineEvent, { type: 'project.changed' }>['what'][number];
 
@@ -89,4 +91,29 @@ export async function attempt<T>(run: () => Promise<T>): Promise<T | null> {
     useWorkbench.getState().showError(toErrorData(e));
     return null;
   }
+}
+
+/**
+ * Keeps a redo offered while the log only saves and exports (decision D-28): when the head of the
+ * log moves on, checks what was added and moves the redo stack on with it. It never ends a stack;
+ * one the log has passed is not offered, and the next undo starts afresh.
+ */
+export function useRedoWatch(engine: EngineClient): void {
+  const head = useWorkbench((s) => (s.project === null ? '' : `${s.project.id}:${s.project.auditHead.seq}`));
+  useEffect(() => {
+    const stack = views.get().redo;
+    const project = useWorkbench.getState().project;
+    if (head === '' || stack === null || project === null || stack.validAt === project.auditHead.seq) return;
+    let live = true;
+    heldRedo(engine, stack, project.id).then(
+      (held) => {
+        // An undo or a redo that replaced the stack meanwhile knows better.
+        if (live && held !== null && views.get().redo === stack) views.set({ redo: held });
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [engine, head]);
 }

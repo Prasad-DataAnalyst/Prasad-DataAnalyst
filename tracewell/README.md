@@ -112,6 +112,10 @@ asks for your name, which is recorded with every change. Then follow the process
 View › Command palette… (Ctrl+Shift+P) finds any command by a few letters of its menu or name and
 runs it from the keyboard; a command that cannot run now is listed and marked, never hidden.
 
+Edit › Undo last change… (Ctrl+Z) records a revert with a reason, and Edit › Redo last undone
+change… (Ctrl+Y) makes the undone change again as a new entry, until the project is changed
+another way (SAD decision D-28).
+
 The Project, Properties, Issues, Log and Jobs panels can be docked left, right or below the views, or
 hidden, with View › Panels… or the button at the end of a dock; View › Layouts… saves the arrangement
 under a name and brings it back (SAD decision D-27).
