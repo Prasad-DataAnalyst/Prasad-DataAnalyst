@@ -11,13 +11,14 @@ import type { CellValue, ColumnId, DatasetId, RowId, RowWindow, RowWindowColumn,
 import {
   cellTooltip,
   formatCell,
-  formatCount,
+  msg,
   roleOf,
   useDirection,
+  useT,
   useWorkbench,
   type CentreViewProps,
 } from '@tw/ui-shell';
-import { useReasonPrompt } from './common';
+import { TYPE_TEXT, useReasonPrompt } from './common';
 import { attempt, datasetFor, useChangeVersion, useProject } from './hooks';
 import { RowPageCache } from './row-cache';
 import { openDialog, useViews, views } from './store';
@@ -34,7 +35,7 @@ interface Loaded {
   pages: Map<number, Row[]>;
 }
 
-const SEVERITY_TEXT: Record<Severity, string> = { error: 'error', warning: 'warning', note: 'note' };
+const SEVERITY_TEXT: Record<Severity, string> = { error: msg('error'), warning: msg('warning'), note: msg('note') };
 
 function isNumeric(c: RowWindowColumn): boolean {
   return c.type === 'number' || c.type === 'integer';
@@ -65,13 +66,15 @@ async function indexOfRow(cache: RowPageCache, total: number, rowId: number): Pr
 }
 
 export function DataGridView(p: CentreViewProps): React.JSX.Element {
+  const t = useT();
   const project = useProject();
   const datasetId = datasetFor(p.tab, project);
-  if (datasetId === null) return <div className="tw-empty">Import a file to see its data here.</div>;
+  if (datasetId === null) return <div className="tw-empty">{t('Import a file to see its data here.')}</div>;
   return <Grid key={datasetId} engine={p.engine} datasetId={datasetId} />;
 }
 
 function Grid(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX.Element {
+  const t = useT();
   const { engine, datasetId } = p;
   const project = useProject();
   const summary = project?.datasets.find((d) => d.id === datasetId);
@@ -244,7 +247,7 @@ function Grid(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX.Elem
     setEditing(null);
     pendingFocus.current = true;
     if (r === undefined || c === undefined || text === editText(r.cells[edit.col] ?? null)) return;
-    const why = await reason.ask(`Edit ${c.name}, ${r.locator}`);
+    const why = await reason.ask(t('Edit {column}, {where}', { column: c.name, where: r.locator }));
     if (why === null) return;
     await attempt(() =>
       engine.decide({ kind: 'edit_cell', datasetId, rowId: r.rowId, columnId: c.id, value: { text }, reason: why }),
@@ -282,8 +285,8 @@ function Grid(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX.Elem
 
   return (
     <div className="tw-view tw-grid-view">
-      <div className="tw-view-toolbar" role="toolbar" aria-label="Data view">
-        <div className="tw-segmented" role="radiogroup" aria-label="Stage" data-testid={TID.gridStage}>
+      <div className="tw-view-toolbar" role="toolbar" aria-label={t('Data view')}>
+        <div className="tw-segmented" role="radiogroup" aria-label={t('Stage')} data-testid={TID.gridStage}>
           {(['working', 'output'] as const).map((s) => (
             <button
               key={s}
@@ -293,30 +296,39 @@ function Grid(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX.Elem
               className={stage === s ? 'tw-seg-on' : ''}
               onClick={() => setStage(s)}
             >
-              {s === 'working' ? 'Working data' : 'Output'}
+              {s === 'working' ? t('Working data') : t('Output')}
             </button>
           ))}
         </div>
         <span className="tw-view-meta">
-          {summary?.name ?? datasetId} · {formatCount(total)} rows
-          {stage === 'working' && outputRows !== undefined && outputRows !== total
-            ? ` · output ${formatCount(outputRows)}`
-            : ''}
-          {summary?.partial === true ? ' · partial import' : ''}
+          {[
+            summary?.name ?? datasetId,
+            t('{count, plural, one {# row} other {# rows}}', { count: total }),
+            stage === 'working' && outputRows !== undefined && outputRows !== total
+              ? t('output {count}', { count: outputRows })
+              : null,
+            summary?.partial === true ? t('partial import') : null,
+          ]
+            .filter((x) => x !== null)
+            .join(' · ')}
         </span>
         <span className="tw-toolbar-spacer" />
         <span className="tw-legend" aria-hidden="true">
-          <span className="tw-legend-edited" /> edited
-          <span className="tw-sev-dot tw-sev-dot-error" /> error
-          <span className="tw-sev-dot tw-sev-dot-warning" /> warning
-          <span className="tw-sev-dot tw-sev-dot-note" /> note
+          <span className="tw-legend-edited" /> {t('edited')}
+          <span className="tw-sev-dot tw-sev-dot-error" /> {t('error')}
+          <span className="tw-sev-dot tw-sev-dot-warning" /> {t('warning')}
+          <span className="tw-sev-dot tw-sev-dot-note" /> {t('note')}
         </span>
       </div>
       <div ref={scrollRef} className="tw-grid-scroll">
         <div
           ref={gridRef}
           role="grid"
-          aria-label={`${summary?.name ?? 'Dataset'} ${stage === 'working' ? 'working data' : 'output'}`}
+          aria-label={
+            stage === 'working'
+              ? t('{dataset} working data', { dataset: summary?.name ?? t('Dataset') })
+              : t('{dataset} output', { dataset: summary?.name ?? t('Dataset') })
+          }
           aria-rowcount={total + 1}
           aria-colcount={columns.length + 1}
           aria-readonly={stage === 'output' || readOnly}
@@ -341,20 +353,26 @@ function Grid(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX.Elem
                   type="button"
                   className="tw-colhead-name"
                   tabIndex={-1}
-                  title={`${c.name}${c.unit === null ? '' : ` [${c.unit}]`} · ${c.type}${c.derived ? ' · converted' : ''}`}
+                  title={[
+                    `${c.name}${c.unit === null ? '' : ` [${c.unit}]`}`,
+                    t(TYPE_TEXT[c.type]),
+                    c.derived ? t('converted') : null,
+                  ]
+                    .filter((x) => x !== null)
+                    .join(' · ')}
                   onClick={() => select({ kind: 'column', datasetId, columnId: c.id })}
                 >
                   <span className="tw-colhead-text">{c.name}</span>
                   <span className="tw-colhead-meta">
-                    <span className="tw-colhead-unit">{c.unit === null ? c.type : `[${c.unit}]`}</span>
-                    {c.derived && <span className="tw-badge tw-badge-derived">converted</span>}
+                    <span className="tw-colhead-unit">{c.unit === null ? t(TYPE_TEXT[c.type]) : `[${c.unit}]`}</span>
+                    {c.derived && <span className="tw-badge tw-badge-derived">{t('converted')}</span>}
                     {c.assumed && (
                       <span
                         className="tw-badge tw-badge-assumed"
                         data-testid={TID.assumed}
-                        title="Some detections for this column are assumed"
+                        title={t('Some detections for this column are assumed')}
                       >
-                        assumed
+                        {t('assumed')}
                       </span>
                     )}
                   </span>
@@ -362,7 +380,7 @@ function Grid(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX.Elem
                 <button
                   type="button"
                   className="tw-colhead-menu"
-                  aria-label={`Column ${c.name} actions`}
+                  aria-label={t('Column {column} actions', { column: c.name })}
                   aria-haspopup="menu"
                   aria-expanded={menu === c.id}
                   data-testid={TID.headerMenu(c.id)}
@@ -410,7 +428,10 @@ function Grid(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX.Elem
                       severity === null ? '' : `tw-cell-sev-${severity}`,
                       value === null ? 'tw-cell-null' : '',
                     ].join(' ');
-                    const notes = [edited ? 'edited' : '', severity === null ? '' : `open ${SEVERITY_TEXT[severity]}`]
+                    const notes = [
+                      edited ? t('edited') : '',
+                      severity === null ? '' : t('open {severity}', { severity: t(SEVERITY_TEXT[severity]) }),
+                    ]
                       .filter((s) => s !== '')
                       .join(', ');
                     return (
@@ -437,7 +458,7 @@ function Grid(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX.Elem
                             autoFocus
                             className="tw-cell-editor"
                             data-testid={TID.cellEditor}
-                            aria-label={`New value for ${c.name}`}
+                            aria-label={t('New value for {column}', { column: c.name })}
                             value={editing.text}
                             onChange={(e) => setEditing({ ...editing, text: e.target.value })}
                             onKeyDown={(e) => {
@@ -470,7 +491,7 @@ function Grid(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX.Elem
           </div>
         </div>
         {current.total === 0 && (
-          <div className="tw-empty">No rows at this stage. Check the filter steps of this dataset.</div>
+          <div className="tw-empty">{t('No rows at this stage. Check the filter steps of this dataset.')}</div>
         )}
       </div>
       {reason.element}
@@ -485,6 +506,7 @@ function ColumnMenu(p: {
   onClose(): void;
   onProperties(): void;
 }): React.JSX.Element {
+  const t = useT();
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     ref.current?.querySelector<HTMLButtonElement>('button:not([disabled])')?.focus();
@@ -498,35 +520,35 @@ function ColumnMenu(p: {
   const actions: { id: string; label: string; enabled: boolean; run(): void }[] = [
     {
       id: 'convert',
-      label: 'Convert units…',
+      label: t('Convert units…'),
       enabled: numeric && !p.readOnly,
       run: () => openDialog({ kind: 'convert', datasetId: p.datasetId, columnId: p.column.id }),
     },
     {
       id: 'filter',
-      label: 'Filter…',
+      label: t('Filter…'),
       enabled: !p.readOnly,
       run: () => openDialog({ kind: 'filter', datasetId: p.datasetId }),
     },
     {
       id: 'override',
-      label: 'Override detection…',
+      label: t('Override detection…'),
       enabled: !p.readOnly && !p.column.derived,
       run: () => openDialog({ kind: 'override', datasetId: p.datasetId, columnId: p.column.id }),
     },
     {
       id: 'columns',
-      label: 'Columns…',
+      label: t('Columns…'),
       enabled: !p.readOnly,
       run: () => openDialog({ kind: 'columns', datasetId: p.datasetId }),
     },
-    { id: 'properties', label: 'Properties', enabled: true, run: p.onProperties },
+    { id: 'properties', label: t('Properties'), enabled: true, run: p.onProperties },
   ];
   return (
     <div
       ref={ref}
       role="menu"
-      aria-label={`${p.column.name} actions`}
+      aria-label={t('{column} actions', { column: p.column.name })}
       className="tw-menu-popup tw-colmenu"
       onKeyDown={(e) => {
         e.stopPropagation();

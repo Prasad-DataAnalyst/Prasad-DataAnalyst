@@ -4,6 +4,7 @@
  * column: a number column needs a number, a date column a date; anything else is a clear message.
  */
 import type { ColumnId, ColumnSchema, Predicate, PredicateValue, TableSchema } from '@tw/model';
+import { msg, t } from '@tw/ui-shell';
 
 export type FilterOp = 'eq' | 'ne' | 'lt' | 'le' | 'gt' | 'ge' | 'between' | 'in' | 'contains' | 'is_null' | 'not_null';
 
@@ -33,17 +34,17 @@ export interface FilterFormState {
 export type FilterResult = { ok: true; predicate: Predicate } | { ok: false; message: string; field?: string };
 
 export const OP_LABELS: Record<FilterOp, string> = {
-  eq: 'equals',
-  ne: 'does not equal',
-  lt: 'is less than',
-  le: 'is at most',
-  gt: 'is greater than',
-  ge: 'is at least',
-  between: 'is between',
-  in: 'is one of',
-  contains: 'contains',
-  is_null: 'is empty',
-  not_null: 'is not empty',
+  eq: msg('equals'),
+  ne: msg('does not equal'),
+  lt: msg('is less than'),
+  le: msg('is at most'),
+  gt: msg('is greater than'),
+  ge: msg('is at least'),
+  between: msg('is between'),
+  in: msg('is one of'),
+  contains: msg('contains'),
+  is_null: msg('is empty'),
+  not_null: msg('is not empty'),
 };
 
 /** The operators that make sense for a column of this type. */
@@ -90,34 +91,37 @@ function validDate(text: string): boolean {
  */
 function typed(c: ColumnSchema, raw: string | undefined, field: string, endOfDay = false): PredicateValue {
   const text = (raw ?? '').trim();
-  if (text === '') throw new FormError(`Enter a value for ${c.name}.`, field);
+  if (text === '') throw new FormError(t('Enter a value for {column}.', { column: c.name }), field);
   switch (c.type.value) {
     case 'number':
     case 'integer': {
       const n = Number(text.replace(/,/g, ''));
       if (!Number.isFinite(n) || !/^[-+]?(\d[\d,]*\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(text)) {
-        throw new FormError(`"${text}" is not a number; ${c.name} holds numbers.`, field);
+        throw new FormError(t('"{text}" is not a number; {column} holds numbers.', { text, column: c.name }), field);
       }
       return n;
     }
     case 'date':
-      if (!validDate(text)) throw new FormError(`"${text}" is not a date; write it as YYYY-MM-DD.`, field);
+      if (!validDate(text)) throw new FormError(t('"{text}" is not a date; write it as YYYY-MM-DD.', { text }), field);
       return { date: text };
     case 'datetime': {
       if (validDate(text)) return { datetime: `${text}T${endOfDay ? '23:59:59.999' : '00:00:00.000'}Z` };
       // A time without a zone is read as UTC, as the engine reads such data (rule TW-TIME-004).
       const ms = Date.parse(ZONED.test(text) ? text : `${text}Z`);
       if (!Number.isFinite(ms) || !/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(text)) {
-        throw new FormError(`"${text}" is not a date and time; write it as YYYY-MM-DD or YYYY-MM-DDTHH:MM.`, field);
+        throw new FormError(
+          t('"{text}" is not a date and time; write it as YYYY-MM-DD or YYYY-MM-DDTHH:MM.', { text }),
+          field,
+        );
       }
       return { datetime: new Date(ms).toISOString() };
     }
     case 'boolean':
       if (/^(true|yes|1)$/i.test(text)) return true;
       if (/^(false|no|0)$/i.test(text)) return false;
-      throw new FormError(`"${text}" is not true or false.`, field);
+      throw new FormError(t('"{text}" is not true or false.', { text }), field);
     case 'geometry':
-      throw new FormError(`${c.name} holds geometries; filter it with a bounding box.`, field);
+      throw new FormError(t('{column} holds geometries; filter it with a bounding box.', { column: c.name }), field);
     case 'string':
       return text;
   }
@@ -125,14 +129,15 @@ function typed(c: ColumnSchema, raw: string | undefined, field: string, endOfDay
 
 function column(schema: TableSchema, id: ColumnId | undefined, field: string): ColumnSchema {
   const c = schema.columns.find((x) => x.id === id);
-  if (c === undefined) throw new FormError('Choose a column.', field);
+  if (c === undefined) throw new FormError(t('Choose a column.'), field);
   return c;
 }
 
 function condition(schema: TableSchema, x: FilterCondition, i: number): Predicate {
   const c = column(schema, x.columnId, `${i}.column`);
   const op = x.op as FilterOp;
-  if (!opsFor(c).includes(op)) throw new FormError(`"${String(x.op)}" cannot be used with ${c.name}.`, `${i}.op`);
+  if (!opsFor(c).includes(op))
+    throw new FormError(t('"{op}" cannot be used with {column}.', { op: String(x.op), column: c.name }), `${i}.op`);
   switch (op) {
     case 'is_null':
     case 'not_null':
@@ -148,13 +153,17 @@ function condition(schema: TableSchema, x: FilterCondition, i: number): Predicat
         .map((s) => s.trim())
         .filter((s) => s !== '');
       if (parts.length === 0)
-        throw new FormError(`List at least one value for ${c.name}, separated by commas.`, `${i}.values`);
+        throw new FormError(
+          t('List at least one value for {column}, separated by commas.', { column: c.name }),
+          `${i}.values`,
+        );
       const values = parts.map((p) => typed(c, p, `${i}.values`)) as (string | number)[];
       return { column: c.id, op: 'in', values };
     }
     case 'contains': {
       const text = x.value ?? '';
-      if (text.trim() === '') throw new FormError(`Enter the text ${c.name} should contain.`, `${i}.value`);
+      if (text.trim() === '')
+        throw new FormError(t('Enter the text {column} should contain.', { column: c.name }), `${i}.value`);
       return { column: c.id, op: 'contains', text, caseSensitive: false };
     }
     default:
@@ -165,9 +174,9 @@ function condition(schema: TableSchema, x: FilterCondition, i: number): Predicat
 function coordinate(text: string, name: string, limit: number): number {
   const n = Number(text.trim());
   if (text.trim() === '' || !Number.isFinite(n))
-    throw new FormError(`${name} must be a number of degrees.`, `bbox.${name}`);
+    throw new FormError(t('{name} must be a number of degrees.', { name }), `bbox.${name}`);
   if (Math.abs(n) > limit)
-    throw new FormError(`${name} must be between -${limit} and ${limit} degrees.`, `bbox.${name}`);
+    throw new FormError(t('{name} must be between -{limit} and {limit} degrees.', { name, limit }), `bbox.${name}`);
   return n;
 }
 
@@ -179,14 +188,17 @@ function bboxPredicate(schema: TableSchema, b: NonNullable<FilterFormState['bbox
     coordinate(b.maxLat, 'maxLat', 90),
   ];
   if (box[1] > box[3])
-    throw new FormError('The south edge (minLat) must not be north of the north edge (maxLat).', 'bbox.minLat');
+    throw new FormError(t('The south edge (minLat) must not be north of the north edge (maxLat).'), 'bbox.minLat');
   const role = (r: string) => schema.columns.find((c) => c.role.value === r)?.id;
   const geometry = b.geometryColumn ?? (b.latColumn === undefined ? (schema.geometryColumn ?? undefined) : undefined);
   if (geometry !== undefined) return { bbox: box, geometry: column(schema, geometry, 'bbox.geometry').id };
   const lat = b.latColumn ?? role('latitude');
   const lon = b.lonColumn ?? role('longitude');
   if (lat === undefined || lon === undefined) {
-    throw new FormError('This dataset has no geometry or latitude/longitude columns to test against the box.', 'bbox');
+    throw new FormError(
+      t('This dataset has no geometry or latitude/longitude columns to test against the box.'),
+      'bbox',
+    );
   }
   return { bbox: box, lat: column(schema, lat, 'bbox.lat').id, lon: column(schema, lon, 'bbox.lon').id };
 }
@@ -196,7 +208,7 @@ export function buildPredicate(form: FilterFormState, schema: TableSchema): Filt
   try {
     const parts = form.conditions.map((x, i) => condition(schema, x, i));
     if (form.bbox !== undefined) parts.push(bboxPredicate(schema, form.bbox));
-    if (parts.length === 0) return { ok: false, message: 'Add at least one condition.', field: 'conditions' };
+    if (parts.length === 0) return { ok: false, message: t('Add at least one condition.'), field: 'conditions' };
     const predicate: Predicate =
       parts.length === 1 ? (parts[0] as Predicate) : form.combinator === 'any' ? { any: parts } : { all: parts };
     return { ok: true, predicate };

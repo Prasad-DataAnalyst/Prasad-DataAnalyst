@@ -6,34 +6,42 @@
 import { useState } from 'react';
 import type { EngineClient } from '@tw/engine-api';
 import type { DatasetId, ExportProfileId, ExportProfileStatus, ExportResult } from '@tw/model';
-import { formatCount, useJob, useWorkbench, type CentreViewProps } from '@tw/ui-shell';
+import { msg, useJob, useT, useWorkbench, type CentreViewProps, type Translate } from '@tw/ui-shell';
 import { ErrorNote, Progress, downloadBytes, formatBytes } from './common';
 import { attempt, datasetFor, useEngineQuery, useProject } from './hooks';
 import { exportKey, useViews, views } from './store';
 import { TID } from './testids';
 
 const CHECK_LABELS: Record<string, string> = {
-  'RB-OPEN': 'The file opens',
-  'RB-ROWS': 'Row count matches',
-  'RB-HEADER': 'Headers and units match',
-  'RB-VALUES': 'Every value matches its column digest',
-  'RB-CSV-ENCODING': 'UTF-8 without byte-order mark, same field count on every row',
-  'RB-XLSX-TYPES': 'Cell types are right (numbers, dates, text)',
-  'RB-XLSX-STRUCTURE': 'Workbook structure (sheets, frozen header, filter)',
-  'RB-GEOJSON-STRUCTURE': 'Valid GeoJSON in WGS84',
-  'RB-PARQUET-TYPES': 'Parquet column types are right (numbers, dates, timestamps)',
-  'RB-PKG-CHECKSUMS': 'Package checksums verify',
-  'RB-PKG-CONTENTS': 'Package contents complete',
+  'RB-OPEN': msg('The file opens'),
+  'RB-ROWS': msg('Row count matches'),
+  'RB-HEADER': msg('Headers and units match'),
+  'RB-VALUES': msg('Every value matches its column digest'),
+  'RB-CSV-ENCODING': msg('UTF-8 without byte-order mark, same field count on every row'),
+  'RB-XLSX-TYPES': msg('Cell types are right (numbers, dates, text)'),
+  'RB-XLSX-STRUCTURE': msg('Workbook structure (sheets, frozen header, filter)'),
+  'RB-GEOJSON-STRUCTURE': msg('Valid GeoJSON in WGS84'),
+  'RB-PARQUET-TYPES': msg('Parquet column types are right (numbers, dates, timestamps)'),
+  'RB-PKG-CHECKSUMS': msg('Package checksums verify'),
+  'RB-PKG-CONTENTS': msg('Package contents complete'),
 };
 
+/** A read-back check's name, or its ID for a check this view does not name. */
+function checkLabel(id: string, t: Translate): string {
+  const label = CHECK_LABELS[id];
+  return label === undefined ? id : t(label);
+}
+
 export function ExportCentreView(p: CentreViewProps): React.JSX.Element {
+  const t = useT();
   const project = useProject();
   const datasetId = datasetFor(p.tab, project);
-  if (datasetId === null) return <div className="tw-empty">Import a file before exporting.</div>;
+  if (datasetId === null) return <div className="tw-empty">{t('Import a file before exporting.')}</div>;
   return <Centre engine={p.engine} datasetId={datasetId} />;
 }
 
 function Centre(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX.Element {
+  const t = useT();
   const { engine, datasetId } = p;
   const project = useProject();
   const summary = project?.datasets.find((d) => d.id === datasetId);
@@ -46,24 +54,31 @@ function Centre(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX.El
   return (
     <div className="tw-view tw-export-centre" data-testid={TID.exportCentre}>
       <div className="tw-view-toolbar">
-        <strong className="tw-view-title">Export {summary?.name ?? datasetId}</strong>
+        <strong className="tw-view-title">{t('Export {dataset}', { dataset: summary?.name ?? datasetId })}</strong>
         <span className="tw-view-meta">
-          {formatCount(summary?.outputRowCount ?? 0)} output rows · {summary?.steps.length ?? 0} steps
+          {t(
+            '{rows, plural, one {# output row} other {# output rows}} · {steps, plural, one {# step} other {# steps}}',
+            {
+              rows: summary?.outputRowCount ?? 0,
+              steps: summary?.steps.length ?? 0,
+            },
+          )}
         </span>
         <span className="tw-toolbar-spacer" />
         <label className="tw-inline-field">
-          File name
+          {t('File name')}
           <input
             placeholder={summary?.name ?? 'export'}
             value={baseName}
-            aria-label="Export file name"
+            aria-label={t('Export file name')}
             onChange={(e) => setBaseName(e.target.value)}
           />
         </label>
       </div>
       <p className="tw-hint tw-pad">
-        Each package holds the data file, a README, the manifest, the audit log, the open issues and checksums. It is
-        read back and verified before it is offered.
+        {t(
+          'Each package holds the data file, a README, the manifest, the audit log, the open issues and checksums. It is read back and verified before it is offered.',
+        )}
       </p>
       <ErrorNote error={profiles.error} />
       <div className="tw-cards">
@@ -81,6 +96,7 @@ function ExportCard(p: {
   status: ExportProfileStatus;
   baseName: string;
 }): React.JSX.Element {
+  const t = useT();
   const { engine, datasetId, status } = p;
   const profile = status.profile;
   const key = exportKey(datasetId, profile.id);
@@ -100,7 +116,7 @@ function ExportCard(p: {
       }),
     );
     if (h === null) return;
-    useWorkbench.getState().trackJob(h, `Export ${profile.label}`);
+    useWorkbench.getState().trackJob(h, t('Export {profile}', { profile: profile.label }));
     views.set((s) => ({ exports: { ...s.exports, [key]: h } }));
   };
 
@@ -141,7 +157,7 @@ function ExportCard(p: {
             data-testid={TID.neutralizeFormulas}
             onChange={(e) => setNeutralize(e.target.checked)}
           />
-          Protect against spreadsheet formulas: text starting with = + - @ gets a leading apostrophe
+          {t('Protect against spreadsheet formulas: text starting with = + - @ gets a leading apostrophe')}
         </label>
       )}
       <div className="tw-card-actions">
@@ -152,11 +168,11 @@ function ExportCard(p: {
           disabled={!status.available || readOnly || job.state === 'running'}
           onClick={() => void start()}
         >
-          {job.state === 'running' ? 'Exporting…' : `Export ${profile.label}`}
+          {job.state === 'running' ? t('Exporting…') : t('Export {profile}', { profile: profile.label })}
         </button>
         {job.state === 'running' && (
           <button type="button" onClick={job.cancel}>
-            Cancel
+            {t('Cancel')}
           </button>
         )}
       </div>
@@ -168,11 +184,11 @@ function ExportCard(p: {
           <Progress
             done={job.progress?.done ?? 0}
             {...(job.progress?.total === undefined ? {} : { total: job.progress.total })}
-            label={job.progress?.phase ?? 'Starting'}
+            label={job.progress?.phase ?? t('Starting')}
           />
         )}
         {job.state === 'failed' && <ErrorNote error={job.error} />}
-        {job.state === 'cancelled' && <p className="tw-muted">Export cancelled; nothing was written.</p>}
+        {job.state === 'cancelled' && <p className="tw-muted">{t('Export cancelled; nothing was written.')}</p>}
         {result !== null && <ExportOutcome result={result} />}
       </div>
     </article>
@@ -180,14 +196,15 @@ function ExportCard(p: {
 }
 
 function ExportOutcome(p: { result: ExportResult }): React.JSX.Element {
+  const t = useT();
   const r = p.result;
   const m = r.manifest;
   return (
     <div className="tw-outcome">
       <div className={`tw-outcome-head ${r.ok ? 'tw-ok' : 'tw-fail'}`} role="status">
-        {r.ok ? '✓ Validated' : '✗ Validation failed (TW-EXP-001): no package is offered'}
+        {r.ok ? t('✓ Validated') : t('✗ Validation failed (TW-EXP-001): no package is offered')}
       </div>
-      <ul className="tw-checklist" data-testid={TID.validation} aria-label="Read-back checks">
+      <ul className="tw-checklist" data-testid={TID.validation} aria-label={t('Read-back checks')}>
         {r.validation.checks.map((c, i) => (
           <li
             key={`${c.id}-${c.file ?? ''}-${i}`}
@@ -199,7 +216,7 @@ function ExportOutcome(p: { result: ExportResult }): React.JSX.Element {
               {c.ok ? '✓' : '✗'}
             </span>
             <span>
-              <strong>{CHECK_LABELS[c.id] ?? c.id}</strong> <span className="tw-mono tw-muted">{c.id}</span>
+              <strong>{checkLabel(c.id, t)}</strong> <span className="tw-mono tw-muted">{c.id}</span>
               {c.file !== undefined && <span className="tw-muted"> · {c.file}</span>}
               <div className="tw-muted">{c.detail}</div>
             </span>
@@ -209,26 +226,27 @@ function ExportOutcome(p: { result: ExportResult }): React.JSX.Element {
       {r.ok && (
         <>
           <dl className="tw-kv">
-            <dt>Package</dt>
+            <dt>{t('Package')}</dt>
             <dd className="tw-mono">{r.packageName}</dd>
-            <dt>Size</dt>
+            <dt>{t('Size')}</dt>
             <dd>{formatBytes(r.size)}</dd>
-            <dt>SHA-256</dt>
+            <dt>{t('SHA-256')}</dt>
             <dd className="tw-mono tw-break">{r.packageSha256}</dd>
-            <dt>Rows</dt>
+            <dt>{t('Rows')}</dt>
+            <dd>{t('{rows} ({excluded} excluded)', { rows: m.dataset.rowCount, excluded: m.excludedRows })}</dd>
+            <dt>{t('Open issues')}</dt>
             <dd>
-              {formatCount(m.dataset.rowCount)} ({formatCount(m.excludedRows)} excluded)
+              {t(
+                '{errors, plural, one {# error} other {# errors}}, {warnings, plural, one {# warning} other {# warnings}}, {notes, plural, one {# note} other {# notes}}',
+                { errors: m.openIssues.error, warnings: m.openIssues.warning, notes: m.openIssues.note },
+              )}
             </dd>
-            <dt>Open issues</dt>
-            <dd>
-              {m.openIssues.error} errors, {m.openIssues.warning} warnings, {m.openIssues.note} notes
-            </dd>
-            <dt>Assumptions</dt>
+            <dt>{t('Assumptions')}</dt>
             <dd>{m.assumptions.length}</dd>
           </dl>
           {r.bytes === undefined && r.path !== undefined ? (
             <p className="tw-muted" data-testid={TID.savePackage}>
-              Saved to <span className="tw-mono tw-break">{r.path}</span>
+              {t('Saved to')} <span className="tw-mono tw-break">{r.path}</span>
             </p>
           ) : (
             <button
@@ -238,7 +256,7 @@ function ExportOutcome(p: { result: ExportResult }): React.JSX.Element {
               disabled={r.bytes === undefined}
               onClick={() => r.bytes !== undefined && downloadBytes(r.bytes, r.packageName, 'application/zip')}
             >
-              Save package
+              {t('Save package')}
             </button>
           )}
         </>

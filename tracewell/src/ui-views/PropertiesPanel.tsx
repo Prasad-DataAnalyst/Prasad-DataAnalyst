@@ -14,19 +14,20 @@ import {
   type ProjectSummary,
   type SignOff,
 } from '@tw/model';
-import { formatCell, formatCount, useWorkbench, type Selection } from '@tw/ui-shell';
-import { DetectionValue, ErrorNote, SeverityBadge, formatBytes, useReasonPrompt } from './common';
+import { ROLE_NAMES, formatCell, formatCount, msg, richText, useT, useWorkbench, type Selection } from '@tw/ui-shell';
+import { DetectionValue, ErrorNote, SeverityBadge, TYPE_TEXT, formatBytes, useReasonPrompt } from './common';
 import { attempt, useEngineQuery, useProject } from './hooks';
 import { TID } from './testids';
 
 export function PropertiesPanel(p: { engine: EngineClient }): React.JSX.Element {
+  const t = useT();
   const selection = useWorkbench((s) => s.selection);
   const project = useProject();
   return (
     // A region that scrolls takes focus, so its text can be scrolled from the keyboard (WCAG 2.1.1).
-    <div className="tw-properties" data-testid={TID.properties} role="region" aria-label="Properties" tabIndex={0}>
+    <div className="tw-properties" data-testid={TID.properties} role="region" aria-label={t('Properties')} tabIndex={0}>
       {project === null ? (
-        <p className="tw-empty">No project is open.</p>
+        <p className="tw-empty">{t('No project is open.')}</p>
       ) : (
         <Body engine={p.engine} selection={selection} project={project} />
       )}
@@ -35,6 +36,7 @@ export function PropertiesPanel(p: { engine: EngineClient }): React.JSX.Element 
 }
 
 function Body(p: { engine: EngineClient; selection: Selection; project: ProjectSummary }): React.JSX.Element {
+  const t = useT();
   const s = p.selection;
   switch (s.kind) {
     case 'dataset':
@@ -50,22 +52,22 @@ function Body(p: { engine: EngineClient; selection: Selection; project: ProjectS
       return o === undefined ? (
         <ProjectProps project={p.project} />
       ) : (
-        <Section title="Source file">
+        <Section title={t('Source file')}>
           <dl className="tw-kv">
-            <dt>Name</dt>
+            <dt>{t('Name')}</dt>
             <dd>{o.name}</dd>
-            <dt>Size</dt>
-            <dd>
-              {formatBytes(o.size)} ({formatCount(o.size)} bytes)
-            </dd>
-            <dt>Type</dt>
+            <dt>{t('Size')}</dt>
+            <dd>{t('{size} ({bytes} bytes)', { size: formatBytes(o.size), bytes: o.size })}</dd>
+            <dt>{t('Type')}</dt>
             <dd>{o.mediaType}</dd>
-            <dt>SHA-256</dt>
+            <dt>{t('SHA-256')}</dt>
             <dd className="tw-mono tw-break">{o.fileId}</dd>
-            <dt>Added by</dt>
-            <dd>audit entry #{o.addedSeq}</dd>
+            <dt>{t('Added by')}</dt>
+            <dd>{t('audit entry #{seq}', { seq: o.addedSeq })}</dd>
           </dl>
-          <p className="tw-hint">The original is kept byte for byte in the project file, addressed by this SHA-256.</p>
+          <p className="tw-hint">
+            {t('The original is kept byte for byte in the project file, addressed by this SHA-256.')}
+          </p>
         </Section>
       );
     }
@@ -76,15 +78,15 @@ function Body(p: { engine: EngineClient; selection: Selection; project: ProjectS
       return e === undefined ? (
         <ProjectProps project={p.project} />
       ) : (
-        <Section title="Export">
+        <Section title={t('Export')}>
           <dl className="tw-kv">
-            <dt>Package</dt>
+            <dt>{t('Package')}</dt>
             <dd className="tw-mono">{e.packageName}</dd>
-            <dt>Profile</dt>
+            <dt>{t('Profile')}</dt>
             <dd>{e.profile}</dd>
-            <dt>Created</dt>
-            <dd>{e.createdAt.replace('T', ' ').slice(0, 19)} UTC</dd>
-            <dt>SHA-256</dt>
+            <dt>{t('Created')}</dt>
+            <dd>{t('{time} UTC', { time: e.createdAt.replace('T', ' ').slice(0, 19) })}</dd>
+            <dt>{t('SHA-256')}</dt>
             <dd className="tw-mono tw-break">{e.packageSha256}</dd>
           </dl>
         </Section>
@@ -105,47 +107,57 @@ function Section(p: { title: string; children: React.ReactNode }): React.JSX.Ele
 }
 
 function ProjectProps(p: { project: ProjectSummary }): React.JSX.Element {
+  const t = useT();
   const pr = p.project;
   return (
-    <Section title="Project">
+    <Section title={t('Project')}>
       <dl className="tw-kv">
-        <dt>Name</dt>
+        <dt>{t('Name')}</dt>
         <dd>{pr.name}</dd>
-        <dt>Analyst</dt>
+        <dt>{t('Analyst')}</dt>
         <dd>{pr.profile.name}</dd>
-        <dt>Created</dt>
-        <dd>{pr.createdAt.replace('T', ' ').slice(0, 19)} UTC</dd>
-        <dt>Unit system</dt>
+        <dt>{t('Created')}</dt>
+        <dd>{t('{time} UTC', { time: pr.createdAt.replace('T', ' ').slice(0, 19) })}</dd>
+        <dt>{t('Unit system')}</dt>
         <dd>{pr.unitSystem}</dd>
-        <dt>Project area</dt>
-        <dd>{pr.projectArea === null ? 'not set' : pr.projectArea.join(', ')}</dd>
-        <dt>Conventions</dt>
-        <dd>{conventionsText(pr.conventions) ?? 'not set'}</dd>
-        <dt>Installed rule-packs</dt>
+        <dt>{t('Project area')}</dt>
+        <dd>{pr.projectArea === null ? t('not set') : pr.projectArea.join(', ')}</dd>
+        <dt>{t('Conventions')}</dt>
+        <dd>{conventionsText(pr.conventions) ?? t('not set')}</dd>
+        <dt>{t('Installed rule-packs')}</dt>
         <dd>
           {pr.installedPacks.length === 0
-            ? 'none'
-            : pr.installedPacks.map((i) => `${i.id} ${i.version}, signed by ${i.publisher}`).join('; ')}
+            ? t('none')
+            : pr.installedPacks
+                .map((i) =>
+                  t('{pack} {version}, signed by {publisher}', {
+                    pack: i.id,
+                    version: i.version,
+                    publisher: i.publisher,
+                  }),
+                )
+                .join('; ')}
         </dd>
-        <dt>Audit log</dt>
+        <dt>{t('Audit log')}</dt>
         <dd>
-          {pr.auditHead.seq} entries
+          {t('{count, plural, one {# entry} other {# entries}}', { count: pr.auditHead.seq })}
           <div className="tw-mono tw-muted tw-break">{pr.auditHead.hash.slice(0, 16)}…</div>
         </dd>
-        <dt>State</dt>
-        <dd>{pr.readOnly ? 'Read-only' : pr.dirty ? 'Unsaved changes' : 'Saved'}</dd>
+        <dt>{t('State')}</dt>
+        <dd>{pr.readOnly ? t('Read-only') : pr.dirty ? t('Unsaved changes') : t('Saved')}</dd>
       </dl>
-      <p className="tw-hint">Select a dataset, column, cell or issue to see its details here.</p>
+      <p className="tw-hint">{t('Select a dataset, column, cell or issue to see its details here.')}</p>
     </Section>
   );
 }
 
 /** A dataset's sign-off stamps, the latest first (FR-AUD-04): who, when, the verdict and whether the dataset changed since. */
 function SignOffList(p: { signOffs: SignOff[] }): React.JSX.Element {
+  const t = useT();
   if (p.signOffs.length === 0) {
     return (
       <p className="tw-muted" data-testid={TID.signOffs}>
-        Not signed off.
+        {t('Not signed off.')}
       </p>
     );
   }
@@ -153,14 +165,26 @@ function SignOffList(p: { signOffs: SignOff[] }): React.JSX.Element {
     <ul className="tw-signoffs" data-testid={TID.signOffs}>
       {[...p.signOffs].reverse().map((s, i) => (
         <li key={s.seq}>
-          <strong>{s.status === 'approved' ? 'Approved' : 'Changes requested'}</strong> by {s.by.name} ({s.by.role}),{' '}
-          {s.at.slice(0, 16).replace('T', ' ')} UTC, entry {s.seq}
+          {richText(
+            t(
+              s.status === 'approved'
+                ? '<b>Approved</b> by {who} ({role}), {time} UTC, entry {seq}'
+                : '<b>Changes requested</b> by {who} ({role}), {time} UTC, entry {seq}',
+              {
+                who: s.by.name,
+                role: t(ROLE_NAMES[s.by.role]),
+                time: s.at.slice(0, 16).replace('T', ' '),
+                seq: s.seq,
+              },
+            ),
+            { b: (inner) => <strong>{inner}</strong> },
+          )}
           <div className="tw-muted">
             {s.changedSeq !== null
-              ? `The dataset changed after it, at entry ${s.changedSeq}.`
+              ? t('The dataset changed after it, at entry {seq}.', { seq: s.changedSeq })
               : i === 0
-                ? 'The dataset has not changed since.'
-                : 'Followed by a later sign-off.'}
+                ? t('The dataset has not changed since.')
+                : t('Followed by a later sign-off.')}
           </div>
           {s.statement !== '' && <div>“{s.statement}”</div>}
         </li>
@@ -170,6 +194,7 @@ function SignOffList(p: { signOffs: SignOff[] }): React.JSX.Element {
 }
 
 function DatasetProps(p: { engine: EngineClient; project: ProjectSummary; datasetId: DatasetId }): React.JSX.Element {
+  const t = useT();
   const d = p.project.datasets.find((x) => x.id === p.datasetId);
   const schema = useEngineQuery(p.engine, `schema:${p.datasetId}`, () => p.engine.getSchema(p.datasetId), [
     'schema',
@@ -177,38 +202,42 @@ function DatasetProps(p: { engine: EngineClient; project: ProjectSummary; datase
   ]);
   if (d === undefined) return <ProjectProps project={p.project} />;
   return (
-    <Section title="Dataset">
+    <Section title={t('Dataset')}>
       <dl className="tw-kv">
-        <dt>Name</dt>
+        <dt>{t('Name')}</dt>
         <dd>{d.name}</dd>
-        <dt>Source</dt>
+        <dt>{t('Source')}</dt>
         <dd>
           {d.source.fileName}
           {d.source.sheet === undefined ? '' : ` › ${d.source.sheet}`} ({d.source.format.toUpperCase()})
         </dd>
-        <dt>Rows</dt>
+        <dt>{t('Rows')}</dt>
         <dd>
-          {formatCount(d.rowCount)} imported, {formatCount(d.outputRowCount)} in output
-          {d.partial ? ' (partial import)' : ''}
+          {d.partial
+            ? t('{imported} imported, {output} in output (partial import)', {
+                imported: d.rowCount,
+                output: d.outputRowCount,
+              })
+            : t('{imported} imported, {output} in output', { imported: d.rowCount, output: d.outputRowCount })}
         </dd>
-        <dt>Columns</dt>
+        <dt>{t('Columns')}</dt>
         <dd>{d.columnCount}</dd>
-        <dt>Assumptions</dt>
+        <dt>{t('Assumptions')}</dt>
         <dd>{d.assumptions}</dd>
         {schema.data?.crs !== null && schema.data?.crs !== undefined && (
           <>
-            <dt>CRS</dt>
+            <dt>{t('CRS')}</dt>
             <dd>
               <DetectionValue d={schema.data.crs} format={(v) => (v as { code: string }).code} />
             </dd>
           </>
         )}
       </dl>
-      <h4 className="tw-prop-subtitle">Sign-off</h4>
+      <h4 className="tw-prop-subtitle">{t('Sign-off')}</h4>
       <SignOffList signOffs={d.signOffs} />
       {d.steps.length > 0 && (
         <>
-          <h4 className="tw-prop-subtitle">Steps</h4>
+          <h4 className="tw-prop-subtitle">{t('Steps')}</h4>
           <ol className="tw-steps">
             {d.steps.map((s) => (
               <li key={s.id}>
@@ -220,7 +249,7 @@ function DatasetProps(p: { engine: EngineClient; project: ProjectSummary; datase
       )}
       {schema.data !== null && (
         <>
-          <h4 className="tw-prop-subtitle">Columns</h4>
+          <h4 className="tw-prop-subtitle">{t('Columns')}</h4>
           <ul className="tw-col-list">
             {schema.data.columns.map((c) => (
               <li key={c.id}>
@@ -245,6 +274,7 @@ function DatasetProps(p: { engine: EngineClient; project: ProjectSummary; datase
 }
 
 function ColumnProps(p: { engine: EngineClient; datasetId: DatasetId; columnId: string }): React.JSX.Element {
+  const t = useT();
   const schema = useEngineQuery(p.engine, `schema:${p.datasetId}`, () => p.engine.getSchema(p.datasetId), [
     'schema',
     'datasets',
@@ -259,72 +289,70 @@ function ColumnProps(p: { engine: EngineClient; datasetId: DatasetId; columnId: 
   if (c === undefined) return <ErrorNote error={schema.error} />;
   const st = stats.data;
   const rows: [string, React.ReactNode][] = [
-    ['Type', <DetectionValue key="t" d={c.type} />],
-    ['Role', <DetectionValue key="r" d={c.role} />],
-    ['Unit', <DetectionValue key="u" d={c.unit} format={(v) => (v === null ? 'none' : String(v))} />],
-    ['Null markers', <DetectionValue key="n" d={c.nullMarkers} />],
+    [msg('Type'), <DetectionValue key="t" d={c.type} />],
+    [msg('Role'), <DetectionValue key="r" d={c.role} />],
+    [msg('Unit'), <DetectionValue key="u" d={c.unit} format={(v) => (v === null ? t('none') : String(v))} />],
+    [msg('Null markers'), <DetectionValue key="n" d={c.nullMarkers} />],
   ];
-  if (c.dateFormat !== undefined) rows.push(['Date format', <DetectionValue key="df" d={c.dateFormat} />]);
-  if (c.timezone !== undefined) rows.push(['Time zone', <DetectionValue key="tz" d={c.timezone} />]);
+  if (c.dateFormat !== undefined) rows.push([msg('Date format'), <DetectionValue key="df" d={c.dateFormat} />]);
+  if (c.timezone !== undefined) rows.push([msg('Time zone'), <DetectionValue key="tz" d={c.timezone} />]);
   if (c.decimalSeparator !== undefined)
-    rows.push(['Decimal separator', <DetectionValue key="ds" d={c.decimalSeparator} />]);
+    rows.push([msg('Decimal separator'), <DetectionValue key="ds" d={c.decimalSeparator} />]);
   return (
-    <Section title={`Column: ${c.name}`}>
+    <Section title={t('Column: {column}', { column: c.name })}>
       <dl className="tw-kv">
-        <dt>ID</dt>
+        <dt>{t('ID')}</dt>
         <dd className="tw-mono">{c.id}</dd>
-        <dt>Source header</dt>
+        <dt>{t('Source header')}</dt>
         <dd>{c.sourceHeader.join(' / ') || '—'}</dd>
         {c.quantity !== null && (
           <>
-            <dt>Quantity</dt>
+            <dt>{t('Quantity')}</dt>
             <dd>{c.quantity.replace(/_/g, ' ')}</dd>
           </>
         )}
         {c.derivedFrom !== undefined && (
           <>
-            <dt>Derived</dt>
-            <dd>
-              from {c.derivedFrom.column} by step {c.derivedFrom.step}
-            </dd>
+            <dt>{t('Derived')}</dt>
+            <dd>{t('from {column} by step {step}', { column: c.derivedFrom.column, step: c.derivedFrom.step })}</dd>
           </>
         )}
         {rows.map(([k, v]) => (
           <Fragment key={k}>
-            <dt>{k}</dt>
+            <dt>{t(k)}</dt>
             <dd>{v}</dd>
           </Fragment>
         ))}
       </dl>
       {st !== null && (
         <>
-          <h4 className="tw-prop-subtitle">Statistics (working data)</h4>
+          <h4 className="tw-prop-subtitle">{t('Statistics (working data)')}</h4>
           <dl className="tw-kv" data-testid={TID.columnStats}>
-            <dt>Values</dt>
+            <dt>{t('Values')}</dt>
             <dd>{formatCount(st.count - st.nulls)}</dd>
-            <dt>Empty</dt>
+            <dt>{t('Empty')}</dt>
             <dd>{formatCount(st.nulls)}</dd>
-            <dt>Did not parse</dt>
+            <dt>{t('Did not parse')}</dt>
             <dd>{formatCount(st.rawRejected)}</dd>
-            <dt>Distinct</dt>
+            <dt>{t('Distinct')}</dt>
             <dd>
               {formatCount(st.distinct)}
               {st.distinctCapped ? '+' : ''}
             </dd>
-            <dt>Minimum</dt>
+            <dt>{t('Minimum')}</dt>
             <dd>{formatCell(st.min, c.type.value)}</dd>
-            <dt>Maximum</dt>
+            <dt>{t('Maximum')}</dt>
             <dd>{formatCell(st.max, c.type.value)}</dd>
             {st.mean !== null && (
               <>
-                <dt>Mean</dt>
+                <dt>{t('Mean')}</dt>
                 <dd>{formatCell(st.mean, 'number')}</dd>
               </>
             )}
           </dl>
           {st.topValues.length > 0 && (
             <>
-              <h4 className="tw-prop-subtitle">Most common</h4>
+              <h4 className="tw-prop-subtitle">{t('Most common')}</h4>
               <ul className="tw-top-values">
                 {st.topValues.map((t, i) => (
                   <li key={i}>
@@ -357,6 +385,7 @@ function CellProps(p: {
   rowId: number;
   columnId: string;
 }): React.JSX.Element {
+  const t = useT();
   const lineage = useEngineQuery<CellLineage>(
     p.engine,
     `lineage:${p.datasetId}:${p.rowId}:${p.columnId}`,
@@ -366,37 +395,43 @@ function CellProps(p: {
   const l = lineage.data;
   if (l === null)
     return lineage.error === null ? (
-      <p className="tw-muted">Tracing the value…</p>
+      <p className="tw-muted">{t('Tracing the value…')}</p>
     ) : (
       <ErrorNote error={lineage.error} />
     );
   return (
-    <Section title="Cell lineage">
+    <Section title={t('Cell lineage')}>
       <div data-testid={TID.lineage}>
         <dl className="tw-kv">
-          <dt>Current value</dt>
+          <dt>{t('Current value')}</dt>
           <dd className="tw-strong">
             {l.current === null ? 'empty' : formatCell(l.current, typeof l.current === 'number' ? 'number' : 'string')}
           </dd>
-          <dt>Source</dt>
+          <dt>{t('Source')}</dt>
           <dd>
             {l.source.fileName}
             <div className="tw-mono">{l.source.locator}</div>
           </dd>
-          <dt>Original text</dt>
+          <dt>{t('Original text')}</dt>
           <dd className="tw-mono">
-            {l.source.rawText === null ? '(none)' : l.source.rawText === '' ? '(empty)' : l.source.rawText}
+            {l.source.rawText === null ? t('(none)') : l.source.rawText === '' ? t('(empty)') : l.source.rawText}
           </dd>
-          <dt>Read as</dt>
+          <dt>{t('Read as')}</dt>
           <dd>
             {l.parse.method}
-            {l.parse.nullMarker !== null && <div>matched null marker “{l.parse.nullMarker}”</div>}
-            {!l.parse.ok && <div className="tw-fail">the text did not parse as {l.parse.type}</div>}
+            {l.parse.nullMarker !== null && (
+              <div>{t('matched null marker “{marker}”', { marker: l.parse.nullMarker })}</div>
+            )}
+            {!l.parse.ok && (
+              <div className="tw-fail">
+                {t('the text did not parse as {type}', { type: t(TYPE_TEXT[l.parse.type]) })}
+              </div>
+            )}
           </dd>
         </dl>
-        <h4 className="tw-prop-subtitle">History</h4>
+        <h4 className="tw-prop-subtitle">{t('History')}</h4>
         {l.history.length === 0 ? (
-          <p className="tw-muted">Unchanged since import.</p>
+          <p className="tw-muted">{t('Unchanged since import.')}</p>
         ) : (
           <ol className="tw-history">
             {l.history.map((h) => (
@@ -404,7 +439,7 @@ function CellProps(p: {
                 <div>
                   <span className="tw-mono">#{h.seq}</span> <strong>{h.action}</strong>{' '}
                   <span className="tw-muted">
-                    {h.actor}, {h.at.replace('T', ' ').slice(0, 19)} UTC
+                    {t('{who}, {time} UTC', { who: h.actor, time: h.at.replace('T', ' ').slice(0, 19) })}
                   </span>
                 </div>
                 {(h.old !== undefined || h.new !== undefined) && h.action === 'cell.edit' && (
@@ -429,36 +464,41 @@ function CellProps(p: {
 }
 
 function IssueProps(p: { engine: EngineClient; issueId: IssueId }): React.JSX.Element {
+  const t = useT();
   const issues = useEngineQuery(p.engine, `issue:${p.issueId}`, () => p.engine.listIssues({ limit: 1000 }), ['issues']);
   const issue = issues.data?.items.find((i) => i.id === p.issueId);
-  if (issue === undefined) return <p className="tw-muted">This issue is no longer in the register.</p>;
+  if (issue === undefined) return <p className="tw-muted">{t('This issue is no longer in the register.')}</p>;
   return (
-    <Section title="Issue">
+    <Section title={t('Issue')}>
       <p>
         <SeverityBadge severity={issue.severity} /> <strong>{issue.title}</strong>
       </p>
       <dl className="tw-kv">
-        <dt>Rule</dt>
+        <dt>{t('Rule')}</dt>
         <dd className="tw-mono">
           {issue.ruleId} {issue.ruleVersion}
         </dd>
-        <dt>Pack</dt>
+        <dt>{t('Pack')}</dt>
         <dd>{issue.packId}</dd>
-        <dt>Message</dt>
+        <dt>{t('Message')}</dt>
         <dd>{issue.message}</dd>
-        <dt>Counts</dt>
+        <dt>{t('Counts')}</dt>
         <dd>
-          {formatCount(issue.counts.open)} open · {formatCount(issue.counts.accepted)} accepted ·{' '}
-          {formatCount(issue.counts.excluded)} excluded · {formatCount(issue.counts.fixed)} fixed
+          {t('{open} open · {accepted} accepted · {excluded} excluded · {fixed} fixed', {
+            open: issue.counts.open,
+            accepted: issue.counts.accepted,
+            excluded: issue.counts.excluded,
+            fixed: issue.counts.fixed,
+          })}
         </dd>
       </dl>
-      <h4 className="tw-prop-subtitle">Why it matters</h4>
+      <h4 className="tw-prop-subtitle">{t('Why it matters')}</h4>
       <p>{issue.explanation}</p>
-      <h4 className="tw-prop-subtitle">Source</h4>
+      <h4 className="tw-prop-subtitle">{t('Source')}</h4>
       <p className="tw-muted">{issue.source}</p>
       {issue.comments.length > 0 && (
         <>
-          <h4 className="tw-prop-subtitle">Comments</h4>
+          <h4 className="tw-prop-subtitle">{t('Comments')}</h4>
           <ul className="tw-comments">
             {issue.comments.map((c) => (
               <li key={c.seq}>
@@ -478,6 +518,7 @@ function StepProps(p: {
   datasetId: DatasetId;
   stepId: string;
 }): React.JSX.Element {
+  const t = useT();
   const d = p.project.datasets.find((x) => x.id === p.datasetId);
   const step = d?.steps.find((s) => s.id === p.stepId);
   const entry = useEngineQuery(
@@ -491,25 +532,26 @@ function StepProps(p: {
   const e = entry.data?.items[0];
   const description = (e?.payload as { description?: string } | undefined)?.description ?? step.kind;
   return (
-    <Section title={`Step ${step.id}`}>
+    <Section title={t('Step {id}', { id: step.id })}>
       <p>{description}</p>
       <dl className="tw-kv">
-        <dt>Kind</dt>
+        <dt>{t('Kind')}</dt>
         <dd>{step.kind.replace('_', ' ')}</dd>
-        <dt>Applied</dt>
+        <dt>{t('Applied')}</dt>
         <dd>
-          audit entry #{step.seq}
-          {e === undefined ? '' : `, ${e.at.replace('T', ' ').slice(0, 19)} UTC`}
+          {e === undefined
+            ? t('audit entry #{seq}', { seq: step.seq })
+            : t('audit entry #{seq}, {time} UTC', { seq: step.seq, time: e.at.replace('T', ' ').slice(0, 19) })}
         </dd>
         {e?.reason !== undefined && (
           <>
-            <dt>Reason</dt>
+            <dt>{t('Reason')}</dt>
             <dd>{e.reason}</dd>
           </>
         )}
         {e?.method !== undefined && (
           <>
-            <dt>Method</dt>
+            <dt>{t('Method')}</dt>
             <dd>
               {e.method.formula}
               <div className="tw-muted">{e.method.source}</div>
@@ -522,18 +564,18 @@ function StepProps(p: {
         disabled={p.project.readOnly}
         onClick={() =>
           void (async () => {
-            const why = await reason.ask(`Remove step ${step.id}`);
+            const why = await reason.ask(t('Remove step {id}', { id: step.id }));
             if (why === null) return;
             const done = await attempt(() => p.engine.removeStep(d.id, step.id, why));
             if (done !== null) useWorkbench.getState().select({ kind: 'dataset', datasetId: d.id });
           })()
         }
       >
-        Remove step…
+        {t('Remove step…')}
       </button>
       {reason.element}
       {step.kind === 'filter' && (
-        <p className="tw-hint">Rows outside the filter stay in the project; only the output leaves them out.</p>
+        <p className="tw-hint">{t('Rows outside the filter stay in the project; only the output leaves them out.')}</p>
       )}
     </Section>
   );

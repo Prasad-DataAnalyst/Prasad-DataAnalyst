@@ -3,7 +3,7 @@
  * keyboard shortcuts. Theme, density, keyboard shortcuts and About come from the shell itself.
  */
 import type { AuditEntry, DatasetId, DatasetSummary, ProjectOpenReport, SaveResult } from '@tw/model';
-import { activeDataset, msg, roleOf, type Command, type CommandContext, type WorkbenchState } from '@tw/ui-shell';
+import { activeDataset, msg, roleOf, t, type Command, type CommandContext, type WorkbenchState } from '@tw/ui-shell';
 import { canRedo, heldRedo, newestSeq, redoAction } from './redo';
 import { addPendingImport, openDialog, views } from './store';
 
@@ -40,7 +40,7 @@ function openDataTab(s: WorkbenchState, ds: Pick<DatasetSummary, 'id' | 'name'>)
 }
 
 function closeAllTabs(s: WorkbenchState): void {
-  for (const t of [...s.tabs]) s.closeTab(t.id);
+  for (const tab of [...s.tabs]) s.closeTab(tab.id);
   s.select({ kind: 'none' });
 }
 
@@ -83,7 +83,7 @@ export function defaultCommands(): Command[] {
         const report = await runJob<ProjectOpenReport>(
           ctx,
           () => ctx.engine.openProject({ kind: 'blob', blob: file, name: file.name }),
-          `Open ${file.name}`,
+          t('Open {file}', { file: file.name }),
         );
         closeAllTabs(ctx.store);
         const first = report.project.datasets[0];
@@ -98,7 +98,7 @@ export function defaultCommands(): Command[] {
       shortcut: 'Ctrl+S',
       enabled: reviewing,
       run: async (ctx) => {
-        const saved = await runJob<SaveResult>(ctx, () => ctx.engine.saveProject(), 'Save project');
+        const saved = await runJob<SaveResult>(ctx, () => ctx.engine.saveProject(), t('Save project'));
         if (saved.bytes !== undefined) ctx.download(saved.bytes, saved.fileName, TWP_TYPE);
       },
     },
@@ -114,7 +114,7 @@ export function defaultCommands(): Command[] {
         if (file === null) return;
         const preview = await ctx.engine.sniff({ kind: 'blob', blob: file, name: file.name });
         const id = addPendingImport(file, preview);
-        ctx.store.openTab({ id, kind: 'import', title: `Import ${file.name}`, previewId: id });
+        ctx.store.openTab({ id, kind: 'import', title: t('Import {file}', { file: file.name }), previewId: id });
       },
     },
     {
@@ -130,7 +130,7 @@ export function defaultCommands(): Command[] {
         ctx.store.openTab({
           id: `export-${id}`,
           kind: 'export',
-          title: `Export ${datasetName(ctx.store, id)}`,
+          title: t('Export {dataset}', { dataset: datasetName(ctx.store, id) }),
           datasetId: id,
         });
       },
@@ -168,7 +168,7 @@ export function defaultCommands(): Command[] {
         ctx.store.openTab({
           id: 'compare',
           kind: 'compare',
-          title: 'Compare',
+          title: t('Compare'),
           ...(id === null ? {} : { datasetId: id }),
         });
       },
@@ -209,12 +209,14 @@ export function defaultCommands(): Command[] {
         if (target === null) {
           ctx.store.showError({
             code: 'NOT_FOUND',
-            message: 'There is no change to undo.',
-            fix: 'Edits, acceptances, exclusions, steps, overrides and project-area changes can be undone.',
+            message: t('There is no change to undo.'),
+            fix: t('Edits, acceptances, exclusions, steps, overrides and project-area changes can be undone.'),
           });
           return;
         }
-        const reason = await ctx.requestReason(`Undo entry #${target.seq} (${target.action})`);
+        const reason = await ctx.requestReason(
+          t('Undo entry #{seq} ({action})', { seq: target.seq, action: target.action }),
+        );
         if (reason === null) return;
         const project = ctx.store.project;
         // The undone changes Redo can still make again, checked before this revert joins the log.
@@ -238,19 +240,22 @@ export function defaultCommands(): Command[] {
           views.set({ redo: null });
           ctx.store.showError({
             code: 'NOT_FOUND',
-            message: 'There is no undone change to redo.',
-            fix: 'Redo makes a change undone in this session again, until the project is changed another way.',
+            message: t('There is no undone change to redo.'),
+            fix: t('Redo makes a change undone in this session again, until the project is changed another way.'),
           });
           return;
         }
-        const reason = await ctx.requestReason(`Redo entry #${target.seq} (${target.action})`, target.reason);
+        const reason = await ctx.requestReason(
+          t('Redo entry #{seq} ({action})', { seq: target.seq, action: target.action }),
+          target.reason,
+        );
         if (reason === null) return;
         const action = redoAction(target, reason);
         if (action === null) {
           ctx.store.showError({
             code: 'INVALID_INPUT',
-            message: `Entry #${target.seq} (${target.action}) cannot be made again.`,
-            fix: 'Make the change again yourself.',
+            message: t('Entry #{seq} ({action}) cannot be made again.', { seq: target.seq, action: target.action }),
+            fix: t('Make the change again yourself.'),
           });
           return;
         }
@@ -259,7 +264,7 @@ export function defaultCommands(): Command[] {
           await runJob(
             ctx,
             () => ctx.engine.applyStep(action.datasetId, action.step, action.reason),
-            `Redo entry #${target.seq}`,
+            t('Redo entry #{seq}', { seq: target.seq }),
           );
         }
         views.set({ redo: { ...held, undone: held.undone.slice(0, -1), validAt: await newestSeq(ctx.engine) } });
@@ -310,7 +315,12 @@ export function defaultCommands(): Command[] {
       run: (ctx) => {
         const id = activeDataset(ctx.store);
         if (id === null) return;
-        ctx.store.openTab({ id: `map-${id}`, kind: 'map', title: `Map ${datasetName(ctx.store, id)}`, datasetId: id });
+        ctx.store.openTab({
+          id: `map-${id}`,
+          kind: 'map',
+          title: t('Map {dataset}', { dataset: datasetName(ctx.store, id) }),
+          datasetId: id,
+        });
       },
     },
     {
@@ -325,7 +335,7 @@ export function defaultCommands(): Command[] {
         ctx.store.openTab({
           id: `issues-${id}`,
           kind: 'issues',
-          title: `Issues ${datasetName(ctx.store, id)}`,
+          title: t('Issues {dataset}', { dataset: datasetName(ctx.store, id) }),
           datasetId: id,
         });
       },
@@ -342,7 +352,11 @@ export function defaultCommands(): Command[] {
       run: async (ctx) => {
         const id = activeDataset(ctx.store);
         if (id === null) return;
-        await runJob(ctx, () => ctx.engine.runChecks(id), `Check ${datasetName(ctx.store, id)}`);
+        await runJob(
+          ctx,
+          () => ctx.engine.runChecks(id),
+          t('Check {dataset}', { dataset: datasetName(ctx.store, id) }),
+        );
         ctx.store.showPanel('issues');
       },
     },
@@ -354,7 +368,7 @@ export function defaultCommands(): Command[] {
       run: async (ctx) => {
         const file = await ctx.pickFile('.twrules');
         if (file === null) return;
-        const reason = await ctx.requestReason(`Install the rule-pack ${file.name}`);
+        const reason = await ctx.requestReason(t('Install the rule-pack {file}', { file: file.name }));
         if (reason === null) return;
         await ctx.engine.installRulePack({ kind: 'blob', blob: file, name: file.name }, reason);
         ctx.store.showPanel('log');
@@ -371,7 +385,7 @@ export function defaultCommands(): Command[] {
         ctx.store.openTab({
           id: 'templates',
           kind: 'templates',
-          title: 'Mapping templates',
+          title: t('Mapping templates'),
           ...(id === null ? {} : { datasetId: id }),
         });
       },
@@ -388,7 +402,7 @@ export function defaultCommands(): Command[] {
         ctx.store.openTab({
           id: `recipes-${id}`,
           kind: 'recipes',
-          title: `Recipes ${datasetName(ctx.store, id)}`,
+          title: t('Recipes {dataset}', { dataset: datasetName(ctx.store, id) }),
           datasetId: id,
         });
       },
@@ -487,7 +501,7 @@ export function defaultCommands(): Command[] {
       run: async (ctx) => {
         const s = ctx.store.selection;
         if (s.kind === 'cell') {
-          const reason = await ctx.requestReason(`Exclude row ${s.rowId + 1}`);
+          const reason = await ctx.requestReason(t('Exclude row {row}', { row: s.rowId + 1 }));
           if (reason !== null)
             await ctx.engine.decide({ kind: 'exclude_rows', datasetId: s.datasetId, rows: [s.rowId], reason });
           return;
@@ -496,7 +510,7 @@ export function defaultCommands(): Command[] {
           const issues = await ctx.engine.listIssues({ limit: 1000 });
           const issue = issues.items.find((i) => i.id === s.issueId);
           if (issue === undefined) return;
-          const reason = await ctx.requestReason(`Exclude every open row of ${issue.ruleId}`);
+          const reason = await ctx.requestReason(t('Exclude every open row of {rule}', { rule: issue.ruleId }));
           if (reason !== null)
             await ctx.engine.decide({
               kind: 'exclude_rows',
@@ -508,8 +522,8 @@ export function defaultCommands(): Command[] {
         }
         ctx.store.showError({
           code: 'INVALID_INPUT',
-          message: 'Choose what to exclude first.',
-          fix: 'Select a cell in the data grid to exclude its row, or an issue to exclude its open rows.',
+          message: t('Choose what to exclude first.'),
+          fix: t('Select a cell in the data grid to exclude its row, or an issue to exclude its open rows.'),
         });
       },
     },

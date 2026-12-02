@@ -4,6 +4,7 @@
  * description writes it. Pure, so the dialog and the tests share its rules.
  */
 import type { Calculation, CalculationOp, ColumnId, ColumnSchema, StepInput, TableSchema } from '@tw/model';
+import { msg, t } from '@tw/ui-shell';
 
 export type OperandForm = { kind: 'column'; column: ColumnId } | { kind: 'number'; text: string };
 
@@ -14,10 +15,10 @@ export interface CalculateForm {
 }
 
 export const OP_LABELS: Readonly<Record<CalculationOp, string>> = {
-  add: '+ plus',
-  subtract: '− minus',
-  multiply: '× times',
-  divide: '÷ divided by',
+  add: msg('+ plus'),
+  subtract: msg('− minus'),
+  multiply: msg('× times'),
+  divide: msg('÷ divided by'),
 };
 
 export type CalculateResult = { ok: true; step: StepInput } | { ok: false; message: string };
@@ -40,14 +41,14 @@ function operand(o: OperandForm): Calculation | string {
   const text = o.text.trim();
   const n = Number(text.replace(/,/g, ''));
   if (text === '' || !NUMBER.test(text) || !Number.isFinite(n)) {
-    return text === '' ? 'Enter a number.' : `"${text}" is not a number.`;
+    return text === '' ? t('Enter a number.') : t('"{text}" is not a number.', { text });
   }
   return { value: n };
 }
 
 /** The step the form records, or what to fix first. */
 export function calculateStep(f: CalculateForm): CalculateResult {
-  if (f.name.trim() === '') return { ok: false, message: 'Name the new column.' };
+  if (f.name.trim() === '') return { ok: false, message: t('Name the new column.') };
   let e = operand(f.first);
   if (typeof e === 'string') return { ok: false, message: e };
   for (const { op, operand: o } of f.rest) {

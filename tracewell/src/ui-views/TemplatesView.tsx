@@ -6,11 +6,12 @@
  */
 import { useEffect, useState } from 'react';
 import type { DatasetId, MappingTemplate } from '@tw/model';
-import { useWorkbench, type CentreViewProps } from '@tw/ui-shell';
+import { useWorkbench, type CentreViewProps, useT } from '@tw/ui-shell';
 import { attempt, datasetFor, useProject } from './hooks';
 import { TID } from './testids';
 
 export function TemplatesView(p: CentreViewProps): React.JSX.Element {
+  const t = useT();
   const { engine } = p;
   const project = useProject();
   const readOnly = useWorkbench((s) => s.project?.readOnly === true);
@@ -23,7 +24,7 @@ export function TemplatesView(p: CentreViewProps): React.JSX.Element {
   useEffect(() => {
     let live = true;
     engine.listMappingTemplates().then(
-      (t) => live && setTemplates(t),
+      (list) => live && setTemplates(list),
       () => live && setTemplates([]),
     );
     return () => {
@@ -45,9 +46,9 @@ export function TemplatesView(p: CentreViewProps): React.JSX.Element {
     }
   };
 
-  const remove = async (t: MappingTemplate) => {
+  const remove = async (tpl: MappingTemplate) => {
     setBusy(true);
-    const done = await attempt(() => engine.deleteMappingTemplate(t.id).then(() => true));
+    const done = await attempt(() => engine.deleteMappingTemplate(tpl.id).then(() => true));
     setBusy(false);
     if (done !== null) setVersion((v) => v + 1);
   };
@@ -55,19 +56,24 @@ export function TemplatesView(p: CentreViewProps): React.JSX.Element {
   return (
     <div className="tw-view tw-templates-view" data-testid={TID.templatesView}>
       <div className="tw-view-toolbar">
-        <strong className="tw-view-title">Mapping templates</strong>
+        <strong className="tw-view-title">{t('Mapping templates')}</strong>
         <span className="tw-view-meta">
-          {templates === null ? '' : `${templates.length} saved`} · applied in the import preview to files with the same
-          columns
+          {templates === null
+            ? t('applied in the import preview to files with the same columns')
+            : t('{count} saved · applied in the import preview to files with the same columns', {
+                count: templates.length,
+              })}
         </span>
       </div>
       <div className="tw-import-body">
         <section className="tw-section" aria-labelledby="tpl-save">
           <h3 id="tpl-save" className="tw-section-title">
-            Save a dataset's columns as a template
+            {t("Save a dataset's columns as a template")}
           </h3>
           {datasets.length === 0 ? (
-            <p className="tw-hint">Import a file and set its columns as they should be read, then save them here.</p>
+            <p className="tw-hint">
+              {t('Import a file and set its columns as they should be read, then save them here.')}
+            </p>
           ) : (
             <form
               className="tw-template-form"
@@ -77,7 +83,7 @@ export function TemplatesView(p: CentreViewProps): React.JSX.Element {
               }}
             >
               <label className="tw-inline-field">
-                Dataset
+                {t('Dataset')}
                 <select
                   data-testid={TID.templateDataset}
                   value={datasetId ?? ''}
@@ -91,12 +97,12 @@ export function TemplatesView(p: CentreViewProps): React.JSX.Element {
                 </select>
               </label>
               <label className="tw-inline-field">
-                Template name
+                {t('Template name')}
                 <input
                   data-testid={TID.templateName}
                   value={name}
                   maxLength={200}
-                  placeholder="e.g. Daily well report, operator A"
+                  placeholder={t('e.g. Daily well report, operator A')}
                   onChange={(e) => setName(e.target.value)}
                 />
               </label>
@@ -106,50 +112,51 @@ export function TemplatesView(p: CentreViewProps): React.JSX.Element {
                 data-testid={TID.templateSave}
                 disabled={busy || readOnly || name.trim() === ''}
               >
-                Save template
+                {t('Save template')}
               </button>
             </form>
           )}
           <p className="tw-hint">
-            A template of the same name is replaced. It holds header text and column settings, never values.
+            {t('A template of the same name is replaced. It holds header text and column settings, never values.')}
           </p>
         </section>
         <section className="tw-section" aria-labelledby="tpl-list">
           <h3 id="tpl-list" className="tw-section-title">
-            Saved templates
+            {t('Saved templates')}
           </h3>
-          {templates !== null && templates.length === 0 && <p className="tw-hint">No templates saved yet.</p>}
+          {templates !== null && templates.length === 0 && <p className="tw-hint">{t('No templates saved yet.')}</p>}
           {templates !== null && templates.length > 0 && (
             <table className="tw-table">
               <thead>
                 <tr>
-                  <th scope="col">Name</th>
-                  <th scope="col">Columns</th>
-                  <th scope="col">Saved from</th>
-                  <th scope="col">Saved</th>
-                  <th scope="col" aria-label="Actions" />
+                  <th scope="col">{t('Name')}</th>
+                  <th scope="col">{t('Columns')}</th>
+                  <th scope="col">{t('Saved from')}</th>
+                  <th scope="col">{t('Saved')}</th>
+                  <th scope="col" aria-label={t('Actions')} />
                 </tr>
               </thead>
               <tbody>
-                {templates.map((t) => (
-                  <tr key={t.id} data-testid={TID.templateRow(t.id)}>
-                    <td>{t.name}</td>
-                    <td title={t.columns.map((c) => c.sourceHeader.join(' / ')).join(', ')}>{t.columns.length}</td>
+                {templates.map((tpl) => (
+                  <tr key={tpl.id} data-testid={TID.templateRow(tpl.id)}>
+                    <td>{tpl.name}</td>
+                    <td title={tpl.columns.map((c) => c.sourceHeader.join(' / ')).join(', ')}>{tpl.columns.length}</td>
                     <td>
-                      {t.savedFrom.fileName} <span className="tw-muted">({t.savedFrom.format.toUpperCase()})</span>
+                      {tpl.savedFrom.fileName} <span className="tw-muted">({tpl.savedFrom.format.toUpperCase()})</span>
                     </td>
                     <td>
-                      {t.savedAt.slice(0, 16).replace('T', ' ')} UTC <span className="tw-muted">by {t.savedBy}</span>
+                      {t('{time} UTC', { time: tpl.savedAt.slice(0, 16).replace('T', ' ') })}{' '}
+                      <span className="tw-muted">{t('by {who}', { who: tpl.savedBy })}</span>
                     </td>
                     <td>
                       <button
                         type="button"
                         className="tw-link"
-                        data-testid={TID.templateDelete(t.id)}
+                        data-testid={TID.templateDelete(tpl.id)}
                         disabled={busy}
-                        onClick={() => void remove(t)}
+                        onClick={() => void remove(tpl)}
                       >
-                        Delete
+                        {t('Delete')}
                       </button>
                     </td>
                   </tr>

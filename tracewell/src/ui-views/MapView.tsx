@@ -11,7 +11,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { EngineClient } from '@tw/engine-api';
 import type { DatasetId, DensityGrid, PlacesWindow, RowId, StepInput, StepPreview } from '@tw/model';
-import { formatCount, toErrorData, useWorkbench, type CentreViewProps } from '@tw/ui-shell';
+import { toErrorData, useT, useWorkbench, type CentreViewProps } from '@tw/ui-shell';
 import { ErrorNote, useReasonPrompt } from './common';
 import { applyStep } from './dialogs';
 import { datasetFor, useEngineQuery, useProject } from './hooks';
@@ -23,9 +23,11 @@ import { TID } from './testids';
 type MapLib = typeof import('./map-lib');
 
 export function MapView(p: CentreViewProps): React.JSX.Element {
+  const t = useT();
   const project = useProject();
   const datasetId = datasetFor(p.tab, project);
-  if (datasetId === null) return <div className="tw-empty">Import a file with coordinates to see it on the map.</div>;
+  if (datasetId === null)
+    return <div className="tw-empty">{t('Import a file with coordinates to see it on the map.')}</div>;
   return <PlacesMap engine={p.engine} datasetId={datasetId} />;
 }
 
@@ -37,6 +39,7 @@ function sourceColumn(p: PlacesWindow | null | undefined): string | undefined {
 }
 
 function PlacesMap(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX.Element {
+  const t = useT();
   const { engine, datasetId } = p;
   const summary = useProject()?.datasets.find((d) => d.id === datasetId);
   const readOnly = useWorkbench((s) => s.project?.readOnly === true);
@@ -220,28 +223,32 @@ function PlacesMap(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX
 
   const applyArea = async () => {
     if (area === null || !('step' in area) || area.preview?.ok !== true) return;
-    const label = `Keep rows within [${area.box.join(', ')}]`;
-    const why = await reason.ask(label, 'Rows inside the drawn area');
+    const label = t('Keep rows within [{box}]', { box: area.box.join(', ') });
+    const why = await reason.ask(label, t('Rows inside the drawn area'));
     if (why === null) return;
     if (await applyStep(engine, datasetId, area.step, why, label)) clearArea();
   };
 
   const data = places.data ?? undefined;
   const shown = !large
-    ? ''
+    ? null
     : detail === null
-      ? ' · reading the view…'
+      ? t('reading the view…')
       : detail.mode === 'points'
-        ? ` · the ${formatCount(detail.places.matched)} in view drawn`
-        : ` · density of the ${formatCount(detail.density.counted)} in view; zoom in or click a cell to see them`;
+        ? t('the {count} in view drawn', { count: detail.places.matched })
+        : t('density of the {count} in view; zoom in or click a cell to see them', { count: detail.density.counted });
   const status =
     data === undefined
-      ? 'Placing rows…'
+      ? t('Placing rows…')
       : data.unplaced !== null
         ? null
-        : `${formatCount(data.placed)} of ${formatCount(data.rows)} rows placed` +
-          (data.transformed ? ` · shown in WGS 84, transformed from ${data.crs ?? ''}` : ` · ${data.crs ?? ''}`) +
-          shown;
+        : [
+            t('{placed} of {rows} rows placed', { placed: data.placed, rows: data.rows }),
+            data.transformed ? t('shown in WGS 84, transformed from {crs}', { crs: data.crs ?? '' }) : (data.crs ?? ''),
+            shown,
+          ]
+            .filter((x) => x !== null && x !== '')
+            .join(' · ');
 
   return (
     <div
@@ -251,8 +258,8 @@ function PlacesMap(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX
         if (e.key === 'Escape' && drawing) setDrawing(false);
       }}
     >
-      <div className="tw-view-toolbar" role="toolbar" aria-label="Map">
-        <div className="tw-segmented" role="radiogroup" aria-label="Stage" data-testid={TID.mapStage}>
+      <div className="tw-view-toolbar" role="toolbar" aria-label={t('Map')}>
+        <div className="tw-segmented" role="radiogroup" aria-label={t('Stage')} data-testid={TID.mapStage}>
           {(['working', 'output'] as const).map((s) => (
             <button
               key={s}
@@ -262,7 +269,7 @@ function PlacesMap(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX
               className={stage === s ? 'tw-seg-on' : ''}
               onClick={() => setStage(s)}
             >
-              {s === 'working' ? 'Working data' : 'Output'}
+              {s === 'working' ? t('Working data') : t('Output')}
             </button>
           ))}
         </div>
@@ -277,12 +284,14 @@ function PlacesMap(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX
           data-testid={TID.mapDraw}
           disabled={!ready || readOnly || data?.source == null}
           onClick={() => setDrawing((d) => !d)}
-          title="Drag a box on the map, or click two opposite corners, to keep the rows inside it; Escape stops drawing"
+          title={t(
+            'Drag a box on the map, or click two opposite corners, to keep the rows inside it; Escape stops drawing',
+          )}
         >
-          {drawing ? 'Drawing… (Esc to stop)' : 'Draw area'}
+          {drawing ? t('Drawing… (Esc to stop)') : t('Draw area')}
         </button>
         <label className="tw-inline-field">
-          Basemap
+          {t('Basemap')}
           <input
             type="file"
             accept=".pmtiles"
@@ -293,8 +302,13 @@ function PlacesMap(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX
         </label>
         <span className="tw-view-meta" data-testid={TID.mapBasemapStatus}>
           {basemap === null
-            ? 'No basemap: a graticule every 10°'
-            : `${basemap.name} (${basemap.kind}, zoom ${basemap.minZoom} to ${basemap.maxZoom})`}
+            ? t('No basemap: a graticule every 10°')
+            : t('{name} ({kind}, zoom {min} to {max})', {
+                name: basemap.name,
+                kind: basemap.kind === 'raster' ? t('raster') : t('vector'),
+                min: basemap.minZoom,
+                max: basemap.maxZoom,
+              })}
         </span>
       </div>
       {data?.unplaced != null && (
@@ -311,11 +325,14 @@ function PlacesMap(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX
           {'reason' in area ? (
             <span>{area.reason}</span>
           ) : area.preview === null ? (
-            <span>Previewing…</span>
+            <span>{t('Previewing…')}</span>
           ) : area.preview.ok ? (
             <span>
-              {area.preview.description}: {formatCount(area.preview.resultingRows ?? 0)} of{' '}
-              {formatCount(data?.rows ?? 0)} rows kept
+              {t('{step}: {kept} of {rows} rows kept', {
+                step: area.preview.description,
+                kept: area.preview.resultingRows ?? 0,
+                rows: data?.rows ?? 0,
+              })}
             </span>
           ) : (
             <ErrorNote error={area.preview.error} />
@@ -329,11 +346,11 @@ function PlacesMap(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX
               disabled={area.preview?.ok !== true || readOnly}
               onClick={() => void applyArea()}
             >
-              Filter…
+              {t('Filter…')}
             </button>
           )}
           <button type="button" onClick={clearArea}>
-            Clear
+            {t('Clear')}
           </button>
         </div>
       )}
@@ -350,7 +367,7 @@ function PlacesMap(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX
         data-selected={selectedRow ?? ''}
         data-basemap={basemap === null ? 'none' : basemapLoaded ? 'loaded' : 'loading'}
         role="region"
-        aria-label={`Map of ${summary?.name ?? datasetId}`}
+        aria-label={t('Map of {dataset}', { dataset: summary?.name ?? datasetId })}
       />
       {reason.element}
     </div>

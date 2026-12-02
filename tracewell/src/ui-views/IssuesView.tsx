@@ -6,7 +6,16 @@
 import { useMemo, useState } from 'react';
 import type { EngineClient } from '@tw/engine-api';
 import type { DatasetId, Issue, IssueDelta, IssueOccurrence, IssueQuery, RowId, Severity } from '@tw/model';
-import { formatCell, formatCount, roleOf, useWorkbench, type CentreViewProps } from '@tw/ui-shell';
+import {
+  formatCell,
+  formatCount,
+  msg,
+  roleOf,
+  useT,
+  useWorkbench,
+  type CentreViewProps,
+  type Translate,
+} from '@tw/ui-shell';
 import { ErrorNote, SeverityBadge, display, useReasonPrompt } from './common';
 import { attempt, datasetFor, useEngineQuery, useProject } from './hooks';
 import { gotoRow, openDialog } from './store';
@@ -14,9 +23,9 @@ import { TID } from './testids';
 
 const SEVERITIES: Severity[] = ['error', 'warning', 'note'];
 const STATUS_TEXT: Record<Issue['status'], string> = {
-  open: 'Open',
-  partly_resolved: 'Partly resolved',
-  resolved: 'Resolved',
+  open: msg('Open'),
+  partly_resolved: msg('Partly resolved'),
+  resolved: msg('Resolved'),
 };
 const OCCURRENCE_PAGE = 200;
 
@@ -44,6 +53,7 @@ function IssuesRegister(p: {
   datasetId: DatasetId | null;
   variant: 'view' | 'panel';
 }): React.JSX.Element {
+  const t = useT();
   const { engine } = p;
   const project = useProject();
   const select = useWorkbench((s) => s.select);
@@ -84,7 +94,8 @@ function IssuesRegister(p: {
   const rules = useMemo(() => [...new Set((all.data?.items ?? []).map((i) => i.ruleId))].sort(), [all.data]);
   const items = issues.data?.items ?? [];
   const current = items.find((i) => i.id === selected) ?? null;
-  const datasetName = (id: string) => project?.datasets.find((d) => d.id === id)?.name ?? (id === '' ? 'Project' : id);
+  const datasetName = (id: string) =>
+    project?.datasets.find((d) => d.id === id)?.name ?? (id === '' ? t('Project') : id);
   const totals = (all.data?.items ?? []).reduce(
     (t, i) => ({ ...t, [i.severity]: t[i.severity] + (i.counts.open > 0 ? 1 : 0) }),
     { error: 0, warning: 0, note: 0 } as Record<Severity, number>,
@@ -96,8 +107,8 @@ function IssuesRegister(p: {
       className={`tw-view tw-issues tw-issues-${p.variant}`}
       data-testid={p.variant === 'view' ? TID.issuesView : TID.issuesPanel}
     >
-      <div className="tw-view-toolbar tw-filterbar" role="toolbar" aria-label="Issue filters">
-        <div role="group" aria-label="Severity" className="tw-chips">
+      <div className="tw-view-toolbar tw-filterbar" role="toolbar" aria-label={t('Issue filters')}>
+        <div role="group" aria-label={t('Severity')} className="tw-chips">
           {SEVERITIES.map((s) => {
             const on = filters.severity.includes(s);
             return (
@@ -115,33 +126,37 @@ function IssuesRegister(p: {
                 }
               >
                 <span className={`tw-sev-dot tw-sev-dot-${s}`} aria-hidden="true" />
-                {s === 'error' ? 'Errors' : s === 'warning' ? 'Warnings' : 'Notes'} {totals[s]}
+                {s === 'error'
+                  ? t('Errors {count}', { count: totals[s] })
+                  : s === 'warning'
+                    ? t('Warnings {count}', { count: totals[s] })
+                    : t('Notes {count}', { count: totals[s] })}
               </button>
             );
           })}
         </div>
         <label className="tw-inline-field">
-          Status
+          {t('Status')}
           <select
             value={filters.status}
             data-testid={TID.issueFilter('status')}
             onChange={(e) => setFilters({ ...filters, status: e.target.value as Filters['status'] })}
           >
-            <option value="all">All</option>
-            <option value="unresolved">Not resolved</option>
-            <option value="open">Open</option>
-            <option value="partly_resolved">Partly resolved</option>
-            <option value="resolved">Resolved</option>
+            <option value="all">{t('All')}</option>
+            <option value="unresolved">{t('Not resolved')}</option>
+            <option value="open">{t('Open')}</option>
+            <option value="partly_resolved">{t('Partly resolved')}</option>
+            <option value="resolved">{t('Resolved')}</option>
           </select>
         </label>
         <label className="tw-inline-field">
-          Rule
+          {t('Rule')}
           <select
             value={filters.ruleId}
             data-testid={TID.issueFilter('rule')}
             onChange={(e) => setFilters({ ...filters, ruleId: e.target.value })}
           >
-            <option value="">All rules</option>
+            <option value="">{t('All rules')}</option>
             {rules.map((r) => (
               <option key={r}>{r}</option>
             ))}
@@ -149,74 +164,74 @@ function IssuesRegister(p: {
         </label>
         {hasDelta && (
           <label className="tw-inline-field">
-            Since recipe
+            {t('Since recipe')}
             <select
               value={delta}
               data-testid={TID.issueFilter('delta')}
               onChange={(e) => setFilters({ ...filters, delta: e.target.value as Filters['delta'] })}
             >
-              <option value="new_or_changed">New or changed</option>
-              <option value="all">All issues</option>
+              <option value="new_or_changed">{t('New or changed')}</option>
+              <option value="all">{t('All issues')}</option>
             </select>
           </label>
         )}
         <label className="tw-inline-field">
-          Sort
+          {t('Sort')}
           <select
             value={filters.sort}
             data-testid={TID.issueFilter('sort')}
             onChange={(e) => setFilters({ ...filters, sort: e.target.value as Filters['sort'] })}
           >
-            <option value="severity">Severity</option>
-            <option value="count">Open count</option>
-            <option value="rule">Rule</option>
-            <option value="column">Column</option>
+            <option value="severity">{t('Severity')}</option>
+            <option value="count">{t('Open count')}</option>
+            <option value="rule">{t('Rule')}</option>
+            <option value="column">{t('Column')}</option>
           </select>
         </label>
         <input
           type="search"
-          placeholder="Search issues"
-          aria-label="Search issues"
+          placeholder={t('Search issues')}
+          aria-label={t('Search issues')}
           data-testid={TID.issueFilter('text')}
           value={filters.text}
           onChange={(e) => setFilters({ ...filters, text: e.target.value })}
         />
         <span className="tw-toolbar-spacer" />
         <span className="tw-view-meta" role="status">
-          {formatCount(issues.data?.total ?? 0)} issues
+          {t('{count, plural, one {# issue} other {# issues}}', { count: issues.data?.total ?? 0 })}
         </span>
       </div>
       <ErrorNote error={issues.error} />
       {p.variant === 'view' && p.datasetId !== null && <HealthStrip engine={engine} datasetId={p.datasetId} />}
       {!checked && items.length === 0 ? (
         <div className="tw-empty">
-          No checks have run yet. Choose Data › Run checks (or the Check stage) to find issues.
+          {t('No checks have run yet. Choose Data › Run checks (or the Check stage) to find issues.')}
         </div>
       ) : (
         <div className={`tw-split${current === null ? '' : ' tw-split-open'}`}>
           <div className="tw-table-scroll">
-            <table className="tw-table tw-issues-table" aria-label="Issues">
+            <table className="tw-table tw-issues-table" aria-label={t('Issues')}>
               <thead>
                 <tr>
-                  <th scope="col">Severity</th>
-                  <th scope="col">Rule</th>
-                  <th scope="col">Issue</th>
-                  {p.datasetId === null && <th scope="col">Dataset</th>}
+                  <th scope="col">{t('Severity')}</th>
+                  <th scope="col">{t('Rule')}</th>
+                  <th scope="col">{t('Issue')}</th>
+                  {p.datasetId === null && <th scope="col">{t('Dataset')}</th>}
                   <th scope="col" className="tw-num">
-                    Open
+                    {t('Open')}
                   </th>
                   <th scope="col" className="tw-num">
-                    Accepted
+                    {t('Accepted')}
                   </th>
                   <th scope="col" className="tw-num">
-                    Excluded
+                    {t('Excluded')}
                   </th>
                   <th scope="col" className="tw-num">
-                    Fixed
+                    {t('Fixed')}
                   </th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Assigned to</th>
-                  {hasDelta && <th scope="col">Since recipe</th>}
+                  <th scope="col">{t('Status')}</th>
+                  <th scope="col">{t('Assigned to')}</th>
+                  {hasDelta && <th scope="col">{t('Since recipe')}</th>}
                 </tr>
               </thead>
               <tbody>
@@ -254,7 +269,7 @@ function IssuesRegister(p: {
                     <td className="tw-num">{formatCount(i.counts.excluded)}</td>
                     <td className="tw-num">{formatCount(i.counts.fixed)}</td>
                     <td>
-                      <span className={`tw-status tw-status-${i.status}`}>{STATUS_TEXT[i.status]}</span>
+                      <span className={`tw-status tw-status-${i.status}`}>{t(STATUS_TEXT[i.status])}</span>
                     </td>
                     <td>{i.assignee ?? ''}</td>
                     {hasDelta && (
@@ -262,10 +277,10 @@ function IssuesRegister(p: {
                         {i.delta === undefined
                           ? ''
                           : i.delta.state === 'new'
-                            ? 'New'
+                            ? t('New')
                             : i.delta.state === 'changed'
-                              ? `Changed (was ${formatCount(i.delta.previous ?? 0)})`
-                              : 'Unchanged'}
+                              ? t('Changed (was {count})', { count: i.delta.previous ?? 0 })
+                              : t('Unchanged')}
                       </td>
                     )}
                   </tr>
@@ -283,6 +298,7 @@ function IssuesRegister(p: {
 }
 
 function IssueDetail(p: { engine: EngineClient; issue: Issue; onClose(): void }): React.JSX.Element {
+  const t = useT();
   const { engine, issue } = p;
   const project = useProject();
   const readOnly = project?.readOnly === true;
@@ -308,8 +324,11 @@ function IssueDetail(p: { engine: EngineClient; issue: Issue; onClose(): void })
   const accept = async (rowsToAccept: RowId[] | 'all') => {
     const why = await reason.ask(
       rowsToAccept === 'all'
-        ? `Accept every open occurrence of ${issue.ruleId}`
-        : `Accept ${rowsToAccept.length} occurrences of ${issue.ruleId}`,
+        ? t('Accept every open occurrence of {rule}', { rule: issue.ruleId })
+        : t('Accept {count, plural, one {# occurrence} other {# occurrences}} of {rule}', {
+            count: rowsToAccept.length,
+            rule: issue.ruleId,
+          }),
     );
     if (why === null) return;
     const done = await attempt(() =>
@@ -319,7 +338,9 @@ function IssueDetail(p: { engine: EngineClient; issue: Issue; onClose(): void })
   };
   const exclude = async (which: RowId[] | 'open') => {
     const why = await reason.ask(
-      which === 'open' ? `Exclude every open row of ${issue.ruleId}` : `Exclude ${which.length} rows`,
+      which === 'open'
+        ? t('Exclude every open row of {rule}', { rule: issue.ruleId })
+        : t('Exclude {count, plural, one {# row} other {# rows}}', { count: which.length }),
     );
     if (why === null) return;
     const done = await attempt(() =>
@@ -351,30 +372,30 @@ function IssueDetail(p: { engine: EngineClient; issue: Issue; onClose(): void })
   };
 
   return (
-    <section className="tw-issue-detail" aria-label={`Issue ${issue.ruleId} details`}>
+    <section className="tw-issue-detail" aria-label={t('Issue {rule} details', { rule: issue.ruleId })}>
       <header className="tw-detail-head">
         <SeverityBadge severity={issue.severity} />
         <strong>{issue.title}</strong>
         <span className="tw-mono tw-muted">{issue.ruleId}</span>
         <span className="tw-toolbar-spacer" />
-        <button type="button" aria-label="Close issue details" onClick={p.onClose}>
+        <button type="button" aria-label={t('Close issue details')} onClick={p.onClose}>
           ×
         </button>
       </header>
       <p className="tw-detail-text">{issue.message}</p>
       <p className="tw-muted tw-detail-text">{issue.explanation}</p>
       <p className="tw-detail-text" data-testid={TID.issueAssignee}>
-        Assigned to {issue.assignee ?? 'no one'}
+        {t('Assigned to {who}', { who: issue.assignee ?? t('no one') })}
       </p>
       {!isSystem && (
-        <div className="tw-actions" role="toolbar" aria-label="Issue actions">
+        <div className="tw-actions" role="toolbar" aria-label={t('Issue actions')}>
           <button
             type="button"
             data-testid={TID.issueAction('accept-all')}
             disabled={!canDecide || issue.counts.open === 0}
             onClick={() => void accept('all')}
           >
-            Accept all open
+            {t('Accept all open')}
           </button>
           {rowScope && (
             <>
@@ -384,7 +405,7 @@ function IssueDetail(p: { engine: EngineClient; issue: Issue; onClose(): void })
                 disabled={!canDecide || openPicked.length === 0}
                 onClick={() => void accept(openPicked)}
               >
-                Accept selected ({openPicked.length})
+                {t('Accept selected ({count})', { count: openPicked.length })}
               </button>
               <button
                 type="button"
@@ -392,7 +413,7 @@ function IssueDetail(p: { engine: EngineClient; issue: Issue; onClose(): void })
                 disabled={!canDecide || issue.counts.open === 0}
                 onClick={() => void exclude('open')}
               >
-                Exclude open rows
+                {t('Exclude open rows')}
               </button>
               <button
                 type="button"
@@ -400,7 +421,7 @@ function IssueDetail(p: { engine: EngineClient; issue: Issue; onClose(): void })
                 disabled={!canDecide || picked.size === 0}
                 onClick={() => void exclude([...picked])}
               >
-                Exclude selected ({picked.size})
+                {t('Exclude selected ({count})', { count: picked.size })}
               </button>
             </>
           )}
@@ -410,7 +431,7 @@ function IssueDetail(p: { engine: EngineClient; issue: Issue; onClose(): void })
             disabled={!canReview}
             onClick={() => openDialog({ kind: 'comment', issueId: issue.id })}
           >
-            Comment…
+            {t('Comment…')}
           </button>
           <button
             type="button"
@@ -418,16 +439,16 @@ function IssueDetail(p: { engine: EngineClient; issue: Issue; onClose(): void })
             disabled={!canReview}
             onClick={() => openDialog({ kind: 'assign', issueId: issue.id, assignee: issue.assignee })}
           >
-            Assign…
+            {t('Assign…')}
           </button>
         </div>
       )}
       {issue.comments.length > 0 && (
-        <ul className="tw-comments" aria-label="Comments">
+        <ul className="tw-comments" aria-label={t('Comments')}>
           {issue.comments.map((c) => (
             <li key={c.seq}>
               <span className="tw-muted">
-                {c.by}, {c.at.slice(0, 16).replace('T', ' ')} UTC:
+                {t('{who}, {time} UTC:', { who: c.by, time: c.at.slice(0, 16).replace('T', ' ') })}
               </span>{' '}
               {c.text}
             </li>
@@ -437,19 +458,19 @@ function IssueDetail(p: { engine: EngineClient; issue: Issue; onClose(): void })
       {rowScope && (
         <>
           <div className="tw-table-scroll">
-            <table className="tw-table tw-occurrences" data-testid={TID.occurrences} aria-label="Occurrences">
+            <table className="tw-table tw-occurrences" data-testid={TID.occurrences} aria-label={t('Occurrences')}>
               <thead>
                 <tr>
                   <th scope="col">
-                    <span className="tw-visually-hidden">Select</span>
+                    <span className="tw-visually-hidden">{t('Select')}</span>
                   </th>
-                  <th scope="col">Row</th>
-                  <th scope="col">Source</th>
-                  <th scope="col">Value</th>
-                  <th scope="col">Raw text</th>
-                  <th scope="col">State</th>
+                  <th scope="col">{t('Row')}</th>
+                  <th scope="col">{t('Source')}</th>
+                  <th scope="col">{t('Value')}</th>
+                  <th scope="col">{t('Raw text')}</th>
+                  <th scope="col">{t('State')}</th>
                   <th scope="col">
-                    <span className="tw-visually-hidden">Go to</span>
+                    <span className="tw-visually-hidden">{t('Go to')}</span>
                   </th>
                 </tr>
               </thead>
@@ -461,7 +482,7 @@ function IssueDetail(p: { engine: EngineClient; issue: Issue; onClose(): void })
                       <label className="tw-check-target">
                         <input
                           type="checkbox"
-                          aria-label={`Select row ${o.rowId + 1}`}
+                          aria-label={t('Select row {row}', { row: o.rowId + 1 })}
                           checked={picked.has(o.rowId)}
                           disabled={o.state === 'excluded' || !canDecide}
                           onChange={(e) => {
@@ -477,7 +498,7 @@ function IssueDetail(p: { engine: EngineClient; issue: Issue; onClose(): void })
                     <td className="tw-mono">{o.locator}</td>
                     <td>
                       {o.value === null ? (
-                        <span className="tw-muted">empty</span>
+                        <span className="tw-muted">{t('empty')}</span>
                       ) : (
                         formatCell(o.value, typeof o.value === 'number' ? 'number' : 'string')
                       )}
@@ -491,7 +512,7 @@ function IssueDetail(p: { engine: EngineClient; issue: Issue; onClose(): void })
                     </td>
                     <td>
                       <button type="button" className="tw-link" onClick={() => goto(o)}>
-                        Go to row
+                        {t('Go to row')}
                       </button>
                     </td>
                   </tr>
@@ -506,18 +527,21 @@ function IssueDetail(p: { engine: EngineClient; issue: Issue; onClose(): void })
                 disabled={offset === 0}
                 onClick={() => setOffset(Math.max(0, offset - OCCURRENCE_PAGE))}
               >
-                Previous
+                {t('Previous')}
               </button>
               <span>
-                {formatCount(offset + 1)}–{formatCount(Math.min(total, offset + OCCURRENCE_PAGE))} of{' '}
-                {formatCount(total)}
+                {t('{first}–{last} of {total}', {
+                  first: offset + 1,
+                  last: Math.min(total, offset + OCCURRENCE_PAGE),
+                  total,
+                })}
               </span>
               <button
                 type="button"
                 disabled={offset + OCCURRENCE_PAGE >= total}
                 onClick={() => setOffset(offset + OCCURRENCE_PAGE)}
               >
-                Next
+                {t('Next')}
               </button>
             </div>
           )}
@@ -529,15 +553,20 @@ function IssueDetail(p: { engine: EngineClient; issue: Issue; onClose(): void })
 }
 
 const CATEGORY_NAMES: Record<string, string> = {
-  completeness: 'Completeness',
-  uniqueness: 'Uniqueness',
-  validity: 'Validity',
-  range: 'Physical range',
-  units: 'Units',
-  time: 'Time',
-  spatial: 'Spatial',
-  import: 'Import',
+  completeness: msg('Completeness'),
+  uniqueness: msg('Uniqueness'),
+  validity: msg('Validity'),
+  range: msg('Physical range'),
+  units: msg('Units'),
+  time: msg('Time'),
+  spatial: msg('Spatial'),
+  import: msg('Import'),
 };
+
+function categoryName(category: string, t: Translate): string {
+  const english = CATEGORY_NAMES[category];
+  return english === undefined ? category : t(english);
+}
 
 function healthClass(score: number): string {
   return score >= 99 ? 'tw-health-good' : score >= 90 ? 'tw-health-fair' : 'tw-health-poor';
@@ -548,6 +577,7 @@ function healthClass(score: number): string {
  * overall and per rule category.
  */
 function HealthStrip(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX.Element | null {
+  const t = useT();
   const { engine, datasetId } = p;
   const health = useEngineQuery(engine, `health:${datasetId}`, () => engine.getHealth(datasetId), [
     'issues',
@@ -557,25 +587,31 @@ function HealthStrip(p: { engine: EngineClient; datasetId: DatasetId }): React.J
   const h = health.data;
   if (h === null || h === undefined || !h.checked || h.score === null) return null;
   return (
-    <section className="tw-health" aria-label="Data health" data-testid={TID.health}>
+    <section className="tw-health" aria-label={t('Data health')} data-testid={TID.health}>
       <div className={`tw-health-score ${healthClass(h.score)}`} data-score={h.score}>
         <span className="tw-health-value">{h.score.toFixed(1)}</span>
         <span className="tw-health-label">
-          Data health
+          {t('Data health')}
           <span className="tw-muted">
-            {formatCount(h.rows - h.affectedRows)} of {formatCount(h.rows)} rows without open errors or warnings
+            {t('{clean} of {rows} rows without open errors or warnings', {
+              clean: h.rows - h.affectedRows,
+              rows: h.rows,
+            })}
           </span>
         </span>
       </div>
-      <ul className="tw-health-categories" aria-label="Data health by category">
+      <ul className="tw-health-categories" aria-label={t('Data health by category')}>
         {h.categories.map((c) => (
           <li
             key={c.category}
             className={c.score === null ? '' : healthClass(c.score)}
             data-testid={TID.healthCategory(c.category)}
-            title={`${formatCount(c.affectedRows)} rows affected; ${c.openIssues} open ${c.openIssues === 1 ? 'issue' : 'issues'}`}
+            title={t(
+              '{rows, plural, one {# row affected} other {# rows affected}}; {issues, plural, one {# open issue} other {# open issues}}',
+              { rows: c.affectedRows, issues: c.openIssues },
+            )}
           >
-            <span>{CATEGORY_NAMES[c.category] ?? c.category}</span>
+            <span>{categoryName(c.category, t)}</span>
             <strong>{c.score === null ? '-' : c.score.toFixed(1)}</strong>
           </li>
         ))}

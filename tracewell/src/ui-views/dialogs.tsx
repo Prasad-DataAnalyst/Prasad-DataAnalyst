@@ -9,6 +9,7 @@ import type { EngineClient } from '@tw/engine-api';
 import {
   type AggregationMethod,
   type CalculationOp,
+  type ColumnRole,
   type ResampleInterval,
   ASSIGNEE_MAX_LENGTH,
   COMBUSTION_TEMPERATURES,
@@ -33,6 +34,7 @@ import {
   type EngineErrorData,
   type IssueId,
   type JsonValue,
+  type LogicalType,
   type OverridableProperty,
   type ProjectOpenReport,
   type Role,
@@ -46,17 +48,22 @@ import {
 } from '@tw/model';
 import {
   LIBRARIES,
+  ROLE_NAMES,
   ROLE_TEXT,
   SbomLinks,
   formatCell,
-  formatCount,
   loadProfiles,
+  msg,
   reasonLength,
   rememberProfile,
+  richText,
+  t,
   toErrorData,
+  useT,
   useWorkbench,
+  type Translate,
 } from '@tw/ui-shell';
-import { DetectionValue, ErrorNote, Modal, display, useReasonPrompt } from './common';
+import { COLUMN_ROLE_TEXT, DetectionValue, ErrorNote, Modal, TYPE_TEXT, display, useReasonPrompt } from './common';
 import { OP_LABELS, buildPredicate, opsFor, type FilterCondition, type FilterFormState } from './filter-form';
 import {
   OP_LABELS as CALCULATION_OPS,
@@ -205,6 +212,7 @@ export function ConvertUnitsDialog(p: {
   columnId: ColumnId | null;
   onClose(): void;
 }): React.JSX.Element {
+  const t = useT();
   const { engine, datasetId } = p;
   const schema = useSchema(engine, datasetId, 'working');
   const numeric = (schema.data?.columns ?? []).filter(
@@ -229,24 +237,22 @@ export function ConvertUnitsDialog(p: {
 
   const apply = async () => {
     if (step === null || preview?.ok !== true) return;
-    const why = await reason.ask(
-      `Convert ${column?.name ?? ''} to ${toUnit}`,
-      `Report ${column?.name ?? ''} in ${toUnit}`,
-    );
+    const label = t('Convert {column} to {unit}', { column: column?.name ?? '', unit: toUnit });
+    const why = await reason.ask(label, t('Report {column} in {unit}', { column: column?.name ?? '', unit: toUnit }));
     if (why === null) return;
-    if (await applyStep(engine, datasetId, step, why, `Convert ${column?.name ?? ''} to ${toUnit}`)) p.onClose();
+    if (await applyStep(engine, datasetId, step, why, label)) p.onClose();
   };
 
   return (
     <Modal
-      title="Convert units"
+      title={t('Convert units')}
       testId={TID.convertDialog}
       wide
       onClose={p.onClose}
       actions={
         <>
           <button type="button" data-testid={TID.dialogCancel} onClick={p.onClose}>
-            Cancel
+            {t('Cancel')}
           </button>
           <button
             type="button"
@@ -255,17 +261,17 @@ export function ConvertUnitsDialog(p: {
             disabled={preview?.ok !== true}
             onClick={() => void apply()}
           >
-            Convert…
+            {t('Convert…')}
           </button>
         </>
       }
     >
       {numeric.length === 0 ? (
-        <p>This dataset has no number columns with a unit. Set a column's unit first (Override detection).</p>
+        <p>{t("This dataset has no number columns with a unit. Set a column's unit first (Override detection).")}</p>
       ) : (
         <div className="tw-form-grid">
           <label className="tw-field">
-            <span>Column</span>
+            <span>{t('Column')}</span>
             <select value={column?.id ?? ''} onChange={(e) => setColumnId(e.target.value)}>
               {numeric.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -275,11 +281,11 @@ export function ConvertUnitsDialog(p: {
             </select>
           </label>
           <label className="tw-field">
-            <span>Convert to</span>
+            <span>{t('Convert to')}</span>
             <input
               list="tw-convert-units"
               data-testid={TID.convertUnit}
-              placeholder="for example kPa"
+              placeholder={t('for example kPa')}
               value={toUnit}
               onChange={(e) => setToUnit(e.target.value)}
             />
@@ -294,25 +300,27 @@ export function ConvertUnitsDialog(p: {
             </datalist>
           </label>
           <fieldset className="tw-field" data-testid={TID.convertMode}>
-            <legend>Result</legend>
+            <legend>{t('Result')}</legend>
             <label>
               <input type="radio" name="mode" checked={mode === 'replace'} onChange={() => setMode('replace')} />{' '}
-              Replace the column
+              {t('Replace the column')}
             </label>
             <label>
               <input type="radio" name="mode" checked={mode === 'add_column'} onChange={() => setMode('add_column')} />{' '}
-              Add a converted column
+              {t('Add a converted column')}
             </label>
           </fieldset>
         </div>
       )}
       {column !== undefined && (units.data?.length ?? 0) > 0 && (
         <p className="tw-hint">
-          Units {column.unit.value} converts to without changing convention:{' '}
-          {(units.data ?? [])
-            .filter((u) => u.code !== column.unit.value)
-            .map((u) => u.code)
-            .join(', ')}
+          {t('Units {unit} converts to without changing convention: {units}', {
+            unit: column.unit.value ?? '',
+            units: (units.data ?? [])
+              .filter((u) => u.code !== column.unit.value)
+              .map((u) => u.code)
+              .join(', '),
+          })}
         </p>
       )}
       <div data-testid={TID.convertPreview} aria-live="polite">
@@ -324,27 +332,27 @@ export function ConvertUnitsDialog(p: {
             </p>
             {preview.method !== undefined && (
               <dl className="tw-kv">
-                <dt>Formula</dt>
+                <dt>{t('Formula')}</dt>
                 <dd className="tw-mono">{preview.method.formula}</dd>
-                <dt>Factor</dt>
+                <dt>{t('Factor')}</dt>
                 <dd className="tw-mono">
                   × {preview.method.fromFactor} / {preview.method.toFactor}
                 </dd>
-                <dt>Source</dt>
+                <dt>{t('Source')}</dt>
                 <dd>{preview.method.source}</dd>
-                <dt>Registry</dt>
+                <dt>{t('Registry')}</dt>
                 <dd>{preview.method.registryVersion}</dd>
               </dl>
             )}
             <table className="tw-table tw-sample">
               <thead>
                 <tr>
-                  <th scope="col">Row</th>
+                  <th scope="col">{t('Row')}</th>
                   <th scope="col" className="tw-num">
-                    Before [{column?.unit.value}]
+                    {t('Before [{unit}]', { unit: column?.unit.value ?? '' })}
                   </th>
                   <th scope="col" className="tw-num">
-                    After [{toUnit}]
+                    {t('After [{unit}]', { unit: toUnit })}
                   </th>
                 </tr>
               </thead>
@@ -379,6 +387,7 @@ export function TransformCrsDialog(p: {
   datasetId: DatasetId;
   onClose(): void;
 }): React.JSX.Element {
+  const t = useT();
   const { engine, datasetId } = p;
   const schema = useSchema(engine, datasetId, 'working');
   const systems = useEngineQuery<CrsInfo[]>(engine, 'crs', () => engine.listCrs(), []);
@@ -393,8 +402,8 @@ export function TransformCrsDialog(p: {
 
   const apply = async () => {
     if (step === null || preview?.ok !== true) return;
-    const label = `Transform coordinates to ${toCrs}`;
-    const why = await reason.ask(label, `Report the coordinates in ${nameOf(toCrs) ?? toCrs}`);
+    const label = t('Transform coordinates to {crs}', { crs: toCrs });
+    const why = await reason.ask(label, t('Report the coordinates in {crs}', { crs: nameOf(toCrs) ?? toCrs }));
     if (why === null) return;
     if (await applyStep(engine, datasetId, step, why, label)) p.onClose();
   };
@@ -410,14 +419,14 @@ export function TransformCrsDialog(p: {
 
   return (
     <Modal
-      title="Transform coordinates"
+      title={t('Transform coordinates')}
       testId={TID.transformDialog}
       wide
       onClose={p.onClose}
       actions={
         <>
           <button type="button" data-testid={TID.dialogCancel} onClick={p.onClose}>
-            Cancel
+            {t('Cancel')}
           </button>
           <button
             type="button"
@@ -426,28 +435,29 @@ export function TransformCrsDialog(p: {
             disabled={preview?.ok !== true}
             onClick={() => void apply()}
           >
-            Transform…
+            {t('Transform…')}
           </button>
         </>
       }
     >
       <div className="tw-form-grid">
         <div className="tw-field">
-          <span>From</span>
-          <span>{from === 'unknown' ? 'Not known' : `${from} ${nameOf(from) ?? ''}`}</span>
+          <span>{t('From')}</span>
+          <span>{from === 'unknown' ? t('Not known') : `${from} ${nameOf(from) ?? ''}`}</span>
         </div>
         <label className="tw-field">
-          <span>To</span>
+          <span>{t('To')}</span>
           <select data-testid={TID.transformTarget} value={toCrs} onChange={(e) => setChosen(e.target.value)}>
-            <option value="">Choose a coordinate reference system</option>
-            <optgroup label="Latitude and longitude">{group('geographic')}</optgroup>
-            <optgroup label="Projected (easting and northing)">{group('projected')}</optgroup>
+            <option value="">{t('Choose a coordinate reference system')}</option>
+            <optgroup label={t('Latitude and longitude')}>{group('geographic')}</optgroup>
+            <optgroup label={t('Projected (easting and northing)')}>{group('projected')}</optgroup>
           </select>
         </label>
       </div>
       <p className="tw-hint">
-        The coordinate columns, or the geometry column, are replaced by transformed ones. The original values stay in
-        the data and in each cell's lineage.
+        {t(
+          "The coordinate columns, or the geometry column, are replaced by transformed ones. The original values stay in the data and in each cell's lineage.",
+        )}
       </p>
       <div data-testid={TID.transformPreview} aria-live="polite">
         {preview !== null && !preview.ok && <ErrorNote error={preview.error} />}
@@ -459,12 +469,12 @@ export function TransformCrsDialog(p: {
             <table className="tw-table tw-sample">
               <thead>
                 <tr>
-                  <th scope="col">Row</th>
+                  <th scope="col">{t('Row')}</th>
                   <th scope="col" className="tw-num">
-                    Before [{from}]
+                    {t('Before [{unit}]', { unit: from })}
                   </th>
                   <th scope="col" className="tw-num">
-                    After [{toCrs}]
+                    {t('After [{unit}]', { unit: toCrs })}
                   </th>
                 </tr>
               </thead>
@@ -501,6 +511,7 @@ function emptyCondition(schema: TableSchema | null): FilterCondition {
 }
 
 export function FilterDialog(p: { engine: EngineClient; datasetId: DatasetId; onClose(): void }): React.JSX.Element {
+  const t = useT();
   const { engine, datasetId } = p;
   const schema = useSchema(engine, datasetId, 'output');
   const s = schema.data;
@@ -525,21 +536,21 @@ export function FilterDialog(p: { engine: EngineClient; datasetId: DatasetId; on
 
   const apply = async () => {
     if (step === null || preview?.ok !== true) return;
-    const why = await reason.ask('Add a filter step', preview.description);
+    const why = await reason.ask(t('Add a filter step'), preview.description);
     if (why === null) return;
-    if (await applyStep(engine, datasetId, step, why, 'Filter')) p.onClose();
+    if (await applyStep(engine, datasetId, step, why, t('Filter'))) p.onClose();
   };
 
   return (
     <Modal
-      title="Filter rows"
+      title={t('Filter rows')}
       testId={TID.filterDialog}
       wide
       onClose={p.onClose}
       actions={
         <>
           <button type="button" data-testid={TID.dialogCancel} onClick={p.onClose}>
-            Cancel
+            {t('Cancel')}
           </button>
           <button
             type="button"
@@ -548,21 +559,23 @@ export function FilterDialog(p: { engine: EngineClient; datasetId: DatasetId; on
             disabled={preview?.ok !== true}
             onClick={() => void apply()}
           >
-            Add filter…
+            {t('Add filter…')}
           </button>
         </>
       }
     >
-      <p className="tw-hint">Filtered-out rows stay in the project; only the output and exports leave them out.</p>
+      <p className="tw-hint">
+        {t('Filtered-out rows stay in the project; only the output and exports leave them out.')}
+      </p>
       <label className="tw-inline-field">
-        Keep rows matching
+        {t('Keep rows matching')}
         <select
           data-testid={TID.filterCombinator}
           value={current.combinator}
           onChange={(e) => update({ ...current, combinator: e.target.value as 'all' | 'any' })}
         >
-          <option value="all">all of these conditions (AND)</option>
-          <option value="any">any of these conditions (OR)</option>
+          <option value="all">{t('all of these conditions (AND)')}</option>
+          <option value="any">{t('any of these conditions (OR)')}</option>
         </select>
       </label>
       <div className="tw-conditions">
@@ -571,9 +584,9 @@ export function FilterDialog(p: { engine: EngineClient; datasetId: DatasetId; on
           const ops = col === undefined ? [] : opsFor(col);
           const needs = x.op === 'is_null' || x.op === 'not_null' ? 0 : x.op === 'between' ? 2 : 1;
           return (
-            <div key={i} className="tw-condition" role="group" aria-label={`Condition ${i + 1}`}>
+            <div key={i} className="tw-condition" role="group" aria-label={t('Condition {n}', { n: i + 1 })}>
               <select
-                aria-label="Column"
+                aria-label={t('Column')}
                 data-testid={TID.filterCondition(i, 'column')}
                 value={x.columnId}
                 onChange={(e) => {
@@ -589,20 +602,20 @@ export function FilterDialog(p: { engine: EngineClient; datasetId: DatasetId; on
                 ))}
               </select>
               <select
-                aria-label="Comparison"
+                aria-label={t('Comparison')}
                 data-testid={TID.filterCondition(i, 'op')}
                 value={x.op}
                 onChange={(e) => setCondition(i, { op: e.target.value })}
               >
                 {ops.map((o) => (
                   <option key={o} value={o}>
-                    {OP_LABELS[o]}
+                    {t(OP_LABELS[o])}
                   </option>
                 ))}
               </select>
               {needs >= 1 && x.op === 'in' && (
                 <input
-                  aria-label="Values, separated by commas"
+                  aria-label={t('Values, separated by commas')}
                   data-testid={TID.filterCondition(i, 'values')}
                   placeholder="a, b, c"
                   value={x.values ?? ''}
@@ -611,7 +624,7 @@ export function FilterDialog(p: { engine: EngineClient; datasetId: DatasetId; on
               )}
               {needs >= 1 && x.op !== 'in' && (
                 <input
-                  aria-label={needs === 2 ? 'From' : 'Value'}
+                  aria-label={needs === 2 ? t('From') : t('Value')}
                   data-testid={TID.filterCondition(i, 'value')}
                   placeholder={placeholder(col)}
                   value={x.value ?? ''}
@@ -620,9 +633,9 @@ export function FilterDialog(p: { engine: EngineClient; datasetId: DatasetId; on
               )}
               {needs === 2 && (
                 <>
-                  <span>and</span>
+                  <span>{t('and')}</span>
                   <input
-                    aria-label="To"
+                    aria-label={t('To')}
                     data-testid={TID.filterCondition(i, 'value2')}
                     placeholder={placeholder(col)}
                     value={x.value2 ?? ''}
@@ -632,7 +645,7 @@ export function FilterDialog(p: { engine: EngineClient; datasetId: DatasetId; on
               )}
               <button
                 type="button"
-                aria-label={`Remove condition ${i + 1}`}
+                aria-label={t('Remove condition {n}', { n: i + 1 })}
                 onClick={() => update({ ...current, conditions: current.conditions.filter((_, j) => j !== i) })}
               >
                 ×
@@ -645,29 +658,29 @@ export function FilterDialog(p: { engine: EngineClient; datasetId: DatasetId; on
           data-testid={TID.filterAdd}
           onClick={() => update({ ...current, conditions: [...current.conditions, emptyCondition(s)] })}
         >
-          + Add condition
+          {t('+ Add condition')}
         </button>
       </div>
       {boxCapable && (
         <fieldset className="tw-bbox">
           <legend>
             <label>
-              <input type="checkbox" checked={useBox} onChange={(e) => setUseBox(e.target.checked)} /> Inside a bounding
-              box (WGS84 degrees)
+              <input type="checkbox" checked={useBox} onChange={(e) => setUseBox(e.target.checked)} />{' '}
+              {t('Inside a bounding box (WGS84 degrees)')}
             </label>
           </legend>
           {useBox &&
             (['minLon', 'minLat', 'maxLon', 'maxLat'] as const).map((k) => (
               <label key={k} className="tw-field">
                 <span>
-                  {
+                  {t(
                     {
-                      minLon: 'West (min lon)',
-                      minLat: 'South (min lat)',
-                      maxLon: 'East (max lon)',
-                      maxLat: 'North (max lat)',
-                    }[k]
-                  }
+                      minLon: msg('West (min lon)'),
+                      minLat: msg('South (min lat)'),
+                      maxLon: msg('East (max lon)'),
+                      maxLat: msg('North (max lat)'),
+                    }[k],
+                  )}
                 </span>
                 <input
                   inputMode="decimal"
@@ -687,15 +700,25 @@ export function FilterDialog(p: { engine: EngineClient; datasetId: DatasetId; on
         </fieldset>
       )}
       <label className="tw-field">
-        <span>Label (optional)</span>
-        <input value={label} placeholder="for example January 2026 only" onChange={(e) => setLabel(e.target.value)} />
+        <span>{t('Label (optional)')}</span>
+        <input
+          value={label}
+          placeholder={t('for example January 2026 only')}
+          onChange={(e) => setLabel(e.target.value)}
+        />
       </label>
       <div data-testid={TID.filterPreview} aria-live="polite" className="tw-preview-box">
         {built !== null && !built.ok && <p className="tw-fail">{built.message}</p>}
         {preview !== null && !preview.ok && <ErrorNote error={preview.error} />}
         {preview?.ok === true && (
           <p>
-            <strong>{preview.description}</strong> — keeps {formatCount(preview.resultingRows ?? 0)} rows.
+            {richText(
+              t('<b>{step}</b> — keeps {count, plural, one {# row} other {# rows}}.', {
+                step: preview.description,
+                count: preview.resultingRows ?? 0,
+              }),
+              { b: (inner) => <strong>{inner}</strong> },
+            )}
           </p>
         )}
       </div>
@@ -709,14 +732,14 @@ function placeholder(c: ColumnSchema | undefined): string {
     case 'date':
       return 'YYYY-MM-DD';
     case 'datetime':
-      return 'YYYY-MM-DD or YYYY-MM-DDTHH:MM';
+      return t('YYYY-MM-DD or YYYY-MM-DDTHH:MM');
     case 'number':
     case 'integer':
-      return 'number';
+      return t('number');
     case 'boolean':
-      return 'true or false';
+      return t('true or false');
     default:
-      return 'text';
+      return t('text');
   }
 }
 
@@ -724,6 +747,7 @@ function placeholder(c: ColumnSchema | undefined): string {
 // Columns
 
 export function ColumnsDialog(p: { engine: EngineClient; datasetId: DatasetId; onClose(): void }): React.JSX.Element {
+  const t = useT();
   const { engine, datasetId } = p;
   const schema = useSchema(engine, datasetId, 'output');
   const [order, setOrder] = useState<{ id: ColumnId; keep: boolean }[] | null>(null);
@@ -741,19 +765,22 @@ export function ColumnsDialog(p: { engine: EngineClient; datasetId: DatasetId; o
     setOrder(next);
   };
   const apply = async () => {
-    const why = await reason.ask('Choose output columns', `Keep ${kept.length} columns`);
+    const why = await reason.ask(
+      t('Choose output columns'),
+      t('{count, plural, one {Keep # column} other {Keep # columns}}', { count: kept.length }),
+    );
     if (why === null) return;
-    if (await applyStep(engine, datasetId, { kind: 'select_columns', columnIds: kept }, why, 'Columns')) p.onClose();
+    if (await applyStep(engine, datasetId, { kind: 'select_columns', columnIds: kept }, why, t('Columns'))) p.onClose();
   };
   return (
     <Modal
-      title="Output columns"
+      title={t('Output columns')}
       testId={TID.columnsDialog}
       onClose={p.onClose}
       actions={
         <>
           <button type="button" data-testid={TID.dialogCancel} onClick={p.onClose}>
-            Cancel
+            {t('Cancel')}
           </button>
           <button
             type="button"
@@ -762,13 +789,15 @@ export function ColumnsDialog(p: { engine: EngineClient; datasetId: DatasetId; o
             disabled={unchanged || kept.length === 0}
             onClick={() => void apply()}
           >
-            Apply…
+            {t('Apply…')}
           </button>
         </>
       }
     >
-      <p className="tw-hint">Untick columns to leave them out of the output; use the arrows to change their order.</p>
-      <ul className="tw-orderable" aria-label="Columns">
+      <p className="tw-hint">
+        {t('Untick columns to leave them out of the output; use the arrows to change their order.')}
+      </p>
+      <ul className="tw-orderable" aria-label={t('Columns')}>
         {list.map((x, i) => (
           <li key={x.id}>
             <label>
@@ -780,12 +809,17 @@ export function ColumnsDialog(p: { engine: EngineClient; datasetId: DatasetId; o
               {name(x.id)}
             </label>
             <span className="tw-toolbar-spacer" />
-            <button type="button" aria-label={`Move ${name(x.id)} up`} disabled={i === 0} onClick={() => move(i, -1)}>
+            <button
+              type="button"
+              aria-label={t('Move {column} up', { column: name(x.id) })}
+              disabled={i === 0}
+              onClick={() => move(i, -1)}
+            >
               ↑
             </button>
             <button
               type="button"
-              aria-label={`Move ${name(x.id)} down`}
+              aria-label={t('Move {column} down', { column: name(x.id) })}
               disabled={i === list.length - 1}
               onClick={() => move(i, 1)}
             >
@@ -810,10 +844,11 @@ function OperandField(p: {
   value: OperandForm;
   onChange(v: OperandForm): void;
 }): React.JSX.Element {
+  const t = useT();
   return (
     <>
       <select
-        aria-label={p.index === 0 ? 'First value' : `Value ${p.index + 1}`}
+        aria-label={p.index === 0 ? t('First value') : t('Value {n}', { n: p.index + 1 })}
         data-testid={TID.calculateOperand(p.index, 'source')}
         value={p.value.kind === 'column' ? p.value.column : NUMBER_OPTION}
         onChange={(e) =>
@@ -830,11 +865,11 @@ function OperandField(p: {
             {c.unit.value === null ? '' : ` [${c.unit.value}]`}
           </option>
         ))}
-        <option value={NUMBER_OPTION}>A number…</option>
+        <option value={NUMBER_OPTION}>{t('A number…')}</option>
       </select>
       {p.value.kind === 'number' && (
         <input
-          aria-label="Number"
+          aria-label={t('Number')}
           inputMode="decimal"
           data-testid={TID.calculateOperand(p.index, 'number')}
           value={p.value.text}
@@ -846,6 +881,7 @@ function OperandField(p: {
 }
 
 export function CalculateDialog(p: { engine: EngineClient; datasetId: DatasetId; onClose(): void }): React.JSX.Element {
+  const t = useT();
   const { engine, datasetId } = p;
   const schema = useSchema(engine, datasetId, 'working');
   const s = schema.data;
@@ -860,20 +896,20 @@ export function CalculateDialog(p: { engine: EngineClient; datasetId: DatasetId;
   };
   const apply = async () => {
     if (built?.ok !== true || preview?.ok !== true) return;
-    const why = await reason.ask('Add a calculated column', preview.description);
+    const why = await reason.ask(t('Add a calculated column'), preview.description);
     if (why === null) return;
-    if (await applyStep(engine, datasetId, built.step, why, 'Calculate')) p.onClose();
+    if (await applyStep(engine, datasetId, built.step, why, t('Calculate'))) p.onClose();
   };
   return (
     <Modal
-      title="Calculate a column"
+      title={t('Calculate a column')}
       testId={TID.calculateDialog}
       wide
       onClose={p.onClose}
       actions={
         <>
           <button type="button" data-testid={TID.dialogCancel} onClick={p.onClose}>
-            Cancel
+            {t('Cancel')}
           </button>
           <button
             type="button"
@@ -882,36 +918,38 @@ export function CalculateDialog(p: { engine: EngineClient; datasetId: DatasetId;
             disabled={preview?.ok !== true}
             onClick={() => void apply()}
           >
-            Add column…
+            {t('Add column…')}
           </button>
         </>
       }
     >
       <p className="tw-hint">
-        The new column is worked out for every row from number columns and numbers, one operation after another. Its
-        unit follows from the units it reads: values in two units are not added until one is converted. A missing value
-        or a division by zero gives no value.
+        {t(
+          'The new column is worked out for every row from number columns and numbers, one operation after another. Its unit follows from the units it reads: values in two units are not added until one is converted. A missing value or a division by zero gives no value.',
+        )}
       </p>
-      {s !== null && current === null && <p className="tw-fail">The data has no number column to calculate from.</p>}
+      {s !== null && current === null && (
+        <p className="tw-fail">{t('The data has no number column to calculate from.')}</p>
+      )}
       {current !== null && (
         <>
           <label className="tw-field">
-            <span>Name of the new column</span>
+            <span>{t('Name of the new column')}</span>
             <input
               data-testid={TID.calculateName}
               value={current.name}
-              placeholder="for example GOR"
+              placeholder={t('for example GOR')}
               onChange={(e) => update({ name: e.target.value })}
             />
           </label>
           <div className="tw-conditions">
-            <div className="tw-condition" role="group" aria-label="First value">
+            <div className="tw-condition" role="group" aria-label={t('First value')}>
               <OperandField index={0} columns={columns} value={current.first} onChange={(first) => update({ first })} />
             </div>
             {current.rest.map((x, i) => (
-              <div key={i} className="tw-condition" role="group" aria-label={`Operation ${i + 1}`}>
+              <div key={i} className="tw-condition" role="group" aria-label={t('Operation {n}', { n: i + 1 })}>
                 <select
-                  aria-label="Operation"
+                  aria-label={t('Operation')}
                   data-testid={TID.calculateOperand(i + 1, 'op')}
                   value={x.op}
                   onChange={(e) =>
@@ -922,7 +960,7 @@ export function CalculateDialog(p: { engine: EngineClient; datasetId: DatasetId;
                 >
                   {(Object.keys(CALCULATION_OPS) as CalculationOp[]).map((o) => (
                     <option key={o} value={o}>
-                      {CALCULATION_OPS[o]}
+                      {t(CALCULATION_OPS[o])}
                     </option>
                   ))}
                 </select>
@@ -936,7 +974,7 @@ export function CalculateDialog(p: { engine: EngineClient; datasetId: DatasetId;
                 />
                 <button
                   type="button"
-                  aria-label={`Remove operation ${i + 1}`}
+                  aria-label={t('Remove operation {n}', { n: i + 1 })}
                   onClick={() => update({ rest: current.rest.filter((_, j) => j !== i) })}
                 >
                   ✕
@@ -953,7 +991,7 @@ export function CalculateDialog(p: { engine: EngineClient; datasetId: DatasetId;
                   update({ rest: [...current.rest, { op: 'add', operand: { kind: 'column', column: next.id } }] });
               }}
             >
-              + Add operation
+              {t('+ Add operation')}
             </button>
           </div>
         </>
@@ -967,11 +1005,12 @@ export function CalculateDialog(p: { engine: EngineClient; datasetId: DatasetId;
               <strong>{preview.description}</strong>
             </p>
             <p className="tw-muted">
-              First values:{' '}
-              {preview.sample
-                .slice(0, 5)
-                .map((x) => formatCell(x.after, 'number') || 'none')
-                .join(', ')}
+              {t('First values: {values}', {
+                values: preview.sample
+                  .slice(0, 5)
+                  .map((x) => formatCell(x.after, 'number') || t('none'))
+                  .join(', '),
+              })}
             </p>
           </>
         )}
@@ -985,6 +1024,7 @@ export function CalculateDialog(p: { engine: EngineClient; datasetId: DatasetId;
 // Join
 
 export function JoinDialog(p: { engine: EngineClient; datasetId: DatasetId; onClose(): void }): React.JSX.Element {
+  const t = useT();
   const { engine, datasetId } = p;
   const others = (useProject()?.datasets ?? []).filter((d) => d.id !== datasetId);
   const [otherId, setOtherId] = useState<DatasetId | null>(others[0]?.id ?? null);
@@ -1011,20 +1051,20 @@ export function JoinDialog(p: { engine: EngineClient; datasetId: DatasetId; onCl
   };
   const apply = async () => {
     if (step === null || preview?.ok !== true) return;
-    const why = await reason.ask('Join columns from another dataset', preview.description);
+    const why = await reason.ask(t('Join columns from another dataset'), preview.description);
     if (why === null) return;
-    if (await applyStep(engine, datasetId, step, why, 'Join')) p.onClose();
+    if (await applyStep(engine, datasetId, step, why, t('Join'))) p.onClose();
   };
   return (
     <Modal
-      title="Join columns from another dataset"
+      title={t('Join columns from another dataset')}
       testId={TID.joinDialog}
       wide
       onClose={p.onClose}
       actions={
         <>
           <button type="button" data-testid={TID.dialogCancel} onClick={p.onClose}>
-            Cancel
+            {t('Cancel')}
           </button>
           <button
             type="button"
@@ -1033,20 +1073,20 @@ export function JoinDialog(p: { engine: EngineClient; datasetId: DatasetId; onCl
             disabled={preview?.ok !== true}
             onClick={() => void apply()}
           >
-            Add columns…
+            {t('Add columns…')}
           </button>
         </>
       }
     >
       <p className="tw-hint">
-        Each row here takes the values of the one row of the other dataset's output whose keys equal its own, as that
-        output is now; later changes there do not reach this step. A key the other dataset holds twice is refused, so no
-        row here is ever doubled.
+        {t(
+          "Each row here takes the values of the one row of the other dataset's output whose keys equal its own, as that output is now; later changes there do not reach this step. A key the other dataset holds twice is refused, so no row here is ever doubled.",
+        )}
       </p>
-      {others.length === 0 && <p className="tw-fail">Import another dataset to join it.</p>}
+      {others.length === 0 && <p className="tw-fail">{t('Import another dataset to join it.')}</p>}
       {others.length > 0 && (
         <label className="tw-field">
-          <span>Other dataset</span>
+          <span>{t('Other dataset')}</span>
           <select
             data-testid={TID.joinDataset}
             value={otherId ?? ''}
@@ -1066,12 +1106,12 @@ export function JoinDialog(p: { engine: EngineClient; datasetId: DatasetId; onCl
       {current !== null && here !== null && there !== null && (
         <>
           <fieldset className="tw-section">
-            <legend>Match rows where</legend>
+            <legend>{t('Match rows where')}</legend>
             <div className="tw-conditions">
               {current.keys.map((k, i) => (
-                <div key={i} className="tw-condition" role="group" aria-label={`Key ${i + 1}`}>
+                <div key={i} className="tw-condition" role="group" aria-label={t('Key {n}', { n: i + 1 })}>
                   <select
-                    aria-label="Column here"
+                    aria-label={t('Column here')}
                     data-testid={TID.joinKey(i, 'left')}
                     value={k.left}
                     onChange={(e) =>
@@ -1084,9 +1124,9 @@ export function JoinDialog(p: { engine: EngineClient; datasetId: DatasetId; onCl
                       </option>
                     ))}
                   </select>
-                  <span>equals</span>
+                  <span>{t('equals')}</span>
                   <select
-                    aria-label={`Column of ${there.name}`}
+                    aria-label={t('Column of {dataset}', { dataset: there.name })}
                     data-testid={TID.joinKey(i, 'right')}
                     value={k.right}
                     onChange={(e) =>
@@ -1101,7 +1141,7 @@ export function JoinDialog(p: { engine: EngineClient; datasetId: DatasetId; onCl
                   </select>
                   <button
                     type="button"
-                    aria-label={`Remove key ${i + 1}`}
+                    aria-label={t('Remove key {n}', { n: i + 1 })}
                     disabled={current.keys.length === 1}
                     onClick={() => update({ keys: current.keys.filter((_, j) => j !== i) })}
                   >
@@ -1118,12 +1158,12 @@ export function JoinDialog(p: { engine: EngineClient; datasetId: DatasetId; onCl
                     update({ keys: [...current.keys, { left: l.id, right: r.id }] });
                 }}
               >
-                + Add key
+                {t('+ Add key')}
               </button>
             </div>
           </fieldset>
           <fieldset className="tw-section">
-            <legend>Columns to add</legend>
+            <legend>{t('Columns to add')}</legend>
             {current.columns.map((x) => {
               const c = there.columns.find((y) => y.id === x.column);
               return (
@@ -1146,7 +1186,7 @@ export function JoinDialog(p: { engine: EngineClient; datasetId: DatasetId; onCl
                   </label>
                   {x.add && (
                     <input
-                      aria-label={`Name of ${c?.name ?? x.column} here`}
+                      aria-label={t('Name of {column} here', { column: c?.name ?? x.column })}
                       data-testid={TID.joinName(x.column)}
                       value={x.name}
                       onChange={(e) =>
@@ -1165,11 +1205,17 @@ export function JoinDialog(p: { engine: EngineClient; datasetId: DatasetId; onCl
         </>
       )}
       <div data-testid={TID.joinPreview} aria-live="polite" className="tw-preview-box">
-        {current !== null && step === null && <p className="tw-fail">Tick a column to add.</p>}
+        {current !== null && step === null && <p className="tw-fail">{t('Tick a column to add.')}</p>}
         {preview !== null && !preview.ok && <ErrorNote error={preview.error} />}
         {preview?.ok === true && (
           <p>
-            <strong>{preview.description}</strong> — {formatCount(preview.unmatched ?? 0)} rows find no match.
+            {richText(
+              t('<b>{step}</b> — {count, plural, one {# row finds} other {# rows find}} no match.', {
+                step: preview.description,
+                count: preview.unmatched ?? 0,
+              }),
+              { b: (inner) => <strong>{inner}</strong> },
+            )}
           </p>
         )}
       </div>
@@ -1182,6 +1228,7 @@ export function JoinDialog(p: { engine: EngineClient; datasetId: DatasetId; onCl
 // Resample
 
 export function ResampleDialog(p: { engine: EngineClient; datasetId: DatasetId; onClose(): void }): React.JSX.Element {
+  const t = useT();
   const { engine, datasetId } = p;
   const schema = useSchema(engine, datasetId, 'output');
   const s = schema.data;
@@ -1202,20 +1249,20 @@ export function ResampleDialog(p: { engine: EngineClient; datasetId: DatasetId; 
   };
   const apply = async () => {
     if (step === null || preview?.ok !== true) return;
-    const why = await reason.ask('Resample the output', preview.description);
+    const why = await reason.ask(t('Resample the output'), preview.description);
     if (why === null) return;
-    if (await applyStep(engine, datasetId, step, why, 'Resample')) p.onClose();
+    if (await applyStep(engine, datasetId, step, why, t('Resample'))) p.onClose();
   };
   return (
     <Modal
-      title="Resample a time series"
+      title={t('Resample a time series')}
       testId={TID.resampleDialog}
       wide
       onClose={p.onClose}
       actions={
         <>
           <button type="button" data-testid={TID.dialogCancel} onClick={p.onClose}>
-            Cancel
+            {t('Cancel')}
           </button>
           <button
             type="button"
@@ -1224,23 +1271,24 @@ export function ResampleDialog(p: { engine: EngineClient; datasetId: DatasetId; 
             disabled={preview?.ok !== true}
             onClick={() => void apply()}
           >
-            Resample…
+            {t('Resample…')}
           </button>
         </>
       }
     >
       <p className="tw-hint">
-        The output becomes one row per period of each series. Periods start at midnight UTC and weeks on Monday. Empty
-        periods are never filled in. A resample is the last step: remove it to add another.
+        {t(
+          'The output becomes one row per period of each series. Periods start at midnight UTC and weeks on Monday. Empty periods are never filled in. A resample is the last step: remove it to add another.',
+        )}
       </p>
       {s !== null && current === null && (
-        <p className="tw-fail">The output has no date or date-time column to resample by.</p>
+        <p className="tw-fail">{t('The output has no date or date-time column to resample by.')}</p>
       )}
       {current !== null && (
         <>
           <div className="tw-form-grid">
             <label className="tw-field">
-              <span>Time column</span>
+              <span>{t('Time column')}</span>
               <select
                 data-testid={TID.resampleTime}
                 value={current.time}
@@ -1254,7 +1302,7 @@ export function ResampleDialog(p: { engine: EngineClient; datasetId: DatasetId; 
               </select>
             </label>
             <label className="tw-field">
-              <span>Interval</span>
+              <span>{t('Interval')}</span>
               <select
                 data-testid={TID.resampleInterval}
                 value={current.interval}
@@ -1262,14 +1310,14 @@ export function ResampleDialog(p: { engine: EngineClient; datasetId: DatasetId; 
               >
                 {(Object.keys(INTERVAL_LABELS) as ResampleInterval[]).map((i) => (
                   <option key={i} value={i}>
-                    {INTERVAL_LABELS[i]}
+                    {t(INTERVAL_LABELS[i])}
                   </option>
                 ))}
               </select>
             </label>
           </div>
           <fieldset className="tw-section">
-            <legend>One series per</legend>
+            <legend>{t('One series per')}</legend>
             {columns
               .filter((c) => c.id !== current.time)
               .map((c) => (
@@ -1287,17 +1335,17 @@ export function ResampleDialog(p: { engine: EngineClient; datasetId: DatasetId; 
                   {c.name}
                 </label>
               ))}
-            <p className="tw-hint">With none ticked, the whole output is one series.</p>
+            <p className="tw-hint">{t('With none ticked, the whole output is one series.')}</p>
           </fieldset>
           <fieldset className="tw-section">
-            <legend>Values</legend>
+            <legend>{t('Values')}</legend>
             <div className="tw-conditions">
               {current.values.map((v, i) => {
                 const c = columns.find((x) => x.id === v.column);
                 return (
-                  <div key={i} className="tw-condition" role="group" aria-label={`Value ${i + 1}`}>
+                  <div key={i} className="tw-condition" role="group" aria-label={t('Value {n}', { n: i + 1 })}>
                     <select
-                      aria-label="Column"
+                      aria-label={t('Column')}
                       data-testid={TID.resampleValue(i, 'column')}
                       value={v.column}
                       onChange={(e) => setValue(i, e.target.value, v.method)}
@@ -1310,20 +1358,20 @@ export function ResampleDialog(p: { engine: EngineClient; datasetId: DatasetId; 
                       ))}
                     </select>
                     <select
-                      aria-label="Method"
+                      aria-label={t('Method')}
                       data-testid={TID.resampleValue(i, 'method')}
                       value={v.method}
                       onChange={(e) => setValue(i, v.column, e.target.value as AggregationMethod)}
                     >
                       {(c === undefined ? [] : methodsFor(c)).map((m) => (
                         <option key={m} value={m}>
-                          {METHOD_LABELS[m]}
+                          {t(METHOD_LABELS[m])}
                         </option>
                       ))}
                     </select>
                     <button
                       type="button"
-                      aria-label={`Remove value ${i + 1}`}
+                      aria-label={t('Remove value {n}', { n: i + 1 })}
                       onClick={() => update({ values: current.values.filter((_, j) => j !== i) })}
                     >
                       ✕
@@ -1340,16 +1388,16 @@ export function ResampleDialog(p: { engine: EngineClient; datasetId: DatasetId; 
                   if (c !== undefined) update({ values: [...current.values, valueFor(c, 'mean')] });
                 }}
               >
-                + Add value
+                {t('+ Add value')}
               </button>
             </div>
           </fieldset>
           <fieldset className="tw-section">
-            <legend>Empty periods between a series' first and last</legend>
+            <legend>{t("Empty periods between a series' first and last")}</legend>
             {(
               [
-                ['mark', 'List them with no values, marked in a Gap column'],
-                ['omit', 'Leave them out'],
+                ['mark', msg('List them with no values, marked in a Gap column')],
+                ['omit', msg('Leave them out')],
               ] as const
             ).map(([value, text]) => (
               <label key={value} className="tw-radio">
@@ -1360,18 +1408,24 @@ export function ResampleDialog(p: { engine: EngineClient; datasetId: DatasetId; 
                   checked={current.gaps === value}
                   onChange={() => update({ gaps: value })}
                 />{' '}
-                {text}
+                {t(text)}
               </label>
             ))}
           </fieldset>
         </>
       )}
       <div data-testid={TID.resamplePreview} aria-live="polite" className="tw-preview-box">
-        {current !== null && step === null && <p className="tw-fail">Add a value to aggregate.</p>}
+        {current !== null && step === null && <p className="tw-fail">{t('Add a value to aggregate.')}</p>}
         {preview !== null && !preview.ok && <ErrorNote error={preview.error} />}
         {preview?.ok === true && (
           <p>
-            <strong>{preview.description}</strong> — makes {formatCount(preview.resultingRows ?? 0)} rows.
+            {richText(
+              t('<b>{step}</b> — makes {count, plural, one {# row} other {# rows}}.', {
+                step: preview.description,
+                count: preview.resultingRows ?? 0,
+              }),
+              { b: (inner) => <strong>{inner}</strong> },
+            )}
           </p>
         )}
       </div>
@@ -1384,14 +1438,32 @@ export function ResampleDialog(p: { engine: EngineClient; datasetId: DatasetId; 
 // Override detection
 
 const COLUMN_PROPS: { id: OverridableProperty; label: string }[] = [
-  { id: 'unit', label: 'Unit' },
-  { id: 'type', label: 'Type' },
-  { id: 'role', label: 'Role' },
-  { id: 'name', label: 'Name' },
-  { id: 'nullMarkers', label: 'Null markers' },
-  { id: 'dateFormat', label: 'Date format' },
-  { id: 'timezone', label: 'Time zone' },
+  { id: 'unit', label: msg('Unit') },
+  { id: 'type', label: msg('Type') },
+  { id: 'role', label: msg('Role') },
+  { id: 'name', label: msg('Name') },
+  { id: 'nullMarkers', label: msg('Null markers') },
+  { id: 'dateFormat', label: msg('Date format') },
+  { id: 'timezone', label: msg('Time zone') },
 ];
+/** What setting each property is called in the reason prompt's title. */
+const OVERRIDE_TITLES: Partial<Record<OverridableProperty, string>> = {
+  unit: msg('Set the unit of {column}'),
+  type: msg('Set the type of {column}'),
+  role: msg('Set the role of {column}'),
+  name: msg('Rename {column}'),
+  nullMarkers: msg('Set the null markers of {column}'),
+  dateFormat: msg('Set the date format of {column}'),
+  timezone: msg('Set the time zone of {column}'),
+};
+
+/** A choice as the dialog shows it: types and roles by name, other codes as they are. */
+function choiceText(property: OverridableProperty, code: string, t: Translate): string {
+  if (property === 'type') return t(TYPE_TEXT[code as LogicalType] ?? code);
+  if (property === 'role') return t(COLUMN_ROLE_TEXT[code as ColumnRole] ?? code);
+  return code;
+}
+
 const CHOICES: Partial<Record<OverridableProperty, string[]>> = {
   type: ['string', 'integer', 'number', 'boolean', 'date', 'datetime', 'geometry'],
   role: ['measure', 'id', 'time', 'latitude', 'longitude', 'easting', 'northing', 'geometry', 'unit', 'text'],
@@ -1405,6 +1477,7 @@ function OverrideDialog(p: {
   columnId: ColumnId | null;
   onClose(): void;
 }): React.JSX.Element {
+  const t = useT();
   const { engine, datasetId } = p;
   const schema = useSchema(engine, datasetId, 'working');
   const columns = (schema.data?.columns ?? []).filter((c) => c.derivedFrom === undefined);
@@ -1438,7 +1511,9 @@ function OverrideDialog(p: {
         : text.trim();
   const apply = async () => {
     if (column === undefined) return;
-    const why = await reason.ask(`Set the ${property} of ${column.name}`);
+    const why = await reason.ask(
+      t(OVERRIDE_TITLES[property] ?? 'Set the {property} of {column}', { property, column: column.name }),
+    );
     if (why === null) return;
     const done = await attempt(() =>
       engine.decide({
@@ -1455,13 +1530,13 @@ function OverrideDialog(p: {
   const choices = CHOICES[property];
   return (
     <Modal
-      title="Override detection"
+      title={t('Override detection')}
       testId={TID.overrideDialog}
       onClose={p.onClose}
       actions={
         <>
           <button type="button" data-testid={TID.dialogCancel} onClick={p.onClose}>
-            Cancel
+            {t('Cancel')}
           </button>
           <button
             type="button"
@@ -1470,14 +1545,14 @@ function OverrideDialog(p: {
             disabled={column === undefined}
             onClick={() => void apply()}
           >
-            Override…
+            {t('Override…')}
           </button>
         </>
       }
     >
       <div className="tw-form-grid">
         <label className="tw-field">
-          <span>Column</span>
+          <span>{t('Column')}</span>
           <select value={column?.id ?? ''} onChange={(e) => setColumnId(e.target.value)}>
             {columns.map((c) => (
               <option key={c.id} value={c.id}>
@@ -1487,7 +1562,7 @@ function OverrideDialog(p: {
           </select>
         </label>
         <label className="tw-field">
-          <span>Property</span>
+          <span>{t('Property')}</span>
           <select
             value={property}
             onChange={(e) => {
@@ -1497,24 +1572,26 @@ function OverrideDialog(p: {
           >
             {COLUMN_PROPS.map((x) => (
               <option key={x.id} value={x.id}>
-                {x.label}
+                {t(x.label)}
               </option>
             ))}
           </select>
         </label>
         <label className="tw-field">
-          <span>New value</span>
+          <span>{t('New value')}</span>
           {choices !== undefined ? (
             <select value={text} onChange={(e) => setValue(e.target.value)}>
               {choices.map((c) => (
-                <option key={c}>{c}</option>
+                <option key={c} value={c}>
+                  {choiceText(property, c, t)}
+                </option>
               ))}
             </select>
           ) : (
             <input
               list={property === 'unit' ? 'tw-override-units' : undefined}
               value={text}
-              placeholder={property === 'nullMarkers' ? '-999.25, N/A' : property === 'unit' ? 'none' : ''}
+              placeholder={property === 'nullMarkers' ? '-999.25, N/A' : property === 'unit' ? t('none') : ''}
               onChange={(e) => setValue(e.target.value)}
             />
           )}
@@ -1532,11 +1609,11 @@ function OverrideDialog(p: {
         currentDetection !== null &&
         'confidence' in currentDetection && (
           <p className="tw-hint">
-            Detected: <DetectionValue d={currentDetection as Parameters<typeof DetectionValue>[0]['d']} />
+            {t('Detected:')} <DetectionValue d={currentDetection as Parameters<typeof DetectionValue>[0]['d']} />
           </p>
         )}
       <p className="tw-hint">
-        The column is read again with the new setting, and checks run again if they have run before.
+        {t('The column is read again with the new setting, and checks run again if they have run before.')}
       </p>
       {reason.element}
     </Modal>
@@ -1547,13 +1624,19 @@ function OverrideDialog(p: {
 // Project area
 
 function ProjectAreaDialog(p: { engine: EngineClient; onClose(): void }): React.JSX.Element {
+  const t = useT();
   const area = useWorkbench((s) => s.project?.projectArea ?? null);
   const [box, setBox] = useState<string[]>(area === null ? ['', '', '', ''] : area.map(String));
   const [error, setError] = useState<EngineErrorData | null>(null);
   const reason = useReasonPrompt();
-  const labels = ['West (min longitude)', 'South (min latitude)', 'East (max longitude)', 'North (max latitude)'];
+  const labels = [
+    msg('West (min longitude)'),
+    msg('South (min latitude)'),
+    msg('East (max longitude)'),
+    msg('North (max latitude)'),
+  ];
   const submit = async (bbox: [number, number, number, number] | null) => {
-    const why = await reason.ask(bbox === null ? 'Clear the project area' : 'Set the project area');
+    const why = await reason.ask(bbox === null ? t('Clear the project area') : t('Set the project area'));
     if (why === null) return;
     try {
       await p.engine.decide({ kind: 'set_project_area', bbox, reason: why });
@@ -1566,16 +1649,16 @@ function ProjectAreaDialog(p: { engine: EngineClient; onClose(): void }): React.
   const valid = box.every((x) => x.trim() !== '') && numbers.every(Number.isFinite);
   return (
     <Modal
-      title="Project area"
+      title={t('Project area')}
       testId={TID.areaDialog}
       onClose={p.onClose}
       actions={
         <>
           <button type="button" onClick={() => void submit(null)} disabled={area === null}>
-            Clear area…
+            {t('Clear area…')}
           </button>
           <button type="button" data-testid={TID.dialogCancel} onClick={p.onClose}>
-            Cancel
+            {t('Cancel')}
           </button>
           <button
             type="button"
@@ -1584,16 +1667,16 @@ function ProjectAreaDialog(p: { engine: EngineClient; onClose(): void }): React.
             disabled={!valid}
             onClick={() => void submit(numbers as [number, number, number, number])}
           >
-            Set area…
+            {t('Set area…')}
           </button>
         </>
       }
     >
-      <p className="tw-hint">Locations outside this WGS84 box are flagged by the spatial checks (TW-GEO-003).</p>
+      <p className="tw-hint">{t('Locations outside this WGS84 box are flagged by the spatial checks (TW-GEO-003).')}</p>
       <div className="tw-form-grid">
         {labels.map((l, i) => (
           <label key={l} className="tw-field">
-            <span>{l}</span>
+            <span>{t(l)}</span>
             <input
               inputMode="decimal"
               value={box[i] ?? ''}
@@ -1619,11 +1702,12 @@ function ChoiceField(p: {
   choices: readonly { value: string; label: string }[];
   onChange(v: string): void;
 }): React.JSX.Element {
+  const t = useT();
   return (
     <label className="tw-field">
       <span>{p.label}</span>
       <select data-testid={p.testId} value={p.value} onChange={(e) => p.onChange(e.target.value)}>
-        <option value="">not set</option>
+        <option value="">{t('not set')}</option>
         {p.choices.map((c) => (
           <option key={c.value} value={c.value}>
             {c.label}
@@ -1678,6 +1762,7 @@ const NEW_CONTRACT = '#new';
  * contracts, or of a new contract; a contract no dataset is under can be removed.
  */
 function ConventionsDialog(p: { engine: EngineClient; onClose(): void }): React.JSX.Element {
+  const t = useT();
   const project = useWorkbench((s) => s.project);
   const contracts = project?.contracts ?? [];
   const [target, setTarget] = useState(PROJECT_TARGET);
@@ -1706,8 +1791,8 @@ function ConventionsDialog(p: { engine: EngineClient; onClose(): void }): React.
   const conventions = conventionsFrom(fields);
   const submit = () =>
     target === PROJECT_TARGET
-      ? run('Set the conventions', (why) => p.engine.decide({ kind: 'set_conventions', conventions, reason: why }))
-      : run('Set the conventions of a contract', (why) =>
+      ? run(t('Set the conventions'), (why) => p.engine.decide({ kind: 'set_conventions', conventions, reason: why }))
+      : run(t('Set the conventions of a contract'), (why) =>
           p.engine.decide({
             kind: 'set_contract',
             name: target === NEW_CONTRACT ? name : target,
@@ -1716,102 +1801,102 @@ function ConventionsDialog(p: { engine: EngineClient; onClose(): void }): React.
           }),
         );
   const remove = () =>
-    run('Remove the contract', (why) =>
+    run(t('Remove the contract'), (why) =>
       p.engine.decide({ kind: 'set_contract', name: target, conventions: null, reason: why }),
     );
   const temperatures = (list: readonly number[]) =>
     list.map((t) => ({ value: String(t), label: referenceTemperatureText(t) }));
   return (
     <Modal
-      title="Conventions"
+      title={t('Conventions')}
       testId={TID.conventionsDialog}
       onClose={p.onClose}
       actions={
         <>
           {target !== PROJECT_TARGET && target !== NEW_CONTRACT && (
             <button type="button" data-testid={TID.conventionsRemove} onClick={() => void remove()}>
-              Remove contract…
+              {t('Remove contract…')}
             </button>
           )}
           <button type="button" data-testid={TID.dialogCancel} onClick={p.onClose}>
-            Cancel
+            {t('Cancel')}
           </button>
           <button type="button" className="tw-primary" data-testid={TID.dialogApply} onClick={() => void submit()}>
-            Set conventions…
+            {t('Set conventions…')}
           </button>
         </>
       }
     >
       <p className="tw-hint">
-        The conventions the project works to, or a contract's, which the datasets under it work to instead (Data ›
-        Contract…). Each is chosen here or left unset, never assumed; units at other standard conditions are never
-        converted silently, and a rule-pack that states conventions runs only on data that works to them.
+        {t(
+          "The conventions the project works to, or a contract's, which the datasets under it work to instead (Data › Contract…). Each is chosen here or left unset, never assumed; units at other standard conditions are never converted silently, and a rule-pack that states conventions runs only on data that works to them.",
+        )}
       </p>
       <label className="tw-field">
-        <span>Conventions of</span>
+        <span>{t('Conventions of')}</span>
         <select data-testid={TID.conventionsTarget} value={target} onChange={(e) => choose(e.target.value)}>
-          <option value={PROJECT_TARGET}>The project</option>
+          <option value={PROJECT_TARGET}>{t('The project')}</option>
           {contracts.map((c) => (
             <option key={c.name} value={c.name}>
-              Contract {c.name}
+              {t('Contract {name}', { name: c.name })}
             </option>
           ))}
-          <option value={NEW_CONTRACT}>A new contract…</option>
+          <option value={NEW_CONTRACT}>{t('A new contract…')}</option>
         </select>
       </label>
       {target === NEW_CONTRACT && (
         <label className="tw-field">
-          <span>Contract name</span>
+          <span>{t('Contract name')}</span>
           <input
             data-testid={TID.conventionsContractName}
             value={name}
             maxLength={MAX_CONTRACT_NAME}
             onChange={(e) => setName(e.target.value)}
-            placeholder="for example Buyer A gas sales agreement"
+            placeholder={t('for example Buyer A gas sales agreement')}
           />
         </label>
       )}
       <div className="tw-form-grid">
         <ChoiceField
-          label="Standard conditions"
+          label={t('Standard conditions')}
           testId={TID.conventionsConditions}
           value={fields.conditions}
           choices={STANDARD_CONDITIONS.map((c) => ({ value: c, label: standardConditionsText(c) }))}
           onChange={set('conditions')}
         />
         <ChoiceField
-          label="Energy unit"
+          label={t('Energy unit')}
           testId={TID.conventionsEnergy}
           value={fields.energy}
           choices={ENERGY_UNITS.map((u) => ({ value: u, label: u }))}
           onChange={set('energy')}
         />
         <ChoiceField
-          label="Combustion reference temperature"
+          label={t('Combustion reference temperature')}
           testId={TID.conventionsCombustion}
           value={fields.combustion}
           choices={temperatures(COMBUSTION_TEMPERATURES)}
           onChange={set('combustion')}
         />
         <ChoiceField
-          label="Metering reference temperature"
+          label={t('Metering reference temperature')}
           testId={TID.conventionsMetering}
           value={fields.metering}
           choices={temperatures(METERING_TEMPERATURES)}
           onChange={set('metering')}
         />
         <label className="tw-field">
-          <span>Tonne-to-energy factor</span>
+          <span>{t('Tonne-to-energy factor')}</span>
           <input
             data-testid={TID.conventionsFactor}
             inputMode="decimal"
             value={fields.factor}
             onChange={(e) => set('factor')(e.target.value)}
-            placeholder="for example 52"
+            placeholder={t('for example 52')}
           />
         </label>
         <label className="tw-field">
-          <span>Factor unit</span>
+          <span>{t('Factor unit')}</span>
           <select value={fields.factorUnit} onChange={(e) => set('factorUnit')(e.target.value)}>
             {TONNE_ENERGY_UNITS.map((u) => (
               <option key={u} value={u}>
@@ -1821,12 +1906,12 @@ function ConventionsDialog(p: { engine: EngineClient; onClose(): void }): React.
           </select>
         </label>
         <label className="tw-field">
-          <span>Source of the factor</span>
+          <span>{t('Source of the factor')}</span>
           <input
             data-testid={TID.conventionsSource}
             value={fields.source}
             onChange={(e) => set('source')(e.target.value)}
-            placeholder="for example the sales contract, clause 12.3"
+            placeholder={t('for example the sales contract, clause 12.3')}
           />
         </label>
       </div>
@@ -1840,6 +1925,7 @@ function ConventionsDialog(p: { engine: EngineClient; onClose(): void }): React.
  * Data › Contract… (FR-CNV-02): the conventions a dataset works to, the project's or a contract's.
  */
 function ContractDialog(p: { engine: EngineClient; datasetId: DatasetId; onClose(): void }): React.JSX.Element {
+  const t = useT();
   const project = useWorkbench((s) => s.project);
   const contracts = project?.contracts ?? [];
   const ds = project?.datasets.find((d) => d.id === p.datasetId);
@@ -1848,7 +1934,9 @@ function ContractDialog(p: { engine: EngineClient; datasetId: DatasetId; onClose
   const reason = useReasonPrompt();
   const submit = async () => {
     const why = await reason.ask(
-      `Place ${ds?.name ?? p.datasetId} under ${choice === null ? "the project's conventions" : `contract ${choice}`}`,
+      choice === null
+        ? t("Place {dataset} under the project's conventions", { dataset: ds?.name ?? p.datasetId })
+        : t('Place {dataset} under contract {contract}', { dataset: ds?.name ?? p.datasetId, contract: choice }),
     );
     if (why === null) return;
     try {
@@ -1861,20 +1949,24 @@ function ContractDialog(p: { engine: EngineClient; datasetId: DatasetId; onClose
   const options: { value: string | null; label: string; text: string | null }[] = [
     {
       value: null,
-      label: "The project's conventions",
+      label: t("The project's conventions"),
       text: project === null ? null : conventionsText(project.conventions),
     },
-    ...contracts.map((c) => ({ value: c.name, label: `Contract ${c.name}`, text: conventionsText(c.conventions) })),
+    ...contracts.map((c) => ({
+      value: c.name,
+      label: t('Contract {name}', { name: c.name }),
+      text: conventionsText(c.conventions),
+    })),
   ];
   return (
     <Modal
-      title="Contract"
+      title={t('Contract')}
       testId={TID.contractDialog}
       onClose={p.onClose}
       actions={
         <>
           <button type="button" data-testid={TID.dialogCancel} onClick={p.onClose}>
-            Cancel
+            {t('Cancel')}
           </button>
           <button
             type="button"
@@ -1883,22 +1975,24 @@ function ContractDialog(p: { engine: EngineClient; datasetId: DatasetId; onClose
             disabled={choice === (ds?.contract ?? null)}
             onClick={() => void submit()}
           >
-            Apply…
+            {t('Apply…')}
           </button>
         </>
       }
     >
       <p className="tw-hint">
-        The conventions {ds?.name ?? p.datasetId} works to. Its exports state them, and a rule-pack that states
-        conventions runs on it only when they agree. Add contracts in File › Conventions….
+        {t(
+          'The conventions {dataset} works to. Its exports state them, and a rule-pack that states conventions runs on it only when they agree. Add contracts in File › Conventions….',
+          { dataset: ds?.name ?? p.datasetId },
+        )}
       </p>
       <fieldset className="tw-section">
-        <legend>Works to</legend>
+        <legend>{t('Works to')}</legend>
         {options.map((o) => (
           <label key={o.value ?? '#project'} className="tw-radio">
             <input type="radio" name="tw-contract" checked={choice === o.value} onChange={() => setChoice(o.value)} />{' '}
             {o.label}
-            <span className="tw-muted"> — {o.text ?? 'none set'}</span>
+            <span className="tw-muted"> — {o.text ?? t('none set')}</span>
           </label>
         ))}
       </fieldset>
@@ -1912,37 +2006,49 @@ function ContractDialog(p: { engine: EngineClient; datasetId: DatasetId; onClose
 // Open report, licences, comment, profile
 
 const CHECK_TEXT: Record<string, string> = {
-  zip: 'The file is a readable archive',
-  mimetype: 'It identifies itself as a Tracewell project',
-  'format-version': 'Its format version is supported',
-  'manifest-schema': 'Its manifest is well formed',
-  'entry-checksum': 'Every entry matches its checksum',
-  'original-checksum': 'The original files are unchanged',
-  'audit-chain': 'The audit chain verifies',
-  'replay-digest': 'Rebuilding the data reproduces the saved digests',
+  zip: msg('The file is a readable archive'),
+  mimetype: msg('It identifies itself as a Tracewell project'),
+  'format-version': msg('Its format version is supported'),
+  'manifest-schema': msg('Its manifest is well formed'),
+  'entry-checksum': msg('Every entry matches its checksum'),
+  'original-checksum': msg('The original files are unchanged'),
+  'audit-chain': msg('The audit chain verifies'),
+  'replay-digest': msg('Rebuilding the data reproduces the saved digests'),
 };
 
+/** An integrity check's description, or its ID for a check this dialog does not describe. */
+function checkText(id: string, t: Translate): string {
+  const english = CHECK_TEXT[id];
+  return english === undefined ? id : t(english);
+}
+
 export function OpenReportDialog(p: { report: ProjectOpenReport; onClose(): void }): React.JSX.Element {
+  const t = useT();
   const r = p.report;
   return (
     <Modal
-      title={r.readOnly ? 'Project opened read-only' : 'Project opened and verified'}
+      title={r.readOnly ? t('Project opened read-only') : t('Project opened and verified')}
       testId={TID.openReport}
       wide
       onClose={p.onClose}
       actions={
         <button type="button" className="tw-primary" autoFocus onClick={p.onClose}>
-          Close
+          {t('Close')}
         </button>
       }
     >
       <p>
-        <strong>{r.project.name}</strong> · {r.project.datasets.length} datasets · {r.project.auditHead.seq} audit
-        entries
+        {richText(
+          t(
+            '<b>{project}</b> · {datasets, plural, one {# dataset} other {# datasets}} · {entries, plural, one {# audit entry} other {# audit entries}}',
+            { project: r.project.name, datasets: r.project.datasets.length, entries: r.project.auditHead.seq },
+          ),
+          { b: (inner) => <strong>{inner}</strong> },
+        )}
       </p>
       {r.readOnly && (
         <div className="tw-readonly-banner" role="alert">
-          One or more integrity checks failed, so the project is open for inspection only. Nothing was repaired.
+          {t('One or more integrity checks failed, so the project is open for inspection only. Nothing was repaired.')}
         </div>
       )}
       <ul className="tw-checklist">
@@ -1952,7 +2058,7 @@ export function OpenReportDialog(p: { report: ProjectOpenReport; onClose(): void
               {c.ok ? '✓' : '✗'}
             </span>
             <span>
-              <strong>{CHECK_TEXT[c.id] ?? c.id}</strong>
+              <strong>{checkText(c.id, t)}</strong>
               {c.ruleId !== undefined && <span className="tw-mono tw-muted"> {c.ruleId}</span>}
               <div className="tw-muted">{c.detail}</div>
             </span>
@@ -1964,23 +2070,24 @@ export function OpenReportDialog(p: { report: ProjectOpenReport; onClose(): void
 }
 
 function LicencesDialog(p: { onClose(): void }): React.JSX.Element {
+  const t = useT();
   return (
     <Modal
-      title="Open-source licences"
+      title={t('Open-source licences')}
       onClose={p.onClose}
       actions={
         <button type="button" className="tw-primary" autoFocus onClick={p.onClose}>
-          Close
+          {t('Close')}
         </button>
       }
     >
-      <p>Tracewell is built on these open-source libraries, which bring further packages with them.</p>
+      <p>{t('Tracewell is built on these open-source libraries, which bring further packages with them.')}</p>
       <table className="tw-table">
         <thead>
           <tr>
-            <th scope="col">Library</th>
-            <th scope="col">Licence</th>
-            <th scope="col">Used for</th>
+            <th scope="col">{t('Library')}</th>
+            <th scope="col">{t('Licence')}</th>
+            <th scope="col">{t('Used for')}</th>
           </tr>
         </thead>
         <tbody>
@@ -1999,6 +2106,7 @@ function LicencesDialog(p: { onClose(): void }): React.JSX.Element {
 }
 
 function CommentDialog(p: { engine: EngineClient; issueId: IssueId; onClose(): void }): React.JSX.Element {
+  const t = useT();
   const [text, setText] = useState('');
   const submit = async () => {
     const done = await attempt(() => p.engine.decide({ kind: 'comment_issue', issueId: p.issueId, text }));
@@ -2006,21 +2114,21 @@ function CommentDialog(p: { engine: EngineClient; issueId: IssueId; onClose(): v
   };
   return (
     <Modal
-      title="Comment on the issue"
+      title={t('Comment on the issue')}
       onClose={p.onClose}
       actions={
         <>
           <button type="button" onClick={p.onClose}>
-            Cancel
+            {t('Cancel')}
           </button>
           <button type="button" className="tw-primary" disabled={text.trim() === ''} onClick={() => void submit()}>
-            Add comment
+            {t('Add comment')}
           </button>
         </>
       }
     >
       <label className="tw-field">
-        <span>Comment (recorded in the audit log)</span>
+        <span>{t('Comment (recorded in the audit log)')}</span>
         <textarea autoFocus rows={4} value={text} onChange={(e) => setText(e.target.value)} />
       </label>
     </Modal>
@@ -2028,6 +2136,7 @@ function CommentDialog(p: { engine: EngineClient; issueId: IssueId; onClose(): v
 }
 
 function NewProjectDialog(p: { engine: EngineClient; onClose(): void }): React.JSX.Element {
+  const t = useT();
   const current = useWorkbench((s) => s.project);
   const [name, setName] = useState('');
   const [unitSystem, setUnitSystem] = useState<'SI' | 'Oilfield'>(current?.unitSystem ?? 'SI');
@@ -2043,22 +2152,22 @@ function NewProjectDialog(p: { engine: EngineClient; onClose(): void }): React.J
   };
   return (
     <Modal
-      title="New project"
+      title={t('New project')}
       onClose={p.onClose}
       actions={
         <>
           <button type="button" onClick={p.onClose}>
-            Cancel
+            {t('Cancel')}
           </button>
           <button type="button" className="tw-primary" disabled={!valid} onClick={() => void submit()}>
-            Create
+            {t('Create')}
           </button>
         </>
       }
     >
       {current?.dirty === true && (
         <div className="tw-warning-note" role="note">
-          The open project has unsaved changes. Save it first (File › Save project) if you want to keep them.
+          {t('The open project has unsaved changes. Save it first (File › Save project) if you want to keep them.')}
         </div>
       )}
       <form
@@ -2068,19 +2177,19 @@ function NewProjectDialog(p: { engine: EngineClient; onClose(): void }): React.J
         }}
       >
         <label className="tw-field">
-          <span>Project name</span>
+          <span>{t('Project name')}</span>
           <input
             autoFocus
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="for example North Sea well tests Q1"
+            placeholder={t('for example North Sea well tests Q1')}
           />
         </label>
         <label className="tw-field">
-          <span>Unit system</span>
+          <span>{t('Unit system')}</span>
           <select value={unitSystem} onChange={(e) => setUnitSystem(e.target.value as 'SI' | 'Oilfield')}>
-            <option value="SI">SI</option>
-            <option value="Oilfield">Oilfield</option>
+            <option value="SI">{t('SI')}</option>
+            <option value="Oilfield">{t('Oilfield')}</option>
           </select>
         </label>
       </form>
@@ -2099,6 +2208,7 @@ export function ProfileSetupDialog(p: {
   onDone(profile: UserProfile): void;
   onCancel?(): void;
 }): React.JSX.Element {
+  const t = useT();
   const profiles = p.profiles ?? [];
   const [choice, setChoice] = useState<string>(
     p.current?.id ?? (profiles.length > 0 ? (profiles[0]?.id ?? 'new') : 'new'),
@@ -2113,7 +2223,7 @@ export function ProfileSetupDialog(p: {
   const valid = chosen !== undefined || name.trim().length >= 2;
   return (
     <Modal
-      title={profiles.length === 0 ? 'Welcome to Tracewell' : 'Who is working?'}
+      title={profiles.length === 0 ? t('Welcome to Tracewell') : t('Who is working?')}
       testId={TID.profileDialog}
       onClose={() => p.onCancel?.()}
     >
@@ -2125,12 +2235,13 @@ export function ProfileSetupDialog(p: {
         }}
       >
         <p>
-          Tracewell works entirely on this computer. Your name is recorded with every change you make, so reviewers know
-          who decided what.
+          {t(
+            'Tracewell works entirely on this computer. Your name is recorded with every change you make, so reviewers know who decided what.',
+          )}
         </p>
         {profiles.length > 0 && (
           <fieldset className="tw-field">
-            <legend>Profiles on this computer</legend>
+            <legend>{t('Profiles on this computer')}</legend>
             {profiles.map((x, i) => (
               <label key={x.id} className="tw-radio">
                 <input
@@ -2140,19 +2251,19 @@ export function ProfileSetupDialog(p: {
                   checked={choice === x.id}
                   onChange={() => setChoice(x.id)}
                 />{' '}
-                {x.name} · {x.role}
+                {t('{name} · {role}', { name: x.name, role: t(ROLE_NAMES[x.role]) })}
               </label>
             ))}
             <label className="tw-radio">
-              <input type="radio" name="profile" checked={choice === 'new'} onChange={() => setChoice('new')} /> A new
-              profile
+              <input type="radio" name="profile" checked={choice === 'new'} onChange={() => setChoice('new')} />{' '}
+              {t('A new profile')}
             </label>
           </fieldset>
         )}
         {chosen === undefined && (
           <>
             <label className="tw-field">
-              <span>Your name</span>
+              <span>{t('Your name')}</span>
               <input
                 autoFocus
                 data-testid={TID.profileName}
@@ -2162,11 +2273,11 @@ export function ProfileSetupDialog(p: {
               />
             </label>
             <label className="tw-field">
-              <span>Role</span>
+              <span>{t('Role')}</span>
               <select data-testid={TID.profileRole} value={role} onChange={(e) => setRole(e.target.value as Role)}>
                 {ROLES.map((r) => (
                   <option key={r} value={r}>
-                    {r}
+                    {t(ROLE_NAMES[r])}
                   </option>
                 ))}
               </select>
@@ -2174,16 +2285,19 @@ export function ProfileSetupDialog(p: {
           </>
         )}
         <p className="tw-hint">
-          {chosen?.role ?? role}: {ROLE_TEXT[chosen?.role ?? role]}.
+          {t('{role}: {does}.', {
+            role: t(ROLE_NAMES[chosen?.role ?? role]),
+            does: t(ROLE_TEXT[chosen?.role ?? role]),
+          })}
         </p>
         <div className="tw-dialog-actions">
           {p.onCancel !== undefined && (
             <button type="button" onClick={() => p.onCancel?.()}>
-              Cancel
+              {t('Cancel')}
             </button>
           )}
           <button type="submit" className="tw-primary" disabled={!valid}>
-            {p.submitLabel ?? 'Start'}
+            {p.submitLabel ?? t('Start')}
           </button>
         </div>
       </form>
@@ -2193,6 +2307,7 @@ export function ProfileSetupDialog(p: {
 
 /** File › Switch profile…: someone else works from now on, with their role (FR-AUD-03). */
 function SwitchProfileDialog(p: { engine: EngineClient; onClose(): void }): React.JSX.Element {
+  const t = useT();
   const store = useWorkbench();
   const switchTo = async (profile: UserProfile) => {
     const set = await attempt(async () => {
@@ -2212,7 +2327,7 @@ function SwitchProfileDialog(p: { engine: EngineClient; onClose(): void }): Reac
     <ProfileSetupDialog
       profiles={loadProfiles()}
       current={store.project?.user ?? store.user}
-      submitLabel="Switch"
+      submitLabel={t('Switch')}
       onDone={(profile) => void switchTo(profile)}
       onCancel={p.onClose}
     />
@@ -2221,6 +2336,7 @@ function SwitchProfileDialog(p: { engine: EngineClient; onClose(): void }): Reac
 
 /** Review › Sign off dataset… (FR-AUD-04): a Reviewer approves the dataset as it stands, or asks for changes. */
 function SignOffDialog(p: { engine: EngineClient; datasetId: DatasetId; onClose(): void }): React.JSX.Element {
+  const t = useT();
   const dataset = useWorkbench((s) => s.project?.datasets.find((d) => d.id === p.datasetId));
   const [status, setStatus] = useState<SignOffStatus>('approved');
   const [statement, setStatement] = useState('');
@@ -2232,13 +2348,13 @@ function SignOffDialog(p: { engine: EngineClient; datasetId: DatasetId; onClose(
   };
   return (
     <Modal
-      title={`Sign off ${dataset?.name ?? p.datasetId}`}
+      title={t('Sign off {dataset}', { dataset: dataset?.name ?? p.datasetId })}
       testId={TID.signOffDialog}
       onClose={p.onClose}
       actions={
         <>
           <button type="button" data-testid={TID.dialogCancel} onClick={p.onClose}>
-            Cancel
+            {t('Cancel')}
           </button>
           <button
             type="button"
@@ -2247,17 +2363,18 @@ function SignOffDialog(p: { engine: EngineClient; datasetId: DatasetId; onClose(
             disabled={reasonLength(statement) < MIN_REASON_LENGTH}
             onClick={() => void submit()}
           >
-            Sign off
+            {t('Sign off')}
           </button>
         </>
       }
     >
       <p className="tw-hint">
-        The stamp covers the dataset as it stands: its data, steps and issues. A later change to any of them is shown on
-        the stamp, and an export states the latest stamp.
+        {t(
+          'The stamp covers the dataset as it stands: its data, steps and issues. A later change to any of them is shown on the stamp, and an export states the latest stamp.',
+        )}
       </p>
       <fieldset className="tw-field">
-        <legend>Verdict</legend>
+        <legend>{t('Verdict')}</legend>
         <label className="tw-radio">
           <input
             type="radio"
@@ -2266,7 +2383,7 @@ function SignOffDialog(p: { engine: EngineClient; datasetId: DatasetId; onClose(
             checked={status === 'approved'}
             onChange={() => setStatus('approved')}
           />{' '}
-          Approve
+          {t('Approve')}
         </label>
         <label className="tw-radio">
           <input
@@ -2276,16 +2393,16 @@ function SignOffDialog(p: { engine: EngineClient; datasetId: DatasetId; onClose(
             checked={status === 'changes_requested'}
             onChange={() => setStatus('changes_requested')}
           />{' '}
-          Request changes
+          {t('Request changes')}
         </label>
       </fieldset>
       <label className="tw-field">
-        <span>Statement (recorded in the audit log)</span>
+        <span>{t('Statement (recorded in the audit log)')}</span>
         <textarea
           autoFocus
           rows={3}
           value={statement}
-          placeholder="For example: Checked against the field sheets for October."
+          placeholder={t('For example: Checked against the field sheets for October.')}
           onChange={(e) => setStatement(e.target.value)}
         />
       </label>
@@ -2300,10 +2417,13 @@ function AssignDialog(p: {
   assignee: string | null;
   onClose(): void;
 }): React.JSX.Element {
+  const t = useT();
   const [name, setName] = useState(p.assignee ?? '');
   const reason = useReasonPrompt();
   const assign = async (assignee: string | null) => {
-    const why = await reason.ask(assignee === null ? 'Unassign the issue' : `Assign the issue to ${assignee}`);
+    const why = await reason.ask(
+      assignee === null ? t('Unassign the issue') : t('Assign the issue to {who}', { who: assignee }),
+    );
     if (why === null) return;
     const done = await attempt(() =>
       p.engine.decide({ kind: 'assign_issue', issueId: p.issueId, assignee, reason: why }),
@@ -2312,17 +2432,17 @@ function AssignDialog(p: {
   };
   return (
     <Modal
-      title="Assign the issue"
+      title={t('Assign the issue')}
       testId={TID.assignDialog}
       onClose={p.onClose}
       actions={
         <>
           <button type="button" data-testid={TID.dialogCancel} onClick={p.onClose}>
-            Cancel
+            {t('Cancel')}
           </button>
           {p.assignee !== null && (
             <button type="button" onClick={() => void assign(null)}>
-              Unassign
+              {t('Unassign')}
             </button>
           )}
           <button
@@ -2332,13 +2452,13 @@ function AssignDialog(p: {
             disabled={name.trim() === '' || name.trim() === p.assignee}
             onClick={() => void assign(name.trim())}
           >
-            Assign
+            {t('Assign')}
           </button>
         </>
       }
     >
       <label className="tw-field">
-        <span>Assign to (a name, up to {ASSIGNEE_MAX_LENGTH} characters)</span>
+        <span>{t('Assign to (a name, up to {max} characters)', { max: ASSIGNEE_MAX_LENGTH })}</span>
         <input
           autoFocus
           data-testid={TID.assignName}

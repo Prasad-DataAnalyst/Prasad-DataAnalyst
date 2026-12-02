@@ -193,7 +193,8 @@ where they are defined). To translate the interface:
    file.
 
 `npm test` checks that every translation keeps its English's placeholders and that no message is
-left over from an older version. The frame is translated so far; the views' own text follows.
+left over from an older version. The interface is translated; the engines' messages (an error's
+message and fix, a step's description) follow.
 
 ## Measured performance (slice 1)
 

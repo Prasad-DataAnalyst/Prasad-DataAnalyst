@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import type { EngineClient } from '@tw/engine-api';
 import type { AuditAction, AuditEntry, JsonValue } from '@tw/model';
-import { formatCount, useWorkbench } from '@tw/ui-shell';
+import { msg, useT, useWorkbench, type Translate } from '@tw/ui-shell';
 import { ErrorNote, Progress } from './common';
 import { useEngineQuery, useProject } from './hooks';
 import { TID } from './testids';
@@ -10,33 +10,41 @@ import { TID } from './testids';
 const PAGE = 100;
 
 const ACTION_TEXT: Record<AuditAction, string> = {
-  'project.create': 'Project created',
-  'source.add': 'File imported',
-  'detection.assume': 'Detections assumed',
-  'detection.override': 'Detection overridden',
-  'check.run': 'Checks run',
-  'cell.edit': 'Cell edited',
-  'issue.accept': 'Issue accepted',
-  'issue.comment': 'Comment',
-  'issue.assign': 'Issue assigned',
-  'rows.exclude': 'Rows excluded',
-  'step.apply': 'Step applied',
-  'step.remove': 'Step removed',
-  'entry.revert': 'Change reverted',
-  'project.area': 'Project area set',
-  'project.conventions': 'Conventions set',
-  'contract.set': 'Contract set',
-  'dataset.contract': 'Dataset placed under a contract',
-  'rulepack.install': 'Rule-pack installed',
-  'dataset.signoff': 'Signed off',
-  'export.create': 'Exported',
-  'project.save': 'Project saved',
-  'recipe.apply': 'Recipe run',
+  'project.create': msg('Project created'),
+  'source.add': msg('File imported'),
+  'detection.assume': msg('Detections assumed'),
+  'detection.override': msg('Detection overridden'),
+  'check.run': msg('Checks run'),
+  'cell.edit': msg('Cell edited'),
+  'issue.accept': msg('Issue accepted'),
+  'issue.comment': msg('Comment'),
+  'issue.assign': msg('Issue assigned'),
+  'rows.exclude': msg('Rows excluded'),
+  'step.apply': msg('Step applied'),
+  'step.remove': msg('Step removed'),
+  'entry.revert': msg('Change reverted'),
+  'project.area': msg('Project area set'),
+  'project.conventions': msg('Conventions set'),
+  'contract.set': msg('Contract set'),
+  'dataset.contract': msg('Dataset placed under a contract'),
+  'rulepack.install': msg('Rule-pack installed'),
+  'dataset.signoff': msg('Signed off'),
+  'export.create': msg('Exported'),
+  'project.save': msg('Project saved'),
+  'recipe.apply': msg('Recipe run'),
 };
 
-function short(v: JsonValue | undefined): string {
+/** What a job's state is called. */
+const JOB_STATE_TEXT: Readonly<Record<string, string>> = {
+  running: msg('running'),
+  done: msg('done'),
+  failed: msg('failed'),
+  cancelled: msg('cancelled'),
+};
+
+function short(v: JsonValue | undefined, t: Translate): string {
   if (v === undefined) return '';
-  if (v === null) return 'empty';
+  if (v === null) return t('empty');
   if (typeof v === 'object' && !Array.isArray(v)) {
     if ('date' in v) return String(v['date']);
     if ('datetime' in v) return String(v['datetime']);
@@ -45,36 +53,40 @@ function short(v: JsonValue | undefined): string {
   return text.length > 60 ? `${text.slice(0, 57)}…` : text;
 }
 
-function target(e: AuditEntry): string {
-  const t = e.target;
+function target(e: AuditEntry, t: Translate): string {
+  const at = e.target;
   const parts = [
-    t.datasetId,
-    t.locator ?? (t.rowId === undefined ? undefined : `row ${t.rowId + 1}`),
-    t.locator === undefined ? t.columnId : undefined,
-    t.stepId,
-    t.issueId,
-    t.seq === undefined ? undefined : `entry #${t.seq}`,
+    at.datasetId,
+    at.locator ?? (at.rowId === undefined ? undefined : t('row {row}', { row: at.rowId + 1 })),
+    at.locator === undefined ? at.columnId : undefined,
+    at.stepId,
+    at.issueId,
+    at.seq === undefined ? undefined : t('entry #{seq}', { seq: at.seq }),
     (e.payload as { property?: string } | undefined)?.property,
   ];
   return parts.filter((x) => x !== undefined && x !== '').join(' · ');
 }
 
-function change(e: AuditEntry): string {
-  if (e.action === 'rows.exclude')
-    return `${formatCount((e.payload as { count?: number } | undefined)?.count ?? 0)} rows`;
+const ROWS = msg('{count, plural, one {# row} other {# rows}}');
+
+function change(e: AuditEntry, t: Translate): string {
+  if (e.action === 'rows.exclude') return t(ROWS, { count: (e.payload as { count?: number } | undefined)?.count ?? 0 });
   if (e.action === 'issue.accept') {
     const rows = (e.payload as { rows?: number[] | 'all' } | undefined)?.rows;
-    return rows === 'all' ? 'whole issue' : `${formatCount(rows?.length ?? 0)} rows`;
+    return rows === 'all' ? t('whole issue') : t(ROWS, { count: rows?.length ?? 0 });
   }
   if (e.action === 'step.apply') return (e.payload as { description?: string } | undefined)?.description ?? '';
-  if (e.action === 'source.add') return short((e.new as { fileName?: JsonValue } | undefined)?.fileName);
-  if (e.action === 'detection.assume')
-    return `${(e.payload as { assumptions?: unknown[] } | undefined)?.assumptions?.length ?? 0} assumptions`;
+  if (e.action === 'source.add') return short((e.new as { fileName?: JsonValue } | undefined)?.fileName, t);
+  if (e.action === 'detection.assume') {
+    const count = (e.payload as { assumptions?: unknown[] } | undefined)?.assumptions?.length ?? 0;
+    return t('{count, plural, one {# assumption} other {# assumptions}}', { count });
+  }
   if (e.old === undefined && e.new === undefined) return '';
-  return e.old === undefined ? short(e.new) : `${short(e.old)} → ${short(e.new)}`;
+  return e.old === undefined ? short(e.new, t) : `${short(e.old, t)} → ${short(e.new, t)}`;
 }
 
 export function LogPanel(p: { engine: EngineClient }): React.JSX.Element {
+  const t = useT();
   const { engine } = p;
   const project = useProject();
   const [offset, setOffset] = useState(0);
@@ -90,41 +102,50 @@ export function LogPanel(p: { engine: EngineClient }): React.JSX.Element {
       <div className="tw-view-toolbar">
         <span data-testid={TID.chainStatus} className={chain.data?.ok === false ? 'tw-fail' : 'tw-ok'} role="status">
           {chain.data === null
-            ? 'Verifying the audit chain…'
+            ? t('Verifying the audit chain…')
             : chain.data.ok
-              ? `✓ Audit chain verified: ${formatCount(chain.data.entries)} entries, each linked to the one before by SHA-256`
-              : `✗ Audit chain broken at entry ${chain.data.brokenAt ?? '?'}: ${chain.data.reason ?? ''}`}
+              ? t('✓ Audit chain verified: {count} entries, each linked to the one before by SHA-256', {
+                  count: chain.data.entries,
+                })
+              : t('✗ Audit chain broken at entry {seq}: {reason}', {
+                  seq: chain.data.brokenAt ?? '?',
+                  reason: chain.data.reason ?? '',
+                })}
         </span>
         <span className="tw-toolbar-spacer" />
         {total > PAGE && (
           <span className="tw-pager">
             <button type="button" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>
-              Newer
+              {t('Newer')}
             </button>
             <span>
-              {formatCount(offset + 1)}–{formatCount(Math.min(total, offset + PAGE))} of {formatCount(total)}
+              {t('{first}–{last} of {total}', {
+                first: offset + 1,
+                last: Math.min(total, offset + PAGE),
+                total,
+              })}
             </span>
             <button type="button" disabled={offset + PAGE >= total} onClick={() => setOffset(offset + PAGE)}>
-              Older
+              {t('Older')}
             </button>
           </span>
         )}
       </div>
       <ErrorNote error={page.error} />
       <div className="tw-table-scroll">
-        <table className="tw-table tw-log-table" aria-label="Audit log">
+        <table className="tw-table tw-log-table" aria-label={t('Audit log')}>
           <thead>
             <tr>
               <th scope="col" className="tw-num">
                 #
               </th>
-              <th scope="col">Time (UTC)</th>
-              <th scope="col">By</th>
-              <th scope="col">Action</th>
-              <th scope="col">Target</th>
-              <th scope="col">Change</th>
-              <th scope="col">Reason</th>
-              <th scope="col">Method</th>
+              <th scope="col">{t('Time (UTC)')}</th>
+              <th scope="col">{t('By')}</th>
+              <th scope="col">{t('Action')}</th>
+              <th scope="col">{t('Target')}</th>
+              <th scope="col">{t('Change')}</th>
+              <th scope="col">{t('Reason')}</th>
+              <th scope="col">{t('Method')}</th>
             </tr>
           </thead>
           <tbody>
@@ -132,10 +153,12 @@ export function LogPanel(p: { engine: EngineClient }): React.JSX.Element {
               <tr key={e.seq} data-testid={TID.logRow(e.seq)} data-action={e.action}>
                 <td className="tw-num">{e.seq}</td>
                 <td className="tw-mono">{e.at.replace('T', ' ').slice(0, 19)}</td>
-                <td>{e.actor.kind === 'user' ? e.actor.name : `system (${e.actor.component})`}</td>
-                <td title={e.action}>{ACTION_TEXT[e.action]}</td>
-                <td className="tw-mono">{target(e)}</td>
-                <td>{change(e)}</td>
+                <td>
+                  {e.actor.kind === 'user' ? e.actor.name : t('system ({component})', { component: e.actor.component })}
+                </td>
+                <td title={e.action}>{t(ACTION_TEXT[e.action])}</td>
+                <td className="tw-mono">{target(e, t)}</td>
+                <td>{change(e, t)}</td>
                 <td>{e.reason ?? ''}</td>
                 <td>
                   {e.method === undefined ? (
@@ -156,21 +179,22 @@ export function LogPanel(p: { engine: EngineClient }): React.JSX.Element {
 }
 
 export function JobsPanel(p: { engine: EngineClient }): React.JSX.Element {
+  const t = useT();
   const jobs = useWorkbench((s) => s.jobs);
   const list = Object.values(jobs).reverse();
   return (
     <div className="tw-jobs" data-testid={TID.jobs}>
       {list.length === 0 ? (
-        <p className="tw-empty">No jobs yet. Imports, checks, steps, exports, saves and opens run here.</p>
+        <p className="tw-empty">{t('No jobs yet. Imports, checks, steps, exports, saves and opens run here.')}</p>
       ) : (
-        <table className="tw-table" aria-label="Jobs">
+        <table className="tw-table" aria-label={t('Jobs')}>
           <thead>
             <tr>
-              <th scope="col">Job</th>
-              <th scope="col">State</th>
-              <th scope="col">Progress</th>
+              <th scope="col">{t('Job')}</th>
+              <th scope="col">{t('State')}</th>
+              <th scope="col">{t('Progress')}</th>
               <th scope="col">
-                <span className="tw-visually-hidden">Actions</span>
+                <span className="tw-visually-hidden">{t('Actions')}</span>
               </th>
             </tr>
           </thead>
@@ -179,7 +203,7 @@ export function JobsPanel(p: { engine: EngineClient }): React.JSX.Element {
               <tr key={j.handle.jobId} data-state={j.state}>
                 <td>{j.label}</td>
                 <td>
-                  <span className={`tw-job tw-job-${j.state}`}>{j.state}</span>
+                  <span className={`tw-job tw-job-${j.state}`}>{t(JOB_STATE_TEXT[j.state] ?? j.state)}</span>
                   {j.error !== undefined && <div className="tw-fail">{j.error.message}</div>}
                 </td>
                 <td>
@@ -187,7 +211,7 @@ export function JobsPanel(p: { engine: EngineClient }): React.JSX.Element {
                     <Progress
                       done={j.progress?.done ?? 0}
                       {...(j.progress?.total === undefined ? {} : { total: j.progress.total })}
-                      label={j.progress?.phase ?? 'Waiting'}
+                      label={j.progress?.phase ?? t('Waiting')}
                     />
                   ) : (
                     ''
@@ -196,7 +220,7 @@ export function JobsPanel(p: { engine: EngineClient }): React.JSX.Element {
                 <td>
                   {j.state === 'running' && (
                     <button type="button" onClick={() => void p.engine.cancelJob(j.handle.jobId)}>
-                      Cancel
+                      {t('Cancel')}
                     </button>
                   )}
                 </td>

@@ -9,6 +9,7 @@ import type {
   ColumnOverride,
   ColumnPlan,
   ColumnRole,
+  Confidence,
   CsvOptions,
   DatasetSummary,
   FormatOptions,
@@ -18,8 +19,17 @@ import type {
   TemplateId,
   UnitInfo,
 } from '@tw/model';
-import { formatCell, formatCount, toErrorData, useWorkbench, type CentreViewProps } from '@tw/ui-shell';
-import { AssumedBadge, DetectionValue, display, formatBytes, useReasonPrompt } from './common';
+import { formatCell, msg, richText, t, toErrorData, useT, useWorkbench, type CentreViewProps } from '@tw/ui-shell';
+import {
+  AssumedBadge,
+  COLUMN_ROLE_TEXT,
+  CONFIDENCE_TEXT,
+  DetectionValue,
+  TYPE_TEXT,
+  display,
+  formatBytes,
+  useReasonPrompt,
+} from './common';
 import { attempt } from './hooks';
 import { pendingImports } from './store';
 import { TID } from './testids';
@@ -39,19 +49,22 @@ const ROLES: ColumnRole[] = [
 ];
 const ENCODINGS: CsvOptions['encoding'][] = ['utf-8', 'windows-1252', 'utf-16le', 'utf-16be'];
 const DELIMITERS: { value: CsvOptions['delimiter']; label: string }[] = [
-  { value: ',', label: 'Comma ,' },
-  { value: ';', label: 'Semicolon ;' },
-  { value: '\t', label: 'Tab' },
-  { value: '|', label: 'Pipe |' },
+  { value: ',', label: msg('Comma ,') },
+  { value: ';', label: msg('Semicolon ;') },
+  { value: '\t', label: msg('Tab') },
+  { value: '|', label: msg('Pipe |') },
 ];
 
 type ColumnEdits = Record<string, Partial<Omit<ColumnOverride, 'columnId'>>>;
 
 export function ImportPreviewView(p: CentreViewProps): React.JSX.Element {
+  const t = useT();
   const pending = p.tab.previewId === undefined ? undefined : pendingImports.get(p.tab.previewId);
   if (pending === undefined) {
     return (
-      <div className="tw-empty">This import preview is no longer available. Choose File › Import file… again.</div>
+      <div className="tw-empty">
+        {t('This import preview is no longer available. Choose File › Import file… again.')}
+      </div>
     );
   }
   return (
@@ -72,6 +85,7 @@ function Preview(p: {
   file: File;
   initial: ImportPreview;
 }): React.JSX.Element {
+  const t = useT();
   const { engine, file } = p;
   const [preview, setPreview] = useState(p.initial);
   const [options, setOptions] = useState<FormatOptions>(p.initial.sniff.options);
@@ -143,7 +157,7 @@ function Preview(p: {
     const changed = optionsChanged || overrides.length > 0;
     let why: string | null = null;
     if (changed) {
-      why = await reason.ask('Import with changed settings', 'Settings checked against the file');
+      why = await reason.ask(t('Import with changed settings'), t('Settings checked against the file'));
       if (why === null) return;
     }
     setBusy('import');
@@ -163,7 +177,7 @@ function Preview(p: {
           preview,
         },
       );
-      store.trackJob(handle, `Import ${file.name}`);
+      store.trackJob(handle, t('Import {file}', { file: file.name }));
       const ds = await engine.awaitJob<DatasetSummary>(handle);
       pendingImports.delete(p.previewId);
       const s = useWorkbench.getState();
@@ -193,13 +207,20 @@ function Preview(p: {
       <div className="tw-view-toolbar">
         <strong className="tw-view-title">{preview.fileName}</strong>
         <span className="tw-view-meta">
-          {sniff.format.toUpperCase()} · {formatBytes(preview.size)}
-          {preview.estimatedRows === null ? '' : ` · about ${formatCount(preview.estimatedRows)} rows`}
+          {[
+            sniff.format.toUpperCase(),
+            formatBytes(preview.size),
+            preview.estimatedRows === null
+              ? null
+              : t('about {count, plural, one {# row} other {# rows}}', { count: preview.estimatedRows }),
+          ]
+            .filter((x) => x !== null)
+            .join(' · ')}
         </span>
         <span className="tw-toolbar-spacer" />
         <label className="tw-inline-field">
-          Dataset name
-          <input value={name} onChange={(e) => setName(e.target.value)} aria-label="Dataset name" />
+          {t('Dataset name')}
+          <input value={name} onChange={(e) => setName(e.target.value)} aria-label={t('Dataset name')} />
         </label>
         <button
           type="button"
@@ -208,16 +229,23 @@ function Preview(p: {
           disabled={busy !== null || readOnly}
           onClick={() => void runImport()}
         >
-          {busy === 'import' ? 'Importing…' : 'Import'}
+          {busy === 'import' ? t('Importing…') : t('Import')}
         </button>
       </div>
       {preview.template !== undefined && preview.template !== null && (
         <div className="tw-template-note" role="status" data-testid={TID.importTemplate}>
           <span>
-            Mapping template <strong>{preview.template.name}</strong> applied:{' '}
-            {preview.template.overrides.length === 0
-              ? 'detection already reads every column as it says.'
-              : `it sets ${preview.template.overrides.length} ${preview.template.overrides.length === 1 ? 'column' : 'columns'} differently from detection. Each change is recorded in the audit log in the template's name.`}
+            {richText(
+              preview.template.overrides.length === 0
+                ? t('Mapping template <b>{name}</b> applied: detection already reads every column as it says.', {
+                    name: preview.template.name,
+                  })
+                : t(
+                    "Mapping template <b>{name}</b> applied: it sets {count, plural, one {# column} other {# columns}} differently from detection. Each change is recorded in the audit log in the template's name.",
+                    { name: preview.template.name, count: preview.template.overrides.length },
+                  ),
+              { b: (inner) => <strong>{inner}</strong> },
+            )}
           </span>
           <button
             type="button"
@@ -226,14 +254,16 @@ function Preview(p: {
             disabled={busy !== null}
             onClick={() => void chooseTemplate(null)}
           >
-            Don't apply
+            {t("Don't apply")}
           </button>
         </div>
       )}
       {(preview.template === undefined || preview.template === null) && declined !== null && (
         <div className="tw-template-note" role="status" data-testid={TID.importTemplate}>
           <span>
-            Mapping template <strong>{declined.name}</strong> fits this file but is not applied.
+            {richText(t('Mapping template <b>{name}</b> fits this file but is not applied.', { name: declined.name }), {
+              b: (inner) => <strong>{inner}</strong>,
+            })}
           </span>
           <button
             type="button"
@@ -242,20 +272,21 @@ function Preview(p: {
             disabled={busy !== null}
             onClick={() => void chooseTemplate(declined.id)}
           >
-            Apply it
+            {t('Apply it')}
           </button>
         </div>
       )}
       {preview.exceedsBudget && (
         <div className="tw-warning-note" role="status">
-          This file is larger than this edition's memory budget; only the first part will be imported (TW-IMP-006). The
-          desktop edition imports all of it.
+          {t(
+            "This file is larger than this edition's memory budget; only the first part will be imported (TW-IMP-006). The desktop edition imports all of it.",
+          )}
         </div>
       )}
       <div className="tw-import-body">
         <section className="tw-section" aria-labelledby="imp-detect">
           <h3 id="imp-detect" className="tw-section-title">
-            How the file is read
+            {t('How the file is read')}
           </h3>
           <table className="tw-table tw-kv-table">
             <tbody>
@@ -270,7 +301,7 @@ function Preview(p: {
               ))}
               {preview.crs !== null && (
                 <tr data-testid={TID.detection('crs')}>
-                  <th scope="row">Coordinate reference system</th>
+                  <th scope="row">{t('Coordinate reference system')}</th>
                   <td>
                     <DetectionValue d={preview.crs} format={(v) => (v as { code: string }).code} />
                   </td>
@@ -287,9 +318,9 @@ function Preview(p: {
           />
           {optionsChanged && (
             <p className="tw-hint">
-              Changed settings are recorded in the audit log, with your reason, when you import.{' '}
+              {t('Changed settings are recorded in the audit log, with your reason, when you import.')}{' '}
               <button type="button" className="tw-link" onClick={() => void changeOptions(detected)}>
-                Use the detected settings
+                {t('Use the detected settings')}
               </button>
             </p>
           )}
@@ -298,7 +329,7 @@ function Preview(p: {
         {(preview.assumptions.length > 0 || sniff.notes.length > 0) && (
           <section className="tw-section" aria-labelledby="imp-assume">
             <h3 id="imp-assume" className="tw-section-title">
-              Assumptions and notes
+              {t('Assumptions and notes')}
             </h3>
             <ul className="tw-list">
               {preview.assumptions.map((a, i) => (
@@ -311,7 +342,7 @@ function Preview(p: {
                   </strong>{' '}
                   = {display(a.value)}{' '}
                   <span className="tw-muted">
-                    ({a.confidence}) {a.evidence}
+                    ({t(CONFIDENCE_TEXT[a.confidence])}) {a.evidence}
                   </span>
                 </li>
               ))}
@@ -326,7 +357,7 @@ function Preview(p: {
 
         <section className="tw-section" aria-labelledby="imp-cols">
           <h3 id="imp-cols" className="tw-section-title">
-            Columns ({preview.columns.length})
+            {t('Columns ({count})', { count: preview.columns.length })}
           </h3>
           <datalist id="tw-unit-list">
             {units.map((u) => (
@@ -339,23 +370,23 @@ function Preview(p: {
             <table className="tw-table tw-columns-table">
               <thead>
                 <tr>
-                  <th scope="col">Source header</th>
-                  <th scope="col">Name</th>
-                  <th scope="col">Type</th>
-                  <th scope="col">Unit</th>
-                  <th scope="col">Role</th>
-                  <th scope="col">Null markers</th>
+                  <th scope="col">{t('Source header')}</th>
+                  <th scope="col">{t('Name')}</th>
+                  <th scope="col">{t('Type')}</th>
+                  <th scope="col">{t('Unit')}</th>
+                  <th scope="col">{t('Role')}</th>
+                  <th scope="col">{t('Null markers')}</th>
                 </tr>
               </thead>
               <tbody>
                 {preview.columns.map((c) => (
                   <tr key={c.id}>
                     <td className="tw-muted" title={c.sourceHeader.join(' / ')}>
-                      {c.sourceHeader.join(' / ') || `(column ${c.sourceIndex + 1})`}
+                      {c.sourceHeader.join(' / ') || t('(column {n})', { n: c.sourceIndex + 1 })}
                     </td>
                     <td>
                       <input
-                        aria-label={`Name of ${c.name}`}
+                        aria-label={t('Name of {column}', { column: c.name })}
                         data-testid={TID.importColumn(c.id, 'name')}
                         value={String(columnValue(c, 'name') ?? '')}
                         onChange={(e) => setColumn(c, 'name', e.target.value)}
@@ -363,23 +394,25 @@ function Preview(p: {
                     </td>
                     <td>
                       <select
-                        aria-label={`Type of ${c.name}`}
+                        aria-label={t('Type of {column}', { column: c.name })}
                         data-testid={TID.importColumn(c.id, 'type')}
                         value={String(columnValue(c, 'type'))}
                         onChange={(e) => setColumn(c, 'type', e.target.value)}
                       >
-                        {TYPES.map((t) => (
-                          <option key={t}>{t}</option>
+                        {TYPES.map((type) => (
+                          <option key={type} value={type}>
+                            {t(TYPE_TEXT[type])}
+                          </option>
                         ))}
                       </select>
                       <Flags d={c.type} edited={edits[c.id]?.type !== undefined} />
                     </td>
                     <td>
                       <input
-                        aria-label={`Unit of ${c.name}`}
+                        aria-label={t('Unit of {column}', { column: c.name })}
                         data-testid={TID.importColumn(c.id, 'unit')}
                         list="tw-unit-list"
-                        placeholder="none"
+                        placeholder={t('none')}
                         value={String(columnValue(c, 'unit') ?? '')}
                         onChange={(e) =>
                           setColumn(c, 'unit', e.target.value.trim() === '' ? null : e.target.value.trim())
@@ -389,20 +422,22 @@ function Preview(p: {
                     </td>
                     <td>
                       <select
-                        aria-label={`Role of ${c.name}`}
+                        aria-label={t('Role of {column}', { column: c.name })}
                         data-testid={TID.importColumn(c.id, 'role')}
                         value={String(columnValue(c, 'role'))}
                         onChange={(e) => setColumn(c, 'role', e.target.value)}
                       >
                         {ROLES.map((r) => (
-                          <option key={r}>{r}</option>
+                          <option key={r} value={r}>
+                            {t(COLUMN_ROLE_TEXT[r])}
+                          </option>
                         ))}
                       </select>
                       <Flags d={c.role} edited={edits[c.id]?.role !== undefined} />
                     </td>
                     <td>
                       <input
-                        aria-label={`Null markers of ${c.name}`}
+                        aria-label={t('Null markers of {column}', { column: c.name })}
                         data-testid={TID.importColumn(c.id, 'nullMarkers')}
                         value={(columnValue(c, 'nullMarkers') ?? []).join(', ')}
                         onChange={(e) =>
@@ -426,12 +461,12 @@ function Preview(p: {
 
         <section className="tw-section" aria-labelledby="imp-rows">
           <h3 id="imp-rows" className="tw-section-title">
-            First {preview.rows.length} rows, as they will be read
+            {t('First {count} rows, as they will be read', { count: preview.rows.length })}
           </h3>
           <div
             className="tw-table-scroll tw-preview-scroll"
             role="region"
-            aria-label="The first rows as they will be imported"
+            aria-label={t('The first rows as they will be imported')}
             tabIndex={0}
           >
             <table className="tw-table tw-preview-table" data-testid={TID.previewGrid}>
@@ -469,19 +504,27 @@ function Preview(p: {
 }
 
 function Flags(p: {
-  d: { assumed: boolean; confidence: string; evidence: string; method?: string };
+  d: { assumed: boolean; confidence: Confidence; evidence: string; method?: string };
   edited: boolean;
 }): React.JSX.Element | null {
-  if (p.edited) return <span className="tw-badge tw-badge-user">changed</span>;
+  const t = useT();
+  if (p.edited) return <span className="tw-badge tw-badge-user">{t('changed')}</span>;
   if (p.d.method === 'mapping-template') {
     return (
       <span className="tw-badge tw-badge-template" title={p.d.evidence}>
-        template
+        {t('template')}
       </span>
     );
   }
   if (!p.d.assumed) return null;
-  return <AssumedBadge title={`${p.d.confidence} confidence: ${p.d.evidence}`} />;
+  return (
+    <AssumedBadge
+      title={t('{confidence} confidence: {evidence}', {
+        confidence: t(CONFIDENCE_TEXT[p.d.confidence]),
+        evidence: p.d.evidence,
+      })}
+    />
+  );
 }
 
 function SettingsEditor(p: {
@@ -490,14 +533,15 @@ function SettingsEditor(p: {
   disabled: boolean;
   onChange(o: FormatOptions): void;
 }): React.JSX.Element | null {
+  const t = useT();
   const o = p.options;
   if (o.format === 'csv' || o.format === 'tsv') {
     const set = (patch: Partial<CsvOptions>) => p.onChange({ ...o, csv: { ...o.csv, ...patch } });
     const count = (v: string) => Math.max(0, Math.min(50, Math.trunc(Number(v) || 0)));
     return (
-      <div className="tw-settings" role="group" aria-label="Reading settings">
+      <div className="tw-settings" role="group" aria-label={t('Reading settings')}>
         <label className="tw-field">
-          <span>Encoding</span>
+          <span>{t('Encoding')}</span>
           <select
             data-testid={TID.importOption('encoding')}
             disabled={p.disabled}
@@ -510,7 +554,7 @@ function SettingsEditor(p: {
           </select>
         </label>
         <label className="tw-field">
-          <span>Delimiter</span>
+          <span>{t('Delimiter')}</span>
           <select
             data-testid={TID.importOption('delimiter')}
             disabled={p.disabled}
@@ -519,25 +563,25 @@ function SettingsEditor(p: {
           >
             {DELIMITERS.map((x) => (
               <option key={x.label} value={x.value}>
-                {x.label}
+                {t(x.label)}
               </option>
             ))}
           </select>
         </label>
         <label className="tw-field">
-          <span>Decimal separator</span>
+          <span>{t('Decimal separator')}</span>
           <select
             data-testid={TID.importOption('decimalSeparator')}
             disabled={p.disabled}
             value={o.csv.decimalSeparator}
             onChange={(e) => set({ decimalSeparator: e.target.value as CsvOptions['decimalSeparator'] })}
           >
-            <option value=".">Point .</option>
-            <option value=",">Comma ,</option>
+            <option value=".">{t('Point .')}</option>
+            <option value=",">{t('Comma ,')}</option>
           </select>
         </label>
         <label className="tw-field">
-          <span>Header rows</span>
+          <span>{t('Header rows')}</span>
           <input
             type="number"
             min={0}
@@ -549,7 +593,7 @@ function SettingsEditor(p: {
           />
         </label>
         <label className="tw-field">
-          <span>Lines to skip</span>
+          <span>{t('Lines to skip')}</span>
           <input
             type="number"
             min={0}
@@ -567,9 +611,9 @@ function SettingsEditor(p: {
     const sheets = p.sniff.sheets ?? [];
     const sheet = sheets.find((s) => s.name === o.xlsx.sheet);
     return (
-      <div className="tw-settings" role="group" aria-label="Reading settings">
+      <div className="tw-settings" role="group" aria-label={t('Reading settings')}>
         <label className="tw-field">
-          <span>Sheet</span>
+          <span>{t('Sheet')}</span>
           <select
             data-testid={TID.importOption('sheet')}
             disabled={p.disabled}
@@ -586,7 +630,7 @@ function SettingsEditor(p: {
         </label>
         {sheet !== undefined && sheet.tables.length > 1 && (
           <label className="tw-field">
-            <span>Table on the sheet</span>
+            <span>{t('Table on the sheet')}</span>
             <select
               data-testid={TID.importOption('tableIndex')}
               disabled={p.disabled}
@@ -608,26 +652,27 @@ function SettingsEditor(p: {
 }
 
 const LABELS: Record<string, string> = {
-  encoding: 'Text encoding',
-  delimiter: 'Delimiter',
-  decimalSeparator: 'Decimal separator',
-  thousandsSeparator: 'Thousands separator',
-  headerRows: 'Header rows',
-  skipLines: 'Lines skipped before the header',
-  quote: 'Quote character',
-  sheet: 'Sheet',
-  tableIndex: 'Table',
-  crs: 'Coordinate reference system',
-  type: 'type',
-  unit: 'unit',
-  role: 'role',
-  timezone: 'time zone',
-  dateFormat: 'date format',
-  nullMarkers: 'null markers',
+  encoding: msg('Text encoding'),
+  delimiter: msg('Delimiter'),
+  decimalSeparator: msg('Decimal separator'),
+  thousandsSeparator: msg('Thousands separator'),
+  headerRows: msg('Header rows'),
+  skipLines: msg('Lines skipped before the header'),
+  quote: msg('Quote character'),
+  sheet: msg('Sheet'),
+  tableIndex: msg('Table'),
+  crs: msg('Coordinate reference system'),
+  type: msg('type'),
+  unit: msg('unit'),
+  role: msg('role'),
+  timezone: msg('time zone'),
+  dateFormat: msg('date format'),
+  nullMarkers: msg('null markers'),
 };
 
 function label(property: string): string {
-  return LABELS[property] ?? property;
+  const english = LABELS[property];
+  return english === undefined ? property : t(english);
 }
 
 function columnName(preview: ImportPreview, columnId: string): string {

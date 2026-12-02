@@ -1,7 +1,7 @@
 /** Small building blocks shared by the views: modal frame, badges, reason prompt, downloads. */
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import type { Confidence, Detection, EngineErrorData, Severity } from '@tw/model';
-import { ReasonDialog } from '@tw/ui-shell';
+import type { ColumnRole, Confidence, Detection, EngineErrorData, LogicalType, Severity } from '@tw/model';
+import { ReasonDialog, msg, t, useT } from '@tw/ui-shell';
 import { TID } from './testids';
 
 /** A native modal dialog: focus is trapped, Escape closes it, and it sits above everything else. */
@@ -40,23 +40,63 @@ export function Modal(p: {
 }
 
 export function AssumedBadge(p: { title?: string }): React.JSX.Element {
+  const t = useT();
   return (
     <span
       className="tw-badge tw-badge-assumed"
       data-testid={TID.assumed}
-      title={p.title ?? 'Assumed: check this value'}
+      title={p.title ?? t('Assumed: check this value')}
     >
-      assumed
+      {t('assumed')}
     </span>
   );
 }
 
+/** The logical types' names, in English; translated where they are shown. */
+export const TYPE_TEXT: Readonly<Record<LogicalType, string>> = {
+  string: msg('string'),
+  integer: msg('integer'),
+  number: msg('number'),
+  boolean: msg('boolean'),
+  date: msg('date'),
+  datetime: msg('datetime'),
+  geometry: msg('geometry'),
+};
+
+/** The column roles' names, in English; translated where they are shown. */
+export const COLUMN_ROLE_TEXT: Readonly<Record<ColumnRole, string>> = {
+  measure: msg('measure'),
+  id: msg('id'),
+  time: msg('time'),
+  latitude: msg('latitude'),
+  longitude: msg('longitude'),
+  easting: msg('easting'),
+  northing: msg('northing'),
+  geometry: msg('geometry'),
+  unit: msg('unit'),
+  text: msg('text'),
+};
+
+export const CONFIDENCE_TEXT: Readonly<Record<Confidence, string>> = {
+  high: msg('high'),
+  medium: msg('medium'),
+  low: msg('low'),
+};
+
+const SEVERITY_TEXT: Readonly<Record<Severity, string>> = {
+  error: msg('Error'),
+  warning: msg('Warning'),
+  note: msg('Note'),
+};
+
 export function ConfidenceBadge(p: { confidence: Confidence }): React.JSX.Element {
-  return <span className={`tw-badge tw-conf-${p.confidence}`}>{p.confidence}</span>;
+  const t = useT();
+  return <span className={`tw-badge tw-conf-${p.confidence}`}>{t(CONFIDENCE_TEXT[p.confidence])}</span>;
 }
 
 export function SeverityBadge(p: { severity: Severity }): React.JSX.Element {
-  const label = { error: 'Error', warning: 'Warning', note: 'Note' }[p.severity];
+  const t = useT();
+  const label = t(SEVERITY_TEXT[p.severity]);
   return (
     <span className={`tw-sev tw-sev-${p.severity}`}>
       <span className="tw-sev-dot" aria-hidden="true" />
@@ -67,12 +107,13 @@ export function SeverityBadge(p: { severity: Severity }): React.JSX.Element {
 
 /** A detection's value with its confidence, how it was found, and the assumed badge when it applies. */
 export function DetectionValue(p: { d: Detection<unknown>; format?: (v: unknown) => string }): React.JSX.Element {
+  const t = useT();
   const text = (p.format ?? display)(p.d.value);
   return (
     <span className="tw-detection" title={p.d.evidence}>
       <span className="tw-detection-value">{text}</span>
       {p.d.source === 'user' ? (
-        <span className="tw-badge tw-badge-user">set by user</span>
+        <span className="tw-badge tw-badge-user">{t('set by user')}</span>
       ) : (
         <ConfidenceBadge confidence={p.d.confidence} />
       )}
@@ -83,8 +124,9 @@ export function DetectionValue(p: { d: Detection<unknown>; format?: (v: unknown)
 
 export function display(v: unknown): string {
   if (v === null || v === undefined) return '—';
-  if (v === '\t') return 'Tab';
-  if (Array.isArray(v)) return v.length === 0 ? 'none' : v.map((x) => (x === '' ? '(empty)' : String(x))).join(', ');
+  if (v === '\t') return t('Tab');
+  if (Array.isArray(v))
+    return v.length === 0 ? t('none') : v.map((x) => (x === '' ? t('(empty)') : String(x))).join(', ');
   if (typeof v === 'object') return JSON.stringify(v);
   return String(v);
 }
@@ -151,11 +193,14 @@ export function formatBytes(n: number): string {
 }
 
 export function Progress(p: { done: number; total?: number; label: string }): React.JSX.Element {
+  const t = useT();
   const pct = p.total === undefined || p.total === 0 ? undefined : Math.min(100, Math.round((p.done / p.total) * 100));
   return (
     <div className="tw-progress-wrap">
       <progress className="tw-progress" max={100} value={pct} aria-label={p.label} />
-      <span className="tw-progress-text">{pct === undefined ? p.label : `${p.label} ${pct}%`}</span>
+      <span className="tw-progress-text">
+        {pct === undefined ? p.label : t('{label} {percent}%', { label: p.label, percent: pct })}
+      </span>
     </div>
   );
 }

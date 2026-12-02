@@ -27,7 +27,7 @@ async function box(l: Locator): Promise<{ x: number; width: number }> {
   return b;
 }
 
-test('every message of the frame goes through the translation, the language is kept, and English returns', async ({
+test('every message of the frame and the views goes through the translation, the language is kept, and English returns', async ({
   app,
   page,
 }) => {
@@ -51,6 +51,17 @@ test('every message of the frame goes through the translation, the language is k
   expect(await untranslated(page.locator('.tw-statusbar > span'))).toEqual([]);
   expect(await untranslated(page.locator('.tw-tree-item[aria-level="1"] .tw-tree-label'))).toEqual([]);
 
+  // The views: the grid's stage switch and legend, the Properties panel, and the Issues, Log and
+  // Jobs panels' headings.
+  expect(await untranslated(page.locator('.tw-grid-view [role="radio"], .tw-grid-view .tw-legend'))).toEqual([]);
+  await (await app.cell(0, 'Pressure')).click();
+  expect(await untranslated(page.getByTestId('tw-properties').locator('h3, h4, dt'))).toEqual([]);
+  expect(await untranslated(page.getByTestId('tw-issues-panel').locator('th, label > span'))).toEqual([]);
+  await page.locator('.tw-dock-head [role="tab"]').nth(1).click();
+  expect(await untranslated(page.getByTestId('tw-log').locator('th:not(:first-child), [role="status"]'))).toEqual([]);
+  await page.locator('.tw-dock-head [role="tab"]').nth(2).click();
+  expect(await untranslated(page.getByTestId('tw-jobs').locator('th, .tw-empty'))).toEqual([]);
+
   // The frame's own dialogs.
   await command(page, 'help.about');
   const about = page.locator('dialog[open]');
@@ -72,7 +83,9 @@ test('every message of the frame goes through the translation, the language is k
 
   // The language outlasts a reload of the window, and English comes back from the same dialog.
   await page.reload();
-  await page.getByRole('button', { name: 'Discard and start a new project' }).click();
+  // The recovery screen is in the language chosen too.
+  await expect(page.getByTestId('tw-recovery-discard')).toHaveText(/^\[.*\]$/);
+  await page.getByTestId('tw-recovery-discard').click();
   await page.waitForFunction(() => window.__tracewellReady === true);
   await expect(page.locator('[data-menu="file"]')).toHaveText('[Ƒîîļéé]');
   await chooseLanguage(page, 'en');

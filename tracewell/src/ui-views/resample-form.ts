@@ -4,6 +4,7 @@
  * engine accepts for it, and the form starts from the output's time and ID columns.
  */
 import type { AggregationMethod, ColumnId, ColumnSchema, ResampleInterval, StepInput, TableSchema } from '@tw/model';
+import { msg } from '@tw/ui-shell';
 
 export interface ResampleValue {
   column: ColumnId;
@@ -19,22 +20,22 @@ export interface ResampleForm {
 }
 
 export const INTERVAL_LABELS: Readonly<Record<ResampleInterval, string>> = {
-  hour: 'Hour',
-  day: 'Day',
-  week: 'Week (from Monday)',
-  month: 'Month',
-  quarter: 'Quarter',
-  year: 'Year',
+  hour: msg('Hour'),
+  day: msg('Day'),
+  week: msg('Week (from Monday)'),
+  month: msg('Month'),
+  quarter: msg('Quarter'),
+  year: msg('Year'),
 };
 
 export const METHOD_LABELS: Readonly<Record<AggregationMethod, string>> = {
-  sum: 'Sum',
-  mean: 'Mean',
-  min: 'Minimum',
-  max: 'Maximum',
-  first: 'First (earliest)',
-  last: 'Last (latest)',
-  count: 'Count of values',
+  sum: msg('Sum'),
+  mean: msg('Mean'),
+  min: msg('Minimum'),
+  max: msg('Maximum'),
+  first: msg('First (earliest)'),
+  last: msg('Last (latest)'),
+  count: msg('Count of values'),
 };
 
 const isTime = (c: ColumnSchema) => c.type.value === 'date' || c.type.value === 'datetime';

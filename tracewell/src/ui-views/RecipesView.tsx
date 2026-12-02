@@ -7,7 +7,7 @@
 import { useState } from 'react';
 import type { EngineClient } from '@tw/engine-api';
 import type { DatasetId, ExportProfileId, FileInput, RecipePlan, RecipeRun } from '@tw/model';
-import { formatCount, toErrorData, useWorkbench, type CentreViewProps } from '@tw/ui-shell';
+import { formatList, msg, richText, toErrorData, useT, useWorkbench, type CentreViewProps } from '@tw/ui-shell';
 import { downloadBytes, useReasonPrompt } from './common';
 import { attempt, datasetFor, useProject } from './hooks';
 import { TID } from './testids';
@@ -21,17 +21,20 @@ const PROFILES: { id: ExportProfileId; label: string }[] = [
   { id: 'kml', label: 'KML' },
   { id: 'flatgeobuf', label: 'FlatGeobuf' },
   { id: 'geopackage', label: 'GeoPackage' },
-  { id: 'pdf', label: 'PDF report' },
+  { id: 'pdf', label: msg('PDF report') },
 ];
 
 export function RecipesView(p: CentreViewProps): React.JSX.Element {
+  const t = useT();
   const project = useProject();
   const datasetId = datasetFor(p.tab, project);
-  if (datasetId === null) return <div className="tw-empty">Import a file before saving or running a recipe.</div>;
+  if (datasetId === null)
+    return <div className="tw-empty">{t('Import a file before saving or running a recipe.')}</div>;
   return <Recipes engine={p.engine} datasetId={datasetId} />;
 }
 
 function Recipes(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX.Element {
+  const t = useT();
   const { engine, datasetId } = p;
   const project = useProject();
   const readOnly = useWorkbench((s) => s.project?.readOnly === true);
@@ -60,8 +63,8 @@ function Recipes(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX.E
   const runRecipe = async () => {
     if (file === null || plan === null) return;
     const why = await reason.ask(
-      `Run the recipe "${plan.recipe.name}" v${plan.recipe.version}`,
-      'Next period, same processing',
+      t('Run the recipe "{name}" v{version}', { name: plan.recipe.name, version: plan.recipe.version }),
+      t('Next period, same processing'),
     );
     if (why === null) return;
     setBusy(true);
@@ -69,7 +72,7 @@ function Recipes(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX.E
     try {
       store.showError(null);
       const handle = await engine.applyRecipe(datasetId, input(file), why);
-      store.trackJob(handle, `Recipe ${plan.recipe.name}`);
+      store.trackJob(handle, t('Recipe {name}', { name: plan.recipe.name }));
       setRun(await engine.awaitJob<RecipeRun>(handle));
       setPlan(null);
     } catch (e) {
@@ -96,23 +99,23 @@ function Recipes(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX.E
     useWorkbench.getState().openTab({
       id: `issues-${datasetId}`,
       kind: 'issues',
-      title: `Issues ${summary?.name ?? datasetId}`,
+      title: t('Issues {dataset}', { dataset: summary?.name ?? datasetId }),
       datasetId,
     });
 
   return (
     <div className="tw-view tw-recipes-view" data-testid={TID.recipesView}>
       <div className="tw-view-toolbar">
-        <strong className="tw-view-title">Recipes · {summary?.name ?? datasetId}</strong>
-        <span className="tw-view-meta">steps from Check to Export, saved as a .twr file without data</span>
+        <strong className="tw-view-title">{t('Recipes · {dataset}', { dataset: summary?.name ?? datasetId })}</strong>
+        <span className="tw-view-meta">{t('steps from Check to Export, saved as a .twr file without data')}</span>
       </div>
       <div className="tw-import-body">
         <section className="tw-section" aria-labelledby="rcp-run">
           <h3 id="rcp-run" className="tw-section-title">
-            Run a recipe on this dataset
+            {t('Run a recipe on this dataset')}
           </h3>
           <label className="tw-inline-field">
-            Recipe file
+            {t('Recipe file')}
             <input
               type="file"
               accept=".twr,application/json"
@@ -130,20 +133,24 @@ function Recipes(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX.E
               disabled={busy || readOnly || !plan.fits}
               onClick={() => void runRecipe()}
             >
-              Run recipe
+              {t('Run recipe')}
             </button>
           )}
           {run !== null && <RunResult run={run} onIssues={openIssues} />}
         </section>
         <section className="tw-section" aria-labelledby="rcp-save">
           <h3 id="rcp-save" className="tw-section-title">
-            Save this dataset as a recipe
+            {t('Save this dataset as a recipe')}
           </h3>
           <p className="tw-hint">
-            {summary?.steps.length ?? 0} steps,{' '}
-            {project?.rulePacks.length === 0 ? 'not checked yet' : 'the rule packs it was checked with'}, and the issues
-            found, as rule IDs, column names and counts. No values are saved. Saving again under the name of the recipe
-            last run here gives its next version.
+            {t(
+              '{count, plural, one {# step} other {# steps}}, {checks}, and the issues found, as rule IDs, column names and counts. No values are saved. Saving again under the name of the recipe last run here gives its next version.',
+              {
+                count: summary?.steps.length ?? 0,
+                checks:
+                  project?.rulePacks.length === 0 ? t('not checked yet') : t('the rule packs it was checked with'),
+              },
+            )}
           </p>
           <form
             className="tw-template-form"
@@ -153,26 +160,26 @@ function Recipes(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX.E
             }}
           >
             <label className="tw-inline-field">
-              Recipe name
+              {t('Recipe name')}
               <input
                 data-testid={TID.recipeName}
                 value={name}
                 maxLength={200}
-                placeholder="e.g. Monthly well report"
+                placeholder={t('e.g. Monthly well report')}
                 onChange={(e) => setName(e.target.value)}
               />
             </label>
             <label className="tw-inline-field">
-              Export
+              {t('Export')}
               <select
                 data-testid={TID.recipeExport}
                 value={profile}
                 onChange={(e) => setProfile(e.target.value as ExportProfileId | '')}
               >
-                <option value="">None</option>
+                <option value="">{t('None')}</option>
                 {PROFILES.map((x) => (
                   <option key={x.id} value={x.id}>
-                    {x.label}
+                    {t(x.label)}
                   </option>
                 ))}
               </select>
@@ -180,7 +187,7 @@ function Recipes(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX.E
             {profile === 'csv' && (
               <label className="tw-card-option">
                 <input type="checkbox" checked={neutralize} onChange={(e) => setNeutralize(e.target.checked)} />
-                Neutralise formulas
+                {t('Neutralise formulas')}
               </label>
             )}
             <button
@@ -189,7 +196,7 @@ function Recipes(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX.E
               data-testid={TID.recipeSave}
               disabled={busy || name.trim() === ''}
             >
-              Save recipe…
+              {t('Save recipe…')}
             </button>
           </form>
         </section>
@@ -200,23 +207,32 @@ function Recipes(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX.E
 }
 
 function Plan(p: { plan: RecipePlan }): React.JSX.Element {
+  const t = useT();
   const { plan } = p;
   const r = plan.recipe;
   return (
     <div className="tw-recipe-plan" data-testid={TID.recipePlan}>
       <p>
-        <strong>{r.name}</strong> version {r.version}, saved {r.savedAt.slice(0, 10)} by {r.savedBy}.{' '}
+        {richText(
+          t('<b>{name}</b> version {version}, saved {date} by {who}.', {
+            name: r.name,
+            version: r.version,
+            date: r.savedAt.slice(0, 10),
+            who: r.savedBy,
+          }),
+          { b: (inner) => <strong>{inner}</strong> },
+        )}{' '}
         {r.check === null
-          ? 'Runs no checks.'
-          : `Checks with ${r.check.packs.map((x) => `${x.id} ${x.version}`).join(' and ')}.`}{' '}
-        {r.export === null ? '' : `Exports with the ${r.export.profile.toUpperCase()} profile.`}
+          ? t('Runs no checks.')
+          : t('Checks with {packs}.', { packs: formatList(r.check.packs.map((x) => `${x.id} ${x.version}`)) })}{' '}
+        {r.export === null ? '' : t('Exports with the {profile} profile.', { profile: r.export.profile.toUpperCase() })}
       </p>
       {plan.columns.length > 0 && (
         <table className="tw-table">
           <thead>
             <tr>
-              <th scope="col">Recipe column</th>
-              <th scope="col">In this dataset</th>
+              <th scope="col">{t('Recipe column')}</th>
+              <th scope="col">{t('In this dataset')}</th>
             </tr>
           </thead>
           <tbody>
@@ -240,7 +256,7 @@ function Plan(p: { plan: RecipePlan }): React.JSX.Element {
       )}
       {plan.problems.length > 0 && (
         <div className="tw-error-note" role="alert">
-          The recipe cannot run on this dataset:
+          {t('The recipe cannot run on this dataset:')}
           <ul>
             {plan.problems.map((x, i) => (
               <li key={i}>{x}</li>
@@ -253,21 +269,39 @@ function Plan(p: { plan: RecipePlan }): React.JSX.Element {
 }
 
 function RunResult(p: { run: RecipeRun; onIssues(): void }): React.JSX.Element {
+  const t = useT();
   const { run } = p;
   const d = run.delta;
   return (
     <div className="tw-template-note" role="status" data-testid={TID.recipeResult}>
       <span>
-        Ran <strong>{run.name}</strong> v{run.version}: {run.steps.length} {run.steps.length === 1 ? 'step' : 'steps'}
-        {run.checked ? ', checks run' : ''}.{' '}
+        {richText(
+          run.checked
+            ? t('Ran <b>{name}</b> v{version}: {count, plural, one {# step} other {# steps}}, checks run.', {
+                name: run.name,
+                version: run.version,
+                count: run.steps.length,
+              })
+            : t('Ran <b>{name}</b> v{version}: {count, plural, one {# step} other {# steps}}.', {
+                name: run.name,
+                version: run.version,
+                count: run.steps.length,
+              }),
+          { b: (inner) => <strong>{inner}</strong> },
+        )}{' '}
         {d === null
           ? ''
-          : `${formatCount(d.new)} new, ${formatCount(d.changed)} changed and ${formatCount(d.unchanged)} unchanged issues since the recipe was saved; ${formatCount(d.resolved.length)} no longer found.`}
-        {run.export === null ? '' : ` Export with the ${run.export.profile.toUpperCase()} profile next.`}
+          : t(
+              '{new} new, {changed} changed and {unchanged} unchanged issues since the recipe was saved; {resolved} no longer found.',
+              { new: d.new, changed: d.changed, unchanged: d.unchanged, resolved: d.resolved.length },
+            )}
+        {run.export === null
+          ? ''
+          : ` ${t('Export with the {profile} profile next.', { profile: run.export.profile.toUpperCase() })}`}
       </span>
       {run.checked && (
         <button type="button" className="tw-link" data-testid={TID.recipeIssues} onClick={p.onIssues}>
-          Review new and changed issues
+          {t('Review new and changed issues')}
         </button>
       )}
     </div>

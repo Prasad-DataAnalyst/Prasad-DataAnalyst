@@ -31,9 +31,21 @@ export interface LocaleInfo {
 }
 
 export const LOCALES: readonly LocaleInfo[] = [
-  { id: 'en', name: 'English', dir: 'ltr', formats: 'en' },
-  { id: 'en-XA', name: 'Pseudo-accented English (checks translation)', dir: 'ltr', formats: 'en', pseudo: 'accents' },
-  { id: 'ar-XB', name: 'Pseudo right-to-left English (checks mirroring)', dir: 'rtl', formats: 'en', pseudo: 'bidi' },
+  { id: 'en', name: 'English', dir: 'ltr', formats: 'en-GB' },
+  {
+    id: 'en-XA',
+    name: 'Pseudo-accented English (checks translation)',
+    dir: 'ltr',
+    formats: 'en-GB',
+    pseudo: 'accents',
+  },
+  {
+    id: 'ar-XB',
+    name: 'Pseudo right-to-left English (checks mirroring)',
+    dir: 'rtl',
+    formats: 'en-GB',
+    pseudo: 'bidi',
+  },
 ];
 
 export const DEFAULT_LOCALE = 'en';
@@ -304,6 +316,18 @@ export function translate(locale: LocaleInfo, message: string, params: Params = 
   return locale.pseudo === 'accents' ? `[${text}]` : text;
 }
 
+const listFormats = new Map<string, Intl.ListFormat>();
+
+/** Items joined as the locale writes a list: "a, b and c" in British English, "a, b y c" in Spanish. */
+export function formatListFor(locale: LocaleInfo, items: readonly string[]): string {
+  let f = listFormats.get(locale.formats);
+  if (f === undefined) {
+    f = new Intl.ListFormat(locale.formats, { type: 'conjunction', style: 'long' });
+    listFormats.set(locale.formats, f);
+  }
+  return f.format(items);
+}
+
 export function translator(locale: string | LocaleInfo): Translate {
   const info = typeof locale === 'string' ? localeInfo(locale) : locale;
   return (message, params) => translate(info, message, params);
@@ -325,3 +349,8 @@ export function currentLocale(): LocaleInfo {
 
 /** The message in the language in use. Components use `useT`, so they draw again when it changes. */
 export const t: Translate = (message, params) => translate(current, message, params);
+
+/** Items joined as a list in the language in use. */
+export function formatList(items: readonly string[]): string {
+  return formatListFor(current, items);
+}

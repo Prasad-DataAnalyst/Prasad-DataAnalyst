@@ -9,7 +9,17 @@ import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { EngineClient, hostTransport, workerTransport, type EngineHost, type EngineInfo } from '@tw/engine-api';
 import type { EngineErrorData, ProjectOpenReport, RecoveryInfo, UserProfile } from '@tw/model';
-import { AppShell, lastProfile, loadProfiles, rememberProfile, toErrorData, useWorkbench } from '@tw/ui-shell';
+import {
+  AppShell,
+  lastProfile,
+  loadProfiles,
+  rememberProfile,
+  toErrorData,
+  useWorkbench,
+  useT,
+  richText,
+  t,
+} from '@tw/ui-shell';
 import { ProfileSetupDialog, SHELL_VIEWS, defaultCommands, openDialog } from '@tw/ui-views';
 import { checkProtocol } from './protocol';
 
@@ -120,7 +130,7 @@ function App(p: { engine: EngineClient; info: EngineInfo; edition: Edition }): R
       await p.engine.setProfile(profile);
       useWorkbench.getState().setUser(profile);
       if (profile.role === 'Analyst') {
-        const summary = await p.engine.newProject({ name: 'Untitled project', profile });
+        const summary = await p.engine.newProject({ name: t('Untitled project'), profile });
         if (live) useWorkbench.getState().setProject(summary);
       }
       if (live) setReady(true);
@@ -191,7 +201,7 @@ function App(p: { engine: EngineClient; info: EngineInfo; edition: Edition }): R
     return (
       <div className="tw-app tw-start" data-theme={theme} data-density={density} role="status">
         <p className="tw-empty">
-          Starting the Tracewell engine ({p.info.name} {p.info.version})…
+          {t('Starting the Tracewell engine ({engine} {version})…', { engine: p.info.name, version: p.info.version })}
         </p>
       </div>
     );
@@ -205,19 +215,25 @@ function RecoveryPrompt(p: {
   onRecover(): void;
   onDiscard(): void;
 }): React.JSX.Element {
+  const t = useT();
   const { info } = p;
-  const when = `${info.updatedAt.slice(0, 16).replace('T', ' ')} UTC`;
+  const when = t('{time} UTC', { time: info.updatedAt.slice(0, 16).replace('T', ' ') });
   return (
     <section className="tw-recovery" role="alertdialog" aria-labelledby="tw-recovery-title" data-testid="tw-recovery">
-      <h2 id="tw-recovery-title">Unsaved work was found</h2>
+      <h2 id="tw-recovery-title">{t('Unsaved work was found')}</h2>
       <p>
-        Tracewell closed before <strong>{info.name}</strong> was saved. The last session recorded{' '}
-        {info.unsaved === 1 ? '1 change' : `${info.unsaved} changes`} that are in no saved project file, the last at{' '}
-        {when}.
+        {richText(
+          t(
+            'Tracewell closed before <b>{name}</b> was saved. The last session recorded {count, plural, one {# change} other {# changes}} that are in no saved project file, the last at {time}.',
+            { name: info.name, count: info.unsaved, time: when },
+          ),
+          { b: (inner) => <strong>{inner}</strong> },
+        )}
       </p>
       <p className="tw-muted">
-        Recovering rebuilds the project from its original files and its audit log, exactly as it was. Discarding deletes
-        that work for good.
+        {t(
+          'Recovering rebuilds the project from its original files and its audit log, exactly as it was. Discarding deletes that work for good.',
+        )}
       </p>
       <div className="tw-recovery-actions">
         <button
@@ -227,10 +243,10 @@ function RecoveryPrompt(p: {
           onClick={p.onRecover}
           data-testid="tw-recovery-recover"
         >
-          {p.busy ? 'Recovering…' : 'Recover the project'}
+          {p.busy ? t('Recovering…') : t('Recover the project')}
         </button>
         <button type="button" disabled={p.busy} onClick={p.onDiscard} data-testid="tw-recovery-discard">
-          Discard and start a new project
+          {t('Discard and start a new project')}
         </button>
       </div>
     </section>
@@ -242,7 +258,7 @@ function StartError(p: { error: EngineErrorData }): React.JSX.Element {
     <div className="tw-app tw-start" role="alert">
       <div className="tw-error-banner">
         <div>
-          <strong>Tracewell could not start: {p.error.message}</strong>
+          <strong>{t('Tracewell could not start: {message}', { message: p.error.message })}</strong>
           <div>{p.error.fix}</div>
         </div>
       </div>

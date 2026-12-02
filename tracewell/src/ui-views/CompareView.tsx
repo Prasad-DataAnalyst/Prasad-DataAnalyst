@@ -5,7 +5,7 @@
  */
 import { useEffect, useState } from 'react';
 import type { CellValue, Comparison, CompareSide, DatasetId, TableSchema } from '@tw/model';
-import { formatCount, useWorkbench, type CentreViewProps } from '@tw/ui-shell';
+import { formatCount, useWorkbench, type CentreViewProps, useT } from '@tw/ui-shell';
 import { attempt, datasetFor, useProject } from './hooks';
 import { TID } from './testids';
 
@@ -44,13 +44,14 @@ function sideRequest(f: SideForm): CompareSide | null {
 }
 
 function SidePicker(p: { label: string; side: 'left' | 'right'; form: SideForm; onChange(f: SideForm): void }) {
+  const t = useT();
   const datasets = useProject()?.datasets ?? [];
   const { form } = p;
   return (
     <fieldset className="tw-compare-side">
       <legend>{p.label}</legend>
       <label className="tw-field">
-        <span>Dataset</span>
+        <span>{t('Dataset')}</span>
         <select
           data-testid={TID.compareDataset(p.side)}
           value={form.datasetId ?? ''}
@@ -64,19 +65,19 @@ function SidePicker(p: { label: string; side: 'left' | 'right'; form: SideForm; 
         </select>
       </label>
       <label className="tw-field">
-        <span>Stage</span>
+        <span>{t('Stage')}</span>
         <select
           data-testid={TID.compareStage(p.side)}
           value={form.stage}
           onChange={(e) => p.onChange({ ...form, stage: e.target.value as 'working' | 'output' })}
         >
-          <option value="working">Working (all rows)</option>
-          <option value="output">Output (after filters and selection)</option>
+          <option value="working">{t('Working (all rows)')}</option>
+          <option value="output">{t('Output (after filters and selection)')}</option>
         </select>
       </label>
       <div className="tw-compare-period">
         <label className="tw-field">
-          <span>Period from</span>
+          <span>{t('Period from')}</span>
           <input
             type="date"
             data-testid={TID.comparePeriod(p.side, 'from')}
@@ -85,7 +86,7 @@ function SidePicker(p: { label: string; side: 'left' | 'right'; form: SideForm; 
           />
         </label>
         <label className="tw-field">
-          <span>to (inclusive)</span>
+          <span>{t('to (inclusive)')}</span>
           <input
             type="date"
             data-testid={TID.comparePeriod(p.side, 'to')}
@@ -99,6 +100,7 @@ function SidePicker(p: { label: string; side: 'left' | 'right'; form: SideForm; 
 }
 
 export function CompareView(p: CentreViewProps): React.JSX.Element {
+  const t = useT();
   const { engine } = p;
   const project = useProject();
   const datasets = project?.datasets ?? [];
@@ -140,7 +142,7 @@ export function CompareView(p: CentreViewProps): React.JSX.Element {
     setBusy(true);
     const done = await attempt(async () => {
       const h = await engine.compareDatasets({ left: l, right: r, key: key.filter((k) => names.includes(k)), totals });
-      useWorkbench.getState().trackJob(h, 'Compare');
+      useWorkbench.getState().trackJob(h, t('Compare'));
       return engine.awaitJob<Comparison>(h);
     });
     setBusy(false);
@@ -150,15 +152,17 @@ export function CompareView(p: CentreViewProps): React.JSX.Element {
   return (
     <div className="tw-view tw-compare-view" data-testid={TID.compareView}>
       <div className="tw-view-toolbar">
-        <strong className="tw-view-title">Compare</strong>
-        <span className="tw-view-meta">two datasets, two stages or two periods, side by side; nothing is recorded</span>
+        <strong className="tw-view-title">{t('Compare')}</strong>
+        <span className="tw-view-meta">
+          {t('two datasets, two stages or two periods, side by side; nothing is recorded')}
+        </span>
       </div>
       <div className="tw-compare-form">
-        <SidePicker label="Left" side="left" form={left} onChange={setLeft} />
-        <SidePicker label="Right" side="right" form={right} onChange={setRight} />
+        <SidePicker label={t('Left')} side="left" form={left} onChange={setLeft} />
+        <SidePicker label={t('Right')} side="right" form={right} onChange={setRight} />
         <fieldset className="tw-compare-side" data-testid={TID.compareKey}>
-          <legend>Match rows by</legend>
-          {names.length === 0 && <p className="tw-muted">The two sides have no column in common.</p>}
+          <legend>{t('Match rows by')}</legend>
+          {names.length === 0 && <p className="tw-muted">{t('The two sides have no column in common.')}</p>}
           {names.map((n) => (
             <label key={n} className="tw-radio">
               <input
@@ -170,7 +174,7 @@ export function CompareView(p: CentreViewProps): React.JSX.Element {
             </label>
           ))}
           <p className="tw-hint">
-            With no key, rows of one dataset match as the same rows, and rows of two datasets by position.
+            {t('With no key, rows of one dataset match as the same rows, and rows of two datasets by position.')}
           </p>
           <label className="tw-radio">
             <input
@@ -179,7 +183,7 @@ export function CompareView(p: CentreViewProps): React.JSX.Element {
               checked={totals}
               onChange={(e) => setTotals(e.target.checked)}
             />{' '}
-            Compare totals (row counts and sums per key)
+            {t('Compare totals (row counts and sums per key)')}
           </label>
         </fieldset>
       </div>
@@ -191,7 +195,7 @@ export function CompareView(p: CentreViewProps): React.JSX.Element {
           disabled={busy || left.datasetId === null || right.datasetId === null}
           onClick={() => void run()}
         >
-          {busy ? 'Comparing…' : 'Compare'}
+          {busy ? t('Comparing…') : t('Compare')}
         </button>
       </div>
       {result !== null && <ComparisonResult result={result} />}
@@ -200,29 +204,41 @@ export function CompareView(p: CentreViewProps): React.JSX.Element {
 }
 
 function ComparisonResult(p: { result: Comparison }): React.JSX.Element {
+  const t = useT();
   const r = p.result;
-  const side = (s: Comparison['left']) =>
-    `${s.name} (${s.stage}${s.period === null ? '' : `, ${s.period.from.slice(0, 10)} to before ${s.period.to.slice(0, 10)}`}): ${formatCount(s.rows)} ${r.totals ? 'groups' : 'rows'}`;
+  const side = (s: Comparison['left']) => {
+    const stage = s.stage === 'working' ? t('working data') : t('output');
+    const what =
+      s.period === null
+        ? stage
+        : t('{stage}, {from} to before {to}', {
+            stage,
+            from: s.period.from.slice(0, 10),
+            to: s.period.to.slice(0, 10),
+          });
+    const count = r.totals
+      ? t('{count, plural, one {# group} other {# groups}}', { count: s.rows })
+      : t('{count, plural, one {# row} other {# rows}}', { count: s.rows });
+    return t('{dataset} ({what}): {count}', { dataset: s.name, what, count });
+  };
   return (
-    <section className="tw-compare-result" aria-label="Comparison">
-      <p className="tw-muted">
-        Left: {side(r.left)}. Right: {side(r.right)}.
-      </p>
+    <section className="tw-compare-result" aria-label={t('Comparison')}>
+      <p className="tw-muted">{t('Left: {left}. Right: {right}.', { left: side(r.left), right: side(r.right) })}</p>
       <ul className="tw-compare-summary" data-testid={TID.compareSummary}>
         {r.summary.map((line) => (
           <li key={line}>{line}</li>
         ))}
       </ul>
-      <h3 className="tw-prop-subtitle">Columns</h3>
+      <h3 className="tw-prop-subtitle">{t('Columns')}</h3>
       <div className="tw-table-scroll">
-        <table className="tw-table" aria-label="Compared columns">
+        <table className="tw-table" aria-label={t('Compared columns')}>
           <thead>
             <tr>
-              <th scope="col">Column</th>
-              <th scope="col">Left</th>
-              <th scope="col">Right</th>
+              <th scope="col">{t('Column')}</th>
+              <th scope="col">{t('Left')}</th>
+              <th scope="col">{t('Right')}</th>
               <th scope="col" className="tw-num">
-                Differing
+                {t('Differing')}
               </th>
             </tr>
           </thead>
@@ -241,31 +257,44 @@ function ComparisonResult(p: { result: Comparison }): React.JSX.Element {
         </table>
       </div>
       <h3 className="tw-prop-subtitle">
-        Differences ({formatCount(r.changedCells + r.onlyLeft + r.onlyRight)}
-        {r.truncated ? `, the first ${formatCount(r.differences.length)} listed` : ''})
+        {r.truncated
+          ? t('Differences ({count}, the first {listed} listed)', {
+              count: r.changedCells + r.onlyLeft + r.onlyRight,
+              listed: r.differences.length,
+            })
+          : t('Differences ({count})', { count: r.changedCells + r.onlyLeft + r.onlyRight })}
       </h3>
       <div className="tw-table-scroll">
-        <table className="tw-table" data-testid={TID.compareDifferences} aria-label="Differences">
+        <table className="tw-table" data-testid={TID.compareDifferences} aria-label={t('Differences')}>
           <thead>
             <tr>
-              <th scope="col">Difference</th>
-              <th scope="col">Row</th>
-              <th scope="col">Column</th>
-              <th scope="col">Left</th>
-              <th scope="col">Right</th>
-              <th scope="col">Why</th>
+              <th scope="col">{t('Difference')}</th>
+              <th scope="col">{t('Row')}</th>
+              <th scope="col">{t('Column')}</th>
+              <th scope="col">{t('Left')}</th>
+              <th scope="col">{t('Right')}</th>
+              <th scope="col">{t('Why')}</th>
             </tr>
           </thead>
           <tbody>
             {r.differences.map((d, i) => (
               <tr key={i} data-kind={d.kind}>
                 <td>
-                  {d.kind === 'changed' ? 'Changed' : d.kind === 'only_left' ? 'Only on the left' : 'Only on the right'}
+                  {d.kind === 'changed'
+                    ? t('Changed')
+                    : d.kind === 'only_left'
+                      ? t('Only on the left')
+                      : t('Only on the right')}
                 </td>
                 <td>
                   {d.key.length > 0
                     ? d.key.map(cellText).join(', ')
-                    : `${d.leftRow === null ? '' : `left ${d.leftRow + 1}`}${d.leftRow !== null && d.rightRow !== null ? ' · ' : ''}${d.rightRow === null ? '' : `right ${d.rightRow + 1}`}`}
+                    : [
+                        d.leftRow === null ? null : t('left {row}', { row: d.leftRow + 1 }),
+                        d.rightRow === null ? null : t('right {row}', { row: d.rightRow + 1 }),
+                      ]
+                        .filter((x) => x !== null)
+                        .join(' · ')}
                 </td>
                 <td>{d.column ?? ''}</td>
                 <td>{cellText(d.left)}</td>
