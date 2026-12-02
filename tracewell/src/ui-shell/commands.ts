@@ -53,6 +53,42 @@ function parseShortcut(s: string): Chord {
   return { key, ctrl: parts.includes('ctrl'), shift: parts.includes('shift'), alt: parts.includes('alt') };
 }
 
+/** What a key was pressed in, as far as typing goes. */
+export interface KeyTarget {
+  tagName: string;
+  type?: string;
+  isContentEditable?: boolean;
+}
+
+const TAKES_NO_TYPING = new Set([
+  'button',
+  'checkbox',
+  'color',
+  'file',
+  'hidden',
+  'image',
+  'radio',
+  'range',
+  'reset',
+  'submit',
+]);
+
+/**
+ * Whether a key belongs to the field it was pressed in. In a field that takes typing, Ctrl+Z and
+ * Ctrl+Y (and Ctrl+Shift+Z) undo and redo the typing, as they do everywhere else, so the project's
+ * Undo and Redo do not take them there.
+ */
+export function fieldKeepsKey(
+  e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey'>,
+  target: KeyTarget | null,
+): boolean {
+  const key = e.key.toLowerCase();
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || (key !== 'z' && key !== 'y') || target === null) return false;
+  if (target.isContentEditable === true) return true;
+  const tag = target.tagName.toLowerCase();
+  return tag === 'textarea' || (tag === 'input' && !TAKES_NO_TYPING.has((target.type ?? 'text').toLowerCase()));
+}
+
 export function matchShortcut(
   e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'>,
 ): Command | undefined {

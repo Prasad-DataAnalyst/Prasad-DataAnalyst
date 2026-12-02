@@ -8,13 +8,29 @@ export function reasonLength(text: string): number {
   return text.replace(/\s/g, '').length;
 }
 
-export function ReasonDialog(p: {
-  open: boolean;
+interface ReasonRequest {
   title: string;
   suggestion?: string;
   onSubmit(reason: string): void;
   onCancel(): void;
-}): React.JSX.Element | null {
+}
+
+export function ReasonDialog(p: ReasonRequest & { open: boolean }): React.JSX.Element | null {
+  if (!p.open) return null;
+  // Mounted afresh for each request, so the field starts from the suggestion before it is shown,
+  // never with the reason given the time before (a reset after showing it lost what was typed).
+  return (
+    <OpenReasonDialog
+      key={`${p.title}\n${p.suggestion ?? ''}`}
+      title={p.title}
+      {...(p.suggestion === undefined ? {} : { suggestion: p.suggestion })}
+      onSubmit={p.onSubmit}
+      onCancel={p.onCancel}
+    />
+  );
+}
+
+function OpenReasonDialog(p: ReasonRequest): React.JSX.Element {
   const [text, setText] = useState(p.suggestion ?? '');
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -22,16 +38,9 @@ export function ReasonDialog(p: {
 
   useEffect(() => {
     const dialog = ref.current;
-    if (dialog === null) return;
-    if (p.open && !dialog.open) {
-      setText(p.suggestion ?? '');
-      dialog.showModal();
-    } else if (!p.open && dialog.open) {
-      dialog.close();
-    }
-  }, [p.open, p.suggestion]);
+    if (dialog !== null && !dialog.open) dialog.showModal();
+  }, []);
 
-  if (!p.open) return null;
   const valid = reasonLength(text) >= MIN_REASON_LENGTH;
   return (
     <dialog

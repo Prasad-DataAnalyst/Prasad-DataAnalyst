@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { clearCommands, getCommands, matchShortcut, registerCommands, type Command } from './commands';
+import { clearCommands, fieldKeepsKey, getCommands, matchShortcut, registerCommands, type Command } from './commands';
 import { createWorkbenchStore } from './store';
 
 const needsProject = (s: { project: unknown }) => s.project !== null;
@@ -68,5 +68,29 @@ describe('command registry', () => {
     expect(getCommands().filter((c) => c.id === 'file.save')).toHaveLength(1);
     expect(matchShortcut(key('s', { ctrlKey: true }))).toBeUndefined();
     expect(matchShortcut(key('s', { ctrlKey: true, shiftKey: true }))?.label).toBe('Save as');
+  });
+});
+
+describe('fieldKeepsKey', () => {
+  const text = { tagName: 'INPUT', type: 'text' };
+
+  it('leaves undo and redo to a field that takes typing', () => {
+    expect(fieldKeepsKey(key('z', { ctrlKey: true }), text)).toBe(true);
+    expect(fieldKeepsKey(key('y', { ctrlKey: true }), text)).toBe(true);
+    expect(fieldKeepsKey(key('Z', { ctrlKey: true, shiftKey: true }), text)).toBe(true);
+    expect(fieldKeepsKey(key('z', { metaKey: true }), { tagName: 'TEXTAREA' })).toBe(true);
+    expect(fieldKeepsKey(key('z', { ctrlKey: true }), { tagName: 'INPUT' })).toBe(true);
+    expect(fieldKeepsKey(key('y', { ctrlKey: true }), { tagName: 'INPUT', type: 'number' })).toBe(true);
+    expect(fieldKeepsKey(key('y', { ctrlKey: true }), { tagName: 'DIV', isContentEditable: true })).toBe(true);
+  });
+
+  it('keeps every other shortcut, and undo and redo outside such a field, for the application', () => {
+    expect(fieldKeepsKey(key('s', { ctrlKey: true }), text)).toBe(false);
+    expect(fieldKeepsKey(key('z'), text)).toBe(false);
+    expect(fieldKeepsKey(key('z', { ctrlKey: true, altKey: true }), text)).toBe(false);
+    expect(fieldKeepsKey(key('z', { ctrlKey: true }), { tagName: 'INPUT', type: 'checkbox' })).toBe(false);
+    expect(fieldKeepsKey(key('z', { ctrlKey: true }), { tagName: 'SELECT' })).toBe(false);
+    expect(fieldKeepsKey(key('y', { ctrlKey: true }), { tagName: 'BUTTON' })).toBe(false);
+    expect(fieldKeepsKey(key('z', { ctrlKey: true }), null)).toBe(false);
   });
 });

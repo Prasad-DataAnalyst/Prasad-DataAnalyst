@@ -55,3 +55,27 @@ test('checks, review decisions, undo and lineage on csv_well_daily_golden.csv', 
   await expect(lineage).toContainText('cell.edit');
   await expect(lineage).toContainText('Gauge re-read');
 });
+
+test('a reason prompt opens empty, never with the reason given the time before', async ({ app, page }) => {
+  await app.open();
+  await app.importFixture('csv_well_daily_golden.csv');
+  await app.editCell(0, 'Pressure', '1860.5', 'Gauge re-read');
+  // What the reason field holds at the moment each prompt is shown.
+  await page.evaluate(() => {
+    const shown: string[] = [];
+    (window as unknown as { __shown: string[] }).__shown = shown;
+    const showModal = HTMLDialogElement.prototype.showModal;
+    HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
+      shown.push(this.querySelector('textarea')?.value ?? '');
+      showModal.call(this);
+    };
+  });
+  await (await app.cell(1, 'Pressure')).click();
+  await page.keyboard.press('Enter');
+  await page.getByTestId('tw-cell-editor').fill('1900');
+  await page.getByTestId('tw-cell-editor').press('Enter');
+  await expect(page.getByTestId('tw-reason-input')).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { __shown: string[] }).__shown)).toEqual(['']);
+  await app.giveReason('Gauge re-read');
+  await expect(await app.cell(1, 'Pressure')).toHaveClass(/tw-cell-edited/);
+});

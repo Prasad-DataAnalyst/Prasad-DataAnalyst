@@ -8,7 +8,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Group, Panel, Separator, type GroupImperativeHandle } from 'react-resizable-panels';
 import type { EngineClient } from '@tw/engine-api';
 import { CommandPalette } from './CommandPalette';
-import { getCommands, matchShortcut, registerCommands, type Command, type CommandContext } from './commands';
+import {
+  fieldKeepsKey,
+  getCommands,
+  matchShortcut,
+  registerCommands,
+  type Command,
+  type CommandContext,
+} from './commands';
 import { Announcer } from './Announcer';
 import { AboutDialog, ErrorBanner, ReasonDialog } from './dialogs';
 import { EngineProvider, toErrorData } from './engine-context';
@@ -233,6 +240,7 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
         cycleRegion(rootRef.current, e.shiftKey ? -1 : 1);
         return;
       }
+      if (fieldKeepsKey(e, e.target instanceof HTMLElement ? e.target : null)) return;
       const c = matchShortcut(e);
       if (c !== undefined) {
         e.preventDefault();
