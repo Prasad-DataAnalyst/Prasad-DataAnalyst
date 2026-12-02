@@ -6,11 +6,31 @@ export type { CentreTab, CentreTabKind, Selection, Stage, StageState } from './t
 export { STAGES, STAGE_LABELS } from './types';
 export { stageStates } from './stages';
 export type { TrackedJob, WorkbenchState } from './store';
-export { activeDataset, createWorkbenchStore, loadPrefs, PREFS_KEY, roleOf, useWorkbench } from './store';
-export { LEGACY_PROFILE_KEY, PROFILES_KEY, ROLE_TEXT, lastProfile, loadProfiles, rememberProfile } from './profiles';
+export {
+  activeDataset,
+  createWorkbenchStore,
+  loadPrefs,
+  PREFS_KEY,
+  roleOf,
+  useDirection,
+  useT,
+  useWorkbench,
+} from './store';
+export {
+  LEGACY_PROFILE_KEY,
+  PROFILES_KEY,
+  ROLE_NAMES,
+  ROLE_TEXT,
+  lastProfile,
+  loadProfiles,
+  rememberProfile,
+} from './profiles';
 export type { Command, CommandContext } from './commands';
 export { clearCommands, getCommands, matchShortcut, registerCommands } from './commands';
 export { formatCell, formatCount, cellTooltip } from './format';
+export type { Direction, LocaleInfo, Params, Translate } from './i18n';
+export { DEFAULT_LOCALE, LOCALES, currentLocale, localeInfo, msg, t, translate, translator } from './i18n';
+export { richText } from './rich';
 export { EngineProvider, toErrorData, useEngine, useEngineEvents, useJob } from './engine-context';
 export { AboutDialog, ErrorBanner, ReasonDialog, SbomLinks, reasonLength } from './dialogs';
 export type { Library } from './licences';

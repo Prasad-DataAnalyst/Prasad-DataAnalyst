@@ -28,6 +28,7 @@
     "check:hygiene": "node scripts/check-hygiene.mjs",
     "check:licences": "node scripts/check-licences.mjs",
     "check:sbom": "node scripts/sbom.mjs",
+    "i18n:template": "node scripts/i18n-messages.mjs --write",
     "sbom:desktop": "node scripts/sbom.mjs --edition desktop --out dist",
     "test": "node scripts/test-all.mjs"
   },

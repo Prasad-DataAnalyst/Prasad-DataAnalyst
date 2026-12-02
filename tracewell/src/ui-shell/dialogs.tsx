@@ -2,6 +2,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { MIN_REASON_LENGTH, type EngineErrorData } from '@tw/model';
 import { LIBRARIES, LICENCE_TEXTS_FILE, SBOM_FILE } from './licences';
+import { richText } from './rich';
+import { useT } from './store';
 
 /** Counts non-space characters, the same measure the engine uses to enforce reasons. */
 export function reasonLength(text: string): number {
@@ -31,6 +33,7 @@ export function ReasonDialog(p: ReasonRequest & { open: boolean }): React.JSX.El
 }
 
 function OpenReasonDialog(p: ReasonRequest): React.JSX.Element {
+  const t = useT();
   const [text, setText] = useState(p.suggestion ?? '');
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -63,7 +66,7 @@ function OpenReasonDialog(p: ReasonRequest): React.JSX.Element {
           {p.title}
         </h2>
         <label className="tw-field">
-          <span>Reason (recorded in the audit log)</span>
+          <span>{t('Reason (recorded in the audit log)')}</span>
           <textarea
             autoFocus
             rows={3}
@@ -75,14 +78,16 @@ function OpenReasonDialog(p: ReasonRequest): React.JSX.Element {
           />
         </label>
         <p id={hintId} className="tw-hint">
-          At least {MIN_REASON_LENGTH} characters. Everyone who reviews this project will see it.
+          {t('At least {count} characters. Everyone who reviews this project will see it.', {
+            count: MIN_REASON_LENGTH,
+          })}
         </p>
         <div className="tw-dialog-actions">
           <button type="button" onClick={p.onCancel}>
-            Cancel
+            {t('Cancel')}
           </button>
           <button type="submit" className="tw-primary" disabled={!valid}>
-            Record
+            {t('Record')}
           </button>
         </div>
       </form>
@@ -92,6 +97,7 @@ function OpenReasonDialog(p: ReasonRequest): React.JSX.Element {
 
 /** What went wrong and how to fix it (UI-07), straight from the engine error. */
 export function ErrorBanner(p: { error: EngineErrorData | null; onDismiss(): void }): React.JSX.Element | null {
+  const t = useT();
   if (p.error === null) return null;
   return (
     <div className="tw-error-banner" role="alert">
@@ -99,7 +105,7 @@ export function ErrorBanner(p: { error: EngineErrorData | null; onDismiss(): voi
         <strong>{p.error.message}</strong>
         <div>{p.error.fix}</div>
       </div>
-      <button type="button" aria-label="Dismiss message" onClick={p.onDismiss}>
+      <button type="button" aria-label={t('Dismiss message')} onClick={p.onDismiss}>
         ×
       </button>
     </div>
@@ -111,17 +117,26 @@ export function ErrorBanner(p: { error: EngineErrorData | null; onDismiss(): voi
  * download rather than open, so following a link never leaves the workbench.
  */
 export function SbomLinks(): React.JSX.Element {
+  const t = useT();
   return (
     <p>
-      The{' '}
-      <a href={SBOM_FILE} download data-testid="tw-sbom-link">
-        software bill of materials
-      </a>{' '}
-      (CycloneDX) lists every open-source component in this edition with its version, licence and checksum, and the{' '}
-      <a href={LICENCE_TEXTS_FILE} download data-testid="tw-licence-texts-link">
-        licence texts
-      </a>{' '}
-      give each licence in full.
+      {richText(
+        t(
+          'The <sbom>software bill of materials</sbom> (CycloneDX) lists every open-source component in this edition with its version, licence and checksum, and the <texts>licence texts</texts> give each licence in full.',
+        ),
+        {
+          sbom: (inner) => (
+            <a href={SBOM_FILE} download data-testid="tw-sbom-link">
+              {inner}
+            </a>
+          ),
+          texts: (inner) => (
+            <a href={LICENCE_TEXTS_FILE} download data-testid="tw-licence-texts-link">
+              {inner}
+            </a>
+          ),
+        },
+      )}
     </p>
   );
 }
@@ -135,6 +150,7 @@ export function AboutDialog(p: {
 }): React.JSX.Element | null {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const t = useT();
   useEffect(() => {
     const dialog = ref.current;
     if (dialog === null) return;
@@ -145,18 +161,25 @@ export function AboutDialog(p: {
   return (
     <dialog ref={ref} className="tw-dialog" aria-labelledby={titleId} onClose={p.onClose}>
       <h2 id={titleId} className="tw-dialog-title">
-        About Tracewell
+        {t('About Tracewell')}
       </h2>
       <p>
-        Tracewell Data Workbench {p.appVersion} ({p.edition === 'lite' ? 'Lite edition' : 'Desktop edition'})
+        {t('Tracewell Data Workbench {version} ({edition})', {
+          version: p.appVersion,
+          edition: p.edition === 'lite' ? t('Lite edition') : t('Desktop edition'),
+        })}
       </p>
       <p>
-        Release label: <strong>prototype</strong>. Results are verified by the built-in checks and read-back, but this
-        release has not yet been validated against field data.
+        {richText(
+          t(
+            'Release label: <b>prototype</b>. Results are verified by the built-in checks and read-back, but this release has not yet been validated against field data.',
+          ),
+          { b: (inner) => <strong>{inner}</strong> },
+        )}
       </p>
-      <p>Author and owner: {p.owner}</p>
-      <p>Works offline. Your data never leaves this computer.</p>
-      <h3>Open-source licences</h3>
+      <p>{t('Author and owner: {owner}', { owner: p.owner })}</p>
+      <p>{t('Works offline. Your data never leaves this computer.')}</p>
+      <h3>{t('Open-source licences')}</h3>
       <ul className="tw-licences">
         {LIBRARIES.map((l) => (
           <li key={l.name}>
@@ -167,7 +190,7 @@ export function AboutDialog(p: {
       <SbomLinks />
       <div className="tw-dialog-actions">
         <button type="button" className="tw-primary" autoFocus onClick={p.onClose}>
-          Close
+          {t('Close')}
         </button>
       </div>
     </dialog>

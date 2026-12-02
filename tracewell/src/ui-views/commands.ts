@@ -3,7 +3,7 @@
  * keyboard shortcuts. Theme, density, keyboard shortcuts and About come from the shell itself.
  */
 import type { AuditEntry, DatasetId, DatasetSummary, ProjectOpenReport, SaveResult } from '@tw/model';
-import { activeDataset, roleOf, type Command, type CommandContext, type WorkbenchState } from '@tw/ui-shell';
+import { activeDataset, msg, roleOf, type Command, type CommandContext, type WorkbenchState } from '@tw/ui-shell';
 import { canRedo, heldRedo, newestSeq, redoAction } from './redo';
 import { addPendingImport, openDialog, views } from './store';
 
@@ -66,14 +66,14 @@ export function defaultCommands(): Command[] {
     // File
     {
       id: 'file.new',
-      label: 'New project…',
+      label: msg('New project…'),
       menu: 'file',
       enabled: analyst,
       run: () => openDialog({ kind: 'newProject' }),
     },
     {
       id: 'file.open',
-      label: 'Open project…',
+      label: msg('Open project…'),
       menu: 'file',
       shortcut: 'Ctrl+O',
       enabled: () => true,
@@ -93,7 +93,7 @@ export function defaultCommands(): Command[] {
     },
     {
       id: 'file.save',
-      label: 'Save project',
+      label: msg('Save project'),
       menu: 'file',
       shortcut: 'Ctrl+S',
       enabled: reviewing,
@@ -104,7 +104,7 @@ export function defaultCommands(): Command[] {
     },
     {
       id: 'file.import',
-      label: 'Import file…',
+      label: msg('Import file…'),
       menu: 'file',
       stage: 'import',
       shortcut: 'Ctrl+I',
@@ -119,7 +119,7 @@ export function defaultCommands(): Command[] {
     },
     {
       id: 'file.export',
-      label: 'Export…',
+      label: msg('Export…'),
       menu: 'file',
       stage: 'export',
       shortcut: 'Ctrl+E',
@@ -137,21 +137,21 @@ export function defaultCommands(): Command[] {
     },
     {
       id: 'file.area',
-      label: 'Project area…',
+      label: msg('Project area…'),
       menu: 'file',
       enabled: writable,
       run: () => openDialog({ kind: 'area' }),
     },
     {
       id: 'file.conventions',
-      label: 'Conventions…',
+      label: msg('Conventions…'),
       menu: 'file',
       enabled: writable,
       run: () => openDialog({ kind: 'conventions' }),
     },
     {
       id: 'file.profile',
-      label: 'Switch profile…',
+      label: msg('Switch profile…'),
       menu: 'file',
       enabled: () => true,
       run: () => openDialog({ kind: 'profile' }),
@@ -160,7 +160,7 @@ export function defaultCommands(): Command[] {
     // Review (FR-AUD-04, FR-AUD-05)
     {
       id: 'review.compare',
-      label: 'Compare…',
+      label: msg('Compare…'),
       menu: 'review',
       enabled: anyData,
       run: (ctx) => {
@@ -175,7 +175,7 @@ export function defaultCommands(): Command[] {
     },
     {
       id: 'review.signoff',
-      label: 'Sign off dataset…',
+      label: msg('Sign off dataset…'),
       menu: 'review',
       enabled: signing,
       run: (ctx) => {
@@ -187,7 +187,7 @@ export function defaultCommands(): Command[] {
     // Edit
     {
       id: 'edit.cell',
-      label: 'Edit cell',
+      label: msg('Edit cell'),
       menu: 'edit',
       enabled: hasData,
       run: (ctx) => {
@@ -199,7 +199,7 @@ export function defaultCommands(): Command[] {
     },
     {
       id: 'edit.undo',
-      label: 'Undo last change…',
+      label: msg('Undo last change…'),
       menu: 'edit',
       shortcut: 'Ctrl+Z',
       enabled: writable,
@@ -227,7 +227,7 @@ export function defaultCommands(): Command[] {
     },
     {
       id: 'edit.redo',
-      label: 'Redo last undone change…',
+      label: msg('Redo last undone change…'),
       menu: 'edit',
       shortcut: 'Ctrl+Y',
       enabled: (s) => writable(s) && canRedo(views.get().redo, s.project),
@@ -269,42 +269,42 @@ export function defaultCommands(): Command[] {
     // View: each panel in front of its dock, wherever it is docked, and back from hidden.
     {
       id: 'view.project',
-      label: 'Project panel',
+      label: msg('Project panel'),
       menu: 'view',
       enabled: () => true,
       run: (ctx) => ctx.store.showPanel('project'),
     },
     {
       id: 'view.properties',
-      label: 'Properties panel',
+      label: msg('Properties panel'),
       menu: 'view',
       enabled: () => true,
       run: (ctx) => ctx.store.showPanel('properties'),
     },
     {
       id: 'view.issues',
-      label: 'Issues panel',
+      label: msg('Issues panel'),
       menu: 'view',
       enabled: () => true,
       run: (ctx) => ctx.store.showPanel('issues'),
     },
     {
       id: 'view.log',
-      label: 'Log panel',
+      label: msg('Log panel'),
       menu: 'view',
       enabled: () => true,
       run: (ctx) => ctx.store.showPanel('log'),
     },
     {
       id: 'view.jobs',
-      label: 'Jobs panel',
+      label: msg('Jobs panel'),
       menu: 'view',
       enabled: () => true,
       run: (ctx) => ctx.store.showPanel('jobs'),
     },
     {
       id: 'view.map',
-      label: 'Map',
+      label: msg('Map'),
       menu: 'view',
       enabled: anyData,
       run: (ctx) => {
@@ -315,7 +315,7 @@ export function defaultCommands(): Command[] {
     },
     {
       id: 'view.register',
-      label: 'Issues register',
+      label: msg('Issues register'),
       menu: 'view',
       stage: 'review',
       enabled: anyData,
@@ -334,7 +334,7 @@ export function defaultCommands(): Command[] {
     // Data
     {
       id: 'data.check',
-      label: 'Run checks',
+      label: msg('Run checks'),
       menu: 'data',
       stage: 'check',
       shortcut: 'Ctrl+K',
@@ -348,7 +348,7 @@ export function defaultCommands(): Command[] {
     },
     {
       id: 'data.rulepack',
-      label: 'Install rule-pack…',
+      label: msg('Install rule-pack…'),
       menu: 'data',
       enabled: writable,
       run: async (ctx) => {
@@ -362,7 +362,7 @@ export function defaultCommands(): Command[] {
     },
     {
       id: 'data.templates',
-      label: 'Mapping templates…',
+      label: msg('Mapping templates…'),
       menu: 'data',
       stage: 'import',
       enabled: analyst,
@@ -378,7 +378,7 @@ export function defaultCommands(): Command[] {
     },
     {
       id: 'data.recipes',
-      label: 'Recipes…',
+      label: msg('Recipes…'),
       menu: 'data',
       stage: 'export',
       enabled: (s) => anyData(s) && analyst(s),
@@ -395,7 +395,7 @@ export function defaultCommands(): Command[] {
     },
     {
       id: 'data.convert',
-      label: 'Convert units…',
+      label: msg('Convert units…'),
       menu: 'data',
       stage: 'process',
       enabled: hasData,
@@ -409,7 +409,7 @@ export function defaultCommands(): Command[] {
     },
     {
       id: 'data.transform',
-      label: 'Transform coordinates…',
+      label: msg('Transform coordinates…'),
       menu: 'data',
       stage: 'process',
       enabled: hasData,
@@ -420,7 +420,7 @@ export function defaultCommands(): Command[] {
     },
     {
       id: 'data.calculate',
-      label: 'Calculate column…',
+      label: msg('Calculate column…'),
       menu: 'data',
       enabled: hasData,
       run: (ctx) => {
@@ -430,7 +430,7 @@ export function defaultCommands(): Command[] {
     },
     {
       id: 'data.join',
-      label: 'Join columns…',
+      label: msg('Join columns…'),
       menu: 'data',
       enabled: (s) => hasData(s) && (s.project?.datasets.length ?? 0) > 1,
       run: (ctx) => {
@@ -440,7 +440,7 @@ export function defaultCommands(): Command[] {
     },
     {
       id: 'data.filter',
-      label: 'Filter…',
+      label: msg('Filter…'),
       menu: 'data',
       stage: 'extract',
       enabled: hasData,
@@ -451,7 +451,7 @@ export function defaultCommands(): Command[] {
     },
     {
       id: 'data.columns',
-      label: 'Columns…',
+      label: msg('Columns…'),
       menu: 'data',
       enabled: hasData,
       run: (ctx) => {
@@ -461,7 +461,7 @@ export function defaultCommands(): Command[] {
     },
     {
       id: 'data.resample',
-      label: 'Resample…',
+      label: msg('Resample…'),
       menu: 'data',
       enabled: hasData,
       run: (ctx) => {
@@ -471,7 +471,7 @@ export function defaultCommands(): Command[] {
     },
     {
       id: 'data.contract',
-      label: 'Contract…',
+      label: msg('Contract…'),
       menu: 'data',
       enabled: hasData,
       run: (ctx) => {
@@ -481,7 +481,7 @@ export function defaultCommands(): Command[] {
     },
     {
       id: 'data.exclude',
-      label: 'Exclude rows…',
+      label: msg('Exclude rows…'),
       menu: 'data',
       enabled: hasData,
       run: async (ctx) => {
@@ -515,7 +515,7 @@ export function defaultCommands(): Command[] {
     },
     {
       id: 'data.override',
-      label: 'Override detection…',
+      label: msg('Override detection…'),
       menu: 'data',
       enabled: hasData,
       run: (ctx) => {
@@ -530,7 +530,7 @@ export function defaultCommands(): Command[] {
     // Help
     {
       id: 'help.licences',
-      label: 'Open-source licences',
+      label: msg('Open-source licences'),
       menu: 'help',
       enabled: hasProject,
       run: () => openDialog({ kind: 'licences' }),

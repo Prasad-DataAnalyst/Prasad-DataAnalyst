@@ -1,0 +1,135 @@
+import type { Locator, Page } from '@playwright/test';
+import { expect, test } from './fixtures';
+
+/** Runs a command from its menu, found by what it is rather than by its name in the language in use. */
+async function command(page: Page, id: string): Promise<void> {
+  await page.locator(`[data-menu="${id.split('.')[0] ?? ''}"]`).click();
+  await page.locator(`[data-command="${id}"]`).click();
+}
+
+async function chooseLanguage(page: Page, id: string): Promise<void> {
+  await command(page, 'view.language');
+  const dialog = page.getByTestId('tw-language-dialog');
+  await dialog.getByTestId(`tw-language-${id}`).check();
+  await dialog.getByTestId('tw-language-apply').click();
+  await expect(dialog).toBeHidden();
+}
+
+/** The texts among these that the pseudo-locale did not translate: each message shows in brackets. */
+async function untranslated(items: Locator): Promise<string[]> {
+  const texts = (await items.allInnerTexts()).map((s) => s.trim()).filter((s) => s !== '');
+  return texts.filter((s) => !/^\[[^]*\]$/.test(s));
+}
+
+async function box(l: Locator): Promise<{ x: number; width: number }> {
+  const b = await l.boundingBox();
+  if (b === null) throw new Error('not on screen');
+  return b;
+}
+
+test('every message of the frame goes through the translation, the language is kept, and English returns', async ({
+  app,
+  page,
+}) => {
+  await app.open();
+  await app.importFixture('csv_well_daily_golden.csv');
+  await chooseLanguage(page, 'en-XA');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en-XA');
+  await expect(page.locator('html')).toHaveAttribute('dir', 'ltr');
+  await expect(page.locator('[data-menu="file"]')).toHaveText('[Ƒîîļéé]');
+
+  // The menu bar, every menu, the toolbar, the dock headings and the status bar.
+  expect(await untranslated(page.locator('[data-menu]'))).toEqual([]);
+  for (const menu of ['file', 'edit', 'view', 'data', 'review', 'help']) {
+    await page.locator(`[data-menu="${menu}"]`).click();
+    expect(await untranslated(page.locator('[role="menu"] [data-command] > span')), menu).toEqual([]);
+    await page.keyboard.press('Escape');
+  }
+  expect(await untranslated(page.locator('[data-stage]'))).toEqual([]);
+  expect(await untranslated(page.locator('.tw-toolbar-note'))).toEqual([]);
+  expect(await untranslated(page.locator('.tw-dock-head [role="tab"], .tw-dock-head .tw-pane-title'))).toEqual([]);
+  expect(await untranslated(page.locator('.tw-statusbar > span'))).toEqual([]);
+  expect(await untranslated(page.locator('.tw-tree-item[aria-level="1"] .tw-tree-label'))).toEqual([]);
+
+  // The frame's own dialogs.
+  await command(page, 'help.about');
+  const about = page.locator('dialog[open]');
+  expect(await untranslated(about.locator('h2, h3, p, button'))).toEqual([]);
+  await page.keyboard.press('Escape');
+  await command(page, 'view.arrange');
+  expect(await untranslated(page.locator('dialog[open]').locator('h2, th, option, p, button'))).toEqual([]);
+  await page.keyboard.press('Escape');
+  await command(page, 'help.shortcuts');
+  expect(await untranslated(page.locator('dialog[open]').locator('h2, td:nth-child(2), button'))).toEqual([]);
+  await page.keyboard.press('Escape');
+
+  // The palette finds a command by its translated name.
+  await page.keyboard.press('Control+Shift+P');
+  await page.getByTestId('tw-palette-input').fill('ŕééðöö');
+  await expect(page.locator('[role="option"]').first()).toHaveAttribute('data-command', 'edit.redo');
+  await expect(page.locator('[role="option"]').first()).toContainText('[ÉÉðîîţ] › [Ŕééðöö');
+  await page.keyboard.press('Escape');
+
+  // The language outlasts a reload of the window, and English comes back from the same dialog.
+  await page.reload();
+  await page.getByRole('button', { name: 'Discard and start a new project' }).click();
+  await page.waitForFunction(() => window.__tracewellReady === true);
+  await expect(page.locator('[data-menu="file"]')).toHaveText('[Ƒîîļéé]');
+  await chooseLanguage(page, 'en');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+  await expect(page.locator('[data-menu="file"]')).toHaveText('File');
+});
+
+test('a right-to-left language mirrors the frame, its keys follow the eye, and numbers stay left to right', async ({
+  app,
+  page,
+}) => {
+  await app.open();
+  await app.importFixture('csv_well_daily_golden.csv');
+  await chooseLanguage(page, 'ar-XB');
+  await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'ar-XB');
+
+  // The Project panel's dock is on the right of the views and Properties on the left; the menus
+  // start on the right.
+  const centre = await box(page.locator('[data-region="centre"]'));
+  const project = await box(page.locator('[data-region="left"]'));
+  const properties = await box(page.locator('[data-region="right"]'));
+  expect(project.x).toBeGreaterThan(centre.x);
+  expect(properties.x).toBeLessThan(centre.x);
+  expect((await box(page.locator('[data-menu="file"]'))).x).toBeGreaterThan(
+    (await box(page.locator('[data-menu="edit"]'))).x,
+  );
+
+  // Left goes to the next menu, which is on the left.
+  await page.keyboard.press('F10');
+  await expect(page.locator('[data-menu="file"]')).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.locator('[data-menu="edit"]')).toBeFocused();
+  await page.keyboard.press('Escape');
+
+  // The splitter beside the Project dock moves the way the arrow points: left widens the dock.
+  const splitters = page.locator('[role="separator"]');
+  const near = await splitters.evaluateAll(
+    (els, edge) => els.findIndex((el) => Math.abs(el.getBoundingClientRect().right - edge) < 8),
+    project.x,
+  );
+  expect(near).toBeGreaterThanOrEqual(0);
+  await splitters.nth(near).focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect
+    .poll(async () => (await box(page.locator('[data-region="left"]'))).width)
+    .toBeGreaterThan(project.width + 10);
+
+  // In the grid, Left goes to the next column, which is on the left; a number reads left to right.
+  const latitude = await app.cell(0, 'latitude');
+  await latitude.click();
+  await latitude.press('ArrowLeft');
+  await expect(await app.cell(0, 'longitude')).toBeFocused();
+  const number = (await app.cell(0, 'longitude')).locator('bdi');
+  await expect(number).toHaveAttribute('dir', 'ltr');
+
+  // The map is not mirrored: east stays on the right.
+  await command(page, 'view.map');
+  await expect(page.getByTestId('tw-map-canvas')).toHaveAttribute('dir', 'ltr');
+});

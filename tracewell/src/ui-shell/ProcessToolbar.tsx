@@ -1,13 +1,14 @@
 /** The six process stages with their state; each button runs the stage's main command. */
 import type { Command } from './commands';
-import type { WorkbenchState } from './store';
+import { msg } from './i18n';
+import { useT, type WorkbenchState } from './store';
 import { STAGES, STAGE_LABELS, type Stage, type StageState } from './types';
 
 const STATE_TEXT: Record<StageState, string> = {
-  idle: 'not started',
-  active: 'next',
-  done: 'done',
-  attention: 'needs attention',
+  idle: msg('not started'),
+  active: msg('next'),
+  done: msg('done'),
+  attention: msg('needs attention'),
 };
 
 export function ProcessToolbar(p: {
@@ -17,8 +18,9 @@ export function ProcessToolbar(p: {
   run(c: Command): void;
   rulePackLabel: string;
 }): React.JSX.Element {
+  const t = useT();
   return (
-    <div role="toolbar" aria-label="Process stages" className="tw-toolbar">
+    <div role="toolbar" aria-label={t('Process stages')} className="tw-toolbar">
       {STAGES.map((stage) => {
         const command = p.commands.find((c) => c.stage === stage);
         const enabled = command !== undefined && command.enabled(p.state);
@@ -31,17 +33,17 @@ export function ProcessToolbar(p: {
             data-stage={stage}
             data-state={s}
             disabled={!enabled}
-            title={command?.label ?? STAGE_LABELS[stage]}
-            aria-label={`${STAGE_LABELS[stage]}: ${STATE_TEXT[s]}`}
+            title={t(command?.label ?? STAGE_LABELS[stage])}
+            aria-label={t('{stage}: {state}', { stage: t(STAGE_LABELS[stage]), state: t(STATE_TEXT[s]) })}
             onClick={() => command !== undefined && p.run(command)}
           >
             <span className="tw-stage-dot" aria-hidden="true" />
-            {STAGE_LABELS[stage]}
+            {t(STAGE_LABELS[stage])}
           </button>
         );
       })}
       <span className="tw-toolbar-spacer" />
-      <span className="tw-toolbar-note">Rules: {p.rulePackLabel}</span>
+      <span className="tw-toolbar-note">{t('Rules: {packs}', { packs: p.rulePackLabel })}</span>
     </div>
   );
 }

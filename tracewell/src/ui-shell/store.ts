@@ -5,6 +5,7 @@
  * unavailable or throw (private windows, blocked storage), so every access is guarded and the app
  * works the same without it.
  */
+import { useMemo } from 'react';
 import { create } from 'zustand';
 import type {
   DatasetId,
@@ -33,6 +34,15 @@ import {
   type SavedLayout,
 } from './layout';
 import type { CentreTab, Selection } from './types';
+import {
+  DEFAULT_LOCALE,
+  isLocale,
+  localeInfo,
+  setCurrentLocale,
+  translator,
+  type Direction,
+  type Translate,
+} from './i18n';
 
 export interface TrackedJob {
   handle: JobHandle;
@@ -61,6 +71,8 @@ export interface WorkbenchState {
   jobs: Record<JobId, TrackedJob>;
   theme: 'light' | 'dark';
   density: 'compact' | 'comfortable';
+  /** The interface's language (UI-09, decision D-29), a tag from LOCALES. */
+  locale: string;
   lastError: EngineErrorData | null;
   setProject(p: ProjectSummary | null): void;
   setUser(u: UserProfile | null): void;
@@ -84,6 +96,7 @@ export interface WorkbenchState {
   updateJob(e: EngineEvent): void;
   setTheme(t: 'light' | 'dark'): void;
   setDensity(d: 'compact' | 'comfortable'): void;
+  setLocale(id: string): void;
   showError(e: EngineErrorData | null): void;
 }
 
@@ -92,9 +105,10 @@ export const PREFS_KEY = 'tracewell.prefs.v1';
 interface Prefs {
   theme: 'light' | 'dark';
   density: 'compact' | 'comfortable';
+  locale: string;
 }
 
-const DEFAULT_PREFS: Prefs = { theme: 'light', density: 'compact' };
+const DEFAULT_PREFS: Prefs = { theme: 'light', density: 'compact', locale: DEFAULT_LOCALE };
 
 function storage(): Storage | null {
   try {
@@ -112,6 +126,7 @@ export function loadPrefs(): Prefs {
     return {
       theme: parsed.theme === 'dark' ? 'dark' : 'light',
       density: parsed.density === 'comfortable' ? 'comfortable' : 'compact',
+      locale: isLocale(parsed.locale) ? parsed.locale : DEFAULT_LOCALE,
     };
   } catch {
     return DEFAULT_PREFS;
@@ -124,6 +139,14 @@ function savePrefs(p: Prefs): void {
   } catch {
     // Preferences are a convenience; failing to store them must never interrupt work.
   }
+}
+
+/** Gives the page the language and the writing direction, for assistive technology and the layout. */
+function applyLocaleToPage(id: string): void {
+  const info = setCurrentLocale(id);
+  if (typeof document === 'undefined') return;
+  document.documentElement.lang = info.id;
+  document.documentElement.dir = info.dir;
 }
 
 /** The current layout and the saved ones, kept in browser storage like the other preferences. */
@@ -154,6 +177,7 @@ function sameTab(a: CentreTab, b: CentreTab): boolean {
 
 export function createWorkbenchStore() {
   const prefs = loadPrefs();
+  applyLocaleToPage(prefs.locale);
   return create<WorkbenchState>()((set, get) => {
     /** A layout changed by a command or dialog: kept, stored, and handed to the splitters. */
     const relayout = (layout: DockLayout) => {
@@ -173,6 +197,7 @@ export function createWorkbenchStore() {
       jobs: {},
       theme: prefs.theme,
       density: prefs.density,
+      locale: prefs.locale,
       lastError: null,
 
       setProject: (project) => set({ project }),
@@ -259,11 +284,17 @@ export function createWorkbenchStore() {
 
       setTheme: (theme) => {
         set({ theme });
-        savePrefs({ theme, density: get().density });
+        savePrefs({ theme, density: get().density, locale: get().locale });
       },
       setDensity: (density) => {
         set({ density });
-        savePrefs({ theme: get().theme, density });
+        savePrefs({ theme: get().theme, density, locale: get().locale });
+      },
+      setLocale: (id) => {
+        const locale = isLocale(id) ? id : DEFAULT_LOCALE;
+        applyLocaleToPage(locale);
+        set({ locale });
+        savePrefs({ theme: get().theme, density: get().density, locale });
       },
       showError: (lastError) => set({ lastError }),
     };
@@ -271,6 +302,17 @@ export function createWorkbenchStore() {
 }
 
 export const useWorkbench = createWorkbenchStore();
+
+/** The translator for the interface's language; a component that uses it draws again when the language changes. */
+export function useT(): Translate {
+  const locale = useWorkbench((s) => s.locale);
+  return useMemo(() => translator(locale), [locale]);
+}
+
+/** The writing direction of the interface's language, for keys that follow what the eye sees. */
+export function useDirection(): Direction {
+  return localeInfo(useWorkbench((s) => s.locale)).dir;
+}
 
 /** The role at work: the open project's user, else the profile the app set (FR-AUD-03). */
 /** The dataset a command acts on: the active tab's, else the selected one's, else the first. */

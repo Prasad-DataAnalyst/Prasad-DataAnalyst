@@ -5,6 +5,7 @@
  * asks again next time.
  */
 import { ROLES, type Role, type UserProfile } from '@tw/model';
+import { msg } from './i18n';
 
 export const PROFILES_KEY = 'tracewell.profiles.v1';
 /** Where Tracewell kept the one Analyst profile before roles; read once and carried over. */
@@ -82,9 +83,16 @@ export function rememberProfile(p: UserProfile): void {
   }
 }
 
-/** What each role may do, in a few words, for the profile dialogs and the mode banner. */
+/** The roles' names, in English; translated where they are shown. */
+export const ROLE_NAMES: Readonly<Record<Role, string>> = {
+  Analyst: msg('Analyst'),
+  Reviewer: msg('Reviewer'),
+  Viewer: msg('Viewer'),
+};
+
+/** What each role may do, in a few words, for the profile dialogs. */
 export const ROLE_TEXT: Readonly<Record<Role, string>> = {
-  Analyst: 'imports, checks, corrects and exports data',
-  Reviewer: 'reads a project, comments on issues, assigns them and signs datasets off',
-  Viewer: 'reads a project',
+  Analyst: msg('imports, checks, corrects and exports data'),
+  Reviewer: msg('reads a project, comments on issues, assigns them and signs datasets off'),
+  Viewer: msg('reads a project'),
 };

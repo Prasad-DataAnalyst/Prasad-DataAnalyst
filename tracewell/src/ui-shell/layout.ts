@@ -8,26 +8,46 @@
  * share them; anything read back from browser storage is checked before it is used.
  */
 
+import { msg, t as translateNow, type Direction, type Translate } from './i18n';
+
 export type PanelId = 'project' | 'properties' | 'issues' | 'log' | 'jobs';
+/**
+ * A dock. Left and right are the start and end sides of the window: in a right-to-left language
+ * the frame is mirrored, so the left dock is on the right, and its name says so (dockSide).
+ */
 export type Dock = 'left' | 'right' | 'bottom';
 
 /** The panels, in the order they are listed, with their titles and the dock each starts in. */
 export const PANELS: readonly { id: PanelId; title: string; home: Dock }[] = [
-  { id: 'project', title: 'Project', home: 'left' },
-  { id: 'properties', title: 'Properties', home: 'right' },
-  { id: 'issues', title: 'Issues', home: 'bottom' },
-  { id: 'log', title: 'Log', home: 'bottom' },
-  { id: 'jobs', title: 'Jobs', home: 'bottom' },
+  { id: 'project', title: msg('Project'), home: 'left' },
+  { id: 'properties', title: msg('Properties'), home: 'right' },
+  { id: 'issues', title: msg('Issues'), home: 'bottom' },
+  { id: 'log', title: msg('Log'), home: 'bottom' },
+  { id: 'jobs', title: msg('Jobs'), home: 'bottom' },
 ];
 
-export const DOCKS: readonly { id: Dock; title: string }[] = [
-  { id: 'left', title: 'Left dock' },
-  { id: 'right', title: 'Right dock' },
-  { id: 'bottom', title: 'Bottom dock' },
-];
+export const DOCKS: readonly { id: Dock }[] = [{ id: 'left' }, { id: 'right' }, { id: 'bottom' }];
 
-export function panelTitle(id: PanelId): string {
-  return PANELS.find((p) => p.id === id)?.title ?? id;
+export function panelTitle(id: PanelId, t: Translate = translateNow): string {
+  const title = PANELS.find((p) => p.id === id)?.title;
+  return title === undefined ? id : t(title);
+}
+
+/** The side of the window a dock is on. */
+export function dockSide(dock: Dock, dir: Direction): Dock {
+  if (dock === 'bottom' || dir === 'ltr') return dock;
+  return dock === 'left' ? 'right' : 'left';
+}
+
+const DOCK_TITLES: Readonly<Record<Dock, string>> = {
+  left: msg('Left dock'),
+  right: msg('Right dock'),
+  bottom: msg('Bottom dock'),
+};
+
+/** A dock's name, by the side of the window it is on. */
+export function dockTitle(dock: Dock, dir: Direction = 'ltr', t: Translate = translateNow): string {
+  return t(DOCK_TITLES[dockSide(dock, dir)]);
 }
 
 /** How large each dock is: the side docks in per cent of the window's width, the bottom one of the work area's height. */
@@ -59,12 +79,19 @@ export function defaultLayout(): DockLayout {
   return structuredClone(DEFAULT_LAYOUT) as DockLayout;
 }
 
-/** Each dock's range, matching the frame's own limits, and what it is called. */
-export const PANEL_LIMITS: Readonly<Record<Dock, { min: number; max: number; label: string }>> = Object.freeze({
-  left: { min: 10, max: 40, label: 'The left dock' },
-  right: { min: 10, max: 40, label: 'The right dock' },
-  bottom: { min: 10, max: 70, label: 'The bottom dock' },
+/** Each dock's range, matching the frame's own limits. */
+export const PANEL_LIMITS: Readonly<Record<Dock, { min: number; max: number }>> = Object.freeze({
+  left: { min: 10, max: 40 },
+  right: { min: 10, max: 40 },
+  bottom: { min: 10, max: 70 },
 });
+
+/** What a dock out of its range is told, by the side of the window it is on. */
+const OUT_OF_RANGE: Readonly<Record<Dock, string>> = {
+  left: msg('The left dock takes between {min} and {max} per cent.'),
+  right: msg('The right dock takes between {min} and {max} per cent.'),
+  bottom: msg('The bottom dock takes between {min} and {max} per cent.'),
+};
 
 /** The views between the side docks keep at least this much of the width. */
 export const CENTRE_MIN = 30;
@@ -136,16 +163,24 @@ export function arrangePanels(layout: DockLayout, places: Readonly<Record<PanelI
 }
 
 /** Why the sizes cannot be applied to the docks in use, or null when they can. */
-export function panelSizesProblem(s: PanelSizes, inUse: Readonly<Record<Dock, boolean>>): string | null {
+export function panelSizesProblem(
+  s: PanelSizes,
+  inUse: Readonly<Record<Dock, boolean>>,
+  dir: Direction = 'ltr',
+  t: Translate = translateNow,
+): string | null {
   for (const d of DOCKS) {
     if (!inUse[d.id]) continue;
-    const { min, max, label } = PANEL_LIMITS[d.id];
+    const { min, max } = PANEL_LIMITS[d.id];
     const v = s[d.id];
-    if (!Number.isFinite(v) || v < min || v > max) return `${label} takes between ${min} and ${max} per cent.`;
+    if (!Number.isFinite(v) || v < min || v > max) return t(OUT_OF_RANGE[dockSide(d.id, dir)], { min, max });
   }
   const sides = (inUse.left ? s.left : 0) + (inUse.right ? s.right : 0);
   if (inUse.left && inUse.right && sides > 100 - CENTRE_MIN) {
-    return `The left and right docks together take at most ${100 - CENTRE_MIN} per cent of the width, so the views keep ${CENTRE_MIN}.`;
+    return t('The left and right docks together take at most {most} per cent of the width, so the views keep {keep}.', {
+      most: 100 - CENTRE_MIN,
+      keep: CENTRE_MIN,
+    });
   }
   return null;
 }
@@ -234,10 +269,10 @@ export interface SavedLayout {
 export const LAYOUT_NAME_MAX = 40;
 
 /** Why a layout cannot be saved under this name, or null when it can. */
-export function layoutNameProblem(name: string): string | null {
+export function layoutNameProblem(name: string, t: Translate = translateNow): string | null {
   const n = name.trim();
-  if (n === '') return 'Name the layout.';
-  if (n.length > LAYOUT_NAME_MAX) return `A layout's name is at most ${LAYOUT_NAME_MAX} characters.`;
+  if (n === '') return t('Name the layout.');
+  if (n.length > LAYOUT_NAME_MAX) return t("A layout's name is at most {max} characters.", { max: LAYOUT_NAME_MAX });
   return null;
 }
 

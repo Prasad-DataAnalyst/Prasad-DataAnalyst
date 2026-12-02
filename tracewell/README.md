@@ -116,6 +116,10 @@ Edit › Undo last change… (Ctrl+Z) records a revert with a reason, and Edit �
 change… (Ctrl+Y) makes the undone change again as a new entry, until the project is changed
 another way (SAD decision D-28).
 
+View › Language… chooses the interface's language. English is the only translation so far; two
+pseudo-languages check that every message is translated (accented, in brackets) and that the
+window mirrors for a right-to-left language (SAD decision D-29).
+
 The Project, Properties, Issues, Log and Jobs panels can be docked left, right or below the views, or
 hidden, with View › Panels… or the button at the end of a dock; View › Layouts… saves the arrangement
 under a name and brings it back (SAD decision D-27).
@@ -174,6 +178,22 @@ Save the project (Ctrl+S) as a `.twp` file. Opening it (Ctrl+O) verifies every c
 chain and rebuilds the data from the original files; if anything fails, the project opens read-only.
 Work is also journalled in the browser after every change: if the page closes before you save, the
 next start offers to recover it exactly as it was.
+
+## Translating Tracewell
+
+Messages are written in English in the code and passed through `t()` (or marked with `msg()`
+where they are defined). To translate the interface:
+
+1. Run `npm run i18n:template`, which writes every message to `src/ui-shell/locales/template.json`.
+2. Copy it to a file for the language, such as `src/ui-shell/locales/fr.json`, and fill in each
+   translation. Keep the placeholders (`{name}`, `{count, plural, one {…} other {…}}`) and the
+   marks of a sentence's parts (`<b>…</b>`) as they are; leave a message empty to show it in English.
+3. Add the language to `LOCALES` in `src/ui-shell/i18n.ts`: its tag, its name in its own language,
+   its direction (`ltr` or `rtl`), the locale its numbers follow, and `messages` imported from its
+   file.
+
+`npm test` checks that every translation keeps its English's placeholders and that no message is
+left over from an older version. The frame is translated so far; the views' own text follows.
 
 ## Measured performance (slice 1)
 

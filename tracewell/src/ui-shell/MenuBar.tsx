@@ -1,18 +1,21 @@
 /**
- * WAI-ARIA menubar: Left/Right move between menus, Down or Enter opens one, Up/Down move through
- * its items, Enter runs an item, Escape closes. F10 focuses the bar from anywhere (AppShell).
+ * WAI-ARIA menubar: Left/Right move between menus (as the eye sees them, so mirrored in a
+ * right-to-left language), Down or Enter opens one, Up/Down move through its items, Enter runs an
+ * item, Escape closes. F10 focuses the bar from anywhere (AppShell).
  */
 import { useRef, useState, type KeyboardEvent } from 'react';
 import type { Command } from './commands';
-import type { WorkbenchState } from './store';
+import { msg } from './i18n';
+import { useDirection, useT, type WorkbenchState } from './store';
 
+/** The menus, their names in English; the bar shows them, and each command's label, translated. */
 export const MENUS: readonly { id: NonNullable<Command['menu']>; label: string }[] = [
-  { id: 'file', label: 'File' },
-  { id: 'edit', label: 'Edit' },
-  { id: 'view', label: 'View' },
-  { id: 'data', label: 'Data' },
-  { id: 'review', label: 'Review' },
-  { id: 'help', label: 'Help' },
+  { id: 'file', label: msg('File') },
+  { id: 'edit', label: msg('Edit') },
+  { id: 'view', label: msg('View') },
+  { id: 'data', label: msg('Data') },
+  { id: 'review', label: msg('Review') },
+  { id: 'help', label: msg('Help') },
 ];
 
 export function MenuBar(p: {
@@ -24,6 +27,8 @@ export function MenuBar(p: {
   const [item, setItem] = useState(0);
   const barRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const t = useT();
+  const [next, previous] = useDirection() === 'rtl' ? ['ArrowLeft', 'ArrowRight'] : ['ArrowRight', 'ArrowLeft'];
 
   const itemsOf = (i: number) => p.commands.filter((c) => c.menu === MENUS[i]?.id);
   const focusBar = (i: number) => barRefs.current[(i + MENUS.length) % MENUS.length]?.focus();
@@ -39,11 +44,11 @@ export function MenuBar(p: {
   };
 
   const onBarKey = (i: number) => (e: KeyboardEvent) => {
-    if (e.key === 'ArrowRight') {
+    if (e.key === next) {
       e.preventDefault();
       if (open === null) focusBar(i + 1);
       else openMenu(i + 1);
-    } else if (e.key === 'ArrowLeft') {
+    } else if (e.key === previous) {
       e.preventDefault();
       if (open === null) focusBar(i - 1);
       else openMenu(i - 1);
@@ -70,10 +75,10 @@ export function MenuBar(p: {
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       move(item - 1);
-    } else if (e.key === 'ArrowRight') {
+    } else if (e.key === next) {
       e.preventDefault();
       openMenu(i + 1);
-    } else if (e.key === 'ArrowLeft') {
+    } else if (e.key === previous) {
       e.preventDefault();
       openMenu(i - 1);
     } else if (e.key === 'Escape') {
@@ -85,7 +90,7 @@ export function MenuBar(p: {
   };
 
   return (
-    <nav className="tw-menubar-wrap" aria-label="Main menu">
+    <nav className="tw-menubar-wrap" aria-label={t('Main menu')}>
       <div role="menubar" className="tw-menubar" aria-orientation="horizontal">
         {MENUS.map((m, i) => {
           const items = itemsOf(i);
@@ -100,13 +105,14 @@ export function MenuBar(p: {
                 aria-expanded={open === i}
                 tabIndex={i === 0 ? 0 : -1}
                 className="tw-menubar-item"
+                data-menu={m.id}
                 onClick={() => (open === i ? close(null) : openMenu(i))}
                 onKeyDown={onBarKey(i)}
               >
-                {m.label}
+                {t(m.label)}
               </button>
               {open === i && (
-                <div role="menu" aria-label={m.label} className="tw-menu-popup">
+                <div role="menu" aria-label={t(m.label)} className="tw-menu-popup">
                   {items.map((c, j) => {
                     const enabled = c.enabled(p.state);
                     return (
@@ -118,6 +124,7 @@ export function MenuBar(p: {
                         role="menuitem"
                         tabIndex={j === item ? 0 : -1}
                         aria-disabled={!enabled}
+                        data-command={c.id}
                         className="tw-menu-item"
                         onKeyDown={onItemKey(i, items)}
                         onClick={() => {
@@ -126,7 +133,7 @@ export function MenuBar(p: {
                           p.run(c);
                         }}
                       >
-                        <span>{c.label}</span>
+                        <span>{t(c.label)}</span>
                         {c.shortcut !== undefined && <kbd>{c.shortcut}</kbd>}
                       </button>
                     );

@@ -82,7 +82,7 @@ body {
   border: 0;
   border-radius: 0;
   background: transparent;
-  text-align: left;
+  text-align: start;
 }
 .tw-app .tw-menu-item:hover,
 .tw-app .tw-menu-item:focus-visible {
@@ -218,14 +218,14 @@ body {
   background: var(--tw-error-bg);
   color: var(--tw-text);
   border-bottom: 1px solid var(--tw-error);
-  border-left: 4px solid var(--tw-error);
+  border-inline-start: 4px solid var(--tw-error);
 }
 .tw-mode-banner {
   padding: 6px 12px;
   background: var(--tw-surface-2);
   color: var(--tw-text);
   border-bottom: 1px solid var(--tw-border);
-  border-left: 4px solid var(--tw-accent);
+  border-inline-start: 4px solid var(--tw-accent);
 }
 .tw-tabpanel {
   flex: 1;
@@ -299,7 +299,7 @@ body {
   gap: 8px;
   min-height: var(--tw-row-height);
   align-items: center;
-  padding-right: var(--tw-pad);
+  padding-inline-end: var(--tw-pad);
   cursor: default;
   white-space: nowrap;
 }
@@ -307,14 +307,14 @@ body {
   background: var(--tw-selected);
 }
 .tw-level-1 {
-  padding-left: 8px;
+  padding-inline-start: 8px;
   font-weight: 600;
 }
 .tw-level-2 {
-  padding-left: 22px;
+  padding-inline-start: 22px;
 }
 .tw-level-3 {
-  padding-left: 36px;
+  padding-inline-start: 36px;
 }
 .tw-tree-label {
   overflow: hidden;
@@ -347,7 +347,7 @@ body {
   background: var(--tw-ok);
 }
 .tw-status-edition {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 /* Dialogs and banners */
@@ -412,7 +412,7 @@ body {
   margin: 12vh auto 0;
   padding: 20px 24px;
   border: 1px solid var(--tw-border);
-  border-left: 4px solid var(--tw-warn);
+  border-inline-start: 4px solid var(--tw-warn);
   border-radius: var(--tw-radius);
   background: var(--tw-surface);
   color: var(--tw-text);
@@ -429,7 +429,7 @@ body {
 }
 .tw-licences {
   margin: 0;
-  padding-left: 18px;
+  padding-inline-start: 18px;
 }
 .tw-shortcuts td {
   padding: 2px 12px 2px 0;
@@ -464,7 +464,7 @@ body {
   cursor: pointer;
 }
 .tw-palette-item kbd {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 .tw-palette-active {
   background: var(--tw-selected);
@@ -485,4 +485,18 @@ body {
   overflow: hidden;
   clip: rect(0 0 0 0);
   white-space: nowrap;
+}
+
+/* View › Language… (UI-09): one choice a line, each a target of at least 24 pixels. */
+.tw-choices {
+  border: 1px solid var(--tw-border);
+  border-radius: var(--tw-radius);
+  padding: 4px 10px 6px;
+  margin: 0 0 8px;
+}
+.tw-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
 }

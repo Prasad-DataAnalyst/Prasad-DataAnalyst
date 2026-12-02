@@ -3,6 +3,7 @@
  * word, the likeliest first. Pure, so the palette and its tests share it.
  */
 import type { Command } from './commands';
+import { t as translateNow, type Translate } from './i18n';
 import { MENUS } from './MenuBar';
 
 /** The palette's own command, which it does not list. */
@@ -16,9 +17,9 @@ export interface PaletteItem {
   enabled: boolean;
 }
 
-export function paletteText(c: Command): string {
+export function paletteText(c: Command, t: Translate = translateNow): string {
   const menu = MENUS.find((m) => m.id === c.menu)?.label;
-  return menu === undefined ? c.label : `${menu} › ${c.label}`;
+  return menu === undefined ? t(c.label) : t('{menu} › {command}', { menu: t(menu), command: t(c.label) });
 }
 
 /**
@@ -32,6 +33,7 @@ export function searchCommands(
   query: string,
   enabled: (c: Command) => boolean,
   recent: readonly string[] = [],
+  t: Translate = translateNow,
 ): PaletteItem[] {
   const words = query
     .toLowerCase()
@@ -43,14 +45,14 @@ export function searchCommands(
       const r = recent.indexOf(c.id);
       return r < 0 ? recent.length : r;
     }
-    const label = c.label.toLowerCase();
+    const label = t(c.label).toLowerCase();
     if (label.startsWith(phrase)) return 0;
     if (label.split(/[\s/]+/).some((w) => w.startsWith(words[0] as string))) return 1;
     return 2;
   };
   return commands
     .filter((c) => c.id !== PALETTE_ID)
-    .map((command, order) => ({ command, text: paletteText(command), enabled: enabled(command), order }))
+    .map((command, order) => ({ command, text: paletteText(command, t), enabled: enabled(command), order }))
     .filter((i) => words.every((w) => i.text.toLowerCase().includes(w)))
     .sort((a, b) => Number(b.enabled) - Number(a.enabled) || rank(a.command) - rank(b.command) || a.order - b.order)
     .map(({ command, text, enabled: can }) => ({ command, text, enabled: can }));

@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { Command } from './commands';
 import { searchCommands } from './palette';
-import type { WorkbenchState } from './store';
+import { useT, type WorkbenchState } from './store';
 
 /** The commands run from the palette this session, the latest first. */
 const recent: string[] = [];
@@ -22,6 +22,7 @@ interface PaletteProps {
 
 export function CommandPalette(p: PaletteProps): React.JSX.Element | null {
   const ref = useRef<HTMLDialogElement>(null);
+  const t = useT();
   useEffect(() => {
     const d = ref.current;
     if (d === null) return;
@@ -33,7 +34,7 @@ export function CommandPalette(p: PaletteProps): React.JSX.Element | null {
     <dialog
       ref={ref}
       className="tw-dialog tw-palette"
-      aria-label="Command palette"
+      aria-label={t('Command palette')}
       onClose={p.onClose}
       data-testid="tw-palette"
     >
@@ -46,7 +47,8 @@ export function CommandPalette(p: PaletteProps): React.JSX.Element | null {
 function PaletteSearch(p: PaletteProps): React.JSX.Element {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
-  const items = searchCommands(p.commands, query, (c) => c.enabled(p.state), recent);
+  const t = useT();
+  const items = searchCommands(p.commands, query, (c) => c.enabled(p.state), recent, t);
   const at = Math.min(active, Math.max(0, items.length - 1));
   const choose = (k: number) => {
     const item = items[k];
@@ -72,7 +74,7 @@ function PaletteSearch(p: PaletteProps): React.JSX.Element {
     <>
       <input
         role="combobox"
-        aria-label="Command"
+        aria-label={t('Command')}
         aria-expanded="true"
         aria-controls="tw-palette-list"
         aria-autocomplete="list"
@@ -80,7 +82,7 @@ function PaletteSearch(p: PaletteProps): React.JSX.Element {
         autoFocus
         autoComplete="off"
         spellCheck={false}
-        placeholder="Type a command"
+        placeholder={t('Type a command')}
         data-testid="tw-palette-input"
         value={query}
         onChange={(e) => {
@@ -89,7 +91,7 @@ function PaletteSearch(p: PaletteProps): React.JSX.Element {
         }}
         onKeyDown={onKey}
       />
-      <ul id="tw-palette-list" role="listbox" aria-label="Commands" className="tw-palette-list">
+      <ul id="tw-palette-list" role="listbox" aria-label={t('Commands')} className="tw-palette-list">
         {items.map((item, k) => (
           <li
             key={item.command.id}
@@ -103,12 +105,12 @@ function PaletteSearch(p: PaletteProps): React.JSX.Element {
             onClick={() => choose(k)}
           >
             <span>{item.text}</span>
-            {!item.enabled && <span className="tw-muted"> — not available now</span>}
+            {!item.enabled && <span className="tw-muted"> — {t('not available now')}</span>}
             {item.command.shortcut !== undefined && <kbd>{item.command.shortcut}</kbd>}
           </li>
         ))}
       </ul>
-      {items.length === 0 && <p className="tw-muted tw-palette-empty">No command matches.</p>}
+      {items.length === 0 && <p className="tw-muted tw-palette-empty">{t('No command matches.')}</p>}
     </>
   );
 }

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defaultLayout } from './layout';
+import { currentLocale } from './i18n';
 import { LAYOUT_KEY, PREFS_KEY, SAVED_LAYOUTS_KEY, createWorkbenchStore, loadPrefs } from './store';
 
 afterEach(() => {
@@ -102,15 +103,24 @@ describe('preferences', () => {
     const store = createWorkbenchStore();
     store.getState().setTheme('dark');
     store.getState().setDensity('comfortable');
-    expect(JSON.parse(data.get(PREFS_KEY) ?? '{}')).toEqual({ theme: 'dark', density: 'comfortable' });
-    expect(createWorkbenchStore().getState()).toMatchObject({ theme: 'dark', density: 'comfortable' });
+    store.getState().setLocale('ar-XB');
+    expect(JSON.parse(data.get(PREFS_KEY) ?? '{}')).toEqual({ theme: 'dark', density: 'comfortable', locale: 'ar-XB' });
+    expect(createWorkbenchStore().getState()).toMatchObject({ theme: 'dark', density: 'comfortable', locale: 'ar-XB' });
+    // The language in use follows, for messages shown outside the components.
+    expect(currentLocale().id).toBe('ar-XB');
+    store.getState().setLocale('xx');
+    expect(store.getState().locale).toBe('en');
+    expect(currentLocale().id).toBe('en');
   });
 
   it('fall back to defaults for corrupt or unexpected stored values', () => {
-    vi.stubGlobal('localStorage', { getItem: () => '{"theme":"neon","density":7}', setItem: () => undefined });
-    expect(loadPrefs()).toEqual({ theme: 'light', density: 'compact' });
+    vi.stubGlobal('localStorage', {
+      getItem: () => '{"theme":"neon","density":7,"locale":"tlh"}',
+      setItem: () => undefined,
+    });
+    expect(loadPrefs()).toEqual({ theme: 'light', density: 'compact', locale: 'en' });
     vi.stubGlobal('localStorage', { getItem: () => 'not json', setItem: () => undefined });
-    expect(loadPrefs()).toEqual({ theme: 'light', density: 'compact' });
+    expect(loadPrefs()).toEqual({ theme: 'light', density: 'compact', locale: 'en' });
   });
 });
 

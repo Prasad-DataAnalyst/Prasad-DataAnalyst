@@ -422,6 +422,49 @@ The log shows every redo as the change it is, with its reason, after the revert 
 - Keeping redo across sessions by marking redo entries in the log. That needs a new field on every redo entry and a protocol change, for a feature used straight after an undo.
 - Ending the redo when the project is saved. Saving changes nothing in the project, and people do not expect saving their work to lose a redo.
 
+### 3.18 Decision D-29 (slice 5): a translatable interface, mirrored for right-to-left languages
+
+**Context.** UI-09 asks for an interface that can be translated, including into right-to-left languages, with English first. Every message was written in English in the components, and the frame's layout, keys and styles assumed left-to-right writing. Tracewell is used where Arabic, Farsi and Hebrew are written, and its users' own data (file, well and dataset names) can be in any script.
+
+**Decision.**
+
+- **English text is the message's identity.** Each message stays written in English in the code and goes through `t` (or is marked with `msg` where it is defined and translated where it is shown, as command labels are). This is the gettext model. The code stays readable, English needs no catalog, and a message a translation lacks shows in English.
+- **A small message format.** Messages use a part of ICU MessageFormat:
+  - `{name}` puts in a value, numbers grouped as the language writes them;
+  - `{count, plural, =0 {…} one {…} other {…}}` chooses by number, with `#` for the number;
+  - a sentence with a link or emphasis inside keeps it in the one message, marked `<b>…</b>`, so a translation can move it; the marks become elements and are never read as HTML.
+
+  The parser is pure (`ui-shell/i18n.ts`) and unit-tested, and a message it cannot read shows as written.
+- **The language is an interface preference.** View › Language… lists the languages, each named in its own language and marked with it (WCAG 3.1.2). The choice is kept with the theme and density, and the page's `lang` and `dir` follow it (3.1.1).
+- **Two pseudo-languages check the work.**
+  - Pseudo-accented English accents and lengthens every message in brackets. A message that shows plain was missed, and one that is cut short shows where.
+  - Pseudo right-to-left English sets every message right to left and mirrors the frame.
+- **The frame mirrors.**
+  - The styles use logical properties (start and end, not left and right), so margins, borders, positions and alignment follow the language's direction.
+  - The menu bar, the dock tabs, the project tree and the grid take Left and Right as the eye sees them.
+  - The docks keep their names by the side of the window they are on: in a right-to-left language the Project panel's dock is the right dock.
+  - The splitter group works in screen terms (a drag or an arrow to the left moves a splitter left), so it stays left to right, with its panes in mirrored order.
+  - A number reads left to right in any language, so "-5" keeps its sign in front, and a map is not mirrored.
+  - The user's own names are laid out in their own direction (`dir="auto"`, `<bdi>`).
+- **Translators start from a template.** `npm run i18n:template` writes every message in the code to `src/ui-shell/locales/template.json`. A test fails when the template is not current, when a message is not in the format, or when a translation drops a placeholder its English has. A translation is that file with its messages filled in, added to `LOCALES` with its name, direction and number locale.
+- **Done in parts.** This part covers the frame: menus and every command's name, the process toolbar, the status bar, the docks and their dialogs, the command palette, the project tree, the reason prompt, About and keyboard shortcuts. The views' own text follows, then the engines' messages. Those need message identities and values in the engine protocol, since an engine's message is written in English with its values in it.
+
+**Consequences.**
+
+- The template holds 187 messages, and the browser tests check them in both editions:
+  - in the accented pseudo-language, every message of the frame is translated, the palette finds a command by its translated name, and the language outlasts a reload;
+  - in the right-to-left one, the docks, menus, splitters and grid are mirrored and their keys follow the eye;
+  - the accessibility audit runs again right to left.
+- In a right-to-left language, Tab visits the left dock before the views and the right dock after them, because the splitter group keeps screen order. F6 moves through the regions in reading order.
+- Exported files, the PDF report (decision D-25) and the audit log stay in English, so a package reads the same wherever it is opened.
+
+**Rejected.**
+
+- Keys made up for messages (`menu.file.new`). They make the code harder to read and need an English catalog, which is the same text written twice.
+- A translation library. The format needed is small, the parser is a few hundred lines with tests, and a library would bring its own message syntax and runtime into the bundle.
+- Mirroring the splitter group with CSS while keeping its panes in reading order. The splitter library computes drags and arrow keys in screen terms, so both would move the wrong way.
+- Translating the pseudo-languages' names. They are for checking, not for use, and name what they check.
+
 ## 4. Long-term architecture
 
 ### 4.1 Editions and runtimes
@@ -1241,7 +1284,7 @@ Nothing is lost when the page or the app closes unexpectedly. The engine's state
   - Few runtime dependencies (15, each listed in section 14).
   - `scripts/check-licences.mjs` enforces the allow-list on the production dependency tree.
   - Every build ships a software bill of materials and the third-party licence texts, generated from the lockfiles (NFR-08, decision D-24).
-- **Privacy.** The application stores data only in memory and in files the user saves. Browser storage is used only for UI preferences (theme, density, panel layout and saved layouts, decision D-27) and the local profiles (names and roles, decision D-18), each access wrapped in try/catch.
+- **Privacy.** The application stores data only in memory and in files the user saves. Browser storage is used only for UI preferences (theme, density, language, panel layout and saved layouts, decisions D-27 and D-29) and the local profiles (names and roles, decision D-18), each access wrapped in try/catch.
 
 ---
 
@@ -1439,7 +1482,7 @@ Layout follows PRD §11.2. This is the default layout; panels can be docked else
 | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | File   | New project, Open project…, Save project, Import file…, Export…, Project area…, Conventions…, Switch profile…                                               |
 | Edit   | Edit cell, Undo last change… (Ctrl+Z; a revert with a reason), Redo last undone change… (Ctrl+Y; the change made again, decision D-28)                      |
-| View   | Project, Properties, Issues, Log and Jobs panels; Map, Issues register, Command palette… (Ctrl+Shift+P), Light/Dark theme, Compact/Comfortable density, Panels…, Panel sizes…, Layouts… |
+| View   | Project, Properties, Issues, Log and Jobs panels; Map, Issues register, Command palette… (Ctrl+Shift+P), Light/Dark theme, Compact/Comfortable density, Panels…, Panel sizes…, Layouts…, Language… |
 | Data   | Run checks, Install rule-pack…, Mapping templates…, Recipes…, Convert units…, Transform coordinates…, Calculate column…, Join columns…, Filter…, Columns…, Resample…, Contract…, Exclude rows…, Override detection… |
 | Review | Compare… (two datasets, stages or periods); Sign off dataset… (a Reviewer only); issues are commented on and assigned from their details                    |
 | Help   | Keyboard shortcuts, Open-source licences, About Tracewell (owner's name); both link to the bill of materials and licence texts (decision D-24)              |
@@ -1453,6 +1496,8 @@ Other menus from the PRD (Analysis, Map, Reports, Tools) appear when they have c
 **Command palette (slice 5; UI-06).** Ctrl+Shift+P, or View › Command palette…, lists every command of the menus as "Menu › Label" with its shortcut, and runs the chosen one through the same runner as the menus, so a command does exactly what its menu item does. Typing filters the list: every word of the query must appear in the menu and label. Commands that can run come first; then a label that starts with the query, then one with a word that starts with its first word, then the menus' order. With nothing typed, the commands run from the palette this session come first. A command the state or the role does not allow is listed and marked "not available now", never hidden and never run. The palette is a WAI-ARIA combobox over a listbox: Up and Down move the active option, Enter runs it, Escape closes. The search is a pure function (`ui-shell/palette.ts`) with unit tests; the browser tests run a command from the keyboard in both editions, and the accessibility scan includes the open palette.
 
 **Docks and layouts (slice 5; UI-06; decision D-27).** Project, Properties, Issues, Log and Jobs sit in three docks, left, right and bottom, as the default layout above. View › Panels… (or the button at the end of a dock) puts each one in any dock or hides it. A dock of several panels shows them as tabs, and an empty dock takes no room. View › Project panel … Jobs panel bring a panel forward, and a hidden one back. View › Panel sizes… sizes the docks in use. View › Layouts… saves the layout under a name, and applies or deletes saved ones. The layout and the saved ones are interface preferences kept on the computer, not in the project.
+
+**Languages (slice 5; UI-09; decision D-29).** View › Language… chooses the interface's language: English, or one of the two pseudo-languages that check translation and mirroring. Every message of the frame goes through the translation, from English text as its identity, and `npm run i18n:template` lists them for translators. In a right-to-left language the frame is mirrored: docks, menus, tabs and grid columns run from the right, and Left and Right follow the eye. The views' own text follows in later parts.
 
 **Design and accessibility.**
 
@@ -1476,7 +1521,7 @@ Other menus from the PRD (Analysis, Map, Reports, Tools) appear when they have c
 | Wrong conversion factors                                          | Every factor cited and flagged exact or not; reference tests against NIST SP 811 values; convention and gauge guards refuse unsafe conversions                                                     |
 | Determinism traps (time, map ordering, deflate, float formatting) | Injected clock and IDs; fixed ZIP and XLSX timestamps; pure-JS deflate; canonical number encoding; byte-equality tests                                                                             |
 | Replay cost on open grows with project size                       | Fine for Lite sizes; slice 2 adds Parquet caches with digests so replay can be verified lazily or by sampling                                                                                      |
-| UI scope creep                                                    | Fixed layout; only the tabs listed; command palette done (slice 5); docking and i18n later                                                                                                         |
+| UI scope creep                                                    | Fixed layout; only the tabs listed; command palette done (slice 5); docking done; i18n in parts                                                                                                    |
 | Very fresh dependency versions                                    | Exact pins; lockfile; licence gate; fall back to Vite 7 if build issues appear; TypeScript held at 6.0.x                                                                                           |
 | `@streamparser/json` is 0.0.x; saxes is rarely released           | Small surfaces behind adapters; oracle tests; replaceable (JSON.parse fallback for small files; another SAX parser)                                                                                |
 | Desktop behaviour untested here                                   | Use only web APIs that WebView2 and WebKitGTK both support; Windows build runner before the desktop release                                                                                        |
@@ -1493,7 +1538,7 @@ Other menus from the PRD (Analysis, Map, Reports, Tools) appear when they have c
 | **2**                 | Native headless engine (Rust + DuckDB + Parquet) behind `stdioTransport`; conformance parity on slice 1 scenarios; 10 GB benchmark; Parquet working files and `.twp` caches (FR-IMP-09); recipes `.twr` with "only new or changed issues" (FR-RCP-01..03); autosave/crash recovery journal (OPFS / disk); `.xls`, Parquet and JSON import; Parquet export profile; mapping templates (FR-IMP-06); data health score (FR-VAL-05); CSV formula neutralisation | Parity suite green on both engines; benchmark published                   |
 | **3**                 | CRS transformation (one exact implementation in both engines, decision D-15: done, the `transform_crs` step in both engines and the UI); map view with MapLibre and offline PMTiles, linked to the grid, and the draw-an-area filter (done, section 15); density view for large point sets (FR-MAP-03; done, section 15); the Shapefile export profile for QGIS and ArcGIS with its rules (FR-EXP-04; done, section 10.1); the Google Earth (KML) profile (done, section 10.1); the FlatGeobuf profile, which also replaces a Shapefile past 2 GB (FR-EXP-03; done, section 10.1); the GeoPackage profile on an SQLite file format writer and reader of our own (done, section 10.1, decision D-16); spatial import formats (FlatGeobuf, KML/KMZ, zipped Shapefiles and GeoPackage done, FR-IMP-02)                                                                                                                                                                                                     | Spatial reference cases; GDAL read-back                                   |
 | **4**                 | Conventions engine (FR-CNV; done: project conventions, section 7.5a; per contract and per rule-pack, decision D-23); signed `.twrules` rule-packs with offline install and policy lock (FR-RUL-01/02/04; done, decision D-17); local profiles with roles, Reviewer mode, sign-off stamps, assignment (FR-AUD-03/04; done, decision D-18); comparison view (FR-AUD-05; done, decision D-19); time-series resampling (FR-PRC-03; done, decision D-20); joins and calculated fields (FR-PRC-04; done, decisions D-21 and D-22)                                                                                               | Rule-pack signature tests; method reference cases                         |
-| **5**                 | Tauri desktop shell on a Windows build runner; installers (per-user, MSI, portable); code signing; software bill of materials (NFR-08; done, decision D-24); dockable panels and saved layouts (UI-06; done, decision D-27), command palette (UI-06; done, section 15), redo (UI-06; done, decision D-28), i18n/RTL; full WCAG 2.2 AA audit (UI-05; done, decision D-26); PDF report (FR-EXP-01; done, decision D-25)                                       | R0 exit: core suite green, 10 GB benchmark met, messy-file library passes |
+| **5**                 | Tauri desktop shell on a Windows build runner; installers (per-user, MSI, portable); code signing; software bill of materials (NFR-08; done, decision D-24); dockable panels and saved layouts (UI-06; done, decision D-27), command palette (UI-06; done, section 15), redo (UI-06; done, decision D-28), i18n/RTL (UI-09; the frame done, decision D-29; the views next); full WCAG 2.2 AA audit (UI-05; done, decision D-26); PDF report (FR-EXP-01; done, decision D-25)                                       | R0 exit: core suite green, 10 GB benchmark met, messy-file library passes |
 
 ---
 

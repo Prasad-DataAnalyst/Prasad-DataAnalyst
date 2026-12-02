@@ -8,7 +8,15 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { EngineClient } from '@tw/engine-api';
 import type { CellValue, ColumnId, DatasetId, RowId, RowWindow, RowWindowColumn, Severity } from '@tw/model';
-import { cellTooltip, formatCell, formatCount, roleOf, useWorkbench, type CentreViewProps } from '@tw/ui-shell';
+import {
+  cellTooltip,
+  formatCell,
+  formatCount,
+  roleOf,
+  useDirection,
+  useWorkbench,
+  type CentreViewProps,
+} from '@tw/ui-shell';
 import { useReasonPrompt } from './common';
 import { attempt, datasetFor, useChangeVersion, useProject } from './hooks';
 import { RowPageCache } from './row-cache';
@@ -111,6 +119,7 @@ function Grid(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX.Elem
   const [menu, setMenu] = useState<ColumnId | null>(null);
   const reason = useReasonPrompt();
   const pendingFocus = useRef(false);
+  const rtl = useDirection() === 'rtl';
 
   // Fetch the pages the viewport needs; the first page also tells the columns and the row count.
   useEffect(() => {
@@ -248,8 +257,9 @@ function Grid(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX.Elem
     const keys: Record<string, () => void> = {
       ArrowDown: () => move(active.row + 1, active.col),
       ArrowUp: () => move(active.row - 1, active.col),
-      ArrowRight: () => move(active.row, active.col + 1),
-      ArrowLeft: () => move(active.row, active.col - 1),
+      // The columns run right to left in a right-to-left frame, and the arrows follow the eye.
+      ArrowRight: () => move(active.row, active.col + (rtl ? -1 : 1)),
+      ArrowLeft: () => move(active.row, active.col + (rtl ? 1 : -1)),
       PageDown: () => move(active.row + page, active.col),
       PageUp: () => move(active.row - page, active.col),
       Home: () => (e.ctrlKey ? move(0, 0) : move(active.row, 0)),
@@ -445,6 +455,9 @@ function Grid(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX.Elem
                           />
                         ) : row === undefined ? (
                           <span className="tw-cell-loading" aria-hidden="true" />
+                        ) : isNumeric(c) ? (
+                          // A number reads left to right in any language (UI-09).
+                          <bdi dir="ltr">{formatCell(value, c.type)}</bdi>
                         ) : (
                           formatCell(value, c.type)
                         )}

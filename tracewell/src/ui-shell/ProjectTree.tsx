@@ -1,10 +1,12 @@
 /**
  * ARIA tree of the project: Sources, Datasets (each with its Steps) and Exports. Up/Down move,
- * Right expands or enters a group, Left collapses or returns to the parent, Enter selects.
+ * Right expands or enters a group, Left collapses or returns to the parent (the other way round in
+ * a right-to-left language, as the eye sees them), Enter selects.
  */
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { ProjectSummary } from '@tw/model';
-import { formatCount } from './format';
+import type { Translate } from './i18n';
+import { useDirection, useT } from './store';
 import type { Selection } from './types';
 
 interface Node {
@@ -15,29 +17,45 @@ interface Node {
   group: boolean;
   selection?: Selection;
   detail?: string;
+  /** The label is the user's own text (a file, dataset or package name), laid out in its own direction. */
+  data?: boolean;
 }
 
-function buildNodes(p: ProjectSummary): Node[] {
+function buildNodes(p: ProjectSummary, t: Translate): Node[] {
   const nodes: Node[] = [];
-  nodes.push({ id: 'g:sources', label: `Sources (${p.originals.length})`, level: 1, parent: null, group: true });
+  nodes.push({
+    id: 'g:sources',
+    label: t('Sources ({count})', { count: p.originals.length }),
+    level: 1,
+    parent: null,
+    group: true,
+  });
   for (const o of p.originals) {
     nodes.push({
       id: `src:${o.fileId}`,
       label: o.name,
-      detail: `SHA-256 ${o.fileId.slice(0, 12)}…`,
+      data: true,
+      detail: t('SHA-256 {digest}…', { digest: o.fileId.slice(0, 12) }),
       level: 2,
       parent: 'g:sources',
       group: false,
       selection: { kind: 'source', fileId: o.fileId },
     });
   }
-  nodes.push({ id: 'g:datasets', label: `Datasets (${p.datasets.length})`, level: 1, parent: null, group: true });
+  nodes.push({
+    id: 'g:datasets',
+    label: t('Datasets ({count})', { count: p.datasets.length }),
+    level: 1,
+    parent: null,
+    group: true,
+  });
   for (const d of p.datasets) {
     const id = `ds:${d.id}`;
     nodes.push({
       id,
       label: d.name,
-      detail: `${formatCount(d.outputRowCount)} rows`,
+      data: true,
+      detail: t('{count, plural, one {# row} other {# rows}}', { count: d.outputRowCount }),
       level: 2,
       parent: 'g:datasets',
       group: d.steps.length > 0,
@@ -46,7 +64,7 @@ function buildNodes(p: ProjectSummary): Node[] {
     for (const s of d.steps) {
       nodes.push({
         id: `step:${d.id}:${s.id}`,
-        label: stepLabel(s),
+        label: stepLabel(s, t),
         level: 3,
         parent: id,
         group: false,
@@ -54,12 +72,19 @@ function buildNodes(p: ProjectSummary): Node[] {
       });
     }
   }
-  nodes.push({ id: 'g:exports', label: `Exports (${p.exports.length})`, level: 1, parent: null, group: true });
+  nodes.push({
+    id: 'g:exports',
+    label: t('Exports ({count})', { count: p.exports.length }),
+    level: 1,
+    parent: null,
+    group: true,
+  });
   for (const e of p.exports) {
     nodes.push({
       id: `exp:${e.exportId}`,
       label: e.packageName,
-      detail: e.ok ? 'validated' : 'failed validation',
+      data: true,
+      detail: e.ok ? t('validated') : t('failed validation'),
       level: 2,
       parent: 'g:exports',
       group: false,
@@ -69,22 +94,22 @@ function buildNodes(p: ProjectSummary): Node[] {
   return nodes;
 }
 
-function stepLabel(s: ProjectSummary['datasets'][number]['steps'][number]): string {
+function stepLabel(s: ProjectSummary['datasets'][number]['steps'][number], t: Translate): string {
   switch (s.kind) {
     case 'convert_unit':
-      return `Convert ${s.columnId} to ${s.toUnit}`;
+      return t('Convert {column} to {unit}', { column: s.columnId, unit: s.toUnit });
     case 'transform_crs':
-      return `Transform coordinates to ${s.toCrs}`;
+      return t('Transform coordinates to {crs}', { crs: s.toCrs });
     case 'filter':
-      return s.label ?? 'Filter rows';
+      return s.label ?? t('Filter rows');
     case 'select_columns':
-      return `Keep ${s.columnIds.length} columns`;
+      return t('{count, plural, one {Keep # column} other {Keep # columns}}', { count: s.columnIds.length });
     case 'resample':
-      return `Resample by ${s.interval}`;
+      return t('Resample by {interval}', { interval: s.interval });
     case 'calculate':
-      return `Calculate ${s.name}`;
+      return t('Calculate {column}', { column: s.name });
     case 'join':
-      return `Join ${s.columns.map((c) => c.name).join(', ')}`;
+      return t('Join {columns}', { columns: s.columns.map((c) => c.name).join(', ') });
   }
 }
 
@@ -100,7 +125,9 @@ export function ProjectTree(p: {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [focusId, setFocusId] = useState<string | null>(null);
   const refs = useRef(new Map<string, HTMLLIElement>());
-  const nodes = useMemo(() => (p.project === null ? [] : buildNodes(p.project)), [p.project]);
+  const t = useT();
+  const [opens, closes] = useDirection() === 'rtl' ? ['ArrowLeft', 'ArrowRight'] : ['ArrowRight', 'ArrowLeft'];
+  const nodes = useMemo(() => (p.project === null ? [] : buildNodes(p.project, t)), [p.project, t]);
 
   const visible = nodes.filter((n) => {
     for (let parent = n.parent; parent !== null; parent = nodes.find((x) => x.id === parent)?.parent ?? null) {
@@ -112,7 +139,7 @@ export function ProjectTree(p: {
   if (p.project === null) {
     return (
       <div className="tw-empty" role="note">
-        No project open. Use File › New project or File › Import file to start.
+        {t('No project open. Use File › New project or File › Import file to start.')}
       </div>
     );
   }
@@ -139,11 +166,11 @@ export function ProjectTree(p: {
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       focus(visible[i - 1]);
-    } else if (e.key === 'ArrowRight' && n.group) {
+    } else if (e.key === opens && n.group) {
       e.preventDefault();
       if (collapsed.has(n.id)) toggle(n.id, true);
       else focus(visible[i + 1]);
-    } else if (e.key === 'ArrowLeft') {
+    } else if (e.key === closes) {
       e.preventDefault();
       if (n.group && !collapsed.has(n.id)) toggle(n.id, false);
       else focus(visible.find((x) => x.id === n.parent));
@@ -154,7 +181,7 @@ export function ProjectTree(p: {
   };
 
   return (
-    <ul role="tree" aria-label="Project" className="tw-tree">
+    <ul role="tree" aria-label={t('Project')} className="tw-tree">
       {visible.map((n) => (
         <li
           key={n.id}
@@ -175,7 +202,9 @@ export function ProjectTree(p: {
             else if (n.group) toggle(n.id, collapsed.has(n.id));
           }}
         >
-          <span className="tw-tree-label">{n.label}</span>
+          <span className="tw-tree-label" dir={n.data === true ? 'auto' : undefined}>
+            {n.label}
+          </span>
           {n.detail !== undefined && <span className="tw-tree-detail">{n.detail}</span>}
         </li>
       ))}

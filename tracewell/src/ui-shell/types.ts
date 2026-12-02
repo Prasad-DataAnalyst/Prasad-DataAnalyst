@@ -1,5 +1,6 @@
 /** Shared vocabulary of the window frame: stages, centre tabs and the current selection. */
 import type { ColumnId, DatasetId, FileId, IssueId, RowId, StepId } from '@tw/model';
+import { msg } from './i18n';
 
 export type Stage = 'import' | 'check' | 'review' | 'process' | 'extract' | 'export';
 export type StageState = 'idle' | 'active' | 'done' | 'attention';
@@ -25,11 +26,12 @@ export type Selection =
 
 export const STAGES: readonly Stage[] = ['import', 'check', 'review', 'process', 'extract', 'export'];
 
+/** The stages' names, in English; translated where they are shown. */
 export const STAGE_LABELS: Record<Stage, string> = {
-  import: 'Import',
-  check: 'Check',
-  review: 'Review',
-  process: 'Process',
-  extract: 'Extract',
-  export: 'Export',
+  import: msg('Import'),
+  check: msg('Check'),
+  review: msg('Review'),
+  process: msg('Process'),
+  extract: msg('Extract'),
+  export: msg('Export'),
 };

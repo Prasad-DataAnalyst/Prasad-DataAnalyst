@@ -4,17 +4,18 @@
  * 4.1.3, Status Messages). The message sits in a polite live region and is not shown on screen.
  */
 import { useEffect, useRef, useState } from 'react';
-import type { TrackedJob } from './store';
+import { t as translateNow, type Translate } from './i18n';
+import { useT, type TrackedJob } from './store';
 
 /** What is said when a job ends; null while it runs. */
-export function jobAnnouncement(job: TrackedJob): string | null {
+export function jobAnnouncement(job: TrackedJob, t: Translate = translateNow): string | null {
   switch (job.state) {
     case 'done':
-      return `${job.label}: finished.`;
+      return t('{job}: finished.', { job: job.label });
     case 'failed':
-      return `${job.label}: failed. ${job.error?.message ?? ''}`.trim();
+      return t('{job}: failed. {error}', { job: job.label, error: job.error?.message ?? '' }).trim();
     case 'cancelled':
-      return `${job.label}: cancelled.`;
+      return t('{job}: cancelled.', { job: job.label });
     case 'running':
       return null;
   }
@@ -22,17 +23,18 @@ export function jobAnnouncement(job: TrackedJob): string | null {
 
 export function Announcer(p: { jobs: Record<string, TrackedJob> }): React.JSX.Element {
   const [message, setMessage] = useState('');
+  const t = useT();
   const seen = useRef(new Map<string, TrackedJob['state']>());
   useEffect(() => {
     for (const [id, job] of Object.entries(p.jobs)) {
       const before = seen.current.get(id);
       seen.current.set(id, job.state);
       if (before === 'running' || (before === undefined && job.state !== 'running')) {
-        const said = jobAnnouncement(job);
+        const said = jobAnnouncement(job, t);
         if (said !== null && before !== job.state) setMessage(said);
       }
     }
-  }, [p.jobs]);
+  }, [p.jobs, t]);
   return (
     <div role="status" className="tw-visually-hidden" data-testid="tw-announcer">
       {message}

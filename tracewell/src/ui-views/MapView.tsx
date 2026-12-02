@@ -337,8 +337,10 @@ function PlacesMap(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX
           </button>
         </div>
       )}
+      {/* A map is not mirrored in a right-to-left language: east stays on the right (UI-09). */}
       <div
         ref={container}
+        dir="ltr"
         className="tw-map-canvas"
         data-testid={TID.mapCanvas}
         data-ready={ready && rendered !== null ? 'true' : 'false'}

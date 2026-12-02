@@ -1,10 +1,11 @@
 /**
  * A dock of the frame (UI-06, decision D-27): its one panel under a heading, or several as tabs
- * (the WAI-ARIA tabs pattern: Left, Right, Home and End move between them), and a button that
- * opens View › Panels… to arrange them.
+ * (the WAI-ARIA tabs pattern: Left, Right, Home and End move between them, the arrows as the eye
+ * sees them in a right-to-left language), and a button that opens View › Panels… to arrange them.
  */
 import { useRef, type KeyboardEvent } from 'react';
-import { DOCKS, panelTitle, type Dock, type DockLayout, type PanelId } from './layout';
+import { dockTitle, panelTitle, type Dock, type DockLayout, type PanelId } from './layout';
+import { useDirection, useT } from './store';
 
 export function DockView(p: {
   dock: Dock;
@@ -16,13 +17,16 @@ export function DockView(p: {
   const panels = p.layout.docks[p.dock];
   const front = p.layout.front[p.dock] ?? panels[0] ?? null;
   const tabs = useRef(new Map<PanelId, HTMLButtonElement | null>());
-  const dockTitle = DOCKS.find((d) => d.id === p.dock)?.title ?? p.dock;
+  const t = useT();
+  const dir = useDirection();
+  const title = dockTitle(p.dock, dir, t);
+  const [next, previous] = dir === 'rtl' ? ['ArrowLeft', 'ArrowRight'] : ['ArrowRight', 'ArrowLeft'];
   const onKey = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
     const n = panels.length;
     const to =
-      e.key === 'ArrowRight' || e.key === 'ArrowDown'
+      e.key === next || e.key === 'ArrowDown'
         ? (i + 1) % n
-        : e.key === 'ArrowLeft' || e.key === 'ArrowUp'
+        : e.key === previous || e.key === 'ArrowUp'
           ? (i - 1 + n) % n
           : e.key === 'Home'
             ? 0
@@ -39,9 +43,9 @@ export function DockView(p: {
     <div className="tw-dock" data-dock={p.dock} data-testid={`tw-dock-${p.dock}`}>
       <div className="tw-dock-head">
         {panels.length === 1 && front !== null ? (
-          <h2 className="tw-pane-title">{panelTitle(front)}</h2>
+          <h2 className="tw-pane-title">{panelTitle(front, t)}</h2>
         ) : (
-          <div role="tablist" aria-label={dockTitle} className="tw-tabs">
+          <div role="tablist" aria-label={title} className="tw-tabs">
             {panels.map((id, i) => (
               <button
                 key={id}
@@ -58,7 +62,7 @@ export function DockView(p: {
                 onClick={() => p.onFront(id)}
                 onKeyDown={(e) => onKey(e, i)}
               >
-                {panelTitle(id)}
+                {panelTitle(id, t)}
               </button>
             ))}
           </div>
@@ -66,8 +70,8 @@ export function DockView(p: {
         <button
           type="button"
           className="tw-dock-arrange"
-          aria-label={`Arrange panels (${dockTitle.toLowerCase()})`}
-          title="Arrange panels…"
+          aria-label={t('Arrange panels ({dock})', { dock: title })}
+          title={t('Arrange panels…')}
           data-testid={`tw-dock-arrange-${p.dock}`}
           onClick={p.onArrange}
         >

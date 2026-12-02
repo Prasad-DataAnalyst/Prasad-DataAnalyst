@@ -37,8 +37,16 @@
   font-weight: 600;
 }
 .tw-num {
-  text-align: right;
+  text-align: end;
   font-variant-numeric: tabular-nums;
+  /* A number reads left to right in any language, so "-5" keeps its sign in front (UI-09). A grid
+     cell, a flex box, puts its number in a <bdi dir="ltr"> for the same reason. */
+  unicode-bidi: plaintext;
+}
+/* Read left to right, a number would line up on the right; in a right-to-left frame numbers line up
+   on the left, the end of the line there, mirroring the frame. */
+[dir='rtl'] .tw-num {
+  text-align: left;
 }
 .tw-ok {
   color: var(--tw-ok);
@@ -109,13 +117,17 @@
 }
 .tw-app .tw-segmented button {
   border-radius: 0;
-  margin-left: -1px;
+  margin-inline-start: -1px;
 }
 .tw-app .tw-segmented button:first-child {
-  border-radius: var(--tw-radius) 0 0 var(--tw-radius);
+  border-radius: 0;
+  border-start-start-radius: var(--tw-radius);
+  border-end-start-radius: var(--tw-radius);
 }
 .tw-app .tw-segmented button:last-child {
-  border-radius: 0 var(--tw-radius) var(--tw-radius) 0;
+  border-radius: 0;
+  border-start-end-radius: var(--tw-radius);
+  border-end-end-radius: var(--tw-radius);
 }
 .tw-app .tw-segmented .tw-seg-on {
   background: var(--tw-selected);
@@ -230,12 +242,12 @@
 .tw-error-note {
   margin: 6px var(--tw-pad);
   padding: 6px 10px;
-  border-left: 3px solid var(--tw-warn);
+  border-inline-start: 3px solid var(--tw-warn);
   background: var(--tw-surface-2);
 }
 .tw-error-note,
 .tw-readonly-banner {
-  border-left-color: var(--tw-error);
+  border-inline-start-color: var(--tw-error);
   background: var(--tw-error-bg);
 }
 .tw-template-note {
@@ -244,7 +256,7 @@
   align-items: baseline;
   margin: 6px var(--tw-pad);
   padding: 6px 10px;
-  border-left: 3px solid var(--tw-ok);
+  border-inline-start: 3px solid var(--tw-ok);
   background: var(--tw-surface-2);
 }
 .tw-template-note > button {
@@ -290,7 +302,7 @@
   width: 0;
   height: 0;
   border-top: 7px solid var(--tw-accent);
-  border-left: 7px solid transparent;
+  border-inline-start: 7px solid transparent;
 }
 .tw-grid-scroll {
   position: relative;
@@ -318,7 +330,7 @@
 .tw-grid-rowhead,
 .tw-grid-cell {
   min-width: 0;
-  border-right: 1px solid var(--tw-border);
+  border-inline-end: 1px solid var(--tw-border);
   padding: 0 6px;
   overflow: hidden;
   white-space: nowrap;
@@ -326,7 +338,7 @@
 }
 .tw-grid-corner {
   position: sticky;
-  left: 0;
+  inset-inline-start: 0;
   z-index: 4;
   background: var(--tw-surface-2);
   color: var(--tw-text-muted);
@@ -353,11 +365,11 @@
   background: none;
   padding: 2px 0;
   font-weight: 600;
-  text-align: left;
+  text-align: start;
 }
 .tw-grid-colhead.tw-num .tw-colhead-name {
   align-items: flex-end;
-  text-align: right;
+  text-align: end;
 }
 .tw-colhead-text,
 .tw-colhead-meta {
@@ -383,11 +395,11 @@
   min-width: 24px;
   min-height: 24px;
   color: var(--tw-text-muted);
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 .tw-colmenu {
   top: 100%;
-  right: 0;
+  inset-inline-end: 0;
   font-weight: 400;
 }
 .tw-grid-body {
@@ -396,7 +408,7 @@
 .tw-grid-row {
   position: absolute;
   top: 0;
-  left: 0;
+  inset-inline-start: 0;
   min-width: 100%;
   border-bottom: 1px solid var(--tw-surface-2);
 }
@@ -405,11 +417,11 @@
 }
 .tw-grid-rowhead {
   position: sticky;
-  left: 0;
+  inset-inline-start: 0;
   z-index: 2;
   background: var(--tw-surface-2);
   color: var(--tw-text-muted);
-  text-align: right;
+  text-align: end;
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -436,9 +448,9 @@
   content: '';
   position: absolute;
   top: 0;
-  right: 0;
+  inset-inline-end: 0;
   border-top: 7px solid var(--tw-accent);
-  border-left: 7px solid transparent;
+  border-inline-start: 7px solid transparent;
 }
 .tw-cell-sev-error {
   box-shadow: inset 3px 0 0 var(--tw-error);
@@ -448,6 +460,16 @@
 }
 .tw-cell-sev-note {
   box-shadow: inset 3px 0 0 var(--tw-text-muted);
+}
+/* The severity mark is on the start edge of the cell, the right one in a right-to-left frame. */
+[dir='rtl'] .tw-cell-sev-error {
+  box-shadow: inset -3px 0 0 var(--tw-error);
+}
+[dir='rtl'] .tw-cell-sev-warning {
+  box-shadow: inset -3px 0 0 var(--tw-warn);
+}
+[dir='rtl'] .tw-cell-sev-note {
+  box-shadow: inset -3px 0 0 var(--tw-text-muted);
 }
 .tw-cell-loading {
   display: inline-block;
@@ -477,12 +499,12 @@
 .tw-table td {
   padding: 3px 8px;
   border-bottom: 1px solid var(--tw-border);
-  text-align: left;
+  text-align: start;
   vertical-align: top;
 }
 .tw-table th.tw-num,
 .tw-table td.tw-num {
-  text-align: right;
+  text-align: end;
 }
 .tw-table thead th {
   position: sticky;
@@ -552,7 +574,7 @@
 }
 .tw-list {
   margin: 0;
-  padding-left: 18px;
+  padding-inline-start: 18px;
 }
 .tw-list li {
   margin: 2px 0;
@@ -605,7 +627,7 @@
 }
 .tw-issues-panel .tw-issue-detail {
   border-top: 0;
-  border-left: 1px solid var(--tw-border);
+  border-inline-start: 1px solid var(--tw-border);
 }
 .tw-detail-head {
   display: flex;
@@ -625,7 +647,7 @@
 }
 .tw-comments {
   margin: 0 var(--tw-pad) 8px;
-  padding-left: 18px;
+  padding-inline-start: 18px;
 }
 .tw-pager {
   display: inline-flex;
@@ -782,7 +804,7 @@
 .tw-col-list,
 .tw-top-values {
   margin: 0;
-  padding-left: 18px;
+  padding-inline-start: 18px;
 }
 .tw-history li,
 .tw-signoffs li {
@@ -983,5 +1005,5 @@ li.tw-health-poor strong {
 }
 .tw-compare-summary {
   margin: 4px 0 8px;
-  padding-left: 18px;
+  padding-inline-start: 18px;
 }

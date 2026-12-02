@@ -2,7 +2,7 @@
  * The enterprise window frame (SAD section 15): menu bar, process toolbar, the views in tabs with
  * three docks around them for the Project, Properties, Issues, Log and Jobs panels (UI-06, decision
  * D-27), and the status bar. Views and commands are injected, so the frame knows nothing about what
- * they show.
+ * they show. Its text is translated, and in a right-to-left language it is mirrored (UI-09, D-29).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Group, Panel, Separator, type GroupImperativeHandle } from 'react-resizable-panels';
@@ -21,15 +21,17 @@ import { AboutDialog, ErrorBanner, ReasonDialog } from './dialogs';
 import { EngineProvider, toErrorData } from './engine-context';
 import { MenuBar, focusMenuBar } from './MenuBar';
 import { DockView } from './Docks';
+import { localeInfo, msg } from './i18n';
+import { LanguageDialog } from './LanguageDialog';
 import { LayoutsDialog, PanelSizesDialog, PanelsDialog } from './LayoutDialogs';
-import { docksInUse, panelLayouts, panelSizesOf, type Dock, type PanelId } from './layout';
+import { dockSide, docksInUse, panelLayouts, panelSizesOf, type Dock, type PanelId } from './layout';
 import { ProcessToolbar } from './ProcessToolbar';
 import { PALETTE_ID } from './palette';
 import { ProjectTree } from './ProjectTree';
 import { StatusBar } from './StatusBar';
-import { ROLE_TEXT } from './profiles';
+import { richText } from './rich';
 import { stageStates } from './stages';
-import { activeDataset, roleOf, useWorkbench } from './store';
+import { activeDataset, roleOf, useT, useWorkbench } from './store';
 import type { CentreTab, CentreTabKind } from './types';
 import './tokens.css';
 import './shell.css';
@@ -66,7 +68,24 @@ export interface AppShellProps {
 const REGIONS = ['menubar', 'toolbar', 'left', 'centre', 'right', 'bottom', 'status'] as const;
 const FOCUSABLE = 'button:not([disabled]), [tabindex="0"], input, select, textarea, [href]';
 
-type LayoutDialog = 'panels' | 'sizes' | 'layouts';
+type LayoutDialog = 'panels' | 'sizes' | 'layouts' | 'language';
+
+/** Each splitter's name, by the side of the window its dock is on. */
+const RESIZE: Readonly<Record<Dock, string>> = {
+  left: msg('Resize the left dock'),
+  right: msg('Resize the right dock'),
+  bottom: msg('Resize the bottom dock'),
+};
+
+/** What working in a role other than Analyst means, said whole so a translation can order it. */
+const MODE_TEXT: Readonly<Record<'Reviewer' | 'Viewer', string>> = {
+  Reviewer: msg(
+    '<b>Reviewer mode.</b> A Reviewer reads a project, comments on issues, assigns them and signs datasets off; nothing else in the project can be changed. File › Switch profile… changes who is working.',
+  ),
+  Viewer: msg(
+    '<b>Viewer mode.</b> A Viewer reads a project; nothing else in the project can be changed. File › Switch profile… changes who is working.',
+  ),
+};
 
 function builtInCommands(
   openAbout: () => void,
@@ -77,7 +96,7 @@ function builtInCommands(
   return [
     {
       id: PALETTE_ID,
-      label: 'Command palette…',
+      label: msg('Command palette…'),
       menu: 'view',
       shortcut: 'Ctrl+Shift+P',
       enabled: () => true,
@@ -85,40 +104,61 @@ function builtInCommands(
     },
     {
       id: 'view.theme',
-      label: 'Light/Dark theme',
+      label: msg('Light/Dark theme'),
       menu: 'view',
       enabled: () => true,
       run: ({ store }) => store.setTheme(store.theme === 'light' ? 'dark' : 'light'),
     },
     {
       id: 'view.density',
-      label: 'Compact/Comfortable density',
+      label: msg('Compact/Comfortable density'),
       menu: 'view',
       enabled: () => true,
       run: ({ store }) => store.setDensity(store.density === 'compact' ? 'comfortable' : 'compact'),
     },
-    { id: 'view.arrange', label: 'Panels…', menu: 'view', enabled: () => true, run: () => openLayoutDialog('panels') },
+    {
+      id: 'view.arrange',
+      label: msg('Panels…'),
+      menu: 'view',
+      enabled: () => true,
+      run: () => openLayoutDialog('panels'),
+    },
     {
       id: 'view.panel-sizes',
-      label: 'Panel sizes…',
+      label: msg('Panel sizes…'),
       menu: 'view',
       enabled: () => true,
       run: () => openLayoutDialog('sizes'),
     },
     {
       id: 'view.layouts',
-      label: 'Layouts…',
+      label: msg('Layouts…'),
       menu: 'view',
       enabled: () => true,
       run: () => openLayoutDialog('layouts'),
     },
-    { id: 'help.shortcuts', label: 'Keyboard shortcuts', menu: 'help', enabled: () => true, run: openShortcuts },
-    { id: 'help.about', label: 'About Tracewell', menu: 'help', enabled: () => true, run: openAbout },
+    {
+      id: 'view.language',
+      label: msg('Language…'),
+      menu: 'view',
+      enabled: () => true,
+      run: () => openLayoutDialog('language'),
+    },
+    {
+      id: 'help.shortcuts',
+      label: msg('Keyboard shortcuts'),
+      menu: 'help',
+      enabled: () => true,
+      run: openShortcuts,
+    },
+    { id: 'help.about', label: msg('About Tracewell'), menu: 'help', enabled: () => true, run: openAbout },
   ];
 }
 
 export function AppShell(p: AppShellProps): React.JSX.Element {
   const state = useWorkbench();
+  const t = useT();
+  const dir = localeInfo(state.locale).dir;
   const [about, setAbout] = useState(false);
   const [shortcuts, setShortcuts] = useState(false);
   const [palette, setPalette] = useState(false);
@@ -177,7 +217,7 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
         setTimeout(() => URL.revokeObjectURL(url), 30_000);
       },
     }),
-    [p.engine],
+    [p.engine, setReason],
   );
 
   const run = useCallback(
@@ -284,7 +324,15 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
     }
   };
   const dock = (d: Dock) => (
-    <Panel id={d} key={d} defaultSize={String(layout.sizes[d])} minSize="10" className="tw-pane" data-region={d}>
+    <Panel
+      id={d}
+      key={d}
+      defaultSize={String(layout.sizes[d])}
+      minSize="10"
+      className="tw-pane"
+      data-region={d}
+      dir={dir}
+    >
       <DockView
         dock={d}
         layout={layout}
@@ -343,15 +391,19 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
         <ErrorBanner error={state.lastError} onDismiss={() => state.showError(null)} />
         {roleOf(state) !== 'Analyst' && (
           <div className="tw-mode-banner" role="note" data-testid="tw-mode-banner">
-            <strong>{roleOf(state)} mode.</strong> A {roleOf(state)} {ROLE_TEXT[roleOf(state)]}; nothing else in the
-            project can be changed. File › Switch profile… changes who is working.
+            {richText(t(MODE_TEXT[roleOf(state) as 'Reviewer' | 'Viewer']), {
+              b: (inner) => <strong>{inner}</strong>,
+            })}
           </div>
         )}
         {state.project?.readOnly === true && (
           <div className="tw-readonly-banner" role="alert" data-testid="tw-read-only">
-            <strong>Read-only project.</strong> Its integrity checks failed when it was opened, so nothing can be
-            changed and nothing was repaired. The Issues panel lists what failed. To keep working, import the original
-            files into a new project.
+            {richText(
+              t(
+                '<b>Read-only project.</b> Its integrity checks failed when it was opened, so nothing can be changed and nothing was repaired. The Issues panel lists what failed. To keep working, import the original files into a new project.',
+              ),
+              { b: (inner) => <strong>{inner}</strong> },
+            )}
           </div>
         )}
         <main className="tw-main">
@@ -359,83 +411,103 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
               sizes… does what dragging them does, with controls of full size (WCAG 2.2 2.5.7 and 2.5.8). */}
           <Group orientation="vertical" className="tw-group" groupRef={down} onLayoutChanged={recordSizes}>
             <Panel id="workbench" defaultSize={String(inUse.bottom ? 100 - layout.sizes.bottom : 100)} minSize="30">
-              <Group orientation="horizontal" className="tw-group" groupRef={across} onLayoutChanged={recordSizes}>
-                {inUse.left && dock('left')}
-                {inUse.left && (
-                  <Separator key="left-splitter" className="tw-separator" aria-label="Resize the left dock" />
-                )}
-                <Panel
-                  id="centre"
-                  defaultSize={String(
-                    100 - (inUse.left ? layout.sizes.left : 0) - (inUse.right ? layout.sizes.right : 0),
-                  )}
-                  minSize="30"
-                  className="tw-pane tw-centre"
-                  data-region="centre"
-                >
-                  <div role="tablist" aria-label="Open views" className="tw-tabs">
-                    {state.tabs.map((t) => (
-                      <button
-                        key={t.id}
-                        role="tab"
-                        id={`tab-${t.id}`}
-                        aria-selected={t.id === state.activeTabId}
-                        aria-controls={`panel-${t.id}`}
-                        aria-keyshortcuts="Delete"
-                        title={`${t.title} (Delete closes the tab)`}
-                        tabIndex={t.id === state.activeTabId ? 0 : -1}
-                        className="tw-tab"
-                        onClick={() => state.activateTab(t.id)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Delete') {
-                            e.preventDefault();
-                            state.closeTab(t.id);
-                          }
-                        }}
-                      >
-                        {t.title}
-                        <span
-                          className="tw-tab-close"
-                          aria-hidden="true"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            state.closeTab(t.id);
+              {/* The splitter group works in screen terms (an arrow key or a drag to the left moves a
+                  splitter left), so it is laid out left to right even in a right-to-left language,
+                  with its panes in mirrored order; each pane is written in the language's direction. */}
+              <Group
+                key={dir}
+                dir="ltr"
+                orientation="horizontal"
+                className="tw-group"
+                groupRef={across}
+                onLayoutChanged={recordSizes}
+              >
+                {mirrored(dir, [
+                  inUse.left && dock('left'),
+                  inUse.left && (
+                    <Separator
+                      key="left-splitter"
+                      className="tw-separator"
+                      aria-label={t(RESIZE[dockSide('left', dir)])}
+                    />
+                  ),
+                  <Panel
+                    id="centre"
+                    key="centre"
+                    defaultSize={String(
+                      100 - (inUse.left ? layout.sizes.left : 0) - (inUse.right ? layout.sizes.right : 0),
+                    )}
+                    minSize="30"
+                    className="tw-pane tw-centre"
+                    data-region="centre"
+                    dir={dir}
+                  >
+                    <div role="tablist" aria-label={t('Open views')} className="tw-tabs">
+                      {state.tabs.map((tab) => (
+                        <button
+                          key={tab.id}
+                          role="tab"
+                          id={`tab-${tab.id}`}
+                          aria-selected={tab.id === state.activeTabId}
+                          aria-controls={`panel-${tab.id}`}
+                          aria-keyshortcuts="Delete"
+                          title={t('{tab} (Delete closes the tab)', { tab: tab.title })}
+                          tabIndex={tab.id === state.activeTabId ? 0 : -1}
+                          className="tw-tab"
+                          onClick={() => state.activateTab(tab.id)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Delete') {
+                              e.preventDefault();
+                              state.closeTab(tab.id);
+                            }
                           }}
                         >
-                          ×
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                  {activeTab !== null && Centre !== null ? (
-                    <div
-                      role="tabpanel"
-                      id={`panel-${activeTab.id}`}
-                      aria-labelledby={`tab-${activeTab.id}`}
-                      className="tw-tabpanel"
-                    >
-                      <Centre tab={activeTab} engine={p.engine} />
+                          <bdi>{tab.title}</bdi>
+                          <span
+                            className="tw-tab-close"
+                            aria-hidden="true"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              state.closeTab(tab.id);
+                            }}
+                          >
+                            ×
+                          </span>
+                        </button>
+                      ))}
                     </div>
-                  ) : (
-                    <div className="tw-empty">
-                      {roleOf(state) === 'Analyst'
-                        ? 'Import a CSV, Excel, GeoJSON, JSON or Parquet file to begin (File › Import file…, Ctrl+I).'
-                        : 'Open a project to review it (File › Open project…, Ctrl+O).'}
-                    </div>
-                  )}
-                </Panel>
-                {inUse.right && (
-                  <Separator key="right-splitter" className="tw-separator" aria-label="Resize the right dock" />
-                )}
-                {inUse.right && dock('right')}
+                    {activeTab !== null && Centre !== null ? (
+                      <div
+                        role="tabpanel"
+                        id={`panel-${activeTab.id}`}
+                        aria-labelledby={`tab-${activeTab.id}`}
+                        className="tw-tabpanel"
+                      >
+                        <Centre tab={activeTab} engine={p.engine} />
+                      </div>
+                    ) : (
+                      <div className="tw-empty">
+                        {roleOf(state) === 'Analyst'
+                          ? t(
+                              'Import a CSV, Excel, GeoJSON, JSON or Parquet file to begin (File › Import file…, Ctrl+I).',
+                            )
+                          : t('Open a project to review it (File › Open project…, Ctrl+O).')}
+                      </div>
+                    )}
+                  </Panel>,
+                  inUse.right && (
+                    <Separator
+                      key="right-splitter"
+                      className="tw-separator"
+                      aria-label={t(RESIZE[dockSide('right', dir)])}
+                    />
+                  ),
+                  inUse.right && dock('right'),
+                ])}
               </Group>
             </Panel>
             {inUse.bottom && (
-              <Separator
-                key="bottom-splitter"
-                className="tw-separator tw-separator-h"
-                aria-label="Resize the bottom dock"
-              />
+              <Separator key="bottom-splitter" className="tw-separator tw-separator-h" aria-label={t(RESIZE.bottom)} />
             )}
             {inUse.bottom && dock('bottom')}
           </Group>
@@ -491,6 +563,12 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
           onApply={(sizes) => state.setPanelSizes(sizes, true)}
           onClose={() => setLayoutDialog(null)}
         />
+        <LanguageDialog
+          open={layoutDialog === 'language'}
+          locale={state.locale}
+          onApply={(id) => state.setLocale(id)}
+          onClose={() => setLayoutDialog(null)}
+        />
         <LayoutsDialog
           open={layoutDialog === 'layouts'}
           saved={state.savedLayouts}
@@ -502,6 +580,11 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
       </div>
     </EngineProvider>
   );
+}
+
+/** The side group's panes in screen order: mirrored in a right-to-left language. */
+function mirrored(dir: 'ltr' | 'rtl', panes: React.ReactNode[]): React.ReactNode[] {
+  return dir === 'rtl' ? [...panes].reverse() : panes;
 }
 
 function cycleRegion(root: HTMLElement | null, dir: 1 | -1): void {
@@ -527,6 +610,7 @@ function ShortcutsDialog(p: {
   onClose(): void;
 }): React.JSX.Element | null {
   const ref = useRef<HTMLDialogElement>(null);
+  const t = useT();
   useEffect(() => {
     const d = ref.current;
     if (d === null) return;
@@ -535,15 +619,15 @@ function ShortcutsDialog(p: {
   }, [p.open]);
   if (!p.open) return null;
   const rows = [
-    ['F10', 'Focus the menu bar'],
-    ['F6 / Shift+F6', 'Move to the next / previous region'],
-    ['Enter or F2', 'Edit the selected cell'],
-    ['Esc', 'Cancel'],
-    ...p.commands.filter((c) => c.shortcut !== undefined).map((c) => [c.shortcut as string, c.label]),
+    [t('F10'), t('Focus the menu bar')],
+    [t('F6 / Shift+F6'), t('Move to the next / previous region')],
+    [t('Enter or F2'), t('Edit the selected cell')],
+    [t('Esc'), t('Cancel')],
+    ...p.commands.filter((c) => c.shortcut !== undefined).map((c) => [c.shortcut as string, t(c.label)]),
   ];
   return (
-    <dialog ref={ref} className="tw-dialog" aria-label="Keyboard shortcuts" onClose={p.onClose}>
-      <h2 className="tw-dialog-title">Keyboard shortcuts</h2>
+    <dialog ref={ref} className="tw-dialog" aria-label={t('Keyboard shortcuts')} onClose={p.onClose}>
+      <h2 className="tw-dialog-title">{t('Keyboard shortcuts')}</h2>
       <table className="tw-shortcuts">
         <tbody>
           {rows.map(([k, v]) => (
@@ -558,7 +642,7 @@ function ShortcutsDialog(p: {
       </table>
       <div className="tw-dialog-actions">
         <button type="button" className="tw-primary" autoFocus onClick={p.onClose}>
-          Close
+          {t('Close')}
         </button>
       </div>
     </dialog>

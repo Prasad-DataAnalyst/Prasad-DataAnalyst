@@ -157,6 +157,7 @@ const DIALOGS: [string, string][] = [
   ['View', 'Panels…'],
   ['View', 'Panel sizes…'],
   ['View', 'Layouts…'],
+  ['View', 'Language…'],
   ['Help', 'Open-source licences'],
   ['Help', 'About Tracewell'],
   ['Help', 'Keyboard shortcuts'],
@@ -215,6 +216,36 @@ test('WCAG 2.2 AA: every view, dialog and menu, in the light theme', async ({ ap
   await expectConformant(page, 'export centre after an export');
   await menu(page, 'View', 'Map');
   await expectConformant(page, 'map');
+});
+
+test('WCAG 2.2 AA: a right-to-left language, the frame mirrored', async ({ app, page }) => {
+  test.setTimeout(240_000);
+  await app.open();
+  await app.importFixture('csv_well_daily_golden.csv');
+  await app.runChecks();
+  await menu(page, 'View', 'Language…');
+  await page.getByTestId('tw-language-ar-XB').check();
+  await page.getByTestId('tw-language-apply').click();
+  await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+  await page.locator('[role="gridcell"]').nth(3).click();
+  await expectConformant(page, 'right to left: data grid');
+  // The menus' names are now written right to left, so they are found by what they are.
+  for (const id of ['file', 'view', 'data', 'help']) {
+    await page.locator(`[data-menu="${id}"]`).click();
+    await expectConformant(page, `right to left: menu ${id}`);
+    await page.keyboard.press('Escape');
+  }
+  for (const command of ['view.arrange', 'view.panel-sizes', 'view.layouts', 'view.language', 'help.about']) {
+    await page.locator(`[data-menu="${command.split('.')[0] ?? ''}"]`).click();
+    await page.locator(`[data-command="${command}"]`).click();
+    await expect(page.locator('dialog[open]').first()).toBeVisible();
+    await expectConformant(page, `right to left: ${command}`);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('dialog[open]')).toHaveCount(0);
+  }
+  // The walk starts at the menu bar, which is on the right now.
+  await page.locator('[data-menu="file"]').focus();
+  await expectFocusVisible(page, 'right to left: workbench', 30);
 });
 
 test('WCAG 2.2 AA: the dark theme and the comfortable density', async ({ app, page }) => {

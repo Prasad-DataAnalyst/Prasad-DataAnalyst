@@ -32,7 +32,7 @@ Conformance terms: **Supports** (the criterion is met with no known defect), **P
 | 1.2.2 Captions (Prerecorded) | Not applicable | No audio or video. |
 | 1.2.3 Audio Description or Media Alternative (Prerecorded) | Not applicable | No audio or video. |
 | 1.3.1 Info and Relationships | Supports | The work area is the main landmark and the status bar a status region. Panes and dialogs have headings, tables have header cells, and every field has a label. The menu bar, tabs, project tree, data grid and the palette's combobox carry their WAI-ARIA roles. |
-| 1.3.2 Meaningful Sequence | Supports | The reading order is the visual order: menu bar, toolbar, project tree, views, properties, bottom panel, status bar. |
+| 1.3.2 Meaningful Sequence | Supports | The reading order is the visual order: menu bar, toolbar, project tree, views, properties, bottom panel, status bar. In a right-to-left language the side docks come in screen order, left to right, because the splitters work in screen terms (SAD decision D-29); each dock is a region of its own, and F6 moves through the regions in reading order. |
 | 1.3.3 Sensory Characteristics | Supports | Instructions name controls by their text, such as "File › Import file…", never by shape, colour or place alone. |
 | 1.4.1 Use of Color | Supports | Severities, states and check results are words as well as colours, and links are underlined. Density cells on the map are one colour from light to dark, outlined, and zooming in shows the places themselves. |
 | 1.4.2 Audio Control | Not applicable | No audio. |
@@ -44,13 +44,13 @@ Conformance terms: **Supports** (the criterion is met with no known defect), **P
 | 2.3.1 Three Flashes or Below Threshold | Supports | Nothing flashes. |
 | 2.4.1 Bypass Blocks | Supports | F6 and Shift+F6 move between the regions and F10 goes to the menu bar. Each pane has a heading, and the work area is the main landmark. |
 | 2.4.2 Page Titled | Supports | The window title names the view in front and the project, such as "well_daily – North Sea wells – Tracewell". |
-| 2.4.3 Focus Order | Supports | Focus follows the visual order. A dialog takes the focus when it opens and gives it back when it closes. |
+| 2.4.3 Focus Order | Supports | Focus follows the visual order. A dialog takes the focus when it opens and gives it back when it closes. In a right-to-left language, Tab visits the left dock before the views; F6 moves through the regions in reading order. |
 | 2.4.4 Link Purpose (In Context) | Supports | Link text says what it opens, such as "software bill of materials" and "licence texts". |
 | 2.5.1 Pointer Gestures | Supports | The map zooms with its + and − buttons as well as by pinching, and an area is drawn with two clicks as well as by dragging. |
 | 2.5.2 Pointer Cancellation | Supports | Controls act when the pointer is released, and an area being drawn is cancelled with Escape. |
 | 2.5.3 Label in Name | Supports | Accessible names start with the visible text; the toolbar's "Import" button is named "Import: done". |
 | 2.5.4 Motion Actuation | Supports | Nothing responds to moving the device. |
-| 3.1.1 Language of Page | Supports | The page declares English (`lang="en"`). |
+| 3.1.1 Language of Page | Supports | The page declares the interface's language (`lang`, English by default) and its writing direction (`dir`), both following View › Language… (SAD decision D-29). |
 | 3.2.1 On Focus | Supports | Focusing a control never changes the context. |
 | 3.2.2 On Input | Supports | Choosing a value filters or previews in place; a change is made only by an explicit Apply, Record or Run. |
 | 3.2.6 Consistent Help | Supports | Help is in the same menu in every state: keyboard shortcuts, the licences and About. |
@@ -80,7 +80,7 @@ Conformance terms: **Supports** (the criterion is met with no known defect), **P
 | 2.4.11 Focus Not Obscured (Minimum) | Supports | Nothing is fixed over the work area, and a grid cell reached with the keyboard scrolls clear of the grid's header. The test checks that the middle of each focused element is not covered. |
 | 2.5.7 Dragging Movements | Supports | View › Panel sizes… sizes the docks without dragging a splitter, and View › Panels… moves a panel to another dock or hides it (SAD decision D-27), which is never done by dragging. An area is drawn on the map with two clicks. The map's view moves without dragging: a density cell clicked zooms to it, a double click zooms in on a point, and the − button zooms out. |
 | 2.5.8 Target Size (Minimum) | Supports | Controls are at least 24 by 24 CSS pixels in both densities, and a check box counts with its label. The splitters are thin by design, so they do not take clicks meant for the panes beside them; View › Panel sizes… does the same with full-size controls, the criterion's equivalent exception. The test checks every state. |
-| 3.1.2 Language of Parts | Supports | The interface is in English. Values from users' files are shown as they are; they are data, not interface text. |
+| 3.1.2 Language of Parts | Supports | View › Language… names each language in its own language and marks it with its `lang`. Values from users' files are shown as they are, each laid out in its own direction; they are data, not interface text. |
 | 3.2.3 Consistent Navigation | Supports | The menu bar, toolbar and panes are in the same place and order in every state. |
 | 3.2.4 Consistent Identification | Supports | A function has the same name wherever it appears, in a menu, the palette or a view. |
 | 3.3.3 Error Suggestion | Supports | Every engine error carries a fix (UI-07), shown with the message. |
