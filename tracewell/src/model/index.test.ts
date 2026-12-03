@@ -314,6 +314,7 @@ describe('model public API', () => {
         'conventionsProblem',
         'effectiveConventions',
         'MAX_CONTRACT_NAME',
+        'MAX_PLACE_NAME',
         'conventionsText',
         'referenceTemperatureText',
         'standardConditionsText',
@@ -364,6 +365,7 @@ describe('model public API', () => {
     expect(model.MIN_REASON_LENGTH).toBe(3);
     expect(model.AUDIT_GENESIS_PREFIX).toBe('tracewell-audit-v1:');
     expect(model.DENSITY_LEVEL_MAX).toBe(22);
+    expect(model.MAX_PLACE_NAME).toBe(80);
   });
 
   it('exposes the planned signatures', () => {
