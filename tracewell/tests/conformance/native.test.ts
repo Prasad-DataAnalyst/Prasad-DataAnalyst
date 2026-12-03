@@ -2722,6 +2722,15 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
           const steps = (await e.getProject()).datasets.find((x) => x.id === id)?.steps ?? [];
           return e.removeStep(id, steps[steps.length - 1]?.id as string, 'Every row again');
         });
+        await both(at('decide, place_dataset'), (e) =>
+          e.decide({
+            kind: 'place_dataset',
+            datasetId: id,
+            site: 'North Field',
+            asset: 'Train 1',
+            reason: 'Metered there',
+          }),
+        );
         await both(at('getProject'), (e) => e.getProject());
       }
       await both('decide, set_project_area', (e) =>
