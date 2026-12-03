@@ -35,6 +35,7 @@ export type AuditAction =
   | 'project.conventions'
   | 'contract.set'
   | 'dataset.contract'
+  | 'dataset.place'
   | 'rulepack.install'
   | 'dataset.signoff'
   | 'export.create'

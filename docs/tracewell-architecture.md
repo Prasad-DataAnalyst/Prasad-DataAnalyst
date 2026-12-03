@@ -76,7 +76,7 @@ Requirement IDs (FR-_, NFR-_, UI-*) refer to the PRD.
 
 **Decision.** Planning stays in TypeScript, the reference implementation. The native engine **executes** a reviewed plan rather than re-deriving one.
 
-- Protocol 0.2 adds an optional `preview` field to `importFile`: the `ImportPreview` the user reviewed. The TypeScript engine plans again (same input, same result); the native engine imports exactly that plan. (Protocol 0.3 adds `getHealth`, section 7.7; protocol 0.4 adds mapping templates, section 7.3; protocol 0.7 adds `listCrs`, section 3.4; protocol 0.8 adds `getPlaces`, section 7.6; protocol 0.9 adds `getDensity` and a box for `getPlaces`, section 7.6; protocol 0.10 adds the `set_conventions` decision and `ProjectSummary.conventions`, section 7.5a; protocol 0.11 adds `installRulePack` and `ProjectSummary.installedPacks`, section 3.6; protocol 0.12 adds `setProfile`, `ProjectSummary.user`, `DatasetSummary.signOffs`, `Issue.assignee` and the `assign_issue` and `sign_off` decisions, section 3.7; protocol 0.13 adds `compareDatasets`, section 3.8; protocol 0.14 adds the `resample` step kind, section 3.9; protocol 0.15 adds the `calculate` step kind, section 3.10; protocol 0.16 adds the `join` step kind and `StepPreview.unmatched`, section 3.11; protocol 0.17 adds the `set_contract` and `assign_contract` decisions, `ProjectSummary.contracts`, `DatasetSummary.contract` and a rule-pack's `conventions`, section 3.12; protocol 0.18 adds `messageText` and `fixText` to `EngineErrorData`, the templates of an error's message and fix, section 3.18.)
+- Protocol 0.2 adds an optional `preview` field to `importFile`: the `ImportPreview` the user reviewed. The TypeScript engine plans again (same input, same result); the native engine imports exactly that plan. (Protocol 0.3 adds `getHealth`, section 7.7; protocol 0.4 adds mapping templates, section 7.3; protocol 0.7 adds `listCrs`, section 3.4; protocol 0.8 adds `getPlaces`, section 7.6; protocol 0.9 adds `getDensity` and a box for `getPlaces`, section 7.6; protocol 0.10 adds the `set_conventions` decision and `ProjectSummary.conventions`, section 7.5a; protocol 0.11 adds `installRulePack` and `ProjectSummary.installedPacks`, section 3.6; protocol 0.12 adds `setProfile`, `ProjectSummary.user`, `DatasetSummary.signOffs`, `Issue.assignee` and the `assign_issue` and `sign_off` decisions, section 3.7; protocol 0.13 adds `compareDatasets`, section 3.8; protocol 0.14 adds the `resample` step kind, section 3.9; protocol 0.15 adds the `calculate` step kind, section 3.10; protocol 0.16 adds the `join` step kind and `StepPreview.unmatched`, section 3.11; protocol 0.17 adds the `set_contract` and `assign_contract` decisions, `ProjectSummary.contracts`, `DatasetSummary.contract` and a rule-pack's `conventions`, section 3.12; protocol 0.18 adds `messageText` and `fixText` to `EngineErrorData`, the templates of an error's message and fix, section 3.18; protocol 0.19 adds the `place_dataset` decision and `DatasetSummary.place`, section 3.19.)
 - A file given by path is previewed through a source that reads only the ranges asked for (`FileSystem.open`), so planning never loads a large file.
 - Sniffing reads at most 1 MiB, so planning in TypeScript costs the same for a 10 GB file as for a small one. In the desktop edition the planner answers `sniff` and the native engine answers everything that touches the full file.
 - What _is_ ported to Rust is what executes a plan: the CSV reader (line skipping, the RFC 4180 tokenizer with its tolerances, header assembly and ragged-row shaping, so rows, physical-line locators and import notes come out the same) and the cell parser (numbers with locale separators, null markers, the date families, booleans). Both are checked against the TypeScript code by the conformance suite over the whole messy-file library.
@@ -460,7 +460,7 @@ The log shows every redo as the change it is, with its reason, after the revert 
 
 **Consequences.**
 
-- The template holds 1,728 messages, 843 of them the engines' (both engines write about half of them; the others belong to work one engine does alone, such as the TypeScript engine's own file readers). The browser tests check them in both editions:
+- The template holds 1,756 messages, 856 of them the engines' (both engines write about half of them; the others belong to work one engine does alone, such as the TypeScript engine's own file readers). The browser tests check them in both editions:
   - in the accented pseudo-language, every message of the frame and of the views' panels is translated, the palette finds a command by its translated name, and the language and the recovery screen follow it after a reload;
   - in the right-to-left one, the docks, menus, splitters and grid are mirrored and their keys follow the eye;
   - the accessibility audit runs again right to left;
@@ -476,6 +476,43 @@ The log shows every redo as the change it is, with its reason, after the revert 
 - A translation library. The format needed is small, the parser is a few hundred lines with tests, and a library would bring its own message syntax and runtime into the bundle.
 - Mirroring the splitter group with CSS while keeping its panes in reading order. The splitter library computes drags and arrow keys in screen terms, so both would move the wrong way.
 - Translating the pseudo-languages' names. They are for checking, not for use, and name what they check.
+
+### 3.19 Decision D-30 (slice 5): a dataset is placed at a site and an asset, and the project tree groups by them
+
+**Context.** FR-PRJ-05 asks that a project can be organised by site and asset in the project tree. The tree listed every dataset under Datasets in the order it was imported. A project for a field holds datasets from several wells, meters and facilities, and the user needs to see which belong where. Sites and assets are the user's own labels. Tracewell cannot read them from a file: a column of well names does not say which dataset belongs to which well.
+
+**Decision.**
+
+- **A dataset's place is a decision.** `place_dataset` (protocol 0.19) places a dataset in one of three ways:
+  - at a site and, within it, at an asset;
+  - at the site itself (asset null);
+  - at no site (both null).
+
+  The log records it as `dataset.place`, with the old and new place and a reason, like any other change (FR-AUD-01), and it can be reverted. `DatasetSummary.place` gives `{ site, asset }`, or null.
+- **Names, not records.** A site or an asset is just its name, trimmed, of at most 80 UTF-16 code units (`MAX_PLACE_NAME`).
+  - A site exists while a dataset is placed at it. There is no separate list of sites to keep, rename or remove.
+  - An asset is always at a site, so an asset named without a site is refused.
+  - Both engines refuse a missing name, a name that is too long, and a place the dataset already has, with the same messages.
+- **Placing changes no data.** No value, check or export changes when a dataset is placed. Both engines apply the entry without running any check again, and it does not supersede a sign-off (decision D-18). Placing is for an Analyst, as other changes to the project are.
+- **The tree groups by place.** Under Datasets, the tree shows each site, then its assets, then the datasets at each.
+  - A dataset placed at the site itself comes after the site's assets.
+  - A dataset at no site stays directly under Datasets, as before.
+  - Sites and assets are sorted for the interface's language, numbers by value, so Well 9 comes before Well 10. Names that differ only in case stay apart. Datasets keep their project order.
+  - Each site and asset says how many datasets it holds. It opens and closes like any group in the tree, by click or by key.
+- **Data › Site and asset…** sets the place. It has a site field and an asset field, each offering the names already in use, and asks for a reason. The Properties panel shows a dataset's place.
+
+**Consequences.**
+
+- The parity suite checks that both engines record, refuse, revert and replay places alike, including a Reviewer's refusal. It also checks that each engine opens the other's project file to the same places. A conformance scenario runs the same steps on every transport of the TypeScript engine. The browser tests place a dataset, walk the tree by keyboard, see the refusal of an asset without a site, and take the dataset off its site again.
+- Renaming a site means placing each of its datasets again.
+- Exports do not state the place yet.
+
+**Rejected.**
+
+- Sites and assets as records of their own, with IDs, made and removed apart from datasets. That needs a list to keep, decisions to rename and remove, and refusals for a site still in use, all for labels the user only reads in the tree. A name is enough until a site needs data of its own, such as a location or an operator.
+- A hierarchy of any depth (field, platform, well, completion). Two levels meet the requirement and keep the tree easy to read. A deeper one can follow when someone needs it.
+- Reading the site and asset from the data, such as a well-name column. One dataset can hold many wells, and a column does not say which dataset is which.
+- Keeping places in the interface's preferences. Places belong to the project: another user who opens the file sees the same tree, and the log says who placed what and why.
 
 ## 4. Long-term architecture
 
@@ -1511,6 +1548,8 @@ Other menus from the PRD (Analysis, Map, Reports, Tools) appear when they have c
 
 **Languages (slice 5; UI-09; decision D-29).** View › Language… chooses the interface's language: English, or one of the two pseudo-languages that check translation and mirroring. Every message of the frame goes through the translation, from English text as its identity, and `npm run i18n:template` lists them for translators. In a right-to-left language the frame is mirrored: docks, menus, tabs and grid columns run from the right, and Left and Right follow the eye. The frame, the views and the engines' error messages are translated; the engines' other texts (a step's description, a rule's issue text, a cell's locator, the reason an export or a unit conversion is refused) follow.
 
+**Sites and assets (slice 5; FR-PRJ-05; decision D-30).** Data › Site and asset… places the dataset at a site and, within it, at an asset such as a well, a meter or an LNG train, with a reason. The project tree then groups the datasets: each site, its assets, and the datasets at each, sorted by name for the interface's language. A dataset at no site stays directly under Datasets. Placing changes no value or check, and the project file keeps it.
+
 **Design and accessibility.**
 
 - Design tokens are CSS custom properties: a neutral palette with one accent, and red/amber/green only for status (UI-02).
@@ -1550,7 +1589,7 @@ Other menus from the PRD (Analysis, Map, Reports, Tools) appear when they have c
 | **2**                 | Native headless engine (Rust + DuckDB + Parquet) behind `stdioTransport`; conformance parity on slice 1 scenarios; 10 GB benchmark; Parquet working files and `.twp` caches (FR-IMP-09); recipes `.twr` with "only new or changed issues" (FR-RCP-01..03); autosave/crash recovery journal (OPFS / disk); `.xls`, Parquet and JSON import; Parquet export profile; mapping templates (FR-IMP-06); data health score (FR-VAL-05); CSV formula neutralisation | Parity suite green on both engines; benchmark published                   |
 | **3**                 | CRS transformation (one exact implementation in both engines, decision D-15: done, the `transform_crs` step in both engines and the UI); map view with MapLibre and offline PMTiles, linked to the grid, and the draw-an-area filter (done, section 15); density view for large point sets (FR-MAP-03; done, section 15); the Shapefile export profile for QGIS and ArcGIS with its rules (FR-EXP-04; done, section 10.1); the Google Earth (KML) profile (done, section 10.1); the FlatGeobuf profile, which also replaces a Shapefile past 2 GB (FR-EXP-03; done, section 10.1); the GeoPackage profile on an SQLite file format writer and reader of our own (done, section 10.1, decision D-16); spatial import formats (FlatGeobuf, KML/KMZ, zipped Shapefiles and GeoPackage done, FR-IMP-02)                                                                                                                                                                                                     | Spatial reference cases; GDAL read-back                                   |
 | **4**                 | Conventions engine (FR-CNV; done: project conventions, section 7.5a; per contract and per rule-pack, decision D-23); signed `.twrules` rule-packs with offline install and policy lock (FR-RUL-01/02/04; done, decision D-17); local profiles with roles, Reviewer mode, sign-off stamps, assignment (FR-AUD-03/04; done, decision D-18); comparison view (FR-AUD-05; done, decision D-19); time-series resampling (FR-PRC-03; done, decision D-20); joins and calculated fields (FR-PRC-04; done, decisions D-21 and D-22)                                                                                               | Rule-pack signature tests; method reference cases                         |
-| **5**                 | Tauri desktop shell on a Windows build runner; installers (per-user, MSI, portable); code signing; software bill of materials (NFR-08; done, decision D-24); dockable panels and saved layouts (UI-06; done, decision D-27), command palette (UI-06; done, section 15), redo (UI-06; done, decision D-28), i18n/RTL (UI-09; the interface and the engines' error messages done, decision D-29; the engines' other texts next); full WCAG 2.2 AA audit (UI-05; done, decision D-26); PDF report (FR-EXP-01; done, decision D-25)                             | R0 exit: core suite green, 10 GB benchmark met, messy-file library passes |
+| **5**                 | Tauri desktop shell on a Windows build runner; installers (per-user, MSI, portable); code signing; software bill of materials (NFR-08; done, decision D-24); dockable panels and saved layouts (UI-06; done, decision D-27), command palette (UI-06; done, section 15), redo (UI-06; done, decision D-28), i18n/RTL (UI-09; the interface and the engines' error messages done, decision D-29; the engines' other texts next); full WCAG 2.2 AA audit (UI-05; done, decision D-26); PDF report (FR-EXP-01; done, decision D-25); project tree by site and asset (FR-PRJ-05; done, decision D-30)                             | R0 exit: core suite green, 10 GB benchmark met, messy-file library passes |
 
 ---
 

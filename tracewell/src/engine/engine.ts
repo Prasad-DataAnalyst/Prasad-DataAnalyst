@@ -252,6 +252,7 @@ const DECISION_OPERATIONS: Readonly<Record<Decision['kind'], Operation>> = {
   set_conventions: 'set_conventions',
   set_contract: 'set_contract',
   assign_contract: 'assign_contract',
+  place_dataset: 'place_dataset',
   revert: 'revert',
 };
 
@@ -1429,6 +1430,7 @@ export class LocalEngine implements EngineImpl {
       steps: structuredClone(ds.steps),
       signOffs: structuredClone(signOffs),
       contract: ds.contract,
+      place: ds.place === null ? null : { ...ds.place },
     };
   }
 

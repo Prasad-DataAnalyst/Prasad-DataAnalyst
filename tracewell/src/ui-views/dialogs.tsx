@@ -1,7 +1,7 @@
 /**
  * The dialogs commands and column menus open: unit conversion, coordinate transformation,
- * calculated columns, joins, filter, columns, resampling, detection overrides, project area, the
- * Open report, licences, comments and the first-start profile.
+ * calculated columns, joins, filter, columns, resampling, detection overrides, project area,
+ * contracts, sites and assets, the Open report, licences, comments and the first-start profile.
  * Each one previews its effect where the engine can, and every change asks for a reason.
  */
 import { useEffect, useMemo, useState } from 'react';
@@ -15,6 +15,7 @@ import {
   COMBUSTION_TEMPERATURES,
   ENERGY_UNITS,
   MAX_CONTRACT_NAME,
+  MAX_PLACE_NAME,
   METERING_TEMPERATURES,
   MIN_REASON_LENGTH,
   ROLES,
@@ -53,7 +54,9 @@ import {
   SbomLinks,
   formatCell,
   loadProfiles,
+  localeInfo,
   msg,
+  placeGroups,
   reasonLength,
   rememberProfile,
   richText,
@@ -133,6 +136,8 @@ export function DialogHost(p: { engine: EngineClient }): React.JSX.Element | nul
       return <ConventionsDialog engine={p.engine} onClose={closeDialog} />;
     case 'contract':
       return <ContractDialog engine={p.engine} datasetId={d.datasetId} onClose={closeDialog} />;
+    case 'place':
+      return <PlaceDialog engine={p.engine} datasetId={d.datasetId} onClose={closeDialog} />;
     case 'openReport':
       return <OpenReportDialog report={d.report} onClose={closeDialog} />;
     case 'licences':
@@ -1996,6 +2001,112 @@ function ContractDialog(p: { engine: EngineClient; datasetId: DatasetId; onClose
           </label>
         ))}
       </fieldset>
+      <ErrorNote error={error} />
+      {reason.element}
+    </Modal>
+  );
+}
+
+/**
+ * Data › Site and asset… (FR-PRJ-05): where the project tree shows a dataset, at a site and, within
+ * it, at one of its assets; or at no site. Existing names are offered as the user types.
+ */
+function PlaceDialog(p: { engine: EngineClient; datasetId: DatasetId; onClose(): void }): React.JSX.Element {
+  const t = useT();
+  const project = useWorkbench((s) => s.project);
+  const locale = useWorkbench((s) => localeInfo(s.locale).formats);
+  const ds = project?.datasets.find((d) => d.id === p.datasetId);
+  const [site, setSite] = useState(ds?.place?.site ?? '');
+  const [asset, setAsset] = useState(ds?.place?.asset ?? '');
+  const [error, setError] = useState<EngineErrorData | null>(null);
+  const reason = useReasonPrompt();
+  const groups = useMemo(() => placeGroups(project?.datasets ?? [], locale), [project, locale]);
+  const next = { site: site.trim() === '' ? null : site.trim(), asset: asset.trim() === '' ? null : asset.trim() };
+  const unchanged = next.site === (ds?.place?.site ?? null) && next.asset === (ds?.place?.asset ?? null);
+  const assets = groups.sites.find((g) => g.site === next.site)?.assets ?? [];
+  const name = ds?.name ?? p.datasetId;
+  const submit = async () => {
+    const why = await reason.ask(
+      next.site === null
+        ? t('Place {dataset} at no site', { dataset: name })
+        : next.asset === null
+          ? t('Place {dataset} at site {site}', { dataset: name, site: next.site })
+          : t('Place {dataset} at asset {asset} of site {site}', {
+              dataset: name,
+              site: next.site,
+              asset: next.asset,
+            }),
+    );
+    if (why === null) return;
+    try {
+      await p.engine.decide({ kind: 'place_dataset', datasetId: p.datasetId, ...next, reason: why });
+      p.onClose();
+    } catch (e) {
+      setError(toErrorData(e));
+    }
+  };
+  return (
+    <Modal
+      title={t('Site and asset')}
+      testId={TID.placeDialog}
+      onClose={p.onClose}
+      actions={
+        <>
+          <button type="button" data-testid={TID.dialogCancel} onClick={p.onClose}>
+            {t('Cancel')}
+          </button>
+          <button
+            type="button"
+            className="tw-primary"
+            data-testid={TID.dialogApply}
+            disabled={unchanged}
+            onClick={() => void submit()}
+          >
+            {t('Apply…')}
+          </button>
+        </>
+      }
+    >
+      <p className="tw-hint">
+        {t(
+          'Where the project tree shows {dataset}: at a site and, within it, at an asset such as a well, a meter or an LNG train. Leave the site empty for no site; leave the asset empty for the site itself. No value changes.',
+          { dataset: name },
+        )}
+      </p>
+      <label className="tw-field">
+        <span>{t('Site')}</span>
+        <input
+          data-testid={TID.placeSite}
+          dir="auto"
+          list="tw-place-sites"
+          value={site}
+          maxLength={MAX_PLACE_NAME}
+          onChange={(e) => setSite(e.target.value)}
+          placeholder={t('for example North Field')}
+        />
+      </label>
+      <datalist id="tw-place-sites">
+        {groups.sites.map((g) => (
+          <option key={g.site} value={g.site} />
+        ))}
+      </datalist>
+      <label className="tw-field">
+        <span>{t('Asset')}</span>
+        <input
+          data-testid={TID.placeAsset}
+          dir="auto"
+          list="tw-place-assets"
+          value={asset}
+          maxLength={MAX_PLACE_NAME}
+          onChange={(e) => setAsset(e.target.value)}
+          placeholder={t('for example Well NF-7')}
+        />
+      </label>
+      <datalist id="tw-place-assets">
+        {assets.map((a) => (
+          <option key={a.asset} value={a.asset} />
+        ))}
+      </datalist>
       <ErrorNote error={error} />
       {reason.element}
     </Modal>

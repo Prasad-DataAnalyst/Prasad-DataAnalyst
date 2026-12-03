@@ -211,6 +211,14 @@ function DatasetProps(p: { engine: EngineClient; project: ProjectSummary; datase
           {d.source.fileName}
           {d.source.sheet === undefined ? '' : ` › ${d.source.sheet}`} ({d.source.format.toUpperCase()})
         </dd>
+        <dt>{t('Site and asset')}</dt>
+        <dd dir={d.place === null ? undefined : 'auto'}>
+          {d.place === null
+            ? t('No site')
+            : d.place.asset === null
+              ? d.place.site
+              : t('{asset} at {site}', { asset: d.place.asset, site: d.place.site })}
+        </dd>
         <dt>{t('Rows')}</dt>
         <dd>
           {d.partial

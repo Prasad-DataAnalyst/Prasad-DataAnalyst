@@ -7,6 +7,7 @@ import {
   ASSIGNEE_MAX_LENGTH,
   EngineError,
   MAX_CONTRACT_NAME,
+  MAX_PLACE_NAME,
   MIN_REASON_LENGTH,
   SIGN_OFF_STATUSES,
   signOffsOf,
@@ -20,6 +21,7 @@ import {
   type BBox,
   type CellValue,
   type Conventions,
+  type DatasetPlace,
   type Decision,
   type JsonValue,
   type LogicalType,
@@ -44,6 +46,7 @@ const REVERTIBLE = new Set([
   'project.conventions',
   'contract.set',
   'dataset.contract',
+  'dataset.place',
 ]);
 const LOGICAL_TYPES = new Set<LogicalType>(['string', 'integer', 'number', 'boolean', 'date', 'datetime', 'geometry']);
 const ROLES = new Set([
@@ -605,6 +608,60 @@ function assignContractDraft(state: ProjectState, d: Extract<Decision, { kind: '
   return { action: 'dataset.contract', target: { datasetId: ds.id }, old: ds.contract, new: contract, reason };
 }
 
+/** A site's or an asset's name as given, trimmed: refused when it is missing or too long. */
+function placeName(value: unknown, what: 'site' | 'asset'): string {
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw new EngineError(
+      'INVALID_INPUT',
+      what === 'site' ? tx`Name the site.` : tx`Name the asset.`,
+      what === 'site' ? tx`Type the site's name, or choose no site.` : tx`Type the asset's name, or choose no asset.`,
+    );
+  }
+  const name = value.trim();
+  if (name.length > MAX_PLACE_NAME) {
+    throw new EngineError(
+      'INVALID_INPUT',
+      what === 'site'
+        ? tx`The site's name is longer than ${MAX_PLACE_NAME} characters.`
+        : tx`The asset's name is longer than ${MAX_PLACE_NAME} characters.`,
+      tx`Shorten the name.`,
+    );
+  }
+  return name;
+}
+
+/** Places a dataset at a site and asset of the project tree (FR-PRJ-05). */
+function placeDraft(state: ProjectState, d: Extract<Decision, { kind: 'place_dataset' }>): AuditDraft {
+  const reason = requireReason(d.reason);
+  const ds = datasetOf(state, d.datasetId);
+  let place: DatasetPlace | null = null;
+  if (d.site === null) {
+    if (d.asset !== null) {
+      throw new EngineError(
+        'INVALID_INPUT',
+        tx`An asset is named, but no site: an asset is always at a site.`,
+        tx`Name the asset's site, or choose no asset.`,
+      );
+    }
+  } else {
+    place = { site: placeName(d.site, 'site'), asset: d.asset === null ? null : placeName(d.asset, 'asset') };
+  }
+  if (canonicalJson(ds.place as unknown as JsonValue) === canonicalJson(place as unknown as JsonValue)) {
+    throw new EngineError(
+      'INVALID_INPUT',
+      place === null ? tx`Dataset ${ds.id} is already at no site.` : tx`Dataset ${ds.id} is already there.`,
+      tx`Choose another site or asset, or close the dialog.`,
+    );
+  }
+  return {
+    action: 'dataset.place',
+    target: { datasetId: ds.id },
+    old: ds.place as unknown as JsonValue,
+    new: place as unknown as JsonValue,
+    reason,
+  };
+}
+
 function revertDraft(state: ProjectState, d: Extract<Decision, { kind: 'revert' }>): AuditDraft {
   const reason = requireReason(d.reason);
   const target = state.log.get(d.seq);
@@ -724,6 +781,8 @@ export function decisionDraft(state: ProjectState, d: Decision): AuditDraft {
       return contractDraft(state, d);
     case 'assign_contract':
       return assignContractDraft(state, d);
+    case 'place_dataset':
+      return placeDraft(state, d);
     case 'revert':
       return revertDraft(state, d);
   }

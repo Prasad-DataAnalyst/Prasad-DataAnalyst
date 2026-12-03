@@ -72,6 +72,19 @@ export interface ProjectManifest {
   caches?: ProjectCache[];
 }
 
+/** The longest name of a site or an asset, in UTF-16 code units. */
+export const MAX_PLACE_NAME = 80;
+
+/**
+ * Where a dataset sits in the project tree (FR-PRJ-05): at a site, and at one of the site's assets
+ * or at the site itself. Sites and assets are names the user gives; a site exists while a dataset
+ * is placed at it.
+ */
+export interface DatasetPlace {
+  site: string;
+  asset: string | null;
+}
+
 export interface DatasetSummary {
   id: DatasetId;
   name: string;
@@ -86,6 +99,8 @@ export interface DatasetSummary {
   signOffs: SignOff[];
   /** The contract the dataset works to (FR-CNV-02); null for the project's conventions (protocol 0.17). */
   contract: string | null;
+  /** Where the dataset sits in the project tree (FR-PRJ-05); null when at no site (protocol 0.19). */
+  place: DatasetPlace | null;
 }
 
 export interface ProjectSummary {

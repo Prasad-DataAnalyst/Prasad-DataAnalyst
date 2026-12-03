@@ -111,6 +111,11 @@ export function decide(project: StubProject, input: unknown): Applied {
         tx`The stub engine does not keep contracts.`,
         tx`Use the Lite or the desktop engine to set contracts.`,
       );
+    case 'place_dataset':
+      throw invalid(
+        tx`The stub engine does not keep sites and assets.`,
+        tx`Use the Lite or the desktop engine to place datasets at sites and assets.`,
+      );
     case 'revert':
       return revert(project, d);
   }

@@ -1,12 +1,14 @@
 /**
- * ARIA tree of the project: Sources, Datasets (each with its Steps) and Exports. Up/Down move,
+ * ARIA tree of the project: Sources, Datasets (each with its Steps, grouped by the sites and assets
+ * they are placed at, FR-PRJ-05) and Exports. Up/Down move,
  * Right expands or enters a group, Left collapses or returns to the parent (the other way round in
  * a right-to-left language, as the eye sees them), Enter selects.
  */
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import type { ProjectSummary } from '@tw/model';
-import type { Translate } from './i18n';
-import { useDirection, useT } from './store';
+import type { DatasetSummary, ProjectSummary } from '@tw/model';
+import { localeInfo, type Translate } from './i18n';
+import { placeGroups } from './places';
+import { useDirection, useT, useWorkbench } from './store';
 import type { Selection } from './types';
 
 interface Node {
@@ -21,7 +23,7 @@ interface Node {
   data?: boolean;
 }
 
-function buildNodes(p: ProjectSummary, t: Translate): Node[] {
+function buildNodes(p: ProjectSummary, t: Translate, locale: string): Node[] {
   const nodes: Node[] = [];
   nodes.push({
     id: 'g:sources',
@@ -49,15 +51,15 @@ function buildNodes(p: ProjectSummary, t: Translate): Node[] {
     parent: null,
     group: true,
   });
-  for (const d of p.datasets) {
+  const dataset = (d: DatasetSummary, level: number, parent: string) => {
     const id = `ds:${d.id}`;
     nodes.push({
       id,
       label: d.name,
       data: true,
       detail: t('{count, plural, one {# row} other {# rows}}', { count: d.outputRowCount }),
-      level: 2,
-      parent: 'g:datasets',
+      level,
+      parent,
       group: d.steps.length > 0,
       selection: { kind: 'dataset', datasetId: d.id },
     });
@@ -65,13 +67,43 @@ function buildNodes(p: ProjectSummary, t: Translate): Node[] {
       nodes.push({
         id: `step:${d.id}:${s.id}`,
         label: stepLabel(s, t),
-        level: 3,
+        level: level + 1,
         parent: id,
         group: false,
         selection: { kind: 'step', datasetId: d.id, stepId: s.id },
       });
     }
+  };
+  const { sites, unplaced } = placeGroups(p.datasets, locale);
+  for (const site of sites) {
+    const siteId = `site:${site.site}`;
+    nodes.push({
+      id: siteId,
+      label: site.site,
+      data: true,
+      detail: t('{count, plural, one {Site, # dataset} other {Site, # datasets}}', { count: site.count }),
+      level: 2,
+      parent: 'g:datasets',
+      group: true,
+    });
+    for (const asset of site.assets) {
+      const assetId = `asset:${JSON.stringify([site.site, asset.asset])}`;
+      nodes.push({
+        id: assetId,
+        label: asset.asset,
+        data: true,
+        detail: t('{count, plural, one {Asset, # dataset} other {Asset, # datasets}}', {
+          count: asset.datasets.length,
+        }),
+        level: 3,
+        parent: siteId,
+        group: true,
+      });
+      for (const d of asset.datasets) dataset(d, 4, assetId);
+    }
+    for (const d of site.datasets) dataset(d, 3, siteId);
   }
+  for (const d of unplaced) dataset(d, 2, 'g:datasets');
   nodes.push({
     id: 'g:exports',
     label: t('Exports ({count})', { count: p.exports.length }),
@@ -126,8 +158,10 @@ export function ProjectTree(p: {
   const [focusId, setFocusId] = useState<string | null>(null);
   const refs = useRef(new Map<string, HTMLLIElement>());
   const t = useT();
+  // Names sort as the language's own texts do, numbers by value (decision D-30).
+  const locale = useWorkbench((s) => localeInfo(s.locale).formats);
   const [opens, closes] = useDirection() === 'rtl' ? ['ArrowLeft', 'ArrowRight'] : ['ArrowRight', 'ArrowLeft'];
-  const nodes = useMemo(() => (p.project === null ? [] : buildNodes(p.project, t)), [p.project, t]);
+  const nodes = useMemo(() => (p.project === null ? [] : buildNodes(p.project, t, locale)), [p.project, t, locale]);
 
   const visible = nodes.filter((n) => {
     for (let parent = n.parent; parent !== null; parent = nodes.find((x) => x.id === parent)?.parent ?? null) {

@@ -167,6 +167,12 @@ its own conventions; Data › Contract… places a dataset under one (SAD decisi
 bar and exports then state the contract's conventions. A rule-pack that states conventions runs only
 on data that works to them, and a calculation that mixes standard conditions is refused.
 
+Data › Site and asset… places a dataset at a site and, within it, at an asset such as a well, a
+meter or an LNG train (SAD decision D-30). The project tree then groups the datasets by site and
+asset, sorted by name for the interface's language; a dataset at no site stays directly under
+Datasets. Placing changes no value or check; it is recorded with a reason, and the project file
+keeps it.
+
 Data › Install rule-pack… installs a signed `.twrules` rule-pack whose rules then run with the
 built-in checks. A file installs only when its publisher's key is in the administrator's policy
 file, and the policy can lock a pack to one version (SAD decision D-17); without a policy, nothing

@@ -308,6 +308,7 @@ export class StubProject {
       steps: ds.steps.map((s) => structuredClone(s)),
       signOffs: [],
       contract: null,
+      place: null,
     };
   }
 

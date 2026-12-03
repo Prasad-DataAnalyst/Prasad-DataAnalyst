@@ -316,6 +316,12 @@ body {
 .tw-level-3 {
   padding-inline-start: 36px;
 }
+.tw-level-4 {
+  padding-inline-start: 50px;
+}
+.tw-level-5 {
+  padding-inline-start: 64px;
+}
 .tw-tree-label {
   overflow: hidden;
   text-overflow: ellipsis;

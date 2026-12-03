@@ -494,6 +494,16 @@ export function defaultCommands(): Command[] {
       },
     },
     {
+      id: 'data.place',
+      label: msg('Site and asset…'),
+      menu: 'data',
+      enabled: hasData,
+      run: (ctx) => {
+        const id = activeDataset(ctx.store);
+        if (id !== null) openDialog({ kind: 'place', datasetId: id });
+      },
+    },
+    {
       id: 'data.exclude',
       label: msg('Exclude rows…'),
       menu: 'data',

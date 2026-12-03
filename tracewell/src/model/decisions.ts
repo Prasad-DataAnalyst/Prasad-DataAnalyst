@@ -64,7 +64,12 @@ export type Decision =
   /** Places a dataset under a contract, or back under the project's conventions with null. */
   | { kind: 'assign_contract'; datasetId: DatasetId; contract: string | null; reason: string }
   /**
+   * Places a dataset at a site, and at one of its assets or none (FR-PRJ-05); a site of null takes
+   * the dataset out of any site, and its asset is then null too.
+   */
+  | { kind: 'place_dataset'; datasetId: DatasetId; site: string | null; asset: string | null; reason: string }
+  /**
    * Allowed targets: cell.edit, issue.accept, rows.exclude, step.apply, detection.override,
-   * project.area, project.conventions, contract.set, dataset.contract.
+   * project.area, project.conventions, contract.set, dataset.contract, dataset.place.
    */
   | { kind: 'revert'; seq: AuditSeq; reason: string };

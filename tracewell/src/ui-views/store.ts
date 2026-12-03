@@ -29,6 +29,7 @@ export type DialogRequest =
   | { kind: 'area' }
   | { kind: 'conventions' }
   | { kind: 'contract'; datasetId: DatasetId }
+  | { kind: 'place'; datasetId: DatasetId }
   | { kind: 'openReport'; report: ProjectOpenReport }
   | { kind: 'licences' }
   | { kind: 'comment'; issueId: IssueId }

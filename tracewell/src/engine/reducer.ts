@@ -24,6 +24,7 @@ import {
   type ColumnOverride,
   type Contract,
   type Conventions,
+  type DatasetPlace,
   type InstalledRulePack,
   type RulePack,
   type CrsRef,
@@ -434,6 +435,10 @@ export async function applyEntry(state: ProjectState, e: AuditEntry, env: Reduce
       await recheckWhereChanged(state, before, e.seq);
       return;
     }
+    case 'dataset.place':
+      // Where a dataset sits changes no value and no check (FR-PRJ-05).
+      dataset(state, e.target.datasetId).place = structuredClone(e.new) as unknown as DatasetPlace | null;
+      return;
     case 'rulepack.install': {
       const info = structuredClone(e.new) as unknown as InstalledRulePack;
       const parsed = schemas.rulePack.safeParse(payload<{ pack: unknown }>(e).pack);
@@ -544,6 +549,9 @@ async function applyRevert(state: ProjectState, e: AuditEntry, env: ReduceEnv): 
       await recheckWhereChanged(state, before, e.seq);
       return;
     }
+    case 'dataset.place':
+      dataset(state, target.target.datasetId).place = structuredClone(target.old) as unknown as DatasetPlace | null;
+      return;
     default:
       return;
   }

@@ -54,6 +54,7 @@ import {
   type RecipeRun,
   type ProjectOpenReport,
   type SaveResult,
+  type UserProfile,
   type StepInput,
   type StepPreview,
   type StepResult,
@@ -4703,6 +4704,111 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       rmSync(dir, { recursive: true, force: true });
     }
   }, 180_000);
+
+  it('places datasets at sites and assets as the TypeScript engine does: entries, summaries, refusals, roles, reverts and project files', async () => {
+    const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
+    const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+    const both = async <T>(what: string, run: (e: EngineClient) => Promise<T>): Promise<[T, T]> => {
+      const [x, y] = [await settled(() => run(nat.client)), await settled(() => run(lite))];
+      expect(x, what).toEqual(y);
+      return [x as T, y as T];
+    };
+    const decide = (d: unknown) => async (e: EngineClient) => (await e.decide(d as Decision)).map(content);
+    const places = async (e: EngineClient) => (await e.getProject()).datasets.map((d) => [d.id, d.place]);
+    const place = (datasetId: string, site: unknown, asset: unknown, reason = 'Metered there') => ({
+      kind: 'place_dataset',
+      datasetId,
+      site,
+      asset,
+      reason,
+    });
+    try {
+      for (const e of [nat.client, lite]) await e.newProject({ name: 'Sites', profile: { ...PROFILE } });
+      const csv = { kind: 'path' as const, path: fixturePath('csv_well_daily_golden.csv') };
+      const [ds] = await both('import', async (e) => e.awaitJob<DatasetSummary>(await e.importFile(csv)));
+      const [other] = await both('a second import', async (e) => e.awaitJob<DatasetSummary>(await e.importFile(csv)));
+      await both('at no site at first', places);
+      const [[atWell]] = await both('at an asset', decide(place(ds.id, ' North Field ', ' Well NF-7 ')));
+      expect(atWell).toMatchObject({
+        action: 'dataset.place',
+        target: { datasetId: ds.id },
+        old: null,
+        new: { site: 'North Field', asset: 'Well NF-7' },
+      });
+      await both('refuses the same place', decide(place(ds.id, 'North Field', 'Well NF-7')));
+      await both('refuses no site where there is none', decide(place(other.id, null, null)));
+      const refusals: unknown[] = [
+        place(other.id, ' ', null),
+        place(other.id, 5, null),
+        { kind: 'place_dataset', datasetId: other.id, asset: null, reason: 'x x x' },
+        place(other.id, 'x'.repeat(81), null),
+        // 41 characters of two UTF-16 code units each: 82, over the limit of 80.
+        place(other.id, '\u{1F6E2}'.repeat(41), null),
+        place(other.id, 'North Field', ' '),
+        place(other.id, 'North Field', 7),
+        { kind: 'place_dataset', datasetId: other.id, site: 'North Field', reason: 'x x x' },
+        place(other.id, 'North Field', 'x'.repeat(81)),
+        place(other.id, null, 'Well NF-7'),
+        { kind: 'place_dataset', datasetId: other.id, site: null, reason: 'x x x' },
+        place('d9', 'North Field', null),
+        place(other.id, 'North Field', null, ' '),
+      ];
+      for (const r of refusals) await both(`refuses ${JSON.stringify(r)}`, decide(r));
+      await both('at the site itself', decide(place(other.id, 'North Field', null)));
+      await both('a name of 80 code units', decide(place(other.id, '\u{1F6E2}'.repeat(40), 'Train 1')));
+      await both('moved within the site', decide(place(other.id, 'North Field', 'Train 1')));
+      await both('the places', places);
+
+      // A Reviewer may not place a dataset.
+      const as = (profile: UserProfile) => async (e: EngineClient) => {
+        await e.setProfile(profile);
+        return (await e.getProject()).user;
+      };
+      await both('a Reviewer', as({ id: 'u_jane', name: 'Jane', role: 'Reviewer' }));
+      await both('refuses a Reviewer', decide(place(ds.id, 'South Field', null)));
+      await both('the Analyst again', as({ ...PROFILE }));
+
+      // A revert puts the dataset back where it was; it changes no value.
+      const log = await allAudit(lite);
+      const first = log.find((e) => e.action === 'dataset.place' && e.target.datasetId === ds.id)?.seq ?? 0;
+      await both('revert the placing', decide({ kind: 'revert', seq: first, reason: 'Wrong field' }));
+      await both('back at no site', places);
+      await both('refuses a second revert', decide({ kind: 'revert', seq: first, reason: 'Wrong field' }));
+      await both('placed again', decide(place(ds.id, 'South Field', null)));
+
+      // Each engine opens the other's project file to the same places.
+      for (const [from, engine] of [
+        ['native', nat.client],
+        ['TypeScript', lite],
+      ] as const) {
+        const saved = await engine.awaitJob<SaveResult>(await engine.saveProject());
+        const bytes = saved.bytes as Uint8Array;
+        const opener = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+        const { report, opened } = await openNatively(bytes);
+        try {
+          const theirs = await opener.awaitJob<ProjectOpenReport>(
+            await opener.openProject({ kind: 'bytes', bytes, name: saved.fileName }),
+          );
+          expect(
+            theirs.checks.filter((k) => !k.ok),
+            from,
+          ).toEqual([]);
+          expect(
+            report.checks.filter((k) => !k.ok),
+            from,
+          ).toEqual([]);
+          expect(await places(opened.client), from).toEqual(await places(engine));
+          expect(await places(opener), from).toEqual(await places(engine));
+        } finally {
+          stopNative(opened);
+          opener.close();
+        }
+      }
+    } finally {
+      stopNative(nat);
+      lite.close();
+    }
+  }, 120_000);
 
   it('verifies, installs, runs, saves and reopens signed rule-packs as the TypeScript engine does', async () => {
     const acme = publisherKey();

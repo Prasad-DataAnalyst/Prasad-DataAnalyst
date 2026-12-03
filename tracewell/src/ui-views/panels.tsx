@@ -27,6 +27,7 @@ const ACTION_TEXT: Record<AuditAction, string> = {
   'project.conventions': msg('Conventions set'),
   'contract.set': msg('Contract set'),
   'dataset.contract': msg('Dataset placed under a contract'),
+  'dataset.place': msg('Dataset placed at a site'),
   'rulepack.install': msg('Rule-pack installed'),
   'dataset.signoff': msg('Signed off'),
   'export.create': msg('Exported'),

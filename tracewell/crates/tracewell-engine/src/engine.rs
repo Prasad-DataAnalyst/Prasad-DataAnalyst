@@ -80,6 +80,9 @@ pub struct Dataset {
     pub joins: crate::join::Joins,
     /// The contract the dataset works to (FR-CNV-02), or None for the project's conventions.
     pub contract: Option<String>,
+    /// The site and asset the project tree shows the dataset under (FR-PRJ-05), `{ site, asset }`
+    /// with a null asset for one at the site itself; None for no site.
+    pub place: Option<Value>,
 }
 
 impl Dataset {
@@ -789,6 +792,7 @@ impl Engine {
             "steps": d.steps,
             "signOffs": sign_offs,
             "contract": d.contract,
+            "place": d.place,
         })
     }
 
@@ -2569,6 +2573,8 @@ fn apply_decision(
             dataset_mut(p, &id)?.contract = e["new"].as_str().map(String::from);
             recheck_where_changed(conn, p, &before, seq, skip)?;
         }
+        // Where a dataset sits changes no value and no check (FR-PRJ-05).
+        "dataset.place" => dataset_mut(p, &id)?.place = place_of(&e["new"]),
         "rulepack.install" => {
             let info = e["new"].clone();
             let pack = e["payload"]["pack"].clone();
@@ -2701,6 +2707,7 @@ fn apply_decision(
                     dataset_mut(p, &tid)?.contract = target["old"].as_str().map(String::from);
                     recheck_where_changed(conn, p, &before, seq, skip)?;
                 }
+                "dataset.place" => dataset_mut(p, &tid)?.place = place_of(&target["old"]),
                 "detection.override" => {
                     let with = run_with(p);
                     let o = match prepared {
@@ -2789,7 +2796,7 @@ fn row_id(r: f64, n: u64) -> Option<u64> {
     (r.fract() == 0.0 && r >= 0.0 && r < n as f64).then_some(r as u64)
 }
 
-const REVERTIBLE: [&str; 9] = [
+const REVERTIBLE: [&str; 10] = [
     "cell.edit",
     "issue.accept",
     "rows.exclude",
@@ -2799,7 +2806,54 @@ const REVERTIBLE: [&str; 9] = [
     "project.conventions",
     "contract.set",
     "dataset.contract",
+    "dataset.place",
 ];
+
+/// The longest name of a site or an asset, in UTF-16 code units (MAX_PLACE_NAME).
+const MAX_PLACE_NAME: usize = 80;
+
+/// A site's or an asset's name, trimmed (placeName); refused when missing or too long.
+fn place_name(value: Option<&Value>, asset: bool) -> Result<String> {
+    let Some(name) = value
+        .and_then(Value::as_str)
+        .map(|n| n.trim_matches(crate::units::is_js_space))
+        .filter(|n| !n.is_empty())
+    else {
+        return Err(if asset {
+            EngineError::invalid(
+                tx!("Name the asset."),
+                tx!("Type the asset's name, or choose no asset."),
+            )
+        } else {
+            EngineError::invalid(
+                tx!("Name the site."),
+                tx!("Type the site's name, or choose no site."),
+            )
+        });
+    };
+    if name.encode_utf16().count() > MAX_PLACE_NAME {
+        return Err(EngineError::invalid(
+            if asset {
+                tx!(
+                    "The asset's name is longer than {} characters.",
+                    MAX_PLACE_NAME
+                )
+            } else {
+                tx!(
+                    "The site's name is longer than {} characters.",
+                    MAX_PLACE_NAME
+                )
+            },
+            tx!("Shorten the name."),
+        ));
+    }
+    Ok(name.to_string())
+}
+
+/// A dataset's place as an entry records it: `{ site, asset }`, or None for null.
+fn place_of(v: &Value) -> Option<Value> {
+    (!v.is_null()).then(|| v.clone())
+}
 
 /// How to enter a value of each type, for the fix of a refused edit (decisions.ts EXAMPLES); each
 /// a whole message to translate.
@@ -3337,6 +3391,53 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
             let mut e = draft("dataset.contract", json!({ "datasetId": ds.id }));
             e.insert("old".into(), json!(ds.contract));
             e.insert("new".into(), json!(named));
+            e.insert("reason".into(), json!(reason));
+            e
+        }
+        "place_dataset" => {
+            let reason = reason_of(&d["reason"])?;
+            let ds = p
+                .datasets
+                .iter()
+                .find(|x| d["datasetId"] == x.id.as_str())
+                .ok_or_else(|| {
+                    EngineError::not_found(
+                        tx!(
+                            "There is no dataset {} in this project.",
+                            crate::join::js_text(d.get("datasetId"))
+                        ),
+                        tx!("Choose a listed dataset."),
+                    )
+                })?;
+            let place = if d.get("site") == Some(&Value::Null) {
+                if d.get("asset") != Some(&Value::Null) {
+                    return Err(EngineError::invalid(
+                        tx!("An asset is named, but no site: an asset is always at a site."),
+                        tx!("Name the asset's site, or choose no asset."),
+                    ));
+                }
+                None
+            } else {
+                let site = place_name(d.get("site"), false)?;
+                let asset = match d.get("asset") {
+                    Some(Value::Null) => Value::Null,
+                    asset => Value::String(place_name(asset, true)?),
+                };
+                Some(json!({ "site": site, "asset": asset }))
+            };
+            if ds.place == place {
+                return Err(EngineError::invalid(
+                    if place.is_none() {
+                        tx!("Dataset {} is already at no site.", ds.id)
+                    } else {
+                        tx!("Dataset {} is already there.", ds.id)
+                    },
+                    tx!("Choose another site or asset, or close the dialog."),
+                ));
+            }
+            let mut e = draft("dataset.place", json!({ "datasetId": ds.id }));
+            e.insert("old".into(), json!(ds.place));
+            e.insert("new".into(), json!(place));
             e.insert("reason".into(), json!(reason));
             e
         }
@@ -6677,6 +6778,7 @@ fn commit_import(
         reread: false,
         joins: Default::default(),
         contract: None,
+        place: None,
     };
     install_views(&engine.conn, &mut dataset)?;
     let summary = Engine::dataset_summary(&dataset, &[]);
@@ -6875,6 +6977,7 @@ impl Reopen<'_> {
                 | "project.conventions"
                 | "contract.set"
                 | "dataset.contract"
+                | "dataset.place"
                 | "rulepack.install"
                 | "issue.assign"
                 | "dataset.signoff"
@@ -7102,6 +7205,7 @@ impl Reopen<'_> {
             reread: false,
             joins: Default::default(),
             contract: None,
+            place: None,
         });
         if let Some(d) = p.datasets.last_mut() {
             install_views(self.conn, d)?;

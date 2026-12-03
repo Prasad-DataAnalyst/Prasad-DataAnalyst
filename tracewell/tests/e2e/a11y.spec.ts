@@ -149,6 +149,7 @@ const DIALOGS: [string, string][] = [
   ['Data', 'Columns…'],
   ['Data', 'Resample…'],
   ['Data', 'Contract…'],
+  ['Data', 'Site and asset…'],
   ['Data', 'Override detection…'],
   ['File', 'Project area…'],
   ['File', 'Conventions…'],

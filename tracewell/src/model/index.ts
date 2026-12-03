@@ -49,6 +49,7 @@ export { canonicalCell, canonicalJson, canonicalNumber, utf8 } from './canonical
 export type { Assumption, Confidence, Detection } from './detection';
 export { detection, userDetection } from './detection';
 
+export { MAX_PLACE_NAME } from './project';
 export type { EngineErrorData, EngineText, ErrorCode, Msg } from './errors';
 export { EngineError, tx } from './errors';
 export {

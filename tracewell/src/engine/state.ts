@@ -9,6 +9,7 @@ import {
   type Contract,
   type Conventions,
   type DatasetId,
+  type DatasetPlace,
   type ExportRecord,
   type FileId,
   type IsoUtc,
@@ -68,6 +69,8 @@ export interface DatasetState {
   joins: Map<StepId, JoinTable>;
   /** The contract the dataset works to (FR-CNV-02), or null for the project's conventions. */
   contract: string | null;
+  /** Where the dataset sits in the project tree (FR-PRJ-05), or null when at no site. */
+  place: DatasetPlace | null;
 }
 
 export interface ProjectState {
@@ -151,5 +154,6 @@ export function newDatasetState(
     recipe: null,
     joins: new Map(),
     contract: null,
+    place: null,
   };
 }

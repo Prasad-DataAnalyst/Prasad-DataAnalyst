@@ -5,6 +5,8 @@
 export type { CentreTab, CentreTabKind, Selection, Stage, StageState } from './types';
 export { STAGES, STAGE_LABELS } from './types';
 export { stageStates } from './stages';
+export type { AssetGroup, PlaceGroups, SiteGroup } from './places';
+export { placeGroups } from './places';
 export type { TrackedJob, WorkbenchState } from './store';
 export {
   activeDataset,
