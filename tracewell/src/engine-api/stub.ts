@@ -15,6 +15,8 @@ import {
   type PlacesWindow,
   type DensityGrid,
   type DensityRequest,
+  type SeriesRequest,
+  type SeriesWindow,
   type CrsInfo,
   type ChainReport,
   type ColumnId,
@@ -466,6 +468,15 @@ class StubEngine implements EngineImpl {
 
   async listRulePacks(): Promise<RulePack[]> {
     return structuredClone(this.project.rulePacks());
+  }
+
+  /** The stub draws no charts. */
+  async getSeries(_q: SeriesRequest): Promise<SeriesWindow> {
+    throw new EngineError(
+      'INVALID_INPUT',
+      tx`The stub engine draws no charts.`,
+      tx`Use the Lite or the desktop engine to draw charts.`,
+    );
   }
 
   /** The stub does not compare datasets. */

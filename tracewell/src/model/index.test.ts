@@ -88,6 +88,9 @@ import type {
   Page,
   PlacesRequest,
   PlacesWindow,
+  SeriesLine,
+  SeriesRequest,
+  SeriesWindow,
   PageRequest,
   ParquetOptions,
   Position,
@@ -236,6 +239,9 @@ type _PublicTypes = [
   PageRequest,
   PlacesRequest,
   PlacesWindow,
+  SeriesLine,
+  SeriesRequest,
+  SeriesWindow,
   Position,
   Predicate,
   PredicateValue,
@@ -333,6 +339,9 @@ describe('model public API', () => {
         'PLACES_MAX',
         'PREVIEW_MAX_BYTES',
         'ROW_WINDOW_MAX',
+        'SERIES_BUCKETS_DEFAULT',
+        'SERIES_BUCKETS_MAX',
+        'SERIES_MAX',
         'canonicalCell',
         'canonicalJson',
         'canonicalNumber',
@@ -366,6 +375,7 @@ describe('model public API', () => {
     expect(model.AUDIT_GENESIS_PREFIX).toBe('tracewell-audit-v1:');
     expect(model.DENSITY_LEVEL_MAX).toBe(22);
     expect(model.MAX_PLACE_NAME).toBe(80);
+    expect([model.SERIES_MAX, model.SERIES_BUCKETS_MAX, model.SERIES_BUCKETS_DEFAULT]).toEqual([6, 4096, 1000]);
   });
 
   it('exposes the planned signatures', () => {

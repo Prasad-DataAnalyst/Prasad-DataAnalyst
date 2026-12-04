@@ -151,25 +151,29 @@ function Grid(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX.Elem
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cache, key, firstIndex, lastIndex]);
 
-  // "Go to row" from the issues register.
+  // "Go to row" from the issues register, the map or the chart, which may have asked before this
+  // grid was open. The request is cleared once the row is found, not before: clearing it renders
+  // the grid again, which would end this effect and drop the row it was looking for.
   const goto = useViews((s) => s.goto);
   useEffect(() => {
     if (goto === null || goto.datasetId !== datasetId || current.total === null) return;
     let live = true;
     const target = goto;
-    views.set({ goto: null });
     const working = new RowPageCache((offset, limit) => engine.getRows({ datasetId, stage: 'working', offset, limit }));
     void working.get(0, 1).then(async (w) => {
       const index = await indexOfRow(working, w.totalRows, target.rowId);
-      if (!live || index < 0) return;
-      setStage('working');
-      const col = Math.max(
-        0,
-        w.columns.findIndex((c) => c.id === target.columnId),
-      );
-      setActive({ row: index, col });
-      virtualizer.scrollToIndex(index, { align: 'center' });
-      pendingFocus.current = true;
+      if (!live) return;
+      if (index >= 0) {
+        setStage('working');
+        const col = Math.max(
+          0,
+          w.columns.findIndex((c) => c.id === target.columnId),
+        );
+        setActive({ row: index, col });
+        virtualizer.scrollToIndex(index, { align: 'center' });
+        pendingFocus.current = true;
+      }
+      if (views.get().goto === target) views.set({ goto: null });
     });
     return () => {
       live = false;

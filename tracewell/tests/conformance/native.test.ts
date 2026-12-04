@@ -5657,6 +5657,204 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       rmSync(folder, { recursive: true, force: true });
     }
   }, 120_000);
+  it('draws charts as the TypeScript engine does: every x type, stage, span count, range, edit and refusal', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'tw-series-'));
+    const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
+    const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+    const found = new Map<string, string>();
+    const both = async <T>(what: string, run: (e: EngineClient) => Promise<T>): Promise<[T, T]> => {
+      const [x, y] = [await settled(() => run(nat.client)), await settled(() => run(lite))];
+      const strip = (v: unknown) =>
+        Array.isArray(v) && v.every((i) => typeof i === 'object' && i !== null && 'hash' in i)
+          ? (v as AuditEntry[]).map(content)
+          : v;
+      expect(strip(x), what).toEqual(strip(y));
+      orderDifferences(strip(x), strip(y), what, found);
+      return [x as T, y as T];
+    };
+    const apply = (datasetId: string, s: unknown, reason: string) => async (e: EngineClient) => {
+      const r = await e.awaitJob<StepResult>(await e.applyStep(datasetId, s as StepInput, reason));
+      return { step: r.step, description: r.description, outputRows: r.outputRows };
+    };
+    const imported = async (path: string) => {
+      const file = { kind: 'path' as const, path };
+      const [d] = await both(`import ${path}`, async (e) => e.awaitJob<DatasetSummary>(await e.importFile(file)));
+      return d.id;
+    };
+    const seen = new Set<string>();
+    /** Each x column of a stage against its first six number columns, at several span counts and ranges. */
+    const charts = async (
+      what: string,
+      datasetId: string,
+      stage: 'working' | 'output' = 'working',
+      spans: (number | undefined)[] = [1, 7, undefined],
+    ) => {
+      const schema = await lite.getSchema(datasetId, stage);
+      const y = schema.columns
+        .filter((c) => c.type.value === 'integer' || c.type.value === 'number')
+        .map((c) => c.id)
+        .slice(0, 6);
+      if (y.length === 0) return 0;
+      let drawn = 0;
+      for (const x of schema.columns) {
+        if (!['date', 'datetime', 'integer', 'number'].includes(x.type.value)) continue;
+        for (const buckets of spans) {
+          const q = { datasetId, stage, x: x.id, y, ...(buckets === undefined ? {} : { buckets }) };
+          const [w] = await both(`${what}: ${x.name} in ${String(buckets)} spans`, (e) => e.getSeries(q));
+          if (!Array.isArray(w.extent)) continue;
+          drawn += w.series.reduce((n, s) => n + s.x.length, 0);
+          if (w.decimated) seen.add('decimated');
+          if (w.repeats) seen.add('repeats');
+          if (w.series.some((s) => s.breaks.length > 0)) seen.add('breaks');
+          if (w.x.type === 'date' || w.x.type === 'datetime') seen.add(w.x.type);
+          const [lo, hi] = w.extent;
+          for (const range of [
+            [lo, (lo + hi) / 2],
+            [(lo * 3 + hi) / 4, hi],
+          ] as [number, number][]) {
+            await both(`${what}: ${x.name} in ${String(buckets)} spans, ${range.join(' to ')}`, (e) =>
+              e.getSeries({ ...q, range }),
+            );
+          }
+        }
+      }
+      return drawn;
+    };
+    try {
+      for (const e of [nat.client, lite]) await e.newProject({ name: 'Charts', profile: { ...PROFILE } });
+      // Every CSV fixture and the spreadsheets with dates, as the import reads them.
+      for (const name of [...CSV_FIXTURES, 'xlsx_text_and_serial_dates.xlsx' as const, 'xlsx_date1904.xlsx' as const]) {
+        await charts(name, await imported(fixturePath(name)));
+      }
+
+      // Shuffled x with repeats, missing x and missing numbers, over many span counts.
+      const long = join(folder, 'long.csv');
+      const lines = ['k,when,x,y,z'];
+      for (let i = 0; i < 5000; i++) {
+        const x = (i * 7919) % 97 === 3 ? '' : String(((i * 37) % 2111) + (i % 5 === 0 ? 0.25 : 0));
+        const when = i % 11 === 0 ? '' : new Date(Date.UTC(2026, 0, 1) + ((i * 7) % 4999) * 600_000).toISOString();
+        const y = i % 13 === 0 ? '' : i % 17 === 0 ? '<0.5' : String(Math.round(Math.sin(i / 7) * 1000) / 10);
+        const z = i % 29 === 0 ? '' : String((i * 101) % 17);
+        lines.push(`${i},${when},${x},${y},${z}`);
+      }
+      writeFileSync(long, `${lines.join('\n')}\n`);
+      const longId = await imported(long);
+      expect(await charts('long', longId, 'working', [1, 2, 3, 7, 50, 1000, 4096, undefined])).toBeGreaterThan(0);
+
+      // Edits, exclusions, conversions and calculations in the working stage; filters and a resample in the output.
+      const golden = await imported(fixturePath('csv_well_daily_golden.csv'));
+      const schema = await lite.getSchema(golden);
+      const col = (name: string) => schema.columns.find((c) => c.name === name)?.id ?? '';
+      for (const d of [
+        {
+          kind: 'edit_cell',
+          datasetId: golden,
+          rowId: 4,
+          columnId: col('Pressure'),
+          value: { text: '1999.5' },
+          reason: 'Gauge re-read',
+        },
+        {
+          kind: 'edit_cell',
+          datasetId: golden,
+          rowId: 7,
+          columnId: col('date'),
+          value: { text: '2025-11-30T06:00:00' },
+          reason: 'Logged a day late',
+        },
+        { kind: 'edit_cell', datasetId: golden, rowId: 9, columnId: col('Oil'), value: null, reason: 'Meter fault' },
+        { kind: 'exclude_rows', datasetId: golden, rows: [2, 3, 10], reason: 'Test separator' },
+      ] as Decision[]) {
+        await both(`${d.kind} ${'rowId' in d ? d.rowId : ''}`, async (e) => (await e.decide(d)).map(content));
+      }
+      await both(
+        'a conversion',
+        apply(golden, { kind: 'convert_unit', columnId: col('Oil'), toUnit: 'm3/d', mode: 'add_column' }, 'Metric'),
+      );
+      await both(
+        'a calculation',
+        apply(
+          golden,
+          {
+            kind: 'calculate',
+            name: 'GOR',
+            expression: { op: 'divide', left: { column: col('Gas') }, right: { column: col('Oil') } },
+          },
+          'Gas-oil ratio',
+        ),
+      );
+      await charts('edited', golden);
+      await both(
+        'a filter',
+        apply(golden, { kind: 'filter', predicate: { column: col('Water cut'), op: 'lt', value: 12 } }, 'Low cut'),
+      );
+      await charts('filtered output', golden, 'output');
+      await both(
+        'a resample',
+        apply(
+          golden,
+          {
+            kind: 'resample',
+            time: col('date'),
+            interval: 'week',
+            by: [col('well_id')],
+            aggregations: [
+              { column: col('Oil'), method: 'mean' },
+              { column: col('Pressure'), method: 'max' },
+              { column: col('date'), method: 'min' },
+            ],
+            gaps: 'mark',
+          },
+          'Weekly',
+        ),
+      );
+      await charts('resampled output', golden, 'output');
+
+      expect([...seen].sort()).toEqual(['breaks', 'date', 'datetime', 'decimated', 'repeats']);
+
+      // Every refusal.
+      const ask = (q: Record<string, unknown>) =>
+        both(`refusal ${JSON.stringify(q)}`, (e) =>
+          e.getSeries({ datasetId: golden, stage: 'working', x: col('date'), y: [col('Oil')], ...q } as never),
+        );
+      for (const q of [
+        { datasetId: 'd999' },
+        { stage: 'final' },
+        { x: 'c99' },
+        { x: undefined },
+        { x: 7 },
+        { x: col('well_id') },
+        { y: [] },
+        { y: Array(7).fill(col('Oil')) },
+        { y: undefined },
+        { y: [col('Oil'), 3] },
+        { y: [col('Oil'), 'c99'] },
+        { y: [col('date')] },
+        { y: [col('well_id')] },
+        { y: [col('Oil'), col('Gas'), col('Oil')] },
+        { buckets: 0 },
+        { buckets: 4097 },
+        { buckets: 1.5 },
+        { buckets: -3 },
+        { buckets: null },
+        { buckets: '9' },
+        { buckets: true },
+        { range: [2, 1] },
+        { range: [0] },
+        { range: null },
+        { range: [0, '9'] },
+        { range: 'all' },
+      ]) {
+        const [r] = await ask(q);
+        expect(r, JSON.stringify(q)).toHaveProperty('code');
+      }
+      expect([...found].map(([path, order]) => `${path}: ${order}`)).toEqual([]);
+    } finally {
+      stopNative(nat);
+      lite.close();
+      rmSync(folder, { recursive: true, force: true });
+    }
+  }, 180_000);
   it('writes Shapefiles as the TypeScript engine does: polygons, holes, heights, text that does not fit and refusals', async () => {
     const folder = mkdtempSync(join(tmpdir(), 'tw-shapefile-'));
     const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);

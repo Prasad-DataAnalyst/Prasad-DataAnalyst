@@ -28,6 +28,8 @@ import {
   type DensityGrid,
   type DensityRequest,
   type PlacesWindow,
+  type SeriesRequest,
+  type SeriesWindow,
   type CrsInfo,
   type ChainReport,
   type CheckSummary,
@@ -142,6 +144,7 @@ import {
   type Prepared,
 } from './reducer';
 import { compareDatasets } from './compare';
+import { seriesWindow } from './series';
 import { emptyProject, type DatasetState, type ProjectState } from './state';
 import { joinSource, outputView, viewFor, workingView } from './views';
 import { columnStats, invalid, requireBox, requireCount, requireStage, rowWindow } from './windows';
@@ -918,6 +921,10 @@ export class LocalEngine implements EngineImpl {
     const level = requireCount(q.level, 'level', DENSITY_LEVEL_MAX);
     const bbox = q.bbox === undefined ? undefined : requireBox(q.bbox);
     return { datasetId: ds.id, stage, level, ...densityOf(viewFor(ds, stage), level, bbox) };
+  }
+
+  async getSeries(q: SeriesRequest): Promise<SeriesWindow> {
+    return seriesWindow(this.dataset(q?.datasetId), q);
   }
 
   async explainCell(datasetId: DatasetId, rowId: RowId, columnId: ColumnId): Promise<CellLineage> {

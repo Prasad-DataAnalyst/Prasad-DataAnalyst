@@ -2,8 +2,9 @@
  * The WCAG 2.2 AA audit (UI-05, NFR-12; docs/tracewell-accessibility.md). Every view, dialog and
  * menu is checked in both themes against every WCAG 2.0, 2.1 and 2.2 A and AA rule axe has, at any
  * impact, and against what axe does not check: pointer targets of 24 CSS pixels (2.5.8), a focus
- * ring of 3:1 that nothing hides (2.4.7, 1.4.11, 2.4.11), the panels and the map without dragging
- * (2.5.7), reflow at 320 CSS pixels (1.4.10) and text spacing (1.4.12). Both editions run it.
+ * ring of 3:1 that nothing hides (2.4.7, 1.4.11, 2.4.11), the panels, the map and the chart
+ * without dragging (2.5.7), reflow at 320 CSS pixels (1.4.10) and text spacing (1.4.12). Both
+ * editions run it.
  */
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
@@ -217,6 +218,22 @@ test('WCAG 2.2 AA: every view, dialog and menu, in the light theme', async ({ ap
   await expectConformant(page, 'export centre after an export');
   await menu(page, 'View', 'Map');
   await expectConformant(page, 'map');
+  await menu(page, 'View', 'Chart');
+  await expect(page.getByTestId('tw-chart-plot')).toBeVisible();
+  await page.getByTestId('tw-chart-summary').locator('summary').click();
+  await page.getByTestId('tw-chart-columns').locator('summary').click();
+  await expectConformant(page, 'chart, its columns and its table open');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('tw-chart-columns')).not.toHaveAttribute('open');
+  await page.getByTestId('tw-chart-summary').locator('summary').click();
+  // Each panel takes the focus in turn, its cursor moved by the arrow keys (2.1.1), and is
+  // scrolled into view (2.4.11).
+  await page.locator('.tw-chart-panel').first().focus();
+  await page.keyboard.press('ArrowRight');
+  expect(await focusProblem(page), 'chart panel with the cursor on a point').toBeNull();
+  await page.keyboard.press('ArrowDown');
+  expect(await focusProblem(page), 'the next chart panel').toBeNull();
+  await expect(page.getByTestId('tw-chart-readout')).not.toBeEmpty();
 });
 
 test('WCAG 2.2 AA: a right-to-left language, the frame mirrored', async ({ app, page }) => {
@@ -271,6 +288,12 @@ test('WCAG 2.2 AA: the dark theme and the comfortable density', async ({ app, pa
   await expectConformant(page, 'dark: export centre');
   await menu(page, 'View', 'Map');
   await expectConformant(page, 'dark: map');
+  await menu(page, 'View', 'Chart');
+  await expect(page.getByTestId('tw-chart-plot')).toBeVisible();
+  await expectConformant(page, 'dark: chart');
+  await page.locator('.tw-chart-panel').first().focus();
+  await page.keyboard.press('ArrowRight');
+  expect(await focusProblem(page), 'dark: chart panel').toBeNull();
   await menu(page, 'View', 'Compact/Comfortable density');
   await expect(page.locator('.tw-app')).toHaveAttribute('data-density', 'comfortable');
   await menu(page, 'View', 'Issues register');

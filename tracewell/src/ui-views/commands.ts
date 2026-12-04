@@ -324,6 +324,22 @@ export function defaultCommands(): Command[] {
       },
     },
     {
+      id: 'view.chart',
+      label: msg('Chart'),
+      menu: 'view',
+      enabled: anyData,
+      run: (ctx) => {
+        const id = activeDataset(ctx.store);
+        if (id === null) return;
+        ctx.store.openTab({
+          id: `chart-${id}`,
+          kind: 'chart',
+          title: t('Chart {dataset}', { dataset: datasetName(ctx.store, id) }),
+          datasetId: id,
+        });
+      },
+    },
+    {
       id: 'view.register',
       label: msg('Issues register'),
       menu: 'view',

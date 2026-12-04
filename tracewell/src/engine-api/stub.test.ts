@@ -140,6 +140,11 @@ const SHAPES: Record<keyof EngineApi, (c: EngineClient) => Promise<void>> = {
     const density = await c.getDensity({ datasetId: 'd1', stage: 'working', level: 3 });
     expect(density).toMatchObject({ placed: 0, cells: [], bounds: null });
   },
+  getSeries: async (c) => {
+    await expect(c.getSeries({ datasetId: 'd1', stage: 'working', x: 'c1', y: ['c2'] })).rejects.toMatchObject({
+      message: 'The stub engine draws no charts.',
+    });
+  },
   getColumnStats: async (c) => {
     expect(await c.getColumnStats('d1', 'c3')).toMatchObject({
       count: 10,

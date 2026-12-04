@@ -4,7 +4,8 @@ import { msg } from './i18n';
 
 export type Stage = 'import' | 'check' | 'review' | 'process' | 'extract' | 'export';
 export type StageState = 'idle' | 'active' | 'done' | 'attention';
-export type CentreTabKind = 'data' | 'import' | 'issues' | 'export' | 'templates' | 'recipes' | 'map' | 'compare';
+export type CentreTabKind =
+  'data' | 'import' | 'issues' | 'export' | 'templates' | 'recipes' | 'map' | 'chart' | 'compare';
 
 export interface CentreTab {
   id: string;

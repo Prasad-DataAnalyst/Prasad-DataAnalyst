@@ -57,10 +57,12 @@ import type {
   PlacesWindow,
   DensityGrid,
   DensityRequest,
+  SeriesRequest,
+  SeriesWindow,
 } from '@tw/model';
 
 /** Semantic version of this protocol; a major mismatch between UI and engine is refused (SAD section 4.2). */
-export const PROTOCOL_VERSION = '0.19.0';
+export const PROTOCOL_VERSION = '0.20.0';
 
 /** What an engine is and can do; the UI adapts to the capabilities rather than assuming them. */
 export interface EngineInfo {
@@ -107,6 +109,11 @@ export interface EngineApi {
   getPlaces(q: PlacesRequest): Promise<PlacesWindow>;
   /** How many placed rows fall in each cell of a Web Mercator grid, for the map's density view (FR-MAP-03). Protocol 0.9. */
   getDensity(q: DensityRequest): Promise<DensityGrid>;
+  /**
+   * The points a chart draws: number columns of a stage against a date, date-time or number column,
+   * at most four per span of the x range for each column (FR-MAP-01, SAD decision D-31). Protocol 0.20.
+   */
+  getSeries(q: SeriesRequest): Promise<SeriesWindow>;
   explainCell(datasetId: DatasetId, rowId: RowId, columnId: ColumnId): Promise<CellLineage>;
   /** Result: CheckSummary. */
   runChecks(datasetId: DatasetId): Promise<JobHandle>;
@@ -233,6 +240,7 @@ export const ENGINE_METHODS = [
   'getColumnStats',
   'getPlaces',
   'getDensity',
+  'getSeries',
   'explainCell',
   'runChecks',
   'listIssues',

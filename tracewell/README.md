@@ -160,6 +160,14 @@ last are listed with no values and marked in a Gap column, or left out; none is 
 sum of a rate is refused, since it is not an amount. The resample is the last step, and exports
 take its periods.
 
+View › Chart draws number columns of the working data or the output against a date, a date-time or
+a number column, one panel per column on one shared axis (SAD decision D-31). A long series is drawn
+from each pixel column's first, last, least and greatest values, so every peak and dip shows, and a
+missing value breaks the line. Click a point, or move the cursor with the arrow keys and press
+Enter, to select its row in the grid; a row selected anywhere is marked on every panel. Drag across
+a panel, zoom with the buttons or with + and −, or type the From and To ends to narrow the range;
+Filter to range… keeps those rows as a filter step with a reason.
+
 File › Conventions… records the conventions the project works to: the reference conditions of
 standard volumes, the energy unit, the combustion and metering reference temperatures and a stated
 tonne-to-energy factor, each chosen or left unset, never assumed. It also keeps contracts, each with

@@ -21,6 +21,16 @@ export const PLACES_DEFAULT = 50_000;
 /** The finest level of the Web Mercator grid a density answer counts in (getDensity). */
 export const DENSITY_LEVEL_MAX = 22;
 
+/** The most columns one chart plots (getSeries). */
+export const SERIES_MAX = 6;
+
+/**
+ * The most spans a chart's x range is divided into, and how many when not asked (getSeries): a
+ * series keeps at most four points in each, so a span is about one pixel column.
+ */
+export const SERIES_BUCKETS_MAX = 4096;
+export const SERIES_BUCKETS_DEFAULT = 1000;
+
 /** Rows per batch; jobs yield and check for cancellation between batches. */
 export const BATCH_ROWS = 65_536;
 

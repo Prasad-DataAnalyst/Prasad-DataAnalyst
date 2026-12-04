@@ -39,6 +39,10 @@ const PLACES_MAX: u64 = 100_000;
 const PLACES_DEFAULT: u64 = 50_000;
 /// The finest level of the Web Mercator grid a density answer counts in (getDensity).
 const DENSITY_LEVEL_MAX: u64 = 22;
+/// The most columns one chart plots, and the spans its x range is divided into (getSeries).
+const SERIES_MAX: usize = 6;
+const SERIES_BUCKETS_MAX: usize = 4096;
+const SERIES_BUCKETS_DEFAULT: usize = 1000;
 const ROW_WINDOW_MAX: u64 = 1000;
 const DISTINCT_CAP: i64 = 10_000;
 
@@ -466,6 +470,123 @@ fn draft(action: &str, target: Value) -> Map<String, Value> {
     d.insert("action".into(), Value::String(action.into()));
     d.insert("target".into(), target);
     d
+}
+
+/// A request's member as a refusal quotes it: JSON as JavaScript writes it, or `undefined` when
+/// the member is missing.
+fn quoted(v: Option<&Value>) -> String {
+    v.map_or_else(|| "undefined".to_string(), crate::canonical::stringify)
+}
+
+/// The span of `buckets` equal spans of [lo, lo + span] that holds v (bucketOf in series.ts); the
+/// last holds the upper end.
+fn bucket_of(v: f64, lo: f64, span: f64, buckets: usize) -> usize {
+    let f = (v - lo) / span * buckets as f64;
+    if !(f >= 0.0) {
+        return 0;
+    }
+    if f >= (buckets - 1) as f64 {
+        return buckets - 1;
+    }
+    f.floor() as usize
+}
+
+/// Positions, in x order, of the numbers a chart's column keeps: all of them, or each span's
+/// first, least, greatest and last (kept in series.ts).
+fn series_kept(
+    ys: &[f64],
+    xs: &[f64],
+    order: &[usize],
+    present: usize,
+    buckets: usize,
+    (lo, hi): (f64, f64),
+) -> Vec<usize> {
+    let mut keep = Vec::new();
+    if present <= 4 * buckets {
+        keep.extend((0..order.len()).filter(|&p| !ys[order[p]].is_nan()));
+        return keep;
+    }
+    let span = hi - lo;
+    let mut bucket: Option<usize> = None;
+    let (mut first, mut last, mut least, mut most) = (0, 0, 0, 0);
+    let flush = |keep: &mut Vec<usize>, picked: [usize; 4]| {
+        let mut picked = picked.to_vec();
+        picked.sort_unstable();
+        picked.dedup();
+        keep.extend(picked);
+    };
+    for (p, &i) in order.iter().enumerate() {
+        let v = ys[i];
+        if v.is_nan() {
+            continue;
+        }
+        let b = bucket_of(xs[i], lo, span, buckets);
+        if bucket != Some(b) {
+            if bucket.is_some() {
+                flush(&mut keep, [first, least, most, last]);
+            }
+            bucket = Some(b);
+            (first, last, least, most) = (p, p, p, p);
+            continue;
+        }
+        last = p;
+        if v < ys[order[least]] {
+            least = p;
+        }
+        if v > ys[order[most]] {
+            most = p;
+        }
+    }
+    if bucket.is_some() {
+        flush(&mut keep, [first, least, most, last]);
+    }
+    keep
+}
+
+/// One plotted column (line in series.ts), and whether it kept fewer points than it has numbers.
+fn series_line(
+    c: &StageColumn,
+    ys: &[f64],
+    xs: &[f64],
+    rids: &[i64],
+    order: &[usize],
+    buckets: usize,
+    domain: Option<(f64, f64)>,
+) -> (Value, bool) {
+    let missing = order.iter().filter(|&&i| ys[i].is_nan()).count();
+    let present = order.len() - missing;
+    let keep = domain.map_or_else(Vec::new, |d| {
+        series_kept(ys, xs, order, present, buckets, d)
+    });
+    // A break before a kept point when a matched row with no number lies between it and the one before.
+    let mut breaks = Vec::new();
+    let (mut nulls, mut before, mut k) = (0usize, 0usize, 0usize);
+    for (p, &i) in order.iter().enumerate() {
+        if k >= keep.len() {
+            break;
+        }
+        if p == keep[k] {
+            if k > 0 && nulls > before {
+                breaks.push(k);
+            }
+            before = nulls;
+            k += 1;
+        }
+        if ys[i].is_nan() {
+            nulls += 1;
+        }
+    }
+    let line = json!({
+        "columnId": c.id(),
+        "name": c.name(),
+        "unit": c.schema["unit"]["value"],
+        "missing": missing,
+        "x": keep.iter().map(|&p| xs[order[p]]).collect::<Vec<f64>>(),
+        "y": keep.iter().map(|&p| ys[order[p]]).collect::<Vec<f64>>(),
+        "rowIds": keep.iter().map(|&p| rids[order[p]]).collect::<Vec<i64>>(),
+        "breaks": breaks,
+    });
+    (line, keep.len() < present)
 }
 
 fn count(v: &Value, name: &str, default: u64, max: u64) -> Result<u64> {
@@ -1111,6 +1232,226 @@ impl Engine {
             "counted": counted,
             "bounds": bounds,
             "cells": cells,
+        }))
+    }
+
+    /// The points a chart draws of a stage (getSeries, seriesWindow in series.ts): number
+    /// columns against a date, date-time or number column. The matched rows are ordered by x,
+    /// then row ID; a column with more than four numbers per span of the x range keeps, in each
+    /// span, its first, least, greatest and last number, and a line breaks wherever a matched row
+    /// in between has no number.
+    pub fn get_series(&self, q: &Value) -> Result<Value> {
+        let d = self.dataset(&q["datasetId"])?;
+        let stage = q["stage"].as_str().unwrap_or("");
+        if stage != "working" && stage != "output" {
+            return Err(EngineError::invalid(
+                tx!("The stage {} does not exist.", stage),
+                tx!("Ask for the 'working' or the 'output' stage."),
+            ));
+        }
+        let stages = d.stages()?;
+        let (cols, view, rows) = if stage == "output" {
+            (&stages.output, d.out_view(), d.output_rows)
+        } else {
+            (&stages.working, d.view.clone(), d.visible_rows())
+        };
+        let visible = |id: &str| -> Result<&StageColumn> {
+            cols.iter().find(|c| c.id() == id).ok_or_else(|| {
+                EngineError::not_found(
+                    tx!("Dataset {} has no column {} at this stage.", d.id, id),
+                    tx!("Choose a listed column."),
+                )
+            })
+        };
+        let x = match q.get("x") {
+            Some(Value::String(id)) => visible(id)?,
+            other => {
+                return Err(EngineError::invalid(
+                    tx!("The x axis needs a column ID; it was {}.", quoted(other)),
+                    tx!("Choose a date, date-time or number column for the x axis."),
+                ));
+            }
+        };
+        if !matches!(x.typ(), "date" | "datetime" | "integer" | "number") {
+            return Err(EngineError::invalid(
+                tx!(
+                    "The column {} is of type {}; the x axis needs a date, date-time or number column.",
+                    x.name(),
+                    x.typ()
+                ),
+                tx!("Choose a date, date-time or number column for the x axis."),
+            ));
+        }
+        let ids: Option<Vec<&str>> = q
+            .get("y")
+            .and_then(Value::as_array)
+            .filter(|a| !a.is_empty() && a.len() <= SERIES_MAX)
+            .and_then(|a| a.iter().map(Value::as_str).collect());
+        let Some(ids) = ids else {
+            return Err(EngineError::invalid(
+                tx!(
+                    "A chart plots 1 to {} columns, named by their IDs; it was asked for {}.",
+                    SERIES_MAX,
+                    quoted(q.get("y"))
+                ),
+                tx!("Choose 1 to {} number columns to plot.", SERIES_MAX),
+            ));
+        };
+        let mut ys: Vec<&StageColumn> = Vec::new();
+        for id in ids {
+            let c = visible(id)?;
+            if !matches!(c.typ(), "integer" | "number") {
+                return Err(EngineError::invalid(
+                    tx!(
+                        "The column {} is of type {}; only whole-number and number columns can be plotted.",
+                        c.name(),
+                        c.typ()
+                    ),
+                    tx!("Choose number columns to plot."),
+                ));
+            }
+            if ys.iter().any(|y| y.id() == id) {
+                return Err(EngineError::invalid(
+                    tx!("The column {} is plotted twice.", c.name()),
+                    tx!("Plot each column once."),
+                ));
+            }
+            ys.push(c);
+        }
+        let buckets = match q.get("buckets") {
+            None => SERIES_BUCKETS_DEFAULT,
+            Some(v) => match v.as_f64() {
+                Some(b) if b >= 1.0 && b.fract() == 0.0 && b <= SERIES_BUCKETS_MAX as f64 => {
+                    b as usize
+                }
+                _ => {
+                    let text = match v {
+                        Value::String(s) => s.clone(),
+                        other => crate::canonical::stringify(other),
+                    };
+                    return Err(EngineError::invalid(
+                        tx!(
+                            "buckets must be a whole number from 1 to {}; it was {}.",
+                            SERIES_BUCKETS_MAX,
+                            text
+                        ),
+                        tx!("Pass a number of buckets from 1 to {}.", SERIES_BUCKETS_MAX),
+                    ));
+                }
+            },
+        };
+        let range = match q.get("range") {
+            None => None,
+            Some(v) => {
+                let r: Option<Vec<f64>> = v
+                    .as_array()
+                    .filter(|a| a.len() == 2)
+                    .and_then(|a| a.iter().map(Value::as_f64).collect());
+                match r {
+                    Some(r) if r.iter().all(|x| x.is_finite()) && r[0] <= r[1] => {
+                        Some((r[0], r[1]))
+                    }
+                    _ => {
+                        return Err(EngineError::invalid(
+                            tx!(
+                                "The range must be two finite numbers [from, to] with from ≤ to; it was {}.",
+                                crate::canonical::stringify(v)
+                            ),
+                            tx!(
+                                "Pass the range in the x column's values: numbers, or milliseconds since 1970 for dates and date-times."
+                            ),
+                        ));
+                    }
+                }
+            }
+        };
+
+        // The matched rows in row order: x, row ID and each column's number, NaN for none.
+        let mut select = vec![quote_ident(x.id())];
+        select.extend(ys.iter().map(|c| quote_ident(c.id())));
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT __rid, {} FROM {} ORDER BY __rid",
+            select.join(", "),
+            quote_ident(&view)
+        ))?;
+        let mut result = stmt.query([])?;
+        let (mut xs, mut rids): (Vec<f64>, Vec<i64>) = (Vec::new(), Vec::new());
+        let mut values: Vec<Vec<f64>> = vec![Vec::new(); ys.len()];
+        let mut placed = 0u64;
+        let (mut least, mut greatest) = (f64::INFINITY, f64::NEG_INFINITY);
+        while let Some(row) = result.next()? {
+            let xv = match x.kind {
+                Kind::Date => row
+                    .get::<_, Option<i32>>(1)?
+                    .map(|d| d as f64 * MS_PER_DAY as f64),
+                Kind::DateTime => row.get::<_, Option<i64>>(1)?.map(|t| t as f64),
+                _ => row.get::<_, Option<f64>>(1)?,
+            };
+            let Some(xv) = xv.filter(|v| v.is_finite()) else {
+                continue;
+            };
+            placed += 1;
+            if xv < least {
+                least = xv;
+            }
+            if xv > greatest {
+                greatest = xv;
+            }
+            if let Some((lo, hi)) = range
+                && (xv < lo || xv > hi)
+            {
+                continue;
+            }
+            xs.push(xv);
+            rids.push(row.get::<_, i64>(0)?);
+            for (j, column) in values.iter_mut().enumerate() {
+                let v = row.get::<_, Option<f64>>(2 + j)?;
+                column.push(v.filter(|v| v.is_finite()).unwrap_or(f64::NAN));
+            }
+        }
+
+        // Ordered by x, then row ID: rows come in row-ID order, so ties keep their places.
+        let matched = xs.len();
+        let mut order: Vec<usize> = (0..matched).collect();
+        if xs.windows(2).any(|w| w[1] < w[0]) {
+            order.sort_by(|&a, &b| {
+                xs[a]
+                    .partial_cmp(&xs[b])
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then(a.cmp(&b))
+            });
+        }
+        let repeats = order.windows(2).any(|w| xs[w[0]] == xs[w[1]]);
+        // Every placed row's x, in the range or not, so a chart knows how far it can zoom out.
+        let extent = (placed > 0).then_some((least, greatest));
+        let domain = range.or(extent);
+        let mut decimated = false;
+        let series: Vec<Value> = ys
+            .iter()
+            .zip(&values)
+            .map(|(c, v)| {
+                let (line, fewer) = series_line(c, v, &xs, &rids, &order, buckets, domain);
+                decimated |= fewer;
+                line
+            })
+            .collect();
+        Ok(json!({
+            "datasetId": d.id,
+            "stage": stage,
+            "x": {
+                "columnId": x.id(),
+                "name": x.name(),
+                "type": x.typ(),
+                "unit": x.schema["unit"]["value"],
+            },
+            "rows": rows,
+            "placed": placed,
+            "matched": matched,
+            "extent": extent.map(|(lo, hi)| json!([lo, hi])),
+            "buckets": buckets,
+            "decimated": decimated,
+            "repeats": repeats,
+            "series": series,
         }))
     }
 

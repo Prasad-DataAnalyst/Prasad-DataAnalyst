@@ -1,7 +1,8 @@
 // Public entry point of the ui-views module, imported elsewhere as '@tw/ui-views': the content of
 // the workbench (data grid, import preview, issues register, export centre, mapping templates, recipes,
-// map, properties and the bottom panels), the dialogs, the concrete command list and the stable test hooks.
+// map, chart, properties and the bottom panels), the dialogs, the concrete command list and the stable test hooks.
 import type { ShellViews } from '@tw/ui-shell';
+import { ChartView } from './ChartView';
 import { CompareView } from './CompareView';
 import { DataGridView } from './DataGridView';
 import { ExportCentreView } from './ExportCentreView';
@@ -15,6 +16,7 @@ import { RecipesView } from './RecipesView';
 import { TemplatesView } from './TemplatesView';
 import './views.css';
 
+export { ChartView } from './ChartView';
 export { CompareView } from './CompareView';
 export { DataGridView } from './DataGridView';
 export { ImportPreviewView } from './ImportPreviewView';
@@ -50,6 +52,7 @@ export const SHELL_VIEWS: ShellViews = {
     templates: TemplatesView,
     recipes: RecipesView,
     map: MapView,
+    chart: ChartView,
     compare: CompareView,
   },
   properties: PropertiesPanel,

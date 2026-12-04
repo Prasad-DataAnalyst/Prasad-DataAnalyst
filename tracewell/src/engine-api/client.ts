@@ -9,6 +9,8 @@ import {
   type PlacesWindow,
   type DensityGrid,
   type DensityRequest,
+  type SeriesRequest,
+  type SeriesWindow,
   type CrsInfo,
   type ChainReport,
   type ColumnId,
@@ -134,6 +136,10 @@ export class EngineClient implements EngineApi {
 
   getDensity(q: DensityRequest): Promise<DensityGrid> {
     return this.invoke('getDensity', q);
+  }
+
+  getSeries(q: SeriesRequest): Promise<SeriesWindow> {
+    return this.invoke('getSeries', q);
   }
 
   explainCell(datasetId: DatasetId, rowId: RowId, columnId: ColumnId): Promise<CellLineage> {

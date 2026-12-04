@@ -108,6 +108,67 @@ export interface DensityGrid {
   cells: { x: number; y: number; count: number }[];
 }
 
+/**
+ * A request for the points a chart draws of a stage's rows (getSeries, FR-MAP-01, SAD decision
+ * D-31): number columns against a date, date-time or number column. Protocol 0.20.
+ */
+export interface SeriesRequest {
+  datasetId: DatasetId;
+  stage: 'working' | 'output';
+  /** The column along the x axis: a date, date-time, whole-number or number column. */
+  x: ColumnId;
+  /** The columns plotted, each in a panel of its own: 1 to SERIES_MAX whole-number or number columns. */
+  y: ColumnId[];
+  /** How many equal spans the x range is divided into: 1 to SERIES_BUCKETS_MAX, SERIES_BUCKETS_DEFAULT if left out. */
+  buckets?: number;
+  /**
+   * Only rows whose x is in [from, to], ends included, in the x column's values: numbers, or
+   * milliseconds since 1970-01-01T00:00:00Z for dates and date-times.
+   */
+  range?: [number, number];
+}
+
+/** One plotted column: the points kept, as parallel arrays in x order and then row order. */
+export interface SeriesLine {
+  columnId: ColumnId;
+  name: string;
+  unit: string | null;
+  /** Matched rows with no number in this column: empty, a null marker, or text such as '<0.5'. */
+  missing: number;
+  x: number[];
+  y: number[];
+  rowIds: RowId[];
+  /** Positions in the points before which a matched row has no number: the line breaks there. */
+  breaks: number[];
+}
+
+/**
+ * What a chart draws. The matched rows are ordered by x, then row ID. A column with at most four
+ * numbers per span keeps them all; a longer one keeps, in each span, its first, last, least and
+ * greatest number (the first in that order among equals), which draws the same line at one span
+ * per pixel column.
+ */
+export interface SeriesWindow {
+  datasetId: DatasetId;
+  stage: 'working' | 'output';
+  x: { columnId: ColumnId; name: string; type: 'date' | 'datetime' | 'integer' | 'number'; unit: string | null };
+  /** Rows at this stage. */
+  rows: number;
+  /** Rows with an x value; the others cannot be placed on the chart. */
+  placed: number;
+  /** Placed rows with an x in the range asked for; all placed rows when none was asked for. */
+  matched: number;
+  /** The least and the greatest x of the placed rows, in the range or not, or null when none is placed. */
+  extent: [number, number] | null;
+  /** The spans the range asked for, or else the extent, was divided into. */
+  buckets: number;
+  /** True when at least one column kept fewer points than it has numbers. */
+  decimated: boolean;
+  /** True when two matched rows share an x value, so a line joining the points would double back. */
+  repeats: boolean;
+  series: SeriesLine[];
+}
+
 export interface RowWindowColumn {
   id: ColumnId;
   name: string;
