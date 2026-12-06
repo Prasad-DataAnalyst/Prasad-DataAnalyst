@@ -53,7 +53,19 @@ const LINE = z.number().int().positive();
 const expectationSchema = z
   .object({
     file: z.enum(FIXTURE_NAMES as [FixtureName, ...FixtureName[]]),
-    format: z.enum(['csv', 'tsv', 'xlsx', 'geojson', 'json', 'parquet', 'flatgeobuf', 'kml', 'shapefile', 'geopackage']),
+    format: z.enum([
+      'csv',
+      'tsv',
+      'xlsx',
+      'geojson',
+      'json',
+      'parquet',
+      'flatgeobuf',
+      'kml',
+      'shapefile',
+      'geopackage',
+      'geotiff',
+    ]),
     detections: z
       .object({
         encoding: z.enum(['utf-8', 'utf-16le', 'utf-16be', 'windows-1252']),
@@ -117,8 +129,8 @@ function rawExpectation(name: FixtureName): unknown {
 // The library and its checksums
 
 describe('the messy-file library', () => {
-  it('lists 38 distinct fixtures', () => {
-    expect(new Set(FIXTURE_NAMES).size).toBe(38);
+  it('lists 39 distinct fixtures', () => {
+    expect(new Set(FIXTURE_NAMES).size).toBe(39);
     expect(DELIMITED).toHaveLength(15);
     expect(XLSX).toHaveLength(6);
     expect(GEOJSON).toHaveLength(5);
@@ -199,7 +211,9 @@ describe('expected files', () => {
                 ? 'shapefile'
                 : extension === 'gpkg'
                   ? 'geopackage'
-                  : extension;
+                  : extension === 'tif'
+                    ? 'geotiff'
+                    : extension;
     expect(fixtureExpectation(name).format).toBe(format);
   });
 
@@ -219,6 +233,7 @@ const DETECTIONS_BY_FORMAT: Record<FixtureExpectation['format'], string[]> = {
   kml: ['encoding', 'crs'],
   shapefile: ['encoding', 'crs'],
   geopackage: ['encoding', 'crs'],
+  geotiff: ['crs'],
 };
 
 /** Rules flagging rows across the whole dataset: their count can never exceed the row count. */

@@ -3,8 +3,9 @@
  * Writes the text fixtures of the messy-file library (CSV, TSV, GeoJSON and JSON) with exact bytes:
  * encodings, byte-order marks and line endings are chosen per file, never left to the platform.
  * The Parquet fixture is written here too, by hyparquet-writer, whose output depends only on the
- * values given, the FlatGeobuf fixture by a FlatBuffers encoder of this file's own, and the KMZ
- * fixture by a ZIP writer of this file's own over fflate's deflate. Then writes SHA256SUMS over every fixture, the XLSX
+ * values given, the FlatGeobuf fixture by a FlatBuffers encoder of this file's own, the KMZ
+ * fixture by a ZIP writer of this file's own over fflate's deflate, and the GeoTIFF fixture by a
+ * TIFF writer of this file's own over fflate's zlib. Then writes SHA256SUMS over every fixture, the XLSX
  * files and the GeoPackages included.
  *
  * Usage: node fixtures/generators/gen-text-fixtures.mjs [--out <dir>] [--no-sums]
@@ -19,7 +20,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { deflateSync } from 'fflate';
+import { deflateSync, zlibSync } from 'fflate';
 import { parquetWriteBuffer } from 'hyparquet-writer';
 import { ALL_FIXTURES, hampelFlags, isEntryScript, longestRun, mulberry32, noise } from './shared.mjs';
 
@@ -2119,6 +2120,168 @@ function shapefileWellsPointZ() {
 }
 
 // ---------------------------------------------------------------------------------------------
+// GeoTIFF
+
+/** Methane enhancement (ppb) of a plume drifting east-south-east from a vent at row 4, column 3. */
+function plumePpb(/** @type {number} */ r, /** @type {number} */ c) {
+  const down = c - 3;
+  if (down < -1.5) return 0;
+  const spread = 1.2 + 0.35 * Math.max(down, 0);
+  const across = r - 4 - 0.4 * down;
+  return (850 / (1 + 0.25 * Math.max(down, 0))) * Math.exp(-(across * across) / (2 * spread * spread) - (down < 0 ? down * down : 0));
+}
+
+/**
+ * The cells of one image, two float32 bands per cell, given at full-resolution positions: the
+ * enhancement to the nearest 0.25 ppb (exact in float32), -9999 below 20 ppb, NaN in a glint gap;
+ * and the retrieval count, a whole number stored as float32, 0 in the gap.
+ * @param {number} r
+ * @param {number} c
+ * @returns {[number, number]}
+ */
+function plumeCell(r, c) {
+  const ppb = plumePpb(r, c);
+  if (ppb < 20) return [-9999, -9999];
+  const gap = (Math.floor(r) === 7 || Math.floor(r) === 8) && Math.floor(c) >= 9 && Math.floor(c) <= 10;
+  if (gap) return [NaN, 0];
+  return [Math.round(ppb * 4) / 4, 1 + ((Math.floor(r) + 2 * Math.floor(c)) % 9)];
+}
+
+/**
+ * One 16 x 16 tile of an image, its float32 samples big-endian, coded with the floating-point
+ * predictor (Adobe Photoshop TIFF technical note 3: bytes shuffled into planes of the most
+ * significant byte first, then each byte the difference from the byte one cell before) and
+ * compressed with zlib. Cells past the image's edge hold the no-data value.
+ * @param {(r: number, c: number) => [number, number]} cell
+ * @param {{ width: number; height: number }} size
+ * @param {number} top
+ * @param {number} left
+ */
+function plumeTile(cell, size, top, left) {
+  const tile = 16;
+  const bands = 2;
+  const rowBytes = tile * bands * 4;
+  const out = new Uint8Array(rowBytes * tile);
+  for (let rr = 0; rr < tile; rr++) {
+    const row = new Uint8Array(rowBytes);
+    const rv = new DataView(row.buffer);
+    for (let cc = 0; cc < tile; cc++) {
+      const [r, c] = [top + rr, left + cc];
+      const values = r < size.height && c < size.width ? cell(r, c) : [-9999, -9999];
+      values.forEach((v, b) => rv.setFloat32((cc * bands + b) * 4, v, false));
+    }
+    const count = tile * bands;
+    const planes = new Uint8Array(rowBytes);
+    for (let k = 0; k < count; k++) for (let b = 0; b < 4; b++) planes[b * count + k] = row[k * 4 + b] ?? 0;
+    for (let i = rowBytes - 1; i >= bands; i--) planes[i] = ((planes[i] ?? 0) - (planes[i - bands] ?? 0)) & 0xff;
+    out.set(planes, rr * rowBytes);
+  }
+  return zlibSync(out, { level: 6 });
+}
+
+/**
+ * A methane survey over a North Sea gas site as a Cloud Optimized GeoTIFF: 24 x 18 cells of
+ * 0.0005 degrees in WGS 84, two float32 bands (enhancement in ppb, retrieval count), GDAL_NODATA
+ * -9999 over the background and NaN in a glint gap, 16 x 16 tiles compressed with Deflate and the
+ * floating-point predictor, and one overview of 12 x 9 cells. As a COG lays it out: the header, the
+ * directories, the overview's tile, then the full resolution's tiles. Little-endian.
+ */
+function geotiffMethanePlume() {
+  const images = [
+    { width: 24, height: 18, subfile: 0, cell: plumeCell },
+    // An overview cell spans two full-resolution cells each way; its values are taken at its centre.
+    { width: 12, height: 9, subfile: 1, cell: (/** @type {number} */ r, /** @type {number} */ c) => plumeCell(2 * r + 0.5, 2 * c + 0.5) },
+  ];
+  const tiles = images.map((im) => {
+    /** @type {Uint8Array[]} */
+    const list = [];
+    for (let top = 0; top < im.height; top += 16) {
+      for (let left = 0; left < im.width; left += 16) list.push(plumeTile(im.cell, im, top, left));
+    }
+    return list;
+  });
+  const ascii = (/** @type {string} */ t) => [...new TextEncoder().encode(t), 0];
+  const doubles = (/** @type {number[]} */ v) => {
+    const b = new Uint8Array(v.length * 8);
+    v.forEach((x, i) => new DataView(b.buffer).setFloat64(i * 8, x, true));
+    return [...b];
+  };
+  const shorts = (/** @type {number[]} */ v) => v.flatMap((x) => [x & 0xff, (x >>> 8) & 0xff]);
+  const longs = (/** @type {number[]} */ v) => v.flatMap((x) => [x & 0xff, (x >>> 8) & 0xff, (x >>> 16) & 0xff, (x >>> 24) & 0xff]);
+  /** @typedef {{ tag: number; type: number; count: number; bytes: number[] }} Entry */
+  /** @type {(im: typeof images[number], offsets: number[], counts: number[]) => Entry[]} */
+  const entriesOf = (im, offsets, counts) => {
+    /** @type {Entry[]} */
+    const e = [
+      { tag: 254, type: 4, count: 1, bytes: longs([im.subfile]) },
+      { tag: 256, type: 3, count: 1, bytes: shorts([im.width]) },
+      { tag: 257, type: 3, count: 1, bytes: shorts([im.height]) },
+      { tag: 258, type: 3, count: 2, bytes: shorts([32, 32]) },
+      { tag: 259, type: 3, count: 1, bytes: shorts([8]) },
+      { tag: 262, type: 3, count: 1, bytes: shorts([1]) },
+      { tag: 277, type: 3, count: 1, bytes: shorts([2]) },
+      { tag: 284, type: 3, count: 1, bytes: shorts([1]) },
+      { tag: 317, type: 3, count: 1, bytes: shorts([3]) },
+      { tag: 322, type: 3, count: 1, bytes: shorts([16]) },
+      { tag: 323, type: 3, count: 1, bytes: shorts([16]) },
+      { tag: 324, type: 4, count: offsets.length, bytes: longs(offsets) },
+      { tag: 325, type: 4, count: counts.length, bytes: longs(counts) },
+      { tag: 338, type: 3, count: 1, bytes: shorts([0]) },
+      { tag: 339, type: 3, count: 2, bytes: shorts([3, 3]) },
+    ];
+    if (im.subfile === 0) {
+      e.push(
+        { tag: 33550, type: 12, count: 3, bytes: doubles([0.0005, 0.0005, 0]) },
+        { tag: 33922, type: 12, count: 6, bytes: doubles([0, 0, 0, 1.735, 57.515, 0]) },
+        // GTModelType geographic, GTRasterType PixelIsArea, GeographicType 4326, GeogCitation.
+        { tag: 34735, type: 3, count: 20, bytes: shorts([1, 1, 0, 4, 1024, 0, 1, 2, 1025, 0, 1, 1, 2048, 0, 1, 4326, 2049, 34737, 7, 0]) },
+        { tag: 34737, type: 2, count: 8, bytes: ascii('WGS 84|') },
+        { tag: 42113, type: 2, count: 6, bytes: ascii('-9999') },
+      );
+    }
+    return e;
+  };
+  // Directory sizes do not depend on the offsets they hold, so the layout is found first.
+  const blockSize = (/** @type {Entry[]} */ e) =>
+    2 + e.length * 12 + 4 + e.reduce((n, x) => n + (x.bytes.length > 4 ? x.bytes.length + (x.bytes.length % 2) : 0), 0);
+  const dummy = (/** @type {number} */ i) => entriesOf(/** @type {typeof images[number]} */ (images[i]), new Array((tiles[i] ?? []).length).fill(0), new Array((tiles[i] ?? []).length).fill(0));
+  const ifdAt = [8, 8 + blockSize(dummy(0))];
+  let dataAt = /** @type {number} */ (ifdAt[1]) + blockSize(dummy(1));
+  /** @type {number[][]} */
+  const offsets = [[], []];
+  // The overview's tile first, then the full resolution's, as a COG orders them.
+  for (const i of [1, 0]) {
+    for (const t of tiles[i] ?? []) {
+      offsets[i]?.push(dataAt);
+      dataAt += t.length;
+    }
+  }
+  /** @type {number[]} */
+  const out = [0x49, 0x49, 42, 0, ...longs([8])];
+  images.forEach((im, i) => {
+    const at = /** @type {number} */ (ifdAt[i]);
+    const e = entriesOf(im, offsets[i] ?? [], (tiles[i] ?? []).map((t) => t.length));
+    let extra = at + 2 + e.length * 12 + 4;
+    /** @type {number[]} */
+    const tail = [];
+    out.push(...shorts([e.length]));
+    for (const x of e) {
+      out.push(...shorts([x.tag, x.type]), ...longs([x.count]));
+      if (x.bytes.length <= 4) out.push(...x.bytes, ...new Array(4 - x.bytes.length).fill(0));
+      else {
+        out.push(...longs([extra]));
+        tail.push(...x.bytes);
+        if (x.bytes.length % 2 === 1) tail.push(0);
+        extra += x.bytes.length + (x.bytes.length % 2);
+      }
+    }
+    out.push(...longs([i + 1 < images.length ? /** @type {number} */ (ifdAt[i + 1]) : 0]), ...tail);
+  });
+  for (const i of [1, 0]) for (const t of tiles[i] ?? []) out.push(...t);
+  return { name: 'tif_methane_plume_cog_wgs84.tif', bytes: new Uint8Array(out) };
+}
+
+// ---------------------------------------------------------------------------------------------
 // Output
 
 /** @returns {FixtureFile[]} */
@@ -2152,6 +2315,7 @@ export function buildTextFixtures() {
     kmzPipelinesLatin1(),
     shapefileLicenceBlocks(),
     shapefileWellsPointZ(),
+    geotiffMethanePlume(),
   ];
 }
 

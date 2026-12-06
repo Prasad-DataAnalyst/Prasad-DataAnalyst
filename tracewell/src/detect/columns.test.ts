@@ -84,6 +84,32 @@ describe('detectColumns', () => {
     expect(planNamed(plans, 'Bemerkung').decimalSeparator).toBeUndefined();
   });
 
+  it('takes the types a file declares, and infers the others from the sample', () => {
+    const plans = detectColumns([['row', 'flag', 'empty', 'name']], rows([0, 1, null, 'a'], [1, 0, null, 'b']), {
+      ...DOT,
+      declaredTypes: ['integer', 'number', 'number', null],
+    });
+    expect(plans.map((p) => p.type.value)).toEqual(['integer', 'number', 'number', 'string']);
+    expect(plans[1]?.type).toMatchObject({ confidence: 'high', method: 'source-format', assumed: false });
+    expect(plans[1]?.decimalSeparator?.value).toBe('.');
+    expect(plans[3]?.type.method).not.toBe('source-format');
+  });
+
+  it('takes the roles a file declares, and detects the others', () => {
+    const plans = detectColumns([['row', 'lat', 'gas']], rows([0, 57.1, 5], [1, 57.2, 6]), {
+      ...DOT,
+      declaredRoles: ['id', null],
+    });
+    expect(plans.map((p) => p.role.value)).toEqual(['id', 'latitude', 'measure']);
+    expect(plans[0]?.role).toMatchObject({
+      confidence: 'high',
+      method: 'source-format',
+      assumed: false,
+      evidence: 'The file declares what this column holds.',
+    });
+    expect(plans[1]?.role.method).not.toBe('source-format');
+  });
+
   it('adopts numeric sentinels before typing, so they do not count as values', () => {
     const plans = detectColumns([['when']], rows(['2026-01-01'], ['-9999'], ['-9999'], ['2026-01-04']), DOT);
     expect(plans[0]?.type).toMatchObject({ value: 'date', confidence: 'high' });

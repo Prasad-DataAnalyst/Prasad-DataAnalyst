@@ -55,6 +55,7 @@ const FORMATS: ReadonlySet<string> = new Set<SourceFormat>([
   'kml',
   'shapefile',
   'geopackage',
+  'geotiff',
 ]);
 const TYPES: ReadonlySet<string> = new Set<LogicalType>([
   'string',

@@ -1,0 +1,17 @@
+{
+  "file": "tif_methane_plume_cog_wgs84.tif",
+  "format": "geotiff",
+  "detections": {"crs": "EPSG:4326"},
+  "confidence": {"crs": "high"},
+  "rowCount": 333,
+  "columns": [
+    {"name": "row", "type": "integer", "unit": null, "role": "id"},
+    {"name": "column", "type": "integer", "unit": null, "role": "id"},
+    {"name": "longitude", "type": "number", "unit": null, "role": "longitude"},
+    {"name": "latitude", "type": "number", "unit": null, "role": "latitude"},
+    {"name": "band_1", "type": "number", "unit": null, "role": "measure"},
+    {"name": "band_2", "type": "number", "unit": null, "role": "measure"}
+  ],
+  "issues": {"TW-DQ-001": 4, "TW-UNIT-001": 2},
+  "notes": []
+}

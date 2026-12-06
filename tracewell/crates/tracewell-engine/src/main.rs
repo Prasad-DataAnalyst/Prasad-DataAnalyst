@@ -37,6 +37,7 @@ mod geofn;
 mod geojson;
 mod geopackage;
 mod geopackage_import;
+mod geotiff;
 mod import;
 mod issues;
 mod join;

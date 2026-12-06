@@ -290,15 +290,18 @@ function Preview(p: {
           </h3>
           <table className="tw-table tw-kv-table">
             <tbody>
-              {Object.entries(sniff.detections).map(([property, d]) => (
-                <tr key={property} data-testid={TID.detection(property)}>
-                  <th scope="row">{label(property)}</th>
-                  <td>
-                    <DetectionValue d={d} />
-                  </td>
-                  <td className="tw-muted">{d.evidence}</td>
-                </tr>
-              ))}
+              {/* A CRS the file declares is shown once, as the preview's CRS, below. */}
+              {Object.entries(sniff.detections)
+                .filter(([property]) => property !== 'crs' || preview.crs === null)
+                .map(([property, d]) => (
+                  <tr key={property} data-testid={TID.detection(property)}>
+                    <th scope="row">{label(property)}</th>
+                    <td>
+                      <DetectionValue d={d} />
+                    </td>
+                    <td className="tw-muted">{d.evidence}</td>
+                  </tr>
+                ))}
               {preview.crs !== null && (
                 <tr data-testid={TID.detection('crs')}>
                   <th scope="row">{t('Coordinate reference system')}</th>
@@ -648,6 +651,32 @@ function SettingsEditor(p: {
       </div>
     );
   }
+  if (o.format === 'geotiff') {
+    const images = p.sniff.detections['images']?.value;
+    const sizes = Array.isArray(images) ? images.map(String) : [];
+    if (sizes.length < 2) return null;
+    return (
+      <div className="tw-settings" role="group" aria-label={t('Reading settings')}>
+        <label className="tw-field">
+          <span>{t('Image')}</span>
+          <select
+            data-testid={TID.importOption('image')}
+            disabled={p.disabled}
+            value={o.geotiff.image}
+            onChange={(e) => p.onChange({ ...o, geotiff: { image: Number(e.target.value) } })}
+          >
+            {sizes.map((size, i) => (
+              <option key={size + String(i)} value={i}>
+                {i === 0
+                  ? t('Full resolution, {size} cells', { size })
+                  : t('Overview {n}, {size} cells', { n: String(i), size })}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+    );
+  }
   return null;
 }
 
@@ -662,6 +691,17 @@ const LABELS: Record<string, string> = {
   sheet: msg('Sheet'),
   tableIndex: msg('Table'),
   crs: msg('Coordinate reference system'),
+  columns: msg('Columns'),
+  geometryTypes: msg('Geometry types'),
+  rowCount: msg('Rows'),
+  layer: msg('Layer'),
+  images: msg('Images'),
+  image: msg('Image read'),
+  bands: msg('Bands'),
+  nodata: msg('No-data value'),
+  coordinates: msg('Coordinates'),
+  columnTypes: msg('Column types'),
+  columnRoles: msg('Column roles'),
   type: msg('type'),
   unit: msg('unit'),
   role: msg('role'),

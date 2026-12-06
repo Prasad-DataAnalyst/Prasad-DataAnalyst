@@ -45,6 +45,7 @@ export const ALL_FIXTURES = Object.freeze([
   'shp_wells_pointz_wgs84.zip',
   'gpkg_licence_blocks_bng.gpkg',
   'gpkg_wells_points_wgs84.gpkg',
+  'tif_methane_plume_cog_wgs84.tif',
 ]);
 
 /**

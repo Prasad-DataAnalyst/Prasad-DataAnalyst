@@ -284,6 +284,25 @@ fn locator(spec: &Value, loc: i64, column: Option<&Value>) -> String {
             "row {loc}, column {}",
             serde_json::to_string(&source_name(c)).unwrap_or_default()
         ),
+        (Some("geotiff"), c) => {
+            let loc = loc.max(0) as u64;
+            let at = format!(
+                "cell at row {}, column {}",
+                loc / crate::geotiff::GEOTIFF_ROW_STRIDE,
+                loc % crate::geotiff::GEOTIFF_ROW_STRIDE
+            );
+            match c.map(source_name) {
+                None => at,
+                // A band by number, else what the reader computed (row, column, coordinates).
+                Some(name) => match name
+                    .strip_prefix("band_")
+                    .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                {
+                    Some(n) => format!("{at}, band {n}"),
+                    None => format!("{at}, {name}"),
+                },
+            }
+        }
         (Some("geopackage"), None) => format!("feature {loc}"),
         (Some("geopackage"), Some(c)) => {
             if c["id"].as_str().is_some() && c["id"].as_str() == geometry_column_of(spec) {
@@ -831,7 +850,7 @@ impl Engine {
             "version": self.version,
             "protocol": PROTOCOL_VERSION,
             "capabilities": {
-                "formats": ["csv", "tsv", "xlsx", "geojson", "json", "parquet", "flatgeobuf", "kml", "shapefile", "geopackage"],
+                "formats": ["csv", "tsv", "xlsx", "geojson", "json", "parquet", "flatgeobuf", "kml", "shapefile", "geopackage", "geotiff"],
                 "exportProfiles": crate::export::NATIVE_PROFILES,
                 "memoryBudgetBytes": self.memory_limit,
                 "spillToDisk": true,
@@ -5192,6 +5211,30 @@ impl Engine {
                                 _ => found.flatten(),
                             }
                         }
+                        // The same for a GeoTIFF's cells, located by row and column.
+                        crate::import::Reading::GeoTiff(image) => {
+                            let path =
+                                crate::overrides::original_file(source, &self.workdir, file_id)?;
+                            let mut found = None;
+                            let stop = EngineError::new("FOUND", "", "");
+                            let read = crate::geotiff::read_rows(
+                                &path,
+                                image,
+                                &mut |(at, fields)| {
+                                    if at as i64 == loc {
+                                        found = Some(fields.get(index).map(Raw::text));
+                                        return Err(stop.clone());
+                                    }
+                                    Ok(())
+                                },
+                                &AtomicBool::new(false),
+                                &std::sync::atomic::AtomicU64::new(0),
+                            );
+                            match read {
+                                Err(e) if e.code != "FOUND" => return Err(e),
+                                _ => found.flatten(),
+                            }
+                        }
                         // The chosen table is read again until the row at this locator.
                         crate::import::Reading::Xlsx(options) => {
                             let path =
@@ -7050,6 +7093,7 @@ fn commit_import(
         Some("kml") => "application/vnd.google-earth.kml+xml",
         Some("shapefile") => "application/zip",
         Some("geopackage") => "application/geopackage+sqlite3",
+        Some("geotiff") => "image/tiff; application=geotiff",
         // A workbook in an OLE compound file is a legacy .xls (mediaTypeOf).
         Some("xlsx") if crate::xlsx::is_legacy(&file_head(original)) => "application/vnd.ms-excel",
         Some("xlsx") => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

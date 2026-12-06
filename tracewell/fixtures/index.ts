@@ -17,6 +17,8 @@ export type { FixtureDetections, FixtureExpectation } from './expectation';
 export type { FixtureName } from './names';
 export { FIXTURE_NAMES } from './names';
 export { rasterPmtiles, solidPng } from './pmtiles';
+export type { FileSpec as TiffFileSpec, ImageSpec as TiffImageSpec, TiffSampleKind } from './tiff';
+export { geoKeys, lzwEncode, packBitsEncode, tiePoint, writeTiff } from './tiff';
 
 /** Absolute path of fixtures/messy. */
 export const FIXTURES_DIR: string = fileURLToPath(new URL('./messy', import.meta.url));

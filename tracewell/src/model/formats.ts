@@ -79,6 +79,11 @@ export interface GeoPackageOptions {
   geometry: string | null;
 }
 
+export interface GeoTiffOptions {
+  /** The image read: 0 for the full resolution, then the overviews in the file's order. */
+  image: number;
+}
+
 export type FormatOptions =
   | { format: 'csv' | 'tsv'; csv: CsvOptions }
   | { format: 'xlsx'; xlsx: XlsxOptions }
@@ -88,14 +93,16 @@ export type FormatOptions =
   | { format: 'flatgeobuf'; flatgeobuf: FlatGeobufOptions }
   | { format: 'kml'; kml: KmlOptions }
   | { format: 'shapefile'; shapefile: ShapefileOptions }
-  | { format: 'geopackage'; geopackage: GeoPackageOptions };
+  | { format: 'geopackage'; geopackage: GeoPackageOptions }
+  | { format: 'geotiff'; geotiff: GeoTiffOptions };
 
 export interface RawRow {
   /**
    * CSV physical line (1-based) | sheet row (1-based) | GeoJSON or FlatGeobuf feature index
    * (0-based) | KML placemark or Shapefile record index (0-based) | GeoPackage feature ID (the
    * table's rowid) | JSON record index (0-based) or, for JSON Lines,
-   * line (1-based) | Parquet row index (0-based).
+   * line (1-based) | Parquet row index (0-based) | GeoTIFF cell, its row times 65,536 plus its
+   * column (both 0-based).
    */
   srcLoc: number;
   fields: RawField[];

@@ -45,6 +45,7 @@ export interface CrsRef {
     | 'kml-specification'
     | 'shapefile-prj'
     | 'geopackage-srs'
+    | 'geotiff-keys'
     | 'assumed-latlon'
     | 'user';
 }
@@ -72,7 +73,17 @@ export interface ColumnSchema {
 export type ColumnPlan = Omit<ColumnSchema, 'derivedFrom'>;
 
 export type SourceFormat =
-  'csv' | 'tsv' | 'xlsx' | 'geojson' | 'json' | 'parquet' | 'flatgeobuf' | 'kml' | 'shapefile' | 'geopackage';
+  | 'csv'
+  | 'tsv'
+  | 'xlsx'
+  | 'geojson'
+  | 'json'
+  | 'parquet'
+  | 'flatgeobuf'
+  | 'kml'
+  | 'shapefile'
+  | 'geopackage'
+  | 'geotiff';
 
 export interface TableSchema {
   datasetId: DatasetId;

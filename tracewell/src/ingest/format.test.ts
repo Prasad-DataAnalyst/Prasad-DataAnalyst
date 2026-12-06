@@ -61,6 +61,29 @@ describe('detectFormat', () => {
     expect(detectFormat(sqlite(0), 'notes.sqlite')).toMatchObject({ value: 'geopackage', confidence: 'low' });
   });
 
+  it('reads a TIFF or BigTIFF header as a GeoTIFF whatever the extension', () => {
+    for (const head of [
+      [0x49, 0x49, 0x2a, 0],
+      [0x4d, 0x4d, 0, 0x2a],
+    ]) {
+      expect(detectFormat(new Uint8Array([...head, 8, 0, 0, 0]), 'scene.bin')).toMatchObject({
+        value: 'geotiff',
+        confidence: 'high',
+        evidence: 'The file starts with a TIFF header, so it is read as a GeoTIFF.',
+      });
+    }
+    for (const head of [
+      [0x49, 0x49, 0x2b, 0],
+      [0x4d, 0x4d, 0, 0x2b],
+    ]) {
+      expect(detectFormat(new Uint8Array([...head, 8, 0, 0, 0]), 'plume.tif')).toMatchObject({
+        value: 'geotiff',
+        evidence: 'The file starts with a BigTIFF header, so it is read as a GeoTIFF.',
+      });
+    }
+    expect(detectFormat(new Uint8Array([0x49, 0x49, 0x2c, 0]), 'odd.tif').value).toBe('csv');
+  });
+
   it('does not trust a .csv extension on a ZIP archive', () => {
     const zip = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0, 0, 0, 0]);
     expect(detectFormat(zip, 'renamed.csv')).toMatchObject({ value: 'xlsx', confidence: 'low' });

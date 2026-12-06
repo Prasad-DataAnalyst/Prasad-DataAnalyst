@@ -23,6 +23,7 @@ export function detectOptionsFor(options: FormatOptions): DetectOptions {
       };
     case 'json':
     case 'parquet':
+    case 'geotiff':
       return { decimalSeparator: '.', thousandsSeparator: '' };
   }
 }

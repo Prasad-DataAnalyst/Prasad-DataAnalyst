@@ -126,7 +126,9 @@ export function display(v: unknown): string {
   if (v === null || v === undefined) return '—';
   if (v === '\t') return t('Tab');
   if (Array.isArray(v))
-    return v.length === 0 ? t('none') : v.map((x) => (x === '' ? t('(empty)') : String(x))).join(', ');
+    return v.length === 0
+      ? t('none')
+      : v.map((x) => (x === '' ? t('(empty)') : x === null ? '—' : String(x))).join(', ');
   if (typeof v === 'object') return JSON.stringify(v);
   return String(v);
 }

@@ -74,3 +74,37 @@ function grow(buffer: Uint8Array, needed: number, limit: number): Uint8Array {
   next.set(buffer);
   return next;
 }
+
+class EnoughSignal extends Error {}
+
+/**
+ * Inflates zlib-wrapped DEFLATE data (RFC 1950), as TIFF stores a Deflate strip or tile, to its
+ * first `size` bytes. Decoding stops once they are out, so the work and memory are bounded by
+ * `size` however the data claims to expand; what follows is never decoded, and the Adler-32
+ * checksum is not checked. 'undersize' means the stream ended sooner, 'corrupt' that it does not
+ * decode.
+ */
+export function inflateZlibPrefix(compressed: Uint8Array, size: number): InflateOutcome {
+  const cmf = compressed[0] ?? 0;
+  const flg = compressed[1] ?? 0;
+  if (compressed.length < 2 || (cmf & 0x0f) !== 8 || cmf >> 4 > 7 || ((cmf << 8) | flg) % 31 !== 0) {
+    return { kind: 'corrupt', reason: 'no zlib header' };
+  }
+  if ((flg & 0x20) !== 0) return { kind: 'corrupt', reason: 'a preset dictionary' };
+  const out = new Uint8Array(size);
+  let written = 0;
+  const inflater = new Inflate((chunk) => {
+    const take = Math.min(chunk.length, size - written);
+    out.set(take === chunk.length ? chunk : chunk.subarray(0, take), written);
+    written += take;
+    if (written === size) throw new EnoughSignal();
+  });
+  if (size === 0) return { kind: 'ok', data: out };
+  try {
+    pushInSlices(inflater, compressed.subarray(2));
+  } catch (e) {
+    if (e instanceof EnoughSignal) return { kind: 'ok', data: out };
+    return { kind: 'corrupt', reason: e instanceof Error ? e.message : String(e) };
+  }
+  return written === size ? { kind: 'ok', data: out } : { kind: 'undersize', actual: written };
+}

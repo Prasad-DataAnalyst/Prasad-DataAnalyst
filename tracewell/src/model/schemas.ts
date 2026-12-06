@@ -71,6 +71,7 @@ const SOURCE_FORMATS = members<SourceFormat>()([
   'kml',
   'shapefile',
   'geopackage',
+  'geotiff',
 ]);
 const QUANTITY_KINDS = members<QuantityKind>()([
   'length',

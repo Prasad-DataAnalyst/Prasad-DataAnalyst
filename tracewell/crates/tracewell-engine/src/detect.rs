@@ -38,6 +38,12 @@ pub struct DetectOptions {
     pub thousands: String,
     /// A final geometry column follows the fields (GeoJSON files).
     pub geometry_column: bool,
+    /// The type of each column as the file declares it (a GeoTIFF's), by column index; a column
+    /// without one (None, or past the end) has its type inferred from the sample.
+    pub declared_types: Vec<Option<String>>,
+    /// What the file says each column holds (a GeoTIFF's cell row and column identify the cell),
+    /// by column index; a column without one (None, or past the end) has its role detected.
+    pub declared_roles: Vec<Option<String>>,
 }
 
 fn re(cell: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
@@ -1010,13 +1016,22 @@ fn plan_column(
         .filter(|v| match_null_marker(v, &markers, o.decimal).is_none())
         .collect();
     let unit_code = unit["value"].as_str().map(String::from);
-    let inferred = refine_by_name(
-        infer_type(&typed, o),
-        &name_tokens(&name),
-        unit_code.is_some(),
-        &typed,
-        o,
-    );
+    let inferred = match o.declared_types.get(index).cloned().flatten() {
+        Some(declared) => TypeInference::plain(det(
+            json!(declared),
+            "high",
+            "source-format",
+            "The file declares the type of this column.",
+            false,
+        )),
+        None => refine_by_name(
+            infer_type(&typed, o),
+            &name_tokens(&name),
+            unit_code.is_some(),
+            &typed,
+            o,
+        ),
+    };
     let typ = inferred.typ["value"]
         .as_str()
         .unwrap_or("string")
@@ -1058,12 +1073,21 @@ fn plan_column(
             .collect(),
         Err(_) => Vec::new(),
     };
-    plan["role"] = detect_role(
-        plan["name"].as_str().unwrap_or(""),
-        &typ,
-        &parsed,
-        unit_code.as_deref(),
-    );
+    plan["role"] = match o.declared_roles.get(index).cloned().flatten() {
+        Some(declared) => det(
+            json!(declared),
+            "high",
+            "source-format",
+            "The file declares what this column holds.",
+            false,
+        ),
+        None => detect_role(
+            plan["name"].as_str().unwrap_or(""),
+            &typ,
+            &parsed,
+            unit_code.as_deref(),
+        ),
+    };
     plan
 }
 

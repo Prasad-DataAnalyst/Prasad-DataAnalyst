@@ -68,6 +68,8 @@ pub enum Reading {
     Shapefile,
     /// The rows of a GeoPackage's layer (the options' table), the same way.
     GeoPackage(Option<String>),
+    /// The cells of one image of a GeoTIFF (the options' image): a row per cell with data.
+    GeoTiff(f64),
 }
 
 /// What an import does: how the file is read, and how each column is parsed.
@@ -207,6 +209,12 @@ pub fn import_plan(spec: &Value) -> Result<ImportPlan> {
     if format == "geopackage" {
         return Ok(ImportPlan {
             reading: Reading::GeoPackage(text(&options["geopackage"], "layer").map(str::to_string)),
+            columns: plan_columns(spec, '.', "")?,
+        });
+    }
+    if format == "geotiff" {
+        return Ok(ImportPlan {
+            reading: Reading::GeoTiff(options["geotiff"]["image"].as_f64().unwrap_or(0.0)),
             columns: plan_columns(spec, '.', "")?,
         });
     }
@@ -953,6 +961,30 @@ fn load(
                                 batch.rows.push(fields);
                                 batch.locs.push(loc as i64);
                                 batch.geometries.push(geometry);
+                                if batch.locs.len() == BATCH_ROWS
+                                    && !send(Batch::Typed(std::mem::take(&mut batch)))
+                                {
+                                    return Err(cancelled());
+                                }
+                                Ok(())
+                            },
+                            cancel,
+                            bytes_read,
+                        );
+                        match read {
+                            Ok(r) if batch.locs.is_empty() || send(Batch::Typed(batch)) => Ok(r),
+                            Ok(_) => Err(cancelled()),
+                            Err(e) => Err(e),
+                        }
+                    }
+                    Reading::GeoTiff(image) => {
+                        let mut batch = TypedBatch::default();
+                        let read = crate::geotiff::read_rows(
+                            path,
+                            *image,
+                            &mut |(loc, fields)| {
+                                batch.rows.push(fields);
+                                batch.locs.push(loc as i64);
                                 if batch.locs.len() == BATCH_ROWS
                                     && !send(Batch::Typed(std::mem::take(&mut batch)))
                                 {

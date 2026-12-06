@@ -437,6 +437,13 @@ fn detect_format(head: &[u8], file_name: &str) -> Result<&'static str> {
     if head.starts_with(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]) {
         return Ok("xlsx");
     }
+    // A TIFF (version 42) or BigTIFF (43), in either byte order, is read as a GeoTIFF.
+    if [b"II*\0", b"MM\0*", b"II+\0", b"MM\0+"]
+        .iter()
+        .any(|m| head.starts_with(*m))
+    {
+        return Ok("geotiff");
+    }
     if head.starts_with(b"PAR1") {
         return Ok("parquet");
     }
@@ -1877,7 +1884,7 @@ pub fn sniff_source(conn: &Connection, src: &Source, options: &Value) -> Result<
         match options["format"].as_str() {
             Some(
                 f @ ("csv" | "tsv" | "xlsx" | "parquet" | "json" | "geojson" | "flatgeobuf" | "kml"
-                | "shapefile" | "geopackage"),
+                | "shapefile" | "geopackage" | "geotiff"),
             ) => f.to_string(),
             other => {
                 return Err(EngineError::unsupported(format!(
@@ -1904,6 +1911,9 @@ pub fn sniff_source(conn: &Connection, src: &Source, options: &Value) -> Result<
     }
     if format == "geopackage" {
         return sniff_geopackage(src, options);
+    }
+    if format == "geotiff" {
+        return sniff_geotiff(src, options);
     }
     if format == "xlsx" {
         return sniff_xlsx(src, options);
@@ -2197,6 +2207,27 @@ fn sniff_geopackage(src: &Source, options: &Value) -> Result<Sniffed> {
     Ok(s)
 }
 
+/// A GeoTIFF's sniff (sniffGeoTiff): the default image's, then, when the settings choose another
+/// image, that image's, which has its own size, samples and row count.
+fn sniff_geotiff(src: &Source, options: &Value) -> Result<Sniffed> {
+    let mut found = crate::geotiff::sniff(src.path, None)?;
+    if !options.is_null() && stringify(&found.options) != stringify(options) {
+        found = crate::geotiff::sniff(src.path, options["geotiff"]["image"].as_f64())?;
+    }
+    Ok(Sniffed {
+        format: "geotiff".into(),
+        options: found.options,
+        detections: found.detections,
+        header: vec![found.header],
+        rows: found.rows,
+        notes: Vec::new(),
+        decimal: '.',
+        thousands: String::new(),
+        sheets: None,
+        geometries: None,
+    })
+}
+
 /// A KML or KMZ file's sniff (kml/importer.ts sniff): the placemark fields, the geometry types
 /// and the encoding from the document's first MiB, its placemarks there as the sample.
 fn sniff_kml(src: &Source, options: &Value) -> Result<Sniffed> {
@@ -2449,8 +2480,10 @@ fn estimate_rows(src: &Source, s: &Sniffed) -> Option<u64> {
         || s.format == "flatgeobuf"
         || s.format == "shapefile"
         || s.format == "geopackage"
+        || s.format == "geotiff"
     {
-        // The footer, or the header, states the row count exactly.
+        // The footer, or the header, states the row count exactly; a GeoTIFF's when its sniff
+        // read it all.
         return s.detection("rowCount").and_then(|d| d["value"].as_u64());
     }
     if s.format == "json" || s.format == "geojson" || s.format == "kml" {
@@ -2496,6 +2529,20 @@ fn estimate_rows(src: &Source, s: &Sniffed) -> Option<u64> {
     (avg > 0.0).then(|| js_round(src.size as f64 / avg) as u64)
 }
 
+/// The values of a detection that declares something of each column (columnTypes, columnRoles):
+/// a name, or None where the file declares nothing of the column.
+fn declared(s: &Sniffed, key: &str) -> Vec<Option<String>> {
+    s.detection(key)
+        .and_then(|d| d["value"].as_array())
+        .map(|values| {
+            values
+                .iter()
+                .map(|v| v.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// The import preview of a sniffed file with these column overrides (previewSource).
 pub fn preview(src: &Source, s: &Sniffed, overrides: &[Value], budget: u64) -> Result<Value> {
     let o = DetectOptions {
@@ -2506,6 +2553,8 @@ pub fn preview(src: &Source, s: &Sniffed, overrides: &[Value], budget: u64) -> R
             "geojson" | "flatgeobuf" | "kml" | "shapefile"
         ) || (s.format == "geopackage"
             && !s.options["geopackage"]["geometry"].is_null()),
+        declared_types: declared(s, "columnTypes"),
+        declared_roles: declared(s, "columnRoles"),
     };
     let fields: Vec<Vec<Raw>> = s.rows.iter().map(|(_, f)| f.clone()).collect();
     let planned = detect_columns(&s.header, &fields, &o);

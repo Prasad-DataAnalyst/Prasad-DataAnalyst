@@ -1,5 +1,6 @@
 // Public entry point of the io module, imported elsewhere as '@tw/io': byte sources and sinks,
-// SHA-256, text encodings, deterministic ZIP writing, guarded ZIP reading and checksum files.
+// SHA-256, text encodings, deterministic ZIP writing, guarded ZIP reading, bounded zlib inflation
+// and checksum files.
 // The Node-only file adapter is a separate entry point, '@tw/io/node' (src/io/node.ts).
 
 export { blobSource, bytesSource, memorySink } from './source';
@@ -14,6 +15,9 @@ export { writeZip } from './zip-write';
 
 export type { ZipReader } from './zip-read';
 export { readZip } from './zip-read';
+
+export type { InflateOutcome } from './inflate';
+export { inflateZlibPrefix } from './inflate';
 
 export { checksumsFile, parseChecksumsFile } from './checksums';
 

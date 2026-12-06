@@ -13,13 +13,13 @@ fixtures/
 ├── expectation.test.ts          the expected-file check on malformed documents
 ├── generators.test.ts           the generators reproduce the library; the large CSV is deterministic
 ├── messy/
-│   ├── <name>                   38 fixtures, byte-exact (.gitattributes marks them binary)
+│   ├── <name>                   39 fixtures, byte-exact (.gitattributes marks them binary)
 │   ├── <name>.expected.json     what importing and checking <name> must give
 │   └── SHA256SUMS               SHA-256 of every fixture, for `sha256sum -c SHA256SUMS`
 └── generators/
     ├── make_xlsx_fixtures.py    the 6 XLSX files (openpyxl, 4 of them saved again by LibreOffice) and 2 XLS copies (LibreOffice)
     ├── make_gpkg_fixtures.py    the 2 GeoPackages, written by SQLite itself (Python's sqlite3) with geometries packed by struct
-    ├── gen-text-fixtures.mjs    the 23 CSV, TSV, GeoJSON, KML and JSON files with exact bytes, the Parquet, FlatGeobuf, KMZ and zipped Shapefile files, then SHA256SUMS
+    ├── gen-text-fixtures.mjs    the 23 CSV, TSV, GeoJSON, KML and JSON files with exact bytes, the Parquet, FlatGeobuf, KMZ, zipped Shapefile and GeoTIFF files, then SHA256SUMS
     ├── gen-large-csv.mjs        seeded large CSV for the @slow tests (never committed)
     └── shared.mjs               fixture list, seeded random numbers, the Hampel test used by the generators
 ```
@@ -55,8 +55,8 @@ The loader is for Node (tests and tools). It reads from disk synchronously and t
 
 | Field            | Meaning                                                                                                                                                                                                                                                     |
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `file`, `format` | The fixture and its format: `csv`, `tsv`, `xlsx`, `geojson`, `json`, `parquet`, `flatgeobuf`, `kml` (KML and KMZ) or `shapefile` (a zipped Shapefile).                                                                                                                                                                           |
-| `detections`     | Dataset-level detections. CSV/TSV: `encoding`, `delimiter`, `decimalSeparator`, `skipLines`, `headerRows`, and `crs` when the file has latitude/longitude columns. XLSX: `sheet`, `date1904`, `skipLines`, `headerRows`. GeoJSON: `encoding`, `crs`. FlatGeobuf: `crs`. KML: `encoding`, `crs`. Shapefile: `encoding`, `crs`.        |
+| `file`, `format` | The fixture and its format: `csv`, `tsv`, `xlsx`, `geojson`, `json`, `parquet`, `flatgeobuf`, `kml` (KML and KMZ), `shapefile` (a zipped Shapefile), `geopackage` or `geotiff`.                                                                                                                                                                           |
+| `detections`     | Dataset-level detections. CSV/TSV: `encoding`, `delimiter`, `decimalSeparator`, `skipLines`, `headerRows`, and `crs` when the file has latitude/longitude columns. XLSX: `sheet`, `date1904`, `skipLines`, `headerRows`. GeoJSON: `encoding`, `crs`. FlatGeobuf: `crs`. KML: `encoding`, `crs`. Shapefile: `encoding`, `crs`. GeoPackage: `encoding`, `crs`. GeoTIFF: `crs`.        |
 | `confidence`     | The confidence of each listed detection (`high`, `medium`, `low`). A detection is assumed when it is not `high` or is a default.                                                                                                                            |
 | `rowCount`       | Data rows imported.                                                                                                                                                                                                                                         |
 | `columns`        | Every column in source order: `name` (after the unit is taken out of the header), logical `type`, registry `unit` code or `null`, `role`, and `assumed`: the column's assumed detections, in alphabetical order. `assumed` is left out when there are none. |
@@ -99,7 +99,8 @@ implementations must follow them, or the golden tests fail.
   assumed (`TW-TIME-004`).
 - **Null markers**: `''` and `N/A`-style markers are found with high confidence; a numeric sentinel
   (`-999.25`, `-9999`) is adopted only when it occurs at least twice in the column, and is assumed.
-- **Roles**: `id` for a name that is `id` or ends in `_id`, ` id` or `-id` (any case);
+- **Roles**: `id` for a name that is `id` or ends in `_id`, ` id` or `-id` (any case), and for a
+  GeoTIFF's `row` and `column`, which the file declares;
   `latitude` for `lat`/`latitude`, `longitude` for `lon`/`long`/`lng`/`longitude`; `time` for date
   and date-time columns; `measure` for other integer and number columns; `geometry` for the
   GeoJSON geometry; `text` for everything else (strings and booleans). Role detections are never
@@ -118,6 +119,14 @@ implementations must follow them, or the golden tests fail.
   UTF-8 (`medium`), else windows-1252 (`low`); the columns are the .dbf fields, in order, then the
   geometry column `geometry`. Numeric fields reach detection as their text, so a value written
   with decimals makes a `number`.
+- **GeoTIFF**: one row per cell of the image read (the full resolution unless it is over the
+  limits) with data in at least one band: `row` and `column` (`id`: together they identify the
+  cell), the cell's centre as `longitude` and `latitude` when the GeoKeys say geographic, `easting`
+  and `northing` when they say projected, else `x` and `y`, then `band_1`, `band_2`… The file
+  declares the types (`integer` row and column, `number` coordinates, `integer` or `number` bands by
+  sample format; 64-bit integer bands are typed from their values) and the roles. A band holding the
+  GDAL_NODATA value, or NaN, is empty; a cell whose bands are all empty is not imported. The CRS is
+  the GeoKeys' EPSG code (`high`), and `unknown` (`low`) when they give none.
 - **TW-IMP-005** is raised once (dataset scope) when any dataset or column detection is assumed.
 
 ### Issues
@@ -219,6 +228,7 @@ All are UTF-8 FeatureCollections written with two-space indentation and a final 
 | `shp_wells_pointz_wgs84.zip`                  | 4    | A zipped Shapefile in a folder: PointZ wells with depths as heights, a UTF-8 .cpg, the WGS 84 .prj, numbers with one decimal, dates and accented text. |
 | `gpkg_licence_blocks_bng.gpkg`                | 5    | A GeoPackage 1.0 (application ID `GP10`) written by SQLite in UTF-16LE: the features layer `blocks` on British National Grid (organisation written `epsg`), listed before an attributes table `operators` that is not read; geometry column `shape` holding a polygon with a hole and a polygon without an envelope in big-endian GeoPackageBinary, a multipolygon, a polygon with heights and an XYZ envelope, and a row without a geometry; `area_km2` holds 102 as an integer in its DOUBLE column; the column `comment` was added after the rows, so their records lack it. |
 | `gpkg_wells_points_wgs84.gpkg`                | 39   | A GeoPackage 1.4 written by SQLite with 1,024-byte pages and a WAL-mode header: 40 wells in WGS 84 with an R-tree spatial index and its shadow tables, then feature 7 deleted; typed columns (`TEXT(12)`, DATE, DATETIME, REAL with whole values stored as integers, MEDIUMINT, BOOLEAN, BLOB), a point with a height, a row without a geometry, a remark long enough for overflow pages, empty and null operators and one date-time without milliseconds. |
+| `tif_methane_plume_cog_wgs84.tif`             | 333  | A Cloud Optimized GeoTIFF, by a TIFF writer of the generator's own: a methane survey over a North Sea gas site, 24 × 18 cells of 0.0005° in WGS 84 with two 32-bit floating-point bands (enhancement in ppb, retrieval count), 16 × 16 tiles compressed with Deflate and the floating-point predictor, and one 12 × 9 overview whose tile comes before the full resolution's, as a COG lays them out. GDAL_NODATA `-9999` marks the background, so 99 of the 432 cells are not imported; a glint gap of 4 cells holds NaN in the enhancement (`TW-DQ-001`) and 0 retrievals. The bands carry no unit (`TW-UNIT-001`). |
 
 ## Large generated CSV
 

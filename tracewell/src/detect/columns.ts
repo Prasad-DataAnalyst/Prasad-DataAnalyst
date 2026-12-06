@@ -133,7 +133,11 @@ function parsedValues(plan: ColumnPlan, values: RawField[], o: DetectOptions): C
 function planColumn(named: NamedColumn, index: number, values: RawField[], o: DetectOptions): ColumnPlan {
   const nullMarkers = detectNullMarkers(values);
   const typed = values.filter((v) => matchNullMarker(v, nullMarkers.value, o.decimalSeparator) === undefined);
-  const inferred = refineByName(inferType(typed, o), nameTokens(named.name), named.unit.value !== null, typed, o);
+  const declared = o.declaredTypes?.[index] ?? null;
+  const inferred: TypeInference =
+    declared === null
+      ? refineByName(inferType(typed, o), nameTokens(named.name), named.unit.value !== null, typed, o)
+      : { type: detection(declared, 'high', 'source-format', 'The file declares the type of this column.') };
   const plan: ColumnPlan = {
     id: `c${index}`,
     name: named.name,
@@ -155,7 +159,11 @@ function planColumn(named: NamedColumn, index: number, values: RawField[], o: De
       'file-dialect',
       'The decimal separator detected for the file.',
     );
-  plan.role = detectRole(plan.name, plan.type.value, parsedValues(plan, values, o), plan.unit.value);
+  const declaredRole = o.declaredRoles?.[index] ?? null;
+  plan.role =
+    declaredRole === null
+      ? detectRole(plan.name, plan.type.value, parsedValues(plan, values, o), plan.unit.value)
+      : detection(declaredRole, 'high', 'source-format', 'The file declares what this column holds.');
   return plan;
 }
 

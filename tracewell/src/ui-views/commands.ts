@@ -7,7 +7,7 @@ import { activeDataset, msg, roleOf, t, type Command, type CommandContext, type 
 import { canRedo, heldRedo, newestSeq, redoAction } from './redo';
 import { addPendingImport, openDialog, views } from './store';
 
-const ACCEPT = '.csv,.tsv,.txt,.xlsx,.xls,.geojson,.json,.jsonl,.ndjson,.parquet,.fgb,.kml,.kmz,.zip,.shp,.gpkg';
+const ACCEPT = '.csv,.tsv,.txt,.xlsx,.xls,.geojson,.json,.jsonl,.ndjson,.parquet,.fgb,.kml,.kmz,.zip,.shp,.gpkg,.tif,.tiff';
 const TWP_TYPE = 'application/vnd.tracewell.project+zip';
 const REVERTIBLE = new Set([
   'cell.edit',

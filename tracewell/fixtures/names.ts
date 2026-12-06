@@ -38,7 +38,8 @@ export type FixtureName =
   | 'shp_licence_blocks_bng.zip'
   | 'shp_wells_pointz_wgs84.zip'
   | 'gpkg_licence_blocks_bng.gpkg'
-  | 'gpkg_wells_points_wgs84.gpkg';
+  | 'gpkg_wells_points_wgs84.gpkg'
+  | 'tif_methane_plume_cog_wgs84.tif';
 
 export const FIXTURE_NAMES: readonly FixtureName[] = Object.freeze([
   'csv_well_daily_golden.csv',
@@ -79,4 +80,5 @@ export const FIXTURE_NAMES: readonly FixtureName[] = Object.freeze([
   'shp_wells_pointz_wgs84.zip',
   'gpkg_licence_blocks_bng.gpkg',
   'gpkg_wells_points_wgs84.gpkg',
+  'tif_methane_plume_cog_wgs84.tif',
 ]);

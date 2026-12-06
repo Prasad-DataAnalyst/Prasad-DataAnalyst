@@ -36,6 +36,7 @@ export type ModuleName =
   | 'formats-kml'
   | 'formats-flatgeobuf'
   | 'formats-geopackage'
+  | 'formats-geotiff'
   | 'formats-shapefile'
   | 'formats-json'
   | 'formats-parquet'
@@ -69,6 +70,7 @@ export const ALLOWED: Record<ModuleName, ModuleName[]> = {
   'formats-kml': ['model', 'io'],
   'formats-flatgeobuf': ['model'],
   'formats-geopackage': ['model'],
+  'formats-geotiff': ['model', 'io'],
   'formats-shapefile': ['model', 'io', 'geo'],
   'formats-json': ['model', 'io'],
   'formats-parquet': ['model'],
@@ -89,6 +91,7 @@ export const ALLOWED: Record<ModuleName, ModuleName[]> = {
     'formats-parquet',
     'formats-flatgeobuf',
     'formats-geopackage',
+    'formats-geotiff',
     'formats-kml',
     'formats-shapefile',
   ],
@@ -156,6 +159,7 @@ export const ALLOWED_NPM: Record<ModuleName, string[]> = {
   'formats-kml': ['saxes'],
   'formats-flatgeobuf': [],
   'formats-geopackage': [],
+  'formats-geotiff': [],
   'formats-shapefile': [],
   'formats-json': ['@streamparser/json'],
   'formats-parquet': ['hyparquet', 'hyparquet-writer'],
@@ -197,6 +201,7 @@ const ENGINE_SIDE: ModuleName[] = [
   'formats-kml',
   'formats-flatgeobuf',
   'formats-geopackage',
+  'formats-geotiff',
   'formats-shapefile',
   'formats-json',
   'formats-parquet',

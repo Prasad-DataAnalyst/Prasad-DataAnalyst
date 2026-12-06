@@ -75,3 +75,30 @@ test('GeoPackages SQLite wrote import with their layer, CRS and encoding and eve
   await expect(page.getByText('Cormorant Petroleum').first()).toBeVisible();
   await expect(page.getByText('NS-A02')).toBeVisible();
 });
+
+test('a Cloud Optimized GeoTIFF imports a row per cell with data, its overview when chosen, and every check the library expects', async ({
+  app,
+  page,
+}) => {
+  const name = 'tif_methane_plume_cog_wgs84.tif';
+  await app.open();
+  await app.importFixture(name, { acceptPreview: false });
+  await expect(page.getByTestId('tw-detection-images')).toContainText('24 × 18, 12 × 9');
+  await expect(page.getByTestId('tw-detection-rowCount')).toContainText('333');
+  await expect(page.getByTestId('tw-detection-columnRoles')).toContainText(
+    'id, id, longitude, latitude, measure, measure',
+  );
+  // The CRS the GeoKeys give is shown once.
+  await expect(page.getByTestId('tw-detection-crs')).toHaveCount(1);
+  await expect(page.getByTestId('tw-detection-crs')).toContainText('EPSG:4326');
+  const image = page.getByTestId('tw-import-option-image');
+  await image.selectOption('1');
+  await expect(page.getByTestId('tw-detection-rowCount')).toContainText("Of the image's 108 cells, 83 hold data");
+  await image.selectOption('0');
+  await expect(page.getByTestId('tw-detection-rowCount')).toContainText("Of the image's 432 cells, 333 hold data");
+  await page.getByTestId('tw-import-button').click();
+  await expect(page.getByTestId('tw-grid')).toBeVisible();
+  await app.runChecks();
+  expect(await app.issueCounts()).toEqual(fixtureExpectation(name).issues);
+  await expect(page.getByRole('columnheader', { name: /band_1/ })).toBeVisible();
+});

@@ -1,7 +1,8 @@
 /**
  * Human-readable source locators (SAD sections 7.1 and 9.3): 'line 1042, field 3' for delimited
  * text, 'Sheet1!C17' for workbooks, 'feature 12, property "rate"' for GeoJSON, 'record 12, key
- * "rate"' for JSON ('line 13, key "rate"' for JSON Lines) and 'row 12, column "rate"' for Parquet.
+ * "rate"' for JSON ('line 13, key "rate"' for JSON Lines), 'row 12, column "rate"' for Parquet and
+ * 'cell at row 4, column 7, band 1' for a GeoTIFF (the row and column come from the locator).
  */
 import type { ColumnSchema, TableSchema } from '@tw/model';
 
@@ -56,7 +57,21 @@ export function locator(schema: TableSchema, srcLoc: number, column?: ColumnSche
     }
     case 'parquet':
       return column === undefined ? `row ${srcLoc}` : `row ${srcLoc}, column ${JSON.stringify(sourceName(column))}`;
+    case 'geotiff': {
+      const at = `cell at row ${Math.floor(srcLoc / GEOTIFF_ROW_STRIDE)}, column ${srcLoc % GEOTIFF_ROW_STRIDE}`;
+      return column === undefined ? at : `${at}, ${geoTiffField(column)}`;
+    }
   }
+}
+
+/** A GeoTIFF cell's locator is its row times this, plus its column. */
+const GEOTIFF_ROW_STRIDE = 65_536;
+
+/** A GeoTIFF column: a band by number, else what the reader computed (row, column, coordinates). */
+function geoTiffField(column: ColumnSchema): string {
+  const name = sourceName(column);
+  const band = /^band_(\d+)$/.exec(name);
+  return band === null ? name : `band ${band[1]}`;
 }
 
 /** The column's name in the source file, before any renaming. */

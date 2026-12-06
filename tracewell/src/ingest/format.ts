@@ -8,6 +8,7 @@ import { csvImporter } from '@tw/formats-csv';
 import { flatgeobufImporter } from '@tw/formats-flatgeobuf';
 import { geopackageImporter } from '@tw/formats-geopackage';
 import { geojsonImporter } from '@tw/formats-geojson';
+import { geotiffImporter } from '@tw/formats-geotiff';
 import { kmlImporter } from '@tw/formats-kml';
 import { shapefileImporter } from '@tw/formats-shapefile';
 import { jsonImporter } from '@tw/formats-json';
@@ -27,6 +28,15 @@ const GEOPACKAGE_IDS = new Set([0x4750_4b47, 0x4750_3130, 0x4750_3131]);
 const FLATGEOBUF_MAGIC = [0x66, 0x67, 0x62, 0x03, 0x66, 0x67, 0x62];
 /** An OLE compound file: the container of Excel 97-2003 workbooks (.xls). */
 const OLE_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
+/** The byte order and version number that start a TIFF (42) or BigTIFF (43) file. */
+const TIFF_MAGIC = [
+  [0x49, 0x49, 0x2a, 0x00],
+  [0x4d, 0x4d, 0x00, 0x2a],
+];
+const BIGTIFF_MAGIC = [
+  [0x49, 0x49, 0x2b, 0x00],
+  [0x4d, 0x4d, 0x00, 0x2b],
+];
 /** GeoJSON object types; one of them as the top-level "type" marks a JSON file as GeoJSON. */
 const GEOJSON_TYPES: ReadonlySet<string> = new Set([
   'FeatureCollection',
@@ -150,6 +160,18 @@ export function detectFormat(head: Uint8Array, fileName: string): Detection<Sour
     );
   }
 
+  if (TIFF_MAGIC.some((m) => startsWith(head, m))) {
+    return detection('geotiff', 'high', 'tiff-header', 'The file starts with a TIFF header, so it is read as a GeoTIFF.');
+  }
+  if (BIGTIFF_MAGIC.some((m) => startsWith(head, m))) {
+    return detection(
+      'geotiff',
+      'high',
+      'tiff-header',
+      'The file starts with a BigTIFF header, so it is read as a GeoTIFF.',
+    );
+  }
+
   if (startsWith(head, SHP_FILE_CODE)) {
     return detection('shapefile', 'high', 'shp-file-code', 'The file starts with the Shapefile file code 9994.');
   }
@@ -259,5 +281,7 @@ export function importerFor(format: SourceFormat): Importer {
       return shapefileImporter;
     case 'geopackage':
       return geopackageImporter;
+    case 'geotiff':
+      return geotiffImporter;
   }
 }

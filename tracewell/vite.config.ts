@@ -23,6 +23,7 @@ export const TW_MODULE_DIRS: Readonly<Record<string, string>> = {
   'formats-kml': 'src/formats/kml',
   'formats-flatgeobuf': 'src/formats/flatgeobuf',
   'formats-geopackage': 'src/formats/geopackage',
+  'formats-geotiff': 'src/formats/geotiff',
   'formats-shapefile': 'src/formats/shapefile',
   'formats-json': 'src/formats/json',
   'formats-parquet': 'src/formats/parquet',

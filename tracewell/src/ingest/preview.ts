@@ -5,6 +5,7 @@
 import { decodeAll } from '@tw/io';
 import { collectAssumptions, detectColumns, detectLatLonCrs } from '@tw/detect';
 import { sniffCsvText } from '@tw/formats-csv';
+import { sniffGeoTiff } from '@tw/formats-geotiff';
 import { sniffXlsxWith } from '@tw/formats-xlsx';
 import {
   EngineError,
@@ -12,11 +13,13 @@ import {
   type ByteSource,
   type CellValue,
   type ColumnOverride,
+  type ColumnRole,
   type CrsRef,
   type Detection,
   type FormatOptions,
   type ImportPreview,
   type JsonValue,
+  type LogicalType,
   type RawRow,
   type SniffResult,
   tx,
@@ -105,6 +108,8 @@ async function sniffSource(src: ByteSource, options: FormatOptions | undefined):
     );
   }
   if (options.format === 'xlsx') return sniffXlsxWith(src, options, sniff);
+  // Another image of a GeoTIFF has its own size, sample and row count.
+  if (options.format === 'geotiff') return sniffGeoTiff(src, options.geotiff.image);
   return resniffByReading(src, options, sniff);
 }
 
@@ -129,9 +134,10 @@ function estimateRows(src: ByteSource, sniff: SniffResult): number | null {
     sniff.format === 'parquet' ||
     sniff.format === 'flatgeobuf' ||
     sniff.format === 'shapefile' ||
-    sniff.format === 'geopackage'
+    sniff.format === 'geopackage' ||
+    sniff.format === 'geotiff'
   ) {
-    // The footer, or the header, states the row count exactly.
+    // The footer, or the header, states the row count exactly; a GeoTIFF's when its sniff read it all.
     const rows = sniff.detections['rowCount']?.value;
     return typeof rows === 'number' ? rows : null;
   }
@@ -153,7 +159,13 @@ export async function previewSource(
   o: { options?: FormatOptions; columnOverrides?: ColumnOverride[]; memoryBudgetBytes?: number } = {},
 ): Promise<ImportPreview & { spec: Omit<ImportSpec, 'fileId'> }> {
   const sniff = await sniffSource(src, o.options);
-  const planned = detectColumns(sniff.header, sniff.sampleRows, detectOptionsFor(sniff.options));
+  const declared = sniff.detections['columnTypes']?.value;
+  const roles = sniff.detections['columnRoles']?.value;
+  const planned = detectColumns(sniff.header, sniff.sampleRows, {
+    ...detectOptionsFor(sniff.options),
+    ...(Array.isArray(declared) ? { declaredTypes: declared as (LogicalType | null)[] } : {}),
+    ...(Array.isArray(roles) ? { declaredRoles: roles as (ColumnRole | null)[] } : {}),
+  });
   const base: Omit<ImportSpec, 'fileId'> = {
     fileName: src.name,
     size: src.size,

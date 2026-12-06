@@ -164,6 +164,7 @@ const FORMATS: SourceFormat[] = [
   'kml',
   'shapefile',
   'geopackage',
+  'geotiff',
 ];
 const OVERRIDE_ORDER = ['name', 'type', 'unit', 'role', 'nullMarkers', 'dateFormat', 'timezone'] as const;
 const CSV_SETTINGS: OverridableProperty[] = ['encoding', 'delimiter', 'decimalSeparator', 'headerRows', 'skipLines'];
@@ -178,6 +179,7 @@ const MEDIA_TYPES: Record<SourceFormat, string> = {
   kml: 'application/vnd.google-earth.kml+xml',
   shapefile: 'application/zip',
   geopackage: 'application/geopackage+sqlite3',
+  geotiff: 'image/tiff; application=geotiff',
 };
 
 type Change = Extract<EngineEvent, { type: 'project.changed' }>['what'][number];

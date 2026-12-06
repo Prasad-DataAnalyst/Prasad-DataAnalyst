@@ -42,4 +42,15 @@ describe('locator', () => {
     expect(locator(geo, 12, columnSchema('c1', 'number', { header: 'rate' }))).toBe('feature 12, property "rate"');
     expect(locator(geo, 12, columnSchema('cg', 'geometry'))).toBe('feature 12, geometry');
   });
+
+  it('formats a GeoTIFF cell from its locator, and a band by number', () => {
+    const tif = schema([], 'geotiff');
+    expect(locator(tif, 4 * 65_536 + 7)).toBe('cell at row 4, column 7');
+    expect(locator(tif, 4 * 65_536 + 7, columnSchema('c5', 'number', { header: 'band_12' }))).toBe(
+      'cell at row 4, column 7, band 12',
+    );
+    expect(locator(tif, 2 ** 32 - 1, columnSchema('c2', 'number', { header: 'longitude' }))).toBe(
+      'cell at row 65535, column 65535, longitude',
+    );
+  });
 });

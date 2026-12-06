@@ -11,7 +11,16 @@ import { AuditLog } from '@tw/audit';
 import { EngineClient, inProcessTransport, PROTOCOL_VERSION } from '@tw/engine-api';
 import { LocalEngine, fixedClock, seededIds } from '@tw/engine';
 import { nodeFs } from '@tw/io/node';
-import { FIXTURE_NAMES, fixtureBytes, fixturePath, type FixtureName } from '@tw/fixtures';
+import {
+  FIXTURE_NAMES,
+  fixtureBytes,
+  fixturePath,
+  geoKeys,
+  tiePoint,
+  writeTiff,
+  type FixtureName,
+  type TiffImageSpec,
+} from '@tw/fixtures';
 import { readBack } from '@tw/export';
 import {
   FGB_COLUMN,
@@ -2823,9 +2832,9 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
     await pair('profiles', (e) => e.listExportProfiles(id));
   };
 
-  const GEOJSON_FIXTURES = FIXTURE_NAMES.filter((n) => /\.(geojson|fgb|kml|kmz|zip)$/.test(n));
+  const GEOJSON_FIXTURES = FIXTURE_NAMES.filter((n) => /\.(geojson|fgb|kml|kmz|zip|tif)$/.test(n));
 
-  it('reads GeoJSON, FlatGeobuf and KML files as the TypeScript engine does: preview, rows, lineage, statistics and checks', async () => {
+  it('reads GeoJSON, FlatGeobuf, KML, Shapefile and GeoTIFF fixtures as the TypeScript engine does: preview, rows, lineage, statistics and checks', async () => {
     const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
     const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
     const found = new Map<string, string>();
@@ -3415,6 +3424,281 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       rmSync(folder, { recursive: true, force: true });
     }
   }, 180_000);
+
+  it('reads GeoTIFFs as the TypeScript engine does, an overview when chosen, and refuses others alike', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'tw-tiff-'));
+    const wgs84 = geoKeys({ model: 2, raster: 1, geographic: 4326, citation: 'WGS 84' });
+    // A 5 x 4 float plume over a no-data background, in WGS 84 at 0.001 degree cells.
+    const plume: TiffImageSpec = {
+      width: 5,
+      height: 4,
+      kind: 'float',
+      bits: 32,
+      value: (r, c) => (r === 0 || c === 4 ? -9999 : r * 10 + c + 0.5),
+      tags: { ...tiePoint(0, 0, 10, 50, 0.001, 0.001), ...wgs84, 42113: '-9999' },
+    };
+    const full: TiffImageSpec = {
+      ...plume,
+      width: 8,
+      height: 6,
+      tile: [16, 16],
+      compression: 8,
+      value: (r, c) => r * 8 + c,
+    };
+    const overview: TiffImageSpec = {
+      ...full,
+      width: 4,
+      height: 3,
+      subfile: 1,
+      tags: {},
+      value: (r, c) => 100 + r * 4 + c,
+    };
+    const mask: TiffImageSpec = { width: 8, height: 6, value: () => 1, subfile: 4 };
+    const loop = writeTiff([plume]);
+    const first = new DataView(loop.buffer).getUint32(4, true);
+    const entries = new DataView(loop.buffer).getUint16(first, true);
+    new DataView(loop.buffer).setUint32(first + 2 + entries * 12, first, true);
+    const big = 2n ** 60n + 1n;
+    const files: [string, Uint8Array][] = [
+      ['plume.tif', writeTiff([plume])],
+      [
+        'plume-lzw-tiles-be.tif',
+        writeTiff([{ ...plume, compression: 5, predictor: 3, tile: [16, 16] }], { le: false }),
+      ],
+      [
+        'plume-deflate-bigtiff.tif',
+        writeTiff([{ ...plume, compression: 8, predictor: 3, rowsPerStrip: 3 }], { big: true }),
+      ],
+      ['plume-packbits.tif', writeTiff([{ ...plume, compression: 32773, rowsPerStrip: 1 }])],
+      ['cog.tif', writeTiff([full, mask, overview])],
+      [
+        'planar-utm.tif',
+        writeTiff(
+          [
+            {
+              width: 7,
+              height: 3,
+              bands: 3,
+              kind: 'uint',
+              bits: 16,
+              planar: 2,
+              compression: 32773,
+              value: (r, c, b) => 60_000 - r * 700 - c * 3 - b,
+              tags: {
+                ...tiePoint(0, 0, 500_000, 6_000_000, 30, 30),
+                ...geoKeys({ model: 1, raster: 2, projected: 32631 }),
+              },
+            },
+          ],
+          { le: false },
+        ),
+      ],
+      [
+        'int8-predictor.tif',
+        writeTiff(
+          [
+            {
+              width: 6,
+              height: 2,
+              kind: 'int',
+              bits: 8,
+              compression: 5,
+              predictor: 2,
+              value: (r, c) => c * 20 - 60 - r,
+            },
+          ],
+          {
+            le: false,
+          },
+        ),
+      ],
+      [
+        'int64.tif',
+        writeTiff([
+          {
+            width: 2,
+            height: 1,
+            bands: 2,
+            kind: 'int',
+            bits: 64,
+            value: (_, c, b) => (b === 0 ? (c === 0 ? -big : 5n) : 7n),
+          },
+        ]),
+      ],
+      [
+        'nibbles.tif',
+        writeTiff([{ width: 11, height: 2, bits: 4, compression: 5, value: (r, c) => (r * 5 + c) % 16 }]),
+      ],
+      [
+        'matrix.tif',
+        writeTiff([
+          {
+            width: 2,
+            height: 2,
+            value: () => 1,
+            tags: {
+              34264: { type: 12, values: [2, 1, 0, 100, -1, -3, 0, 200, 0, 0, 0, 0, 0, 0, 0, 1] },
+              ...geoKeys({ model: 1, projected: 27700 }),
+            },
+          },
+        ]),
+      ],
+      ['plain.tif', writeTiff([{ width: 3, height: 2, value: (r, c) => r + c }])],
+      [
+        'gcps.tif',
+        writeTiff([
+          {
+            width: 2,
+            height: 2,
+            value: () => 1,
+            tags: { 33922: { type: 12, values: [0, 0, 0, 1, 2, 0, 1, 1, 0, 3, 4, 0] } },
+          },
+        ]),
+      ],
+      [
+        'user-crs.tif',
+        writeTiff([
+          {
+            width: 2,
+            height: 1,
+            value: () => 1,
+            tags: { ...tiePoint(0, 0, 0, 0, 1, 1), ...geoKeys({ model: 1, projected: 32767, citation: 'Local grid' }) },
+          },
+        ]),
+      ],
+      [
+        'whole-floats.tif',
+        writeTiff([
+          { ...plume, value: (r, c) => (r === 0 ? -9999 : r * 100 + c), tags: { ...plume.tags, 42113: ' -9999 ' } },
+        ]),
+      ],
+      [
+        'missing-tile.tif',
+        writeTiff([{ ...plume, width: 20, height: 20, tile: [16, 16], missing: [1], value: () => 1 }]),
+      ],
+      [
+        'missing-zero.tif',
+        writeTiff([{ width: 20, height: 18, tile: [16, 16], missing: [2], value: (r) => r + 1, compression: 8 }]),
+      ],
+      [
+        'nan.tif',
+        writeTiff([
+          {
+            width: 3,
+            height: 1,
+            bands: 2,
+            kind: 'float',
+            bits: 32,
+            value: (_, c, b) =>
+              [
+                [NaN, -1],
+                [Infinity, NaN],
+                [-1, 2],
+              ][c]?.[b] ?? 0,
+            tags: { 42113: ' -1 ' },
+          },
+        ]),
+      ],
+      ['nodata-text.tif', writeTiff([{ width: 2, height: 1, value: (_, c) => c, tags: { 42113: 'abc' } }])],
+      ['jpeg.tif', writeTiff([{ ...plume, compression: 7 }])],
+      ['zstd.tif', writeTiff([{ ...plume, compression: 50000 }])],
+      [
+        'complex.tif',
+        writeTiff([
+          { width: 1, height: 1, kind: 'float', bits: 32, value: () => 1, tags: { 339: { type: 3, values: [6] } } },
+        ]),
+      ],
+      ['damaged-lzw.tif', writeTiff([{ ...plume, compression: 5, damage: (_, b) => b.subarray(0, 3) }])],
+      [
+        'damaged-deflate.tif',
+        writeTiff([{ ...plume, compression: 8, damage: () => Uint8Array.from([0x78, 0x9c, 0xff, 0xff]) }]),
+      ],
+      ['truncated.tif', writeTiff([plume]).subarray(0, 12)],
+      ['loop.tif', loop],
+      ['fraction.tif', writeTiff([{ ...plume, tags: { ...plume.tags, 256: { type: 12, values: [5.5] } } }])],
+      ['too-wide.tif', writeTiff([{ width: 70_000, height: 1, value: () => 1, compression: 8 }])],
+    ];
+    const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
+    const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+    const found = new Map<string, string>();
+    try {
+      for (const e of [nat.client, lite]) await e.newProject({ name: 'GeoTIFFs', profile: { ...PROFILE } });
+      const same = async (name: string, file: { kind: 'path'; path: string }, preview?: ImportPreview) => {
+        const sniffed = (e: EngineClient) =>
+          preview === undefined ? e.sniff(file) : e.sniff(file, { options: preview.sniff.options });
+        const [pa, pb] = [await settled(() => sniffed(nat.client)), await settled(() => sniffed(lite))];
+        expect(pa, `${name}: preview`).toEqual(pb);
+        orderDifferences(pa, pb, `${name}: preview`, found);
+        const imported = async (e: EngineClient) =>
+          e.awaitJob<DatasetSummary>(
+            await e.importFile(file, 'code' in (pb as object) ? {} : { preview: pb as ImportPreview }),
+          );
+        const [da, db] = [await settled(() => imported(nat.client)), await settled(() => imported(lite))];
+        expect(da, `${name}: import`).toEqual(db);
+        if ('code' in (db as object)) return db;
+        const id = (da as DatasetSummary).id;
+        const checked = async (e: EngineClient) => ({
+          ...(await e.awaitJob<CheckSummary>(await e.runChecks(id))),
+          durationMs: 0,
+        });
+        expect(await checked(nat.client), `${name}: checks`).toEqual(await checked(lite));
+        await sameDataset(nat.client, lite, id, name, found);
+        return db;
+      };
+      const outcomes: string[] = [];
+      for (const [name, bytes] of files) {
+        writeFileSync(join(folder, name), bytes);
+        const outcome = await same(name, { kind: 'path', path: join(folder, name) });
+        outcomes.push(`${name}: ${'code' in (outcome as object) ? (outcome as { code: string }).code : 'imported'}`);
+      }
+      expect(outcomes.filter((o) => !o.endsWith('imported'))).toEqual([
+        'jpeg.tif: FORMAT_UNSUPPORTED',
+        'zstd.tif: FORMAT_UNSUPPORTED',
+        'complex.tif: PARSE_FAILED',
+        'damaged-lzw.tif: PARSE_FAILED',
+        'damaged-deflate.tif: PARSE_FAILED',
+        'truncated.tif: PARSE_FAILED',
+        'loop.tif: PARSE_FAILED',
+        'fraction.tif: PARSE_FAILED',
+        'too-wide.tif: FORMAT_UNSUPPORTED',
+      ]);
+      // The overview chosen in the settings, and an image the file does not hold.
+      const cog = { kind: 'path' as const, path: join(folder, 'cog.tif') };
+      const chosen = await lite.sniff(cog, { options: { format: 'geotiff', geotiff: { image: 1 } } });
+      expect(chosen.sniff.detections['image']).toMatchObject({ value: 1, source: 'user' });
+      await same('cog.tif, overview 1', cog, chosen);
+      const noImage = (e: EngineClient) =>
+        settled(() => e.sniff(cog, { options: { format: 'geotiff', geotiff: { image: 2 } } }));
+      const [ma, mb] = [await noImage(nat.client), await noImage(lite)];
+      expect(ma, 'cog.tif, image 2').toEqual(mb);
+      expect(mb).toMatchObject({ code: 'INVALID_INPUT' });
+      // A full resolution past the limits is left for its largest overview within them.
+      writeFileSync(
+        join(folder, 'wide.tif'),
+        writeTiff([
+          { width: 70_000, height: 1, value: () => 1, compression: 8 },
+          { width: 35_000, height: 1, value: (_, c) => c % 7, compression: 5, subfile: 1 },
+        ]),
+      );
+      const wide = { kind: 'path' as const, path: join(folder, 'wide.tif') };
+      const [wa, wb] = [await nat.client.sniff(wide), await lite.sniff(wide)];
+      expect(wa, 'wide.tif: preview').toEqual(wb);
+      expect(wb.sniff.options).toEqual({ format: 'geotiff', geotiff: { image: 1 } });
+      const [ia, ib] = [
+        await nat.client.awaitJob<DatasetSummary>(await nat.client.importFile(wide)),
+        await lite.awaitJob<DatasetSummary>(await lite.importFile(wide)),
+      ];
+      expect(ia, 'wide.tif: import').toEqual(ib);
+      expect(ib.rowCount).toBe(35_000);
+      const window = (e: EngineClient) => e.getRows({ datasetId: ib.id, stage: 'working', offset: 34_990, limit: 10 });
+      expect(await window(nat.client), 'wide.tif: the last rows').toEqual(await window(lite));
+      expect([...found].map(([path, order]) => `${path}: ${order}`)).toEqual([]);
+    } finally {
+      stopNative(nat);
+      lite.close();
+      rmSync(folder, { recursive: true, force: true });
+    }
+  }, 300_000);
 
   it('records, refuses, reverts, exports and reopens project conventions as the TypeScript engine does', async () => {
     const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
