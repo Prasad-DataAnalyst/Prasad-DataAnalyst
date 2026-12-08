@@ -11,7 +11,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { EngineClient } from '@tw/engine-api';
 import type { DatasetId, DensityGrid, PlacesWindow, RowId, StepInput, StepPreview } from '@tw/model';
-import { toErrorData, useT, useWorkbench, type CentreViewProps } from '@tw/ui-shell';
+import { engineText, toErrorData, useT, useWorkbench, type CentreViewProps } from '@tw/ui-shell';
 import { ErrorNote, useReasonPrompt } from './common';
 import { applyStep } from './dialogs';
 import { datasetFor, useEngineQuery, useProject } from './hooks';
@@ -337,7 +337,7 @@ function PlacesMap(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX
           ) : area.preview.ok ? (
             <span>
               {t('{step}: {kept} of {rows} rows kept', {
-                step: area.preview.description,
+                step: engineText(area.preview.description, area.preview.descriptionText, t),
                 kept: area.preview.resultingRows ?? 0,
                 rows: data?.rows ?? 0,
               })}

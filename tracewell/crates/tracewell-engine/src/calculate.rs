@@ -6,7 +6,7 @@
 //! zero, exactly as the TypeScript engine computes each operation.
 
 use crate::canonical::{canonical_number, stringify};
-use crate::error::{EngineError, Result};
+use crate::error::{EngineError, Result, Text};
 use crate::import::quote_ident;
 use crate::parse::Kind;
 use crate::steps::{StageColumn, derived_id, user_detection_of};
@@ -523,15 +523,14 @@ pub fn validate(s: &Value, cols: &[StageColumn]) -> Result<()> {
     Ok(())
 }
 
-/// A calculation in plain language (describeCalculation).
-pub fn describe(s: &Value, cols: &[StageColumn]) -> String {
+/// A calculation in plain language (describeCalculation), written with `tx!`.
+pub fn describe(s: &Value, cols: &[StageColumn]) -> Text {
     let unit = unit(&s["expression"], cols).ok().flatten();
-    format!(
-        "Calculate {} = {} ({})",
-        name_of(s),
-        text(&s["expression"], cols),
-        unit.as_deref().unwrap_or("no unit")
-    )
+    let (name, expression) = (name_of(s), text(&s["expression"], cols));
+    match unit {
+        None => tx!("Calculate {} = {} (no unit)", name, expression),
+        Some(unit) => tx!("Calculate {} = {} ({})", name, expression, unit),
+    }
 }
 
 /// The SQL of a calculation over the view's columns, each operation one of the scalar functions.

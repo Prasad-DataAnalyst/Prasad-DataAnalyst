@@ -149,6 +149,40 @@ test('an issue’s texts show in the language chosen, with their parts translate
   expect(await untranslated(properties.locator('h4 + p'))).toEqual([]);
 });
 
+test('a step’s description shows in the language chosen, with its parts translated and its columns as named', async ({
+  app,
+  page,
+}) => {
+  await app.open();
+  await app.importFixture('csv_well_daily_golden.csv');
+  const [oil, pressure] = [await app.columnId('Oil'), await app.columnId('Pressure')];
+  await chooseLanguage(page, 'en-XA');
+  await command(page, 'data.resample');
+  const dialog = page.getByTestId('tw-resample-dialog');
+  await dialog.getByTestId('tw-resample-interval').selectOption('month');
+  await dialog.getByTestId('tw-resample-0-column').selectOption(oil);
+  await dialog.getByTestId('tw-resample-0-method').selectOption('mean');
+  await dialog.getByTestId('tw-resample-add').click();
+  await dialog.getByTestId('tw-resample-1-column').selectOption(pressure);
+  await dialog.getByTestId('tw-resample-1-method').selectOption('max');
+  await dialog.getByTestId('tw-resample-gaps-mark').check();
+  // The engine's description is a template: the interval, each method and the list of values are
+  // parts, translated in their turn; the columns' names are values as the engine wrote them.
+  await expect(dialog.getByTestId('tw-resample-preview').locator('strong')).toHaveText(
+    '[Ŕééšááɱþļéé ƀý [ɱööñţĥ] þééŕ well_id: [[Oil ([ɱééááñ])], [Pressure ([ɱááẋ])]]; ééɱþţý [ɱööñţĥš] ɱááŕķééð]',
+  );
+  await dialog.getByTestId('tw-dialog-apply').click();
+  await page.getByTestId('tw-reason-input').fill('Monthly report');
+  await page.locator('form:has([data-testid="tw-reason-input"]) button[type="submit"]').click();
+  await expect(dialog).toBeHidden();
+  // The project tree names the step with its interval translated, and Properties its kind.
+  const step = page.getByRole('treeitem', { name: '[Ŕééšááɱþļéé ƀý [ɱööñţĥ]]' });
+  await expect(step).toBeVisible();
+  await step.click();
+  const properties = page.getByTestId('tw-properties');
+  await expect(properties.locator('dt', { hasText: '[Ķîîñð]' }).locator('+ dd')).toHaveText('[ŕééšááɱþļéé]');
+});
+
 test('a right-to-left language mirrors the frame, its keys follow the eye, and numbers stay left to right', async ({
   app,
   page,

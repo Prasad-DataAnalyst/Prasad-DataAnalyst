@@ -98,7 +98,9 @@ import {
   type UnitInfo,
   type UserProfile,
   type RulePackPolicy,
+  textOf,
   tx,
+  type Msg,
 } from '@tw/model';
 import { supportedCrs } from '@tw/geo';
 import { suggestedFileName } from '@tw/project';
@@ -1073,7 +1075,8 @@ export class LocalEngine implements EngineImpl {
         const result: StepResult = {
           step: structuredClone(step),
           audit: structuredClone(entry),
-          description,
+          description: description.text,
+          descriptionText: textOf(description),
           outputRows: outputView(ds).rowCount,
         };
         if (method !== undefined && input.kind === 'convert_unit') {
@@ -1103,7 +1106,7 @@ export class LocalEngine implements EngineImpl {
     input: StepInput;
     step: Step;
     entry: AuditEntry;
-    description: string;
+    description: Msg;
     method: ConversionMethod | undefined;
   }> {
     const { input, schema } = this.validStep(state, ds, s);
@@ -1118,7 +1121,11 @@ export class LocalEngine implements EngineImpl {
       new: asJson(input),
       reason,
       ...(method === undefined ? {} : { method }),
-      payload: transformation === undefined ? { description } : asJson({ description, transformation }),
+      // The audit log stays English: its entries are evidence, not interface text.
+      payload:
+        transformation === undefined
+          ? { description: description.text }
+          : asJson({ description: description.text, transformation }),
     });
     const step = ds.steps.find((x) => x.id === stepId);
     if (step === undefined)
@@ -1424,7 +1431,7 @@ export class LocalEngine implements EngineImpl {
   private stepDescriptions(state: ProjectState, ds: DatasetState): string[] {
     return ds.steps.map((s) => {
       const recorded = (state.log.get(s.seq)?.payload as { description?: unknown } | undefined)?.description;
-      return typeof recorded === 'string' ? recorded : describeStep(s, workingView(ds).schema, ds);
+      return typeof recorded === 'string' ? recorded : describeStep(s, workingView(ds).schema, ds).text;
     });
   }
 

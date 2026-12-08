@@ -219,10 +219,10 @@ export function joinedSchemas(s: JoinStep, table: JoinTable, step: StepId): Colu
 }
 
 /** A join in plain language (describeStep). */
-export function describeJoin(s: JoinStep, schema: TableSchema, otherName: string | undefined): string {
+export function describeJoin(s: JoinStep, schema: TableSchema, otherName: string | undefined): Msg {
   const name = (id: ColumnId) => schema.columns.find((c) => c.id === id)?.name ?? id;
   const on = s.keys.map((k) => name(k.left)).join(', ');
-  return `Join ${otherName ?? s.datasetId} on ${on}: ${s.columns.map((a) => a.name.trim()).join(', ')}`;
+  return tx`Join ${otherName ?? s.datasetId} on ${on}: ${s.columns.map((a) => a.name.trim()).join(', ')}`;
 }
 
 /** The rows of a view whose keys find no row of the join's table: a missing key finds none. */

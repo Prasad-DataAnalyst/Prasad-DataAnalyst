@@ -5,7 +5,8 @@
 //! does not fit is refused before anything changes.
 
 use crate::canonical::{in_order, sha256_hex};
-use crate::error::{EngineError, Result};
+use crate::checks::type_text;
+use crate::error::{EngineError, Result, Text, message_of};
 use crate::steps::StageColumn;
 use crate::tx;
 use serde_json::{Value, json};
@@ -500,13 +501,14 @@ pub fn plan(
     available: &[Value],
     checks: &PlanChecks,
 ) -> (Value, Vec<Value>) {
-    let mut problems: Vec<String> = Vec::new();
+    // Each problem and description is written with `tx!`, so the interface can translate it.
+    let mut problems: Vec<Text> = Vec::new();
     for p in recipe["check"]["packs"].as_array().into_iter().flatten() {
         let known = available.iter().any(|a| {
             a["id"] == p["id"] && a["version"] == p["version"] && a["sha256"] == p["sha256"]
         });
         if !known {
-            problems.push(format!(
+            problems.push(tx!(
                 "The recipe checks with the rule pack {} {}, which this copy of Tracewell does not have, so its checks cannot be repeated.",
                 p["id"].as_str().unwrap_or(""),
                 p["version"].as_str().unwrap_or("")
@@ -525,15 +527,17 @@ pub fn plan(
                 .iter()
                 .find(|c| c.derived_from().is_none() && c.schema["name"] == name);
             let problem = match c {
-                None => Some(format!("{dataset_name} has no column named \"{name}\".")),
-                Some(c) if c.schema["type"]["value"] != typ => Some(format!(
-                    "\"{name}\" holds {} values here, {typ} in the recipe.",
-                    c.schema["type"]["value"].as_str().unwrap_or("")
+                None => Some(tx!("{} has no column named \"{}\".", dataset_name, name)),
+                Some(c) if c.schema["type"]["value"] != typ => Some(tx!(
+                    "\"{}\" holds {} values here, {} in the recipe.",
+                    name,
+                    type_text(c.schema["type"]["value"].as_str().unwrap_or("")),
+                    type_text(typ)
                 )),
-                Some(c) if c.schema["unit"]["value"] != rc["unit"] => Some(format!(
-                    "\"{name}\" is in {} here, {} in the recipe; its thresholds and conversions would mean something else.",
-                    c.schema["unit"]["value"].as_str().unwrap_or("no unit"),
-                    rc["unit"].as_str().unwrap_or("no unit")
+                Some(c) if c.schema["unit"]["value"] != rc["unit"] => Some(unit_mismatch(
+                    name,
+                    c.schema["unit"]["value"].as_str(),
+                    rc["unit"].as_str(),
                 )),
                 Some(_) => None,
             };
@@ -541,9 +545,18 @@ pub fn plan(
                 problems.push(p.clone());
             }
             if let (Some(c), None) = (c, &problem) {
-                target.push((rc["key"].as_str().unwrap_or("").to_string(), c.id().to_string()));
+                target.push((
+                    rc["key"].as_str().unwrap_or("").to_string(),
+                    c.id().to_string(),
+                ));
             }
-            json!({ "key": rc["key"], "name": name, "columnId": c.map(|c| c.id()), "problem": problem })
+            let mut column =
+                json!({ "key": rc["key"], "name": name, "columnId": c.map(|c| c.id()) });
+            match &problem {
+                Some(p) => p.put(&mut column, "problem"),
+                None => column["problem"] = Value::Null,
+            }
+            column
         })
         .collect();
     let mut steps = Vec::new();
@@ -589,7 +602,7 @@ pub fn plan(
             let stages = match checked {
                 Ok(s) => s,
                 Err(e) => {
-                    problems.push(format!("Step {} cannot be applied: {}", i + 1, e.message));
+                    problems.push(tx!("Step {} cannot be applied: {}", i + 1, message_of(&e)));
                     break;
                 }
             };
@@ -611,17 +624,51 @@ pub fn plan(
         }
     }
     let fits = problems.is_empty();
+    let english = |texts: &[Text]| texts.iter().map(|t| t.text.clone()).collect::<Vec<_>>();
+    let templates = |texts: &[Text]| {
+        texts
+            .iter()
+            .map(|t| {
+                t.json()
+                    .unwrap_or_else(|| json!({ "template": "{0}", "values": [t.text] }))
+            })
+            .collect::<Vec<_>>()
+    };
     (
         json!({
             "recipe": recipe,
             "datasetId": dataset_id,
             "columns": columns,
-            "steps": descriptions,
-            "problems": problems,
+            "steps": english(&descriptions),
+            "stepsText": templates(&descriptions),
+            "problems": english(&problems),
+            "problemsText": templates(&problems),
             "fits": fits,
         }),
         steps,
     )
+}
+
+/// A column in another unit than the recipe's, as a whole sentence for each way it can differ.
+fn unit_mismatch(name: &str, here: Option<&str>, recipe: Option<&str>) -> Text {
+    match (here, recipe) {
+        (None, recipe) => tx!(
+            "\"{}\" is in no unit here, {} in the recipe; its thresholds and conversions would mean something else.",
+            name,
+            recipe.unwrap_or_default()
+        ),
+        (Some(here), None) => tx!(
+            "\"{}\" is in {} here, no unit in the recipe; its thresholds and conversions would mean something else.",
+            name,
+            here
+        ),
+        (Some(here), Some(recipe)) => tx!(
+            "\"{}\" is in {} here, {} in the recipe; its thresholds and conversions would mean something else.",
+            name,
+            here,
+            recipe
+        ),
+    }
 }
 
 /// An issue compared with a baseline: new, changed (another count) or unchanged (deltaOf).

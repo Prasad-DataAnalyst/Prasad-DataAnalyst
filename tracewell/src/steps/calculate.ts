@@ -331,7 +331,7 @@ export function validateCalculation(s: CalculateStep, schema: TableSchema): void
 }
 
 /** A calculation in plain language (describeStep). */
-export function describeCalculation(s: CalculateStep, schema: TableSchema): string {
+export function describeCalculation(s: CalculateStep, schema: TableSchema): Msg {
   const unit = (() => {
     try {
       return calculationUnit(s.expression, schema);
@@ -339,7 +339,11 @@ export function describeCalculation(s: CalculateStep, schema: TableSchema): stri
       return null;
     }
   })();
-  return `Calculate ${s.name.trim()} = ${calculationText(s.expression, schema)} (${unit ?? 'no unit'})`;
+  const name = s.name.trim();
+  const expression = calculationText(s.expression, schema);
+  return unit === null
+    ? tx`Calculate ${name} = ${expression} (no unit)`
+    : tx`Calculate ${name} = ${expression} (${unit})`;
 }
 
 /**

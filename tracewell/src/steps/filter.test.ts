@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import type { CellValue, ColumnSchema, Predicate } from '@tw/model';
+import { textOf, type CellValue, type ColumnSchema, type Predicate } from '@tw/model';
 import { dataset, ROWS } from './__fixtures__/dataset';
 import { compilePredicate, describePredicate } from './index';
 
@@ -67,12 +67,46 @@ describe('compilePredicate', () => {
   });
 
   it('describes predicates in plain language', () => {
-    expect(describePredicate({ column: 'c3', op: 'between', low: 10, high: 20 }, ds.schema)).toBe(
+    expect(describePredicate({ column: 'c3', op: 'between', low: 10, high: 20 }, ds.schema).text).toBe(
       'Pressure is between 10 and 20',
     );
-    expect(describePredicate({ not: { column: 'c0', op: 'eq', value: 'W-01' } }, ds.schema)).toBe(
+    expect(describePredicate({ not: { column: 'c0', op: 'eq', value: 'W-01' } }, ds.schema).text).toBe(
       'not (well_id = "W-01")',
     );
+  });
+
+  it('describes a predicate as templates with its parts nested, for the interface to translate', () => {
+    const p: Predicate = {
+      all: [
+        { column: 'c3', op: 'gt', value: 100 },
+        {
+          any: [
+            { column: 'c0', op: 'eq', value: 'W-01' },
+            { column: 'c0', op: 'is_null' },
+          ],
+        },
+      ],
+    };
+    const d = describePredicate(p, ds.schema);
+    expect(d.text).toBe('Pressure > 100 and (well_id = "W-01" or well_id is empty)');
+    expect(textOf(d)).toEqual({
+      template: '{0} and {1}',
+      values: [
+        { template: '{0} > {1}', values: ['Pressure', '100'] },
+        {
+          template: '({0})',
+          values: [
+            {
+              template: '{0} or {1}',
+              values: [
+                { template: '{0} = {1}', values: ['well_id', '"W-01"'] },
+                { template: '{0} is empty', values: ['well_id'] },
+              ],
+            },
+          ],
+        },
+      ],
+    });
   });
 });
 

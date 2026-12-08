@@ -4323,9 +4323,11 @@ impl Engine {
                 (None, source.id().to_string(), id)
             }
             _ => {
-                return Ok(
-                    json!({ "ok": true, "description": description, "sample": [], "resultingRows": resulting }),
-                );
+                let mut out = json!({ "ok": true });
+                description.put(&mut out, "description");
+                out["sample"] = json!([]);
+                out["resultingRows"] = json!(resulting);
+                return Ok(out);
             }
         };
         let (sql, kind) = after
@@ -4364,7 +4366,7 @@ impl Engine {
         if let Some(m) = method {
             out["method"] = m.to_json();
         }
-        out["description"] = json!(description);
+        description.put(&mut out, "description");
         out["sample"] = json!(sample);
         out["resultingRows"] = json!(resulting);
         if let Some(join) = joins.get(&next_id).filter(|_| s["kind"] == "join") {
@@ -5351,7 +5353,7 @@ fn commit_step(
     dataset_id: &str,
     input: &Value,
     reason: &str,
-) -> Result<(Value, Value, String, Option<crate::steps::Method>)> {
+) -> Result<(Value, Value, Text, Option<crate::steps::Method>)> {
     let p = engine.writable()?;
     let step_id = format!("s{}", p.next_step);
     let d = engine.dataset(&json!(dataset_id))?;
@@ -5390,7 +5392,8 @@ fn commit_step(
     if let Some(m) = &method {
         entry.insert("method".into(), m.to_json());
     }
-    let mut payload = json!({ "description": description });
+    // The audit log stays English: its entries are evidence, not interface text.
+    let mut payload = json!({ "description": description.text });
     if let Some(t) = transformation {
         payload["transformation"] = t;
     }
@@ -5794,12 +5797,9 @@ pub fn apply_step(
                 EngineError::internal(tx!("The project disappeared during the step."))
             })?;
             let d = dataset_mut(p, &dataset_id)?;
-            let mut result = json!({
-                "step": step,
-                "audit": appended,
-                "description": description,
-                "outputRows": d.output_rows,
-            });
+            let mut result = json!({ "step": step, "audit": appended });
+            description.put(&mut result, "description");
+            result["outputRows"] = json!(d.output_rows);
             if let Some(m) = method {
                 let src = quote_ident(input["columnId"].as_str().unwrap_or_default());
                 let (converted, nulls): (i64, i64) = conn.query_row(
@@ -6196,7 +6196,7 @@ pub fn export_data(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
                 .iter()
                 .find(|e| e["seq"] == st["seq"])
                 .and_then(|e| e["payload"]["description"].as_str().map(String::from))
-                .unwrap_or_else(|| crate::steps::describe(st, &stages))
+                .unwrap_or_else(|| crate::steps::describe(st, &stages).text)
         })
         .collect();
     let base_name = req["baseName"]

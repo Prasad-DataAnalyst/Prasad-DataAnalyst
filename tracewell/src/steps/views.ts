@@ -16,7 +16,10 @@ import {
   type StepInput,
   type StepPreview,
   type TableSchema,
+  textOf,
   tx,
+  verbatim,
+  type Msg,
 } from '@tw/model';
 import { CRS_REGISTRY_SOURCE, CRS_REGISTRY_VERSION, crsTransformer, type CrsTransformer } from '@tw/geo';
 import { RowSet, View, type Dataset, type DerivedColumn, type Overlay } from '@tw/table';
@@ -158,11 +161,6 @@ export function coordinateSource(
   return x === undefined || y === undefined ? null : { x, y };
 }
 
-/** The coordinate pair a CRS of that kind is read from, as a message names it. */
-export function pairName(geographic: boolean): string {
-  return geographic ? 'latitude and longitude' : 'easting and northing';
-}
-
 export function crsPlanFor(s: CrsStep, schema: TableSchema): CrsPlan {
   const from = schema.crs?.value.code;
   if (from === undefined || from === 'unknown') {
@@ -183,12 +181,18 @@ export function crsPlanFor(s: CrsStep, schema: TableSchema): CrsPlan {
   const geographic = transformer.from.kind === 'geographic';
   const src = coordinateSource(schema, geographic);
   if (src === null) {
-    const pair = pairName(geographic);
-    throw new EngineError(
-      'INVALID_INPUT',
-      tx`The data has no geometry column and no numeric ${pair} columns to transform from ${from}.`,
-      tx`Set the ${pair} roles on the coordinate columns first.`,
-    );
+    // Whole sentences for each pair, so a translation is free to word each its own way.
+    throw geographic
+      ? new EngineError(
+          'INVALID_INPUT',
+          tx`The data has no geometry column and no numeric latitude and longitude columns to transform from ${from}.`,
+          tx`Set the latitude and longitude roles on the coordinate columns first.`,
+        )
+      : new EngineError(
+          'INVALID_INPUT',
+          tx`The data has no geometry column and no numeric easting and northing columns to transform from ${from}.`,
+          tx`Set the easting and northing roles on the coordinate columns first.`,
+        );
   }
   return 'geometry' in src
     ? { transformer, geometry: src.geometry, x: null, y: null }
@@ -500,7 +504,12 @@ export function crsTransformationOf(
   };
 }
 
-export function describeStep(s: StepInput, schema: TableSchema, st?: Pick<StepState, 'joins' | 'other'>): string {
+/**
+ * A step in plain language, with its template for the interface to translate (UI-09, D-29): the
+ * columns' and coordinate systems' names, units and numbers are values as written. A filter's own
+ * label is the user's text and reads the same in every language.
+ */
+export function describeStep(s: StepInput, schema: TableSchema, st?: Pick<StepState, 'joins' | 'other'>): Msg {
   switch (s.kind) {
     case 'join': {
       const kept = 'id' in s ? st?.joins?.get((s as Step).id)?.name : undefined;
@@ -510,10 +519,12 @@ export function describeStep(s: StepInput, schema: TableSchema, st?: Pick<StepSt
       try {
         const t = crsPlanFor(s, schema).transformer;
         const datum = t.operations.filter((o) => o.accuracy !== null).map((o) => `${o.name} (${o.code})`);
-        const via = datum.length === 0 ? '' : `, through ${datum.join(' and ')}, accurate to ${t.accuracy} m`;
-        return `Transform coordinates from ${t.from.code} (${t.from.name}) to ${t.to.code} (${t.to.name})${via}`;
+        const [from, to] = [`${t.from.code} (${t.from.name})`, `${t.to.code} (${t.to.name})`];
+        return datum.length === 0
+          ? tx`Transform coordinates from ${from} to ${to}`
+          : tx`Transform coordinates from ${from} to ${to}, through ${datum.join(' and ')}, accurate to ${t.accuracy} m`;
       } catch {
-        return `Transform coordinates to ${s.toCrs}`;
+        return tx`Transform coordinates to ${s.toCrs}`;
       }
     }
     case 'convert_unit': {
@@ -523,18 +534,19 @@ export function describeStep(s: StepInput, schema: TableSchema, st?: Pick<StepSt
         const m = conversionFor(s, schema);
         const linear = m.fromOffset === 0 && m.toOffset === 0;
         const how = linear ? `×${m.fromFactor / m.toFactor}` : m.formula;
-        const mode = s.mode === 'add_column' ? ', as a new column' : '';
-        return `Convert ${name} from ${m.from} to ${m.to} (${how}, ${m.source})${mode}`;
+        return s.mode === 'add_column'
+          ? tx`Convert ${name} from ${m.from} to ${m.to} (${how}, ${m.source}), as a new column`
+          : tx`Convert ${name} from ${m.from} to ${m.to} (${how}, ${m.source})`;
       } catch {
-        return `Convert ${name} to ${s.toUnit}`;
+        return tx`Convert ${name} to ${s.toUnit}`;
       }
     }
     case 'calculate':
       return describeCalculation(s, schema);
     case 'filter':
-      return s.label ?? `Keep rows where ${describePredicate(s.predicate, schema)}`;
+      return s.label === undefined ? tx`Keep rows where ${describePredicate(s.predicate, schema)}` : verbatim(s.label);
     case 'select_columns':
-      return `Keep columns ${s.columnIds.map((id) => schema.columns.find((c) => c.id === id)?.name ?? id).join(', ')}`;
+      return tx`Keep columns ${s.columnIds.map((id) => schema.columns.find((c) => c.id === id)?.name ?? id).join(', ')}`;
     case 'resample':
       return describeResample(s, schema);
   }
@@ -589,7 +601,8 @@ export function previewStep(ds: Dataset, st: StepState, s: StepInput, sampleSize
   } catch (e) {
     return { ok: false, error: toErrorData(e), description: '', sample: [] };
   }
-  const description = describeStep(s, schema, st);
+  const described = describeStep(s, schema, st);
+  const description = { description: described.text, descriptionText: textOf(described) };
   const next: StepState = { ...st, steps: [...st.steps, nextStepOf(st, s)] };
   const after = buildOutputView(ds, next);
   const sample: StepPreview['sample'] = [];
@@ -601,7 +614,7 @@ export function previewStep(ds: Dataset, st: StepState, s: StepInput, sampleSize
       const r = working.rowIdAt(i);
       sample.push({ rowId: r, before: before.value(r, s.columnId), after: working.value(r, id) });
     }
-    return { ok: true, method: conversionFor(s, schema), description, sample, resultingRows: after.rowCount };
+    return { ok: true, method: conversionFor(s, schema), ...description, sample, resultingRows: after.rowCount };
   }
   if (s.kind === 'join') {
     // The first key column, and the first column the join adds; and the rows it finds nothing for.
@@ -616,7 +629,7 @@ export function previewStep(ds: Dataset, st: StepState, s: StepInput, sampleSize
     }
     return {
       ok: true,
-      description,
+      ...description,
       sample,
       resultingRows: after.rowCount,
       unmatched: unmatchedRows(working, s, table),
@@ -645,5 +658,5 @@ export function previewStep(ds: Dataset, st: StepState, s: StepInput, sampleSize
       sample.push({ rowId: r, before: before.value(r, source.id), after: working.value(r, id) });
     }
   }
-  return { ok: true, description, sample, resultingRows: after.rowCount };
+  return { ok: true, ...description, sample, resultingRows: after.rowCount };
 }

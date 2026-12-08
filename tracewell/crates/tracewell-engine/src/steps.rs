@@ -8,7 +8,7 @@
 //! even under `not`.
 
 use crate::canonical::canonical_number;
-use crate::error::{EngineError, Result};
+use crate::error::{EngineError, Result, Text, chain_texts};
 use crate::geodesy::{Transformer, crs_definition};
 use crate::import::{quote_ident, quote_text};
 use crate::parse::Kind;
@@ -554,8 +554,9 @@ pub fn predicate_sql(p: &Value, cols: &[StageColumn]) -> Result<String> {
     })
 }
 
-/// The plain-language form of a predicate, for step descriptions (describePredicate).
-pub fn describe_predicate(p: &Value, cols: &[StageColumn]) -> String {
+/// The plain-language form of a predicate, for step descriptions (describePredicate), written with
+/// `tx!` so the interface can translate it.
+pub fn describe_predicate(p: &Value, cols: &[StageColumn]) -> Text {
     let name = |id: &str| -> String {
         cols.iter()
             .find(|c| c.id() == id)
@@ -575,18 +576,15 @@ pub fn describe_predicate(p: &Value, cols: &[StageColumn]) -> String {
         }
     };
     if let Some(parts) = p.get("all").and_then(Value::as_array) {
-        return parts
-            .iter()
-            .map(|x| describe_predicate(x, cols))
-            .collect::<Vec<_>>()
-            .join(" and ");
+        let parts: Vec<Text> = parts.iter().map(|x| describe_predicate(x, cols)).collect();
+        return chain_texts(&parts, " and ");
     }
     if let Some(parts) = p.get("any").and_then(Value::as_array) {
-        let inner: Vec<String> = parts.iter().map(|x| describe_predicate(x, cols)).collect();
-        return format!("({})", inner.join(" or "));
+        let parts: Vec<Text> = parts.iter().map(|x| describe_predicate(x, cols)).collect();
+        return tx!("({})", chain_texts(&parts, " or "));
     }
     if let Some(inner) = p.get("not") {
-        return format!("not ({})", describe_predicate(inner, cols));
+        return tx!("not ({})", describe_predicate(inner, cols));
     }
     if let Some(b) = p.get("bbox") {
         let parts: Vec<String> = b
@@ -595,19 +593,21 @@ pub fn describe_predicate(p: &Value, cols: &[StageColumn]) -> String {
             .flatten()
             .map(|x| canonical_number(x.as_f64().unwrap_or(0.0)))
             .collect();
-        return format!("location is within [{}]", parts.join(", "));
+        return tx!("location is within [{}]", parts.join(", "));
     }
     let col = name(p["column"].as_str().unwrap_or_default());
     match p["op"].as_str().unwrap_or_default() {
-        "is_null" => format!("{col} is empty"),
-        "not_null" => format!("{col} is not empty"),
-        "between" => format!(
-            "{col} is between {} and {}",
+        "is_null" => tx!("{} is empty", col),
+        "not_null" => tx!("{} is not empty", col),
+        "between" => tx!(
+            "{} is between {} and {}",
+            col,
             value(&p["low"]),
             value(&p["high"])
         ),
-        "in" => format!(
-            "{col} is one of {}",
+        "in" => tx!(
+            "{} is one of {}",
+            col,
             p["values"]
                 .as_array()
                 .into_iter()
@@ -616,25 +616,25 @@ pub fn describe_predicate(p: &Value, cols: &[StageColumn]) -> String {
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-        "contains" => format!(
-            "{col} contains \"{}\"{}",
-            p["text"].as_str().unwrap_or_default(),
+        "contains" => {
+            let text = p["text"].as_str().unwrap_or_default();
             if p["caseSensitive"] == true {
-                " (case-sensitive)"
+                tx!("{} contains \"{}\" (case-sensitive)", col, text)
             } else {
-                ""
+                tx!("{} contains \"{}\"", col, text)
             }
-        ),
+        }
+        // Each comparison is a template of its own, as describePredicate writes them.
         op => {
-            let sign = match op {
-                "eq" => "=",
-                "ne" => "≠",
-                "lt" => "<",
-                "le" => "≤",
-                "gt" => ">",
-                _ => "≥",
-            };
-            format!("{col} {sign} {}", value(&p["value"]))
+            let v = value(&p["value"]);
+            match op {
+                "eq" => tx!("{} = {}", col, v),
+                "ne" => tx!("{} ≠ {}", col, v),
+                "lt" => tx!("{} < {}", col, v),
+                "le" => tx!("{} ≤ {}", col, v),
+                "gt" => tx!("{} > {}", col, v),
+                _ => tx!("{} ≥ {}", col, v),
+            }
         }
     }
 }
@@ -1327,8 +1327,9 @@ pub fn validate(step: &Value, stages: &Stages) -> Result<()> {
     Ok(())
 }
 
-/// A step in plain language (describeStep), against the stage it reads.
-pub fn describe(step: &Value, stages: &Stages) -> String {
+/// A step in plain language (describeStep), against the stage it reads, written with `tx!` so the
+/// interface can translate it; a filter's label is the user's own words, shown as written.
+pub fn describe(step: &Value, stages: &Stages) -> Text {
     let cols = seen(step, stages);
     match step["kind"].as_str() {
         Some("transform_crs") => match crs_plan(step, cols, &stages.places) {
@@ -1346,21 +1347,21 @@ pub fn describe(step: &Value, stages: &Stages) -> String {
                         )
                     })
                     .collect();
-                let via = if datum.is_empty() {
-                    String::new()
+                let from = format!("{} ({})", t.from.code, t.from.name);
+                let to = format!("{} ({})", t.to.code, t.to.name);
+                if datum.is_empty() {
+                    tx!("Transform coordinates from {} to {}", from, to)
                 } else {
-                    format!(
-                        ", through {}, accurate to {} m",
+                    tx!(
+                        "Transform coordinates from {} to {}, through {}, accurate to {} m",
+                        from,
+                        to,
                         datum.join(" and "),
                         canonical_number(t.accuracy())
                     )
-                };
-                format!(
-                    "Transform coordinates from {} ({}) to {} ({}){via}",
-                    t.from.code, t.from.name, t.to.code, t.to.name
-                )
+                }
             }
-            Err(_) => format!(
+            Err(_) => tx!(
                 "Transform coordinates to {}",
                 step["toCrs"].as_str().unwrap_or_default()
             ),
@@ -1378,30 +1379,41 @@ pub fn describe(step: &Value, stages: &Stages) -> String {
                     } else {
                         m.formula.clone()
                     };
-                    let mode = if step["mode"] == "add_column" {
-                        ", as a new column"
+                    if step["mode"] == "add_column" {
+                        tx!(
+                            "Convert {} from {} to {} ({}, {}), as a new column",
+                            name,
+                            m.from,
+                            m.to,
+                            how,
+                            m.source
+                        )
                     } else {
-                        ""
-                    };
-                    format!(
-                        "Convert {name} from {} to {} ({how}, {}){mode}",
-                        m.from, m.to, m.source
-                    )
+                        tx!(
+                            "Convert {} from {} to {} ({}, {})",
+                            name,
+                            m.from,
+                            m.to,
+                            how,
+                            m.source
+                        )
+                    }
                 }
-                Err(_) => format!(
-                    "Convert {name} to {}",
+                Err(_) => tx!(
+                    "Convert {} to {}",
+                    name,
                     step["toUnit"].as_str().unwrap_or_default()
                 ),
             }
         }
         Some("filter") => step["label"].as_str().map_or_else(
             || {
-                format!(
+                tx!(
                     "Keep rows where {}",
                     describe_predicate(&step["predicate"], cols)
                 )
             },
-            String::from,
+            |label| Text::verbatim(label.to_string()),
         ),
         Some("resample") => crate::resample::describe(step, cols),
         Some("calculate") => crate::calculate::describe(step, cols),
@@ -1418,7 +1430,7 @@ pub fn describe(step: &Value, stages: &Stages) -> String {
                         .map_or(id.to_string(), |c| c.name().to_string())
                 })
                 .collect();
-            format!("Keep columns {}", names.join(", "))
+            tx!("Keep columns {}", names.join(", "))
         }
     }
 }
@@ -1484,12 +1496,21 @@ mod tests {
             err.map(|e| e.message),
             Some("\"Contains\" works on text columns; Pressure holds number values.".to_string())
         );
+        let described = describe_predicate(
+            &json!({ "all": [{ "column": "c1", "op": "ge", "value": 1200 }, { "column": "c1", "op": "is_null" }] }),
+            &cols,
+        );
+        assert_eq!(described.text, "Pressure ≥ 1200 and Pressure is empty");
+        // The template and its parts, as describePredicate writes them for the interface (D-29).
         assert_eq!(
-            describe_predicate(
-                &json!({ "all": [{ "column": "c1", "op": "ge", "value": 1200 }, { "column": "c1", "op": "is_null" }] }),
-                &cols
-            ),
-            "Pressure ≥ 1200 and Pressure is empty"
+            described.json(),
+            Some(json!({
+                "template": "{0} and {1}",
+                "values": [
+                    { "template": "{0} ≥ {1}", "values": ["Pressure", "1200"] },
+                    { "template": "{0} is empty", "values": ["Pressure"] }
+                ]
+            }))
         );
     }
 }

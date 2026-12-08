@@ -6,7 +6,7 @@
 //! and ordered by time, then file order; numbers are compared as doubles, as JavaScript does.
 
 use crate::csv::Note;
-use crate::error::{EngineError, Result};
+use crate::error::{EngineError, Result, Text};
 use crate::import::quote_ident;
 use crate::import::quote_text;
 use crate::parse::Kind;
@@ -180,8 +180,10 @@ impl Series<'_> {
 }
 
 /// A column type's name, as the views name it, kept for translation (typeWord).
-fn type_word(typ: &str) -> Var {
-    Var::Part(match typ {
+/// A logical type's name as a part to translate (typeWord); a type the protocol does not know is
+/// shown as written.
+pub(crate) fn type_text(typ: &str) -> Text {
+    match typ {
         "string" => tx!("string"),
         "integer" => tx!("integer"),
         "number" => tx!("number"),
@@ -189,8 +191,17 @@ fn type_word(typ: &str) -> Var {
         "date" => tx!("date"),
         "datetime" => tx!("datetime"),
         "geometry" => tx!("geometry"),
-        other => return Var::Text(other.to_string()),
-    })
+        other => Text::from(other),
+    }
+}
+
+fn type_word(typ: &str) -> Var {
+    let t = type_text(typ);
+    if t.template.is_some() {
+        Var::Part(t)
+    } else {
+        Var::Text(t.text)
+    }
 }
 
 /// The physical limits a value broke, as a whole phrase for each case (limitsText).

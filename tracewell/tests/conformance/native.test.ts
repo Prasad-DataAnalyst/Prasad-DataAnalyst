@@ -3825,7 +3825,8 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       await both('totals of each side', compare({ left: working(a.id), right: working(b.id), key: [], totals: true }));
 
       // One dataset: its working stage against its output, after a filter and a selection.
-      // A step's result carries its entry, whose time is each engine's clock's; its description is not.
+      // A step's result carries its entry, whose time is each engine's clock's; its description and
+      // the description's template are not.
       await both('a filter', async (e) => {
         const r = await e.awaitJob<StepResult>(
           await e.applyStep(
@@ -3834,14 +3835,14 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
             'One well',
           ),
         );
-        return r.description;
+        return [r.description, r.descriptionText];
       });
       const keep = schema.columns.filter((c) => c.name !== 'Water cut').map((c) => c.id);
       await both('a selection', async (e) => {
         const r = await e.awaitJob<StepResult>(
           await e.applyStep(a.id, { kind: 'select_columns', columnIds: keep }, 'No water cut'),
         );
-        return r.description;
+        return [r.description, r.descriptionText];
       });
       const [stages] = await both(
         'working against output',
@@ -3926,7 +3927,12 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       (datasetId: string, s: unknown, reason = 'Monthly report') =>
       async (e: EngineClient) => {
         const r = await e.awaitJob<StepResult>(await e.applyStep(datasetId, s as StepInput, reason));
-        return { step: r.step, description: r.description, outputRows: r.outputRows };
+        return {
+          step: r.step,
+          description: r.description,
+          descriptionText: r.descriptionText,
+          outputRows: r.outputRows,
+        };
       };
     const output = (datasetId: string) => async (e: EngineClient) => {
       const rows: RowWindow['rows'] = [];
@@ -4183,7 +4189,12 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       (datasetId: string, s: unknown, reason = 'Derived figures') =>
       async (e: EngineClient) => {
         const r = await e.awaitJob<StepResult>(await e.applyStep(datasetId, s as StepInput, reason));
-        return { step: r.step, description: r.description, outputRows: r.outputRows };
+        return {
+          step: r.step,
+          description: r.description,
+          descriptionText: r.descriptionText,
+          outputRows: r.outputRows,
+        };
       };
     const rows = (datasetId: string, stage: 'working' | 'output') => async (e: EngineClient) => {
       const out: RowWindow['rows'] = [];
@@ -4395,7 +4406,12 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       (datasetId: string, s: unknown, reason = 'Well attributes') =>
       async (e: EngineClient) => {
         const r = await e.awaitJob<StepResult>(await e.applyStep(datasetId, s as StepInput, reason));
-        return { step: r.step, description: r.description, outputRows: r.outputRows };
+        return {
+          step: r.step,
+          description: r.description,
+          descriptionText: r.descriptionText,
+          outputRows: r.outputRows,
+        };
       };
     const rows = (datasetId: string, stage: 'working' | 'output') => async (e: EngineClient) => {
       const out: RowWindow['rows'] = [];
@@ -5958,7 +5974,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
     };
     const apply = (datasetId: string, s: unknown, reason: string) => async (e: EngineClient) => {
       const r = await e.awaitJob<StepResult>(await e.applyStep(datasetId, s as StepInput, reason));
-      return { step: r.step, description: r.description, outputRows: r.outputRows };
+      return { step: r.step, description: r.description, descriptionText: r.descriptionText, outputRows: r.outputRows };
     };
     const imported = async (path: string) => {
       const file = { kind: 'path' as const, path };

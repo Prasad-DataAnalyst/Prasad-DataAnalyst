@@ -5,7 +5,7 @@
 //! order with the same messages, and the values are the same: sums are added in row order.
 
 use crate::canonical::{canonical_cell, canonical_json, canonical_number, stringify};
-use crate::error::{EngineError, Result};
+use crate::error::{EngineError, Result, Text, chain_texts};
 use crate::parse::Kind;
 use crate::steps::{StageColumn, user_detection_of};
 use crate::time::{MS_PER_DAY, civil_from_days, date_text, iso_from_millis};
@@ -385,19 +385,35 @@ pub fn columns(s: &Value, cols: &[StageColumn]) -> Result<Vec<StageColumn>> {
     Ok(out)
 }
 
-fn plural(interval: &str) -> &'static str {
+/// An interval's name, one and many, as a step's description has it, kept for translation.
+fn interval_words(interval: &str) -> (Text, Text) {
     match interval {
-        "hour" => "hours",
-        "day" => "days",
-        "week" => "weeks",
-        "month" => "months",
-        "quarter" => "quarters",
-        _ => "years",
+        "hour" => (tx!("hour"), tx!("hours")),
+        "day" => (tx!("day"), tx!("days")),
+        "week" => (tx!("week"), tx!("weeks")),
+        "month" => (tx!("month"), tx!("months")),
+        "quarter" => (tx!("quarter"), tx!("quarters")),
+        _ => (tx!("year"), tx!("years")),
     }
 }
 
-/// A resample in plain language (describeResample).
-pub fn describe(s: &Value, cols: &[StageColumn]) -> String {
+/// A method's name as a step's description has it, kept for translation.
+fn method_word(method: &str) -> Text {
+    match method {
+        "sum" => tx!("sum"),
+        "mean" => tx!("mean"),
+        "min" => tx!("min"),
+        "max" => tx!("max"),
+        "first" => tx!("first"),
+        "last" => tx!("last"),
+        "count" => tx!("count"),
+        // A method the protocol does not know is refused before a step is described; shown as written.
+        other => Text::verbatim(other.to_string()),
+    }
+}
+
+/// A resample in plain language (describeResample), written with `tx!`.
+pub fn describe(s: &Value, cols: &[StageColumn]) -> Text {
     let name = |v: &Value| {
         let id = v.as_str().unwrap_or_default();
         cols.iter()
@@ -405,32 +421,44 @@ pub fn describe(s: &Value, cols: &[StageColumn]) -> String {
             .map_or_else(|| id.to_string(), |c| c.name().to_string())
     };
     let by: Vec<String> = list(s, "by").iter().map(name).collect();
-    let per = if by.is_empty() {
-        String::new()
-    } else {
-        format!(" per {}", by.join(", "))
-    };
-    let values: Vec<String> = list(s, "aggregations")
+    let values: Vec<Text> = list(s, "aggregations")
         .iter()
         .map(|a| {
-            format!(
+            tx!(
                 "{} ({})",
                 name(&a["column"]),
-                a["method"].as_str().unwrap_or_default()
+                method_word(a["method"].as_str().unwrap_or_default())
             )
         })
         .collect();
-    let interval = s["interval"].as_str().unwrap_or_default();
-    let gaps = if s["gaps"] == "mark" {
-        "marked"
+    let values = chain_texts(&values, ", ");
+    let (one, many) = interval_words(s["interval"].as_str().unwrap_or_default());
+    let mark = s["gaps"] == "mark";
+    if by.is_empty() {
+        return if mark {
+            tx!("Resample by {}: {}; empty {} marked", one, values, many)
+        } else {
+            tx!("Resample by {}: {}; empty {} left out", one, values, many)
+        };
+    }
+    let per = by.join(", ");
+    if mark {
+        tx!(
+            "Resample by {} per {}: {}; empty {} marked",
+            one,
+            per,
+            values,
+            many
+        )
     } else {
-        "left out"
-    };
-    format!(
-        "Resample by {interval}{per}: {}; empty {} {gaps}",
-        values.join(", "),
-        plural(interval)
-    )
+        tx!(
+            "Resample by {} per {}: {}; empty {} left out",
+            one,
+            per,
+            values,
+            many
+        )
+    }
 }
 
 /// A resample is the last step: no step comes after it (requireNothingAfterResample).

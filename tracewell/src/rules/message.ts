@@ -1,4 +1,4 @@
-import { textOf, tx, type EngineTextValue, type Msg } from '@tw/model';
+import { textOf, tx, type EngineTextValue, type LogicalType, type Msg } from '@tw/model';
 
 /** A value for a rule's message: text, a number, or a part written with tx, translated in its turn. */
 export type MessageVar = string | number | Msg;
@@ -7,6 +7,26 @@ const PLACEHOLDER = /\{(\w+)\}/g;
 
 /** What a rule's {column} says when the issue concerns no column. */
 export const THE_DATASET = tx`the dataset`;
+
+/** A logical type's name as a part to translate, for messages that say what a column holds. */
+export function typeWord(type: LogicalType): Msg {
+  switch (type) {
+    case 'string':
+      return tx`string`;
+    case 'integer':
+      return tx`integer`;
+    case 'number':
+      return tx`number`;
+    case 'boolean':
+      return tx`boolean`;
+    case 'date':
+      return tx`date`;
+    case 'datetime':
+      return tx`datetime`;
+    case 'geometry':
+      return tx`geometry`;
+  }
+}
 
 function english(v: MessageVar): string {
   return typeof v === 'object' ? v.text : String(v);

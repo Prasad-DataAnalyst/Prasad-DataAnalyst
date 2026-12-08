@@ -12,7 +12,6 @@ import {
   type Geometry,
   type IssueDraft,
   type JsonValue,
-  type LogicalType,
   type Msg,
   type RowId,
   type RuleDef,
@@ -32,7 +31,7 @@ import { physicalBounds, splitValueUnit } from '@tw/units';
 import type { ColumnData, View } from '@tw/table';
 import type { RuleContext } from './context';
 import { flatlineRuns, hampelOutliers } from './hampel';
-import { ruleText, THE_DATASET, type MessageVar } from './message';
+import { ruleText, THE_DATASET, typeWord, type MessageVar } from './message';
 import {
   columnValues,
   groupsInFileOrder,
@@ -150,25 +149,6 @@ function markerOf(view: View, base: ColumnData | null, r: RowId, c: ColumnId): s
 }
 
 /** A column type's name, as the views name it, kept for translation. */
-function typeWord(type: LogicalType): Msg {
-  switch (type) {
-    case 'string':
-      return tx`string`;
-    case 'integer':
-      return tx`integer`;
-    case 'number':
-      return tx`number`;
-    case 'boolean':
-      return tx`boolean`;
-    case 'date':
-      return tx`date`;
-    case 'datetime':
-      return tx`datetime`;
-    case 'geometry':
-      return tx`geometry`;
-  }
-}
-
 function examples(values: Iterable<string>, max = 3): string {
   const unique = [...new Set(values)];
   const shown = unique.slice(0, max).map((v) => (v === '' ? '(empty)' : v));

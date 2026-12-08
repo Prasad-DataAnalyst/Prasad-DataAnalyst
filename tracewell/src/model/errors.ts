@@ -114,6 +114,36 @@ export function joinTexts(parts: readonly Msg[], word: 'and' | 'or'): Msg {
   return joined;
 }
 
+/**
+ * Message parts joined one after another ("a and b and c", or "a, b, c" with ", "), each kept for
+ * translation; a single part is itself.
+ */
+export function chainTexts(parts: readonly Msg[], joiner: ', ' | ' and ' | ' or '): Msg {
+  if (parts.length === 0) return { text: '', template: '', values: [] };
+  let joined = parts[0] as Msg;
+  for (const part of parts.slice(1)) {
+    if (joiner === ' and ') joined = tx`${joined} and ${part}`;
+    else if (joiner === ' or ') joined = tx`${joined} or ${part}`;
+    else joined = tx`${joined}, ${part}`;
+  }
+  return joined;
+}
+
+/**
+ * A text that reads the same in every language, such as a workbook cell's reference or a label the
+ * user wrote: its own template's only value.
+ */
+export function verbatim(text: string): Msg {
+  return { text, template: '{0}', values: [text] };
+}
+
+/** An error's message as a part of another message: with its template when it has one. */
+export function messageOf(e: Pick<EngineErrorData, 'message' | 'messageText'>): Msg | string {
+  return e.messageText === undefined
+    ? e.message
+    : { text: e.message, template: e.messageText.template, values: e.messageText.values };
+}
+
 export function isEngineText(v: unknown): v is EngineText {
   return (
     isRecord(v) &&

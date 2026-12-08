@@ -51,7 +51,18 @@ export { detection, userDetection } from './detection';
 
 export { MAX_PLACE_NAME } from './project';
 export type { EngineErrorData, EngineText, EngineTextValue, ErrorCode, Msg } from './errors';
-export { EngineError, isEngineText, joinTexts, locatorFields, phaseFields, textOf, tx } from './errors';
+export {
+  EngineError,
+  chainTexts,
+  isEngineText,
+  joinTexts,
+  locatorFields,
+  messageOf,
+  phaseFields,
+  textOf,
+  tx,
+  verbatim,
+} from './errors';
 export {
   COMBUSTION_TEMPERATURES,
   ENERGY_UNITS,

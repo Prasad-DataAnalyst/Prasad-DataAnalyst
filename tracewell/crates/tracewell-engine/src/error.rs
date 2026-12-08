@@ -171,6 +171,31 @@ pub fn join_texts(parts: &[Text], word: &str) -> Text {
     joined
 }
 
+/// Message parts joined one after another ("a and b and c", or "a, b, c" with ", "), each kept for
+/// translation (chainTexts); `joiner` is ", ", " and " or " or ", and a single part is itself.
+pub fn chain_texts(parts: &[Text], joiner: &str) -> Text {
+    let Some(first) = parts.first() else {
+        return Text::fixed("");
+    };
+    let mut joined = first.clone();
+    for part in &parts[1..] {
+        joined = match joiner {
+            " and " => crate::tx!("{} and {}", joined, part),
+            " or " => crate::tx!("{} or {}", joined, part),
+            _ => crate::tx!("{}, {}", joined, part),
+        };
+    }
+    joined
+}
+
+/// An error's message as a part of another message: with its template when it has one (messageOf).
+pub fn message_of(e: &EngineError) -> Text {
+    e.message_text
+        .as_deref()
+        .cloned()
+        .unwrap_or_else(|| Text::from(e.message.clone()))
+}
+
 /// A message written without `tx!`: its text, which the interface shows as it is.
 impl From<String> for Text {
     fn from(text: String) -> Self {

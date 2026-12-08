@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Overlay, RowSet } from '@tw/table';
-import type { Step } from '@tw/model';
+import { textOf, type Step } from '@tw/model';
 import { dataset, state } from './__fixtures__/dataset';
 import { buildOutputView, buildWorkingView, describeStep, previewStep, validateStep } from './index';
 
@@ -52,21 +52,39 @@ describe('output view', () => {
 
 describe('describeStep', () => {
   it('describes each kind of step', () => {
-    expect(describeStep({ kind: 'convert_unit', columnId: 'c3', toUnit: 'kPa', mode: 'replace' }, ds.schema)).toMatch(
-      /^Convert Pressure from psia to kPa \(×6\.894757\d*, .+\)$/,
-    );
-    expect(describeStep({ kind: 'filter', predicate: { column: 'c3', op: 'gt', value: 100 } }, ds.schema)).toBe(
+    expect(
+      describeStep({ kind: 'convert_unit', columnId: 'c3', toUnit: 'kPa', mode: 'replace' }, ds.schema).text,
+    ).toMatch(/^Convert Pressure from psia to kPa \(×6\.894757\d*, .+\)$/);
+    expect(describeStep({ kind: 'filter', predicate: { column: 'c3', op: 'gt', value: 100 } }, ds.schema).text).toBe(
       'Keep rows where Pressure > 100',
     );
     expect(
       describeStep(
         { kind: 'filter', predicate: { column: 'c3', op: 'gt', value: 100 }, label: 'High pressure' },
         ds.schema,
-      ),
+      ).text,
     ).toBe('High pressure');
-    expect(describeStep({ kind: 'select_columns', columnIds: ['c0', 'c3'] }, ds.schema)).toBe(
+    expect(describeStep({ kind: 'select_columns', columnIds: ['c0', 'c3'] }, ds.schema).text).toBe(
       'Keep columns well_id, Pressure',
     );
+  });
+
+  it('describes a step as a template and its parts, for the interface to translate', () => {
+    const filter = describeStep({ kind: 'filter', predicate: { column: 'c3', op: 'gt', value: 100 } }, ds.schema);
+    expect(textOf(filter)).toEqual({
+      template: 'Keep rows where {0}',
+      values: [{ template: '{0} > {1}', values: ['Pressure', '100'] }],
+    });
+    // A label is the user's own words, shown as written.
+    const labelled = describeStep(
+      { kind: 'filter', predicate: { column: 'c3', op: 'gt', value: 100 }, label: 'High pressure' },
+      ds.schema,
+    );
+    expect(textOf(labelled)).toEqual({ template: '{0}', values: ['High pressure'] });
+    expect(textOf(describeStep({ kind: 'select_columns', columnIds: ['c0', 'c3'] }, ds.schema))).toEqual({
+      template: 'Keep columns {0}',
+      values: ['well_id, Pressure'],
+    });
   });
 });
 
@@ -86,7 +104,15 @@ describe('validateStep and previewStep', () => {
 
   it('previews a filter with the resulting row count', () => {
     const p = previewStep(ds, state(), { kind: 'filter', predicate: { column: 'c0', op: 'eq', value: 'W-02' } });
-    expect(p).toMatchObject({ ok: true, resultingRows: 2 });
+    expect(p).toMatchObject({
+      ok: true,
+      resultingRows: 2,
+      description: 'Keep rows where well_id = "W-02"',
+      descriptionText: {
+        template: 'Keep rows where {0}',
+        values: [{ template: '{0} = {1}', values: ['well_id', '"W-02"'] }],
+      },
+    });
   });
 
   it('returns the error instead of throwing for an invalid step', () => {

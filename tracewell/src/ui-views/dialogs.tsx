@@ -52,6 +52,7 @@ import {
   ROLE_NAMES,
   ROLE_TEXT,
   SbomLinks,
+  engineText,
   formatCell,
   loadProfiles,
   localeInfo,
@@ -333,7 +334,7 @@ export function ConvertUnitsDialog(p: {
         {preview !== null && preview.ok && (
           <div className="tw-preview-box">
             <p>
-              <strong>{preview.description}</strong>
+              <strong>{engineText(preview.description, preview.descriptionText, t)}</strong>
             </p>
             {preview.method !== undefined && (
               <dl className="tw-kv">
@@ -469,7 +470,7 @@ export function TransformCrsDialog(p: {
         {preview !== null && preview.ok && (
           <div className="tw-preview-box">
             <p>
-              <strong>{preview.description}</strong>
+              <strong>{engineText(preview.description, preview.descriptionText, t)}</strong>
             </p>
             <table className="tw-table tw-sample">
               <thead>
@@ -541,7 +542,7 @@ export function FilterDialog(p: { engine: EngineClient; datasetId: DatasetId; on
 
   const apply = async () => {
     if (step === null || preview?.ok !== true) return;
-    const why = await reason.ask(t('Add a filter step'), preview.description);
+    const why = await reason.ask(t('Add a filter step'), engineText(preview.description, preview.descriptionText, t));
     if (why === null) return;
     if (await applyStep(engine, datasetId, step, why, t('Filter'))) p.onClose();
   };
@@ -719,7 +720,7 @@ export function FilterDialog(p: { engine: EngineClient; datasetId: DatasetId; on
           <p>
             {richText(
               t('<b>{step}</b> — keeps {count, plural, one {# row} other {# rows}}.', {
-                step: preview.description,
+                step: engineText(preview.description, preview.descriptionText, t),
                 count: preview.resultingRows ?? 0,
               }),
               { b: (inner) => <strong>{inner}</strong> },
@@ -901,7 +902,10 @@ export function CalculateDialog(p: { engine: EngineClient; datasetId: DatasetId;
   };
   const apply = async () => {
     if (built?.ok !== true || preview?.ok !== true) return;
-    const why = await reason.ask(t('Add a calculated column'), preview.description);
+    const why = await reason.ask(
+      t('Add a calculated column'),
+      engineText(preview.description, preview.descriptionText, t),
+    );
     if (why === null) return;
     if (await applyStep(engine, datasetId, built.step, why, t('Calculate'))) p.onClose();
   };
@@ -1007,7 +1011,7 @@ export function CalculateDialog(p: { engine: EngineClient; datasetId: DatasetId;
         {preview?.ok === true && (
           <>
             <p>
-              <strong>{preview.description}</strong>
+              <strong>{engineText(preview.description, preview.descriptionText, t)}</strong>
             </p>
             <p className="tw-muted">
               {t('First values: {values}', {
@@ -1056,7 +1060,10 @@ export function JoinDialog(p: { engine: EngineClient; datasetId: DatasetId; onCl
   };
   const apply = async () => {
     if (step === null || preview?.ok !== true) return;
-    const why = await reason.ask(t('Join columns from another dataset'), preview.description);
+    const why = await reason.ask(
+      t('Join columns from another dataset'),
+      engineText(preview.description, preview.descriptionText, t),
+    );
     if (why === null) return;
     if (await applyStep(engine, datasetId, step, why, t('Join'))) p.onClose();
   };
@@ -1216,7 +1223,7 @@ export function JoinDialog(p: { engine: EngineClient; datasetId: DatasetId; onCl
           <p>
             {richText(
               t('<b>{step}</b> — {count, plural, one {# row finds} other {# rows find}} no match.', {
-                step: preview.description,
+                step: engineText(preview.description, preview.descriptionText, t),
                 count: preview.unmatched ?? 0,
               }),
               { b: (inner) => <strong>{inner}</strong> },
@@ -1254,7 +1261,7 @@ export function ResampleDialog(p: { engine: EngineClient; datasetId: DatasetId; 
   };
   const apply = async () => {
     if (step === null || preview?.ok !== true) return;
-    const why = await reason.ask(t('Resample the output'), preview.description);
+    const why = await reason.ask(t('Resample the output'), engineText(preview.description, preview.descriptionText, t));
     if (why === null) return;
     if (await applyStep(engine, datasetId, step, why, t('Resample'))) p.onClose();
   };
@@ -1426,7 +1433,7 @@ export function ResampleDialog(p: { engine: EngineClient; datasetId: DatasetId; 
           <p>
             {richText(
               t('<b>{step}</b> — makes {count, plural, one {# row} other {# rows}}.', {
-                step: preview.description,
+                step: engineText(preview.description, preview.descriptionText, t),
                 count: preview.resultingRows ?? 0,
               }),
               { b: (inner) => <strong>{inner}</strong> },

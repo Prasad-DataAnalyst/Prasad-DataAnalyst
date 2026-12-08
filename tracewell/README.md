@@ -122,8 +122,9 @@ View › Language… chooses the interface's language. English is the only trans
 pseudo-languages check that every message is translated (accented, in brackets) and that the
 window mirrors for a right-to-left language (SAD decision D-29). An engine's error message and fix
 are translated too, with their values (a file name, a value typed, a column) as the engine wrote
-them, and so are a job's phase, a cell's source location, why a map or an export is refused, and an
-issue's title, message, explanation and source from the built-in rule packs.
+them, and so are a job's phase, a cell's source location, why a map or an export is refused, an
+issue's title, message, explanation and source from the built-in rule packs, and a step's
+description and a recipe's plan. The audit log and exported files stay in English.
 
 The Project, Properties, Issues, Log and Jobs panels can be docked left, right or below the views, or
 hidden, with View › Panels… or the button at the end of a dock; View › Layouts… saves the arrangement
@@ -217,8 +218,8 @@ a message written with `tx`, translated before it fills its place. To translate:
 
 `npm test` checks that every translation keeps its English's placeholders and that no message is
 left over from an older version. The interface, the engines' error messages, job phases, cell
-locations, the reasons a map or an export is refused, and issues' texts are translated; the
-engines' other texts (a step's description, the reason a unit conversion is refused) follow.
+locations, the reasons a map or an export is refused, issues' texts, steps' descriptions and
+recipes' plans are translated; the reasons a unit conversion is refused follow.
 
 ## Measured performance (slice 1)
 

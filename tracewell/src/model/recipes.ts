@@ -6,6 +6,7 @@
  * Applying one records it in the audit log; the steps and checks it runs are ordinary entries, so
  * a project replays without the recipe file.
  */
+import type { EngineText } from './errors';
 import type { ColumnId, DatasetId, IsoUtc, StepId } from './ids';
 import type { ExportProfileId } from './export';
 import type { RulePackRef, Severity } from './rules';
@@ -56,12 +57,25 @@ export interface Recipe {
 export interface RecipePlan {
   recipe: Recipe;
   datasetId: DatasetId;
-  /** Each recipe column and the dataset column it maps to, or null when the dataset lacks it. */
-  columns: { key: ColumnId; name: string; columnId: ColumnId | null; problem: string | null }[];
+  /**
+   * Each recipe column and the dataset column it maps to, or null when the dataset lacks it; a
+   * problem has its template beside it for the interface to translate (protocol 0.23).
+   */
+  columns: {
+    key: ColumnId;
+    name: string;
+    columnId: ColumnId | null;
+    problem: string | null;
+    problemText?: EngineText;
+  }[];
   /** One plain-language description per step, as it would be applied. */
   steps: string[];
+  /** Each step's description as a template and values, in the same order (protocol 0.23). */
+  stepsText?: EngineText[];
   /** Everything that stops the recipe from running; empty when it fits. */
   problems: string[];
+  /** Each problem as a template and values, in the same order (protocol 0.23). */
+  problemsText?: EngineText[];
   fits: boolean;
 }
 

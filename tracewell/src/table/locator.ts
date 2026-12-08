@@ -4,7 +4,7 @@
  * "rate"' for JSON ('line 13, key "rate"' for JSON Lines), 'row 12, column "rate"' for Parquet and
  * 'cell at row 4, column 7, band 1' for a GeoTIFF (the row and column come from the locator).
  */
-import { tx, type ColumnSchema, type Msg, type TableSchema } from '@tw/model';
+import { tx, verbatim, type ColumnSchema, type Msg, type TableSchema } from '@tw/model';
 
 /** 0 -> 'A', 25 -> 'Z', 26 -> 'AA', 51 -> 'AZ' (bijective base 26, as spreadsheets number columns). */
 export function columnLetters(index: number): string {
@@ -87,11 +87,6 @@ export function locatorText(schema: TableSchema, srcLoc: number, column?: Column
         : tx`cell at row ${row}, column ${col}, band ${band}`;
     }
   }
-}
-
-/** A text that reads the same in every language: its own template's only value. */
-function verbatim(text: string): Msg {
-  return { text, template: '{0}', values: [text] };
 }
 
 /** A GeoTIFF cell's locator is its row times this, plus its column. */

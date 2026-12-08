@@ -7,7 +7,7 @@
 //! same messages.
 
 use crate::canonical::canonical_number;
-use crate::error::{EngineError, Result};
+use crate::error::{EngineError, Result, Text};
 use crate::import::quote_ident;
 use crate::steps::{StageColumn, derived_id};
 use crate::tx;
@@ -345,8 +345,8 @@ pub fn added(s: &Value, join: &Join) -> Vec<(StageColumn, String)> {
         .collect()
 }
 
-/// A join in plain language (describeJoin).
-pub fn describe(s: &Value, cols: &[StageColumn], other: Option<&str>) -> String {
+/// A join in plain language (describeJoin), written with `tx!`.
+pub fn describe(s: &Value, cols: &[StageColumn], other: Option<&str>) -> Text {
     let on: Vec<String> = left_keys(s)
         .iter()
         .map(|id| {
@@ -362,7 +362,7 @@ pub fn describe(s: &Value, cols: &[StageColumn], other: Option<&str>) -> String 
         .map(name_of)
         .collect();
     let other = other.map_or_else(|| js_text(s.get("datasetId")), String::from);
-    format!("Join {other} on {}: {}", on.join(", "), names.join(", "))
+    tx!("Join {} on {}: {}", other, on.join(", "), names.join(", "))
 }
 
 /// The refusal of an other output that holds a key more than once (readJoin).

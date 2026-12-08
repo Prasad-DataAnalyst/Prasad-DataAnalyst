@@ -8,7 +8,9 @@
  */
 import {
   EngineError,
+  messageOf,
   schemas,
+  textOf,
   type ColumnId,
   type DatasetId,
   type ExportProfileId,
@@ -23,7 +25,9 @@ import {
   type StepInput,
   type TableSchema,
   tx,
+  type Msg,
 } from '@tw/model';
+import { typeWord } from '@tw/rules';
 import { sha256Hex } from '@tw/io';
 import {
   buildOutputView,
@@ -235,30 +239,35 @@ export function planRecipe(
   other?: (id: DatasetId) => JoinSource | undefined,
 ): { plan: RecipePlan; steps: StepInput[] } {
   const schema = ds.dataset.schema;
-  const problems: string[] = [];
+  // Each problem and description is written with tx, so the interface can translate it (D-29).
+  const problems: Msg[] = [];
   for (const p of recipe.check?.packs ?? []) {
     if (!available.some((a) => a.id === p.id && a.version === p.version && a.sha256 === p.sha256)) {
       problems.push(
-        `The recipe checks with the rule pack ${p.id} ${p.version}, which this copy of Tracewell does not have, so its checks cannot be repeated.`,
+        tx`The recipe checks with the rule pack ${p.id} ${p.version}, which this copy of Tracewell does not have, so its checks cannot be repeated.`,
       );
     }
   }
   const target = new Map<ColumnId, ColumnId>();
   const columns = recipe.columns.map((rc) => {
     const c = schema.columns.find((x) => x.derivedFrom === undefined && x.name === rc.name);
-    let problem: string | null = null;
-    if (c === undefined) problem = `${schema.name} has no column named "${rc.name}".`;
+    let problem: Msg | null = null;
+    if (c === undefined) problem = tx`${schema.name} has no column named "${rc.name}".`;
     else if (c.type.value !== rc.type)
-      problem = `"${rc.name}" holds ${c.type.value} values here, ${rc.type} in the recipe.`;
-    else if (c.unit.value !== rc.unit) {
-      problem = `"${rc.name}" is in ${c.unit.value ?? 'no unit'} here, ${rc.unit ?? 'no unit'} in the recipe; its thresholds and conversions would mean something else.`;
-    }
+      problem = tx`"${rc.name}" holds ${typeWord(c.type.value)} values here, ${typeWord(rc.type)} in the recipe.`;
+    else if (c.unit.value !== rc.unit) problem = unitMismatch(rc.name, c.unit.value, rc.unit);
     if (problem !== null) problems.push(problem);
     if (c !== undefined && problem === null) target.set(rc.key, c.id);
-    return { key: rc.key, name: rc.name, columnId: c?.id ?? null, problem };
+    return {
+      key: rc.key,
+      name: rc.name,
+      columnId: c?.id ?? null,
+      problem: problem?.text ?? null,
+      ...(problem === null ? {} : { problemText: textOf(problem) }),
+    };
   });
   const steps: StepInput[] = [];
-  const descriptions: string[] = [];
+  const descriptions: Msg[] = [];
   if (problems.length === 0) {
     const map = (id: ColumnId): ColumnId => {
       const { base, suffix } = baseOf(id);
@@ -277,7 +286,7 @@ export function planRecipe(
       try {
         requireNothingAfterResample(applied);
       } catch (e) {
-        problems.push(`Step ${i + 1} cannot be applied: ${EngineError.from(e).message}`);
+        problems.push(tx`Step ${i + 1} cannot be applied: ${messageOf(EngineError.from(e))}`);
         break;
       }
       const at: TableSchema = isWorkingStep(input)
@@ -285,13 +294,13 @@ export function planRecipe(
         : buildOutputView(ds.dataset, st).schema;
       const valid = validateStep(input, at, st);
       if (!valid.ok) {
-        problems.push(`Step ${i + 1} cannot be applied: ${valid.error.message}`);
+        problems.push(tx`Step ${i + 1} cannot be applied: ${messageOf(valid.error)}`);
         break;
       }
       try {
         requireNextStepBuilds(ds.dataset, st, input);
       } catch (e) {
-        problems.push(`Step ${i + 1} cannot be applied: ${EngineError.from(e).message}`);
+        problems.push(tx`Step ${i + 1} cannot be applied: ${messageOf(EngineError.from(e))}`);
         break;
       }
       descriptions.push(describeStep(input, at, st));
@@ -304,12 +313,23 @@ export function planRecipe(
       recipe,
       datasetId: ds.id,
       columns,
-      steps: descriptions,
-      problems,
+      steps: descriptions.map((d) => d.text),
+      stepsText: descriptions.map(textOf),
+      problems: problems.map((p) => p.text),
+      problemsText: problems.map(textOf),
       fits: problems.length === 0,
     },
     steps,
   };
+}
+
+/** A column in another unit than the recipe's, as a whole sentence for each way it can differ. */
+function unitMismatch(name: string, here: string | null, recipe: string | null): Msg {
+  if (here === null)
+    return tx`"${name}" is in no unit here, ${recipe} in the recipe; its thresholds and conversions would mean something else.`;
+  if (recipe === null)
+    return tx`"${name}" is in ${here} here, no unit in the recipe; its thresholds and conversions would mean something else.`;
+  return tx`"${name}" is in ${here} here, ${recipe} in the recipe; its thresholds and conversions would mean something else.`;
 }
 
 /** An issue compared with a baseline: new, changed (another count) or unchanged. */

@@ -5,8 +5,8 @@
  * a right-to-left language, as the eye sees them), Enter selects.
  */
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import type { DatasetSummary, ProjectSummary } from '@tw/model';
-import { localeInfo, type Translate } from './i18n';
+import type { DatasetSummary, ProjectSummary, ResampleInterval } from '@tw/model';
+import { localeInfo, msg, type Translate } from './i18n';
 import { placeGroups } from './places';
 import { useDirection, useT, useWorkbench } from './store';
 import type { Selection } from './types';
@@ -126,6 +126,16 @@ function buildNodes(p: ProjectSummary, t: Translate, locale: string): Node[] {
   return nodes;
 }
 
+/** A resample's interval as its label names it, translated where it is shown. */
+const INTERVAL_TEXT: Readonly<Record<ResampleInterval, string>> = {
+  hour: msg('hour'),
+  day: msg('day'),
+  week: msg('week'),
+  month: msg('month'),
+  quarter: msg('quarter'),
+  year: msg('year'),
+};
+
 function stepLabel(s: ProjectSummary['datasets'][number]['steps'][number], t: Translate): string {
   switch (s.kind) {
     case 'convert_unit':
@@ -137,7 +147,7 @@ function stepLabel(s: ProjectSummary['datasets'][number]['steps'][number], t: Tr
     case 'select_columns':
       return t('{count, plural, one {Keep # column} other {Keep # columns}}', { count: s.columnIds.length });
     case 'resample':
-      return t('Resample by {interval}', { interval: s.interval });
+      return t('Resample by {interval}', { interval: t(INTERVAL_TEXT[s.interval]) });
     case 'calculate':
       return t('Calculate {column}', { column: s.name });
     case 'join':

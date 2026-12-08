@@ -17,6 +17,7 @@ import {
   type Predicate,
   type PredicateValue,
   type TableSchema,
+  chainTexts,
   tx,
   type Msg,
 } from '@tw/model';
@@ -198,28 +199,51 @@ function compileBbox(p: Extract<Predicate, { bbox: unknown }>, schema: TableSche
   };
 }
 
-/** Plain-language form of a predicate, for step descriptions. */
-export function describePredicate(p: Predicate, schema: TableSchema): string {
+/**
+ * Plain-language form of a predicate, for step descriptions: each condition a part kept for
+ * translation, with the column's name and the values as written.
+ */
+export function describePredicate(p: Predicate, schema: TableSchema): Msg {
   const name = (id: ColumnId) => schema.columns.find((c) => c.id === id)?.name ?? id;
   const value = (v: PredicateValue) =>
     typeof v === 'object' ? ('date' in v ? v.date : v.datetime) : typeof v === 'string' ? `"${v}"` : String(v);
-  if ('all' in p) return p.all.map((x) => describePredicate(x, schema)).join(' and ');
-  if ('any' in p) return `(${p.any.map((x) => describePredicate(x, schema)).join(' or ')})`;
-  if ('not' in p) return `not (${describePredicate(p.not, schema)})`;
-  if ('bbox' in p) return `location is within [${p.bbox.join(', ')}]`;
-  const ops = { eq: '=', ne: '≠', lt: '<', le: '≤', gt: '>', ge: '≥' } as const;
+  if ('all' in p)
+    return chainTexts(
+      p.all.map((x) => describePredicate(x, schema)),
+      ' and ',
+    );
+  if ('any' in p)
+    return tx`(${chainTexts(
+      p.any.map((x) => describePredicate(x, schema)),
+      ' or ',
+    )})`;
+  if ('not' in p) return tx`not (${describePredicate(p.not, schema)})`;
+  if ('bbox' in p) return tx`location is within [${p.bbox.join(', ')}]`;
+  const column = name(p.column);
   switch (p.op) {
     case 'is_null':
-      return `${name(p.column)} is empty`;
+      return tx`${column} is empty`;
     case 'not_null':
-      return `${name(p.column)} is not empty`;
+      return tx`${column} is not empty`;
     case 'between':
-      return `${name(p.column)} is between ${value(p.low)} and ${value(p.high)}`;
+      return tx`${column} is between ${value(p.low)} and ${value(p.high)}`;
     case 'in':
-      return `${name(p.column)} is one of ${p.values.map((v) => value(v)).join(', ')}`;
+      return tx`${column} is one of ${p.values.map((v) => value(v)).join(', ')}`;
     case 'contains':
-      return `${name(p.column)} contains "${p.text}"${p.caseSensitive === true ? ' (case-sensitive)' : ''}`;
-    default:
-      return `${name(p.column)} ${ops[p.op]} ${value(p.value)}`;
+      return p.caseSensitive === true
+        ? tx`${column} contains "${p.text}" (case-sensitive)`
+        : tx`${column} contains "${p.text}"`;
+    case 'eq':
+      return tx`${column} = ${value(p.value)}`;
+    case 'ne':
+      return tx`${column} ≠ ${value(p.value)}`;
+    case 'lt':
+      return tx`${column} < ${value(p.value)}`;
+    case 'le':
+      return tx`${column} ≤ ${value(p.value)}`;
+    case 'gt':
+      return tx`${column} > ${value(p.value)}`;
+    case 'ge':
+      return tx`${column} ≥ ${value(p.value)}`;
   }
 }

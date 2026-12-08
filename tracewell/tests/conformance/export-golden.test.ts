@@ -44,7 +44,7 @@ function input(outcome: Awaited<ReturnType<typeof load>>, profile: 'csv' | 'exce
     rulePacks: [{ id: 'tracewell.generic-dq', version: '0.1.0', sha256: sha256Hex('pack') }],
     unitRegistry: { version: '2026.1', sha256: sha256Hex('registry') },
     steps,
-    stepDescriptions: steps.map((s) => describeStep(s, ds.schema)),
+    stepDescriptions: steps.map((s) => describeStep(s, ds.schema).text),
     excludedRows: 0,
     assumptions: outcome.assumptions,
     issues: [],

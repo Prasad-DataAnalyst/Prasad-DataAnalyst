@@ -13,6 +13,7 @@ import {
   type JsonValue,
   type ProjectSummary,
   type SignOff,
+  type StepInput,
 } from '@tw/model';
 import {
   ROLE_NAMES,
@@ -530,6 +531,17 @@ function IssueProps(p: { engine: EngineClient; issueId: IssueId }): React.JSX.El
   );
 }
 
+/** Each kind of step's name, translated where it is shown. */
+const STEP_KIND_TEXT: Readonly<Record<StepInput['kind'], string>> = {
+  convert_unit: msg('convert unit'),
+  transform_crs: msg('transform coordinates'),
+  calculate: msg('calculate'),
+  join: msg('join'),
+  filter: msg('filter'),
+  select_columns: msg('select columns'),
+  resample: msg('resample'),
+};
+
 function StepProps(p: {
   engine: EngineClient;
   project: ProjectSummary;
@@ -554,7 +566,7 @@ function StepProps(p: {
       <p>{description}</p>
       <dl className="tw-kv">
         <dt>{t('Kind')}</dt>
-        <dd>{step.kind.replace('_', ' ')}</dd>
+        <dd>{t(STEP_KIND_TEXT[step.kind])}</dd>
         <dt>{t('Applied')}</dt>
         <dd>
           {e === undefined

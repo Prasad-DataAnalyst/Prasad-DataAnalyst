@@ -21,6 +21,7 @@ import {
   type StepId,
   type StepInput,
   type TableSchema,
+  chainTexts,
   tx,
   type Msg,
 } from '@tw/model';
@@ -202,22 +203,44 @@ export function resampleColumns(s: ResampleStep, schema: TableSchema, step: Step
   ];
 }
 
-const PLURAL: Readonly<Record<ResampleInterval, string>> = {
-  hour: 'hours',
-  day: 'days',
-  week: 'weeks',
-  month: 'months',
-  quarter: 'quarters',
-  year: 'years',
+/** An interval's name, and its plural, as a step's description has them, each kept for translation. */
+const INTERVAL_WORDS: Readonly<Record<ResampleInterval, { one: Msg; many: Msg }>> = {
+  hour: { one: tx`hour`, many: tx`hours` },
+  day: { one: tx`day`, many: tx`days` },
+  week: { one: tx`week`, many: tx`weeks` },
+  month: { one: tx`month`, many: tx`months` },
+  quarter: { one: tx`quarter`, many: tx`quarters` },
+  year: { one: tx`year`, many: tx`years` },
+};
+
+/** A method's name as a step's description has it, kept for translation. */
+const METHOD_WORDS: Readonly<Record<AggregationMethod, Msg>> = {
+  sum: tx`sum`,
+  mean: tx`mean`,
+  min: tx`min`,
+  max: tx`max`,
+  first: tx`first`,
+  last: tx`last`,
+  count: tx`count`,
 };
 
 /** A resample in plain language (describeStep). */
-export function describeResample(s: ResampleStep, schema: TableSchema): string {
+export function describeResample(s: ResampleStep, schema: TableSchema): Msg {
   const name = (id: ColumnId) => schema.columns.find((c) => c.id === id)?.name ?? id;
-  const per = s.by.length === 0 ? '' : ` per ${s.by.map(name).join(', ')}`;
-  const values = s.aggregations.map((a) => `${name(a.column)} (${a.method})`).join(', ');
-  const gaps = s.gaps === 'mark' ? 'marked' : 'left out';
-  return `Resample by ${s.interval}${per}: ${values}; empty ${PLURAL[s.interval]} ${gaps}`;
+  const values = chainTexts(
+    s.aggregations.map((a) => tx`${name(a.column)} (${METHOD_WORDS[a.method]})`),
+    ', ',
+  );
+  const { one, many } = INTERVAL_WORDS[s.interval];
+  if (s.by.length === 0) {
+    return s.gaps === 'mark'
+      ? tx`Resample by ${one}: ${values}; empty ${many} marked`
+      : tx`Resample by ${one}: ${values}; empty ${many} left out`;
+  }
+  const per = s.by.map(name).join(', ');
+  return s.gaps === 'mark'
+    ? tx`Resample by ${one} per ${per}: ${values}; empty ${many} marked`
+    : tx`Resample by ${one} per ${per}: ${values}; empty ${many} left out`;
 }
 
 // Calendar arithmetic in UTC, as the native engine's time.rs does it (H. Hinnant's algorithms).

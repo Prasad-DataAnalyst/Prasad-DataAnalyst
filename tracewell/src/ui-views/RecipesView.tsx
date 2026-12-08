@@ -7,7 +7,16 @@
 import { useState } from 'react';
 import type { EngineClient } from '@tw/engine-api';
 import type { DatasetId, ExportProfileId, FileInput, RecipePlan, RecipeRun } from '@tw/model';
-import { formatList, msg, richText, toErrorData, useT, useWorkbench, type CentreViewProps } from '@tw/ui-shell';
+import {
+  engineText,
+  formatList,
+  msg,
+  richText,
+  toErrorData,
+  useT,
+  useWorkbench,
+  type CentreViewProps,
+} from '@tw/ui-shell';
 import { downloadBytes, useReasonPrompt } from './common';
 import { attempt, datasetFor, useProject } from './hooks';
 import { TID } from './testids';
@@ -240,7 +249,7 @@ function Plan(p: { plan: RecipePlan }): React.JSX.Element {
               <tr key={c.key}>
                 <td>{c.name}</td>
                 <td className={c.problem === null ? '' : 'tw-recipe-problem'}>
-                  {c.problem ?? `${c.columnId ?? ''} ✓`}
+                  {c.problem === null ? `${c.columnId ?? ''} ✓` : engineText(c.problem, c.problemText, t)}
                 </td>
               </tr>
             ))}
@@ -250,7 +259,7 @@ function Plan(p: { plan: RecipePlan }): React.JSX.Element {
       {plan.steps.length > 0 && (
         <ol className="tw-list tw-recipe-steps">
           {plan.steps.map((s, i) => (
-            <li key={i}>{s}</li>
+            <li key={i}>{engineText(s, plan.stepsText?.[i], t)}</li>
           ))}
         </ol>
       )}
@@ -259,7 +268,7 @@ function Plan(p: { plan: RecipePlan }): React.JSX.Element {
           {t('The recipe cannot run on this dataset:')}
           <ul>
             {plan.problems.map((x, i) => (
-              <li key={i}>{x}</li>
+              <li key={i}>{engineText(x, plan.problemsText?.[i], t)}</li>
             ))}
           </ul>
         </div>

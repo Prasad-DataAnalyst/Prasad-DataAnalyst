@@ -345,6 +345,7 @@ describe('model public API', () => {
         'canonicalCell',
         'canonicalJson',
         'canonicalNumber',
+        'chainTexts',
         'checkedProfile',
         'detection',
         'isBelowDetectionLimit',
@@ -355,6 +356,7 @@ describe('model public API', () => {
         'isGeometryCell',
         'joinTexts',
         'locatorFields',
+        'messageOf',
         'phaseFields',
         'rawToText',
         'roleRefusal',
@@ -365,6 +367,7 @@ describe('model public API', () => {
         'tx',
         'userDetection',
         'utf8',
+        'verbatim',
       ].sort(),
     );
   });

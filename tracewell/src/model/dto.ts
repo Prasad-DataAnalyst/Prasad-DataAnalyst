@@ -314,6 +314,8 @@ export interface StepPreview {
   error?: EngineErrorData;
   method?: ConversionMethod;
   description: string;
+  /** The description's template and values, for the interface to translate (protocol 0.23). */
+  descriptionText?: EngineText;
   sample: { rowId: RowId; before: CellValue; after: CellValue }[];
   resultingRows?: number;
   /** For a join: the rows here whose keys find no row of the other dataset (protocol 0.16). */
@@ -324,6 +326,8 @@ export interface StepResult {
   step: Step;
   audit: AuditEntry;
   description: string;
+  /** The description's template and values, for the interface to translate (protocol 0.23). */
+  descriptionText?: EngineText;
   method?: ConversionMethod;
   converted?: number;
   nullsSkipped?: number;
