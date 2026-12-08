@@ -50,8 +50,8 @@ export type { Assumption, Confidence, Detection } from './detection';
 export { detection, userDetection } from './detection';
 
 export { MAX_PLACE_NAME } from './project';
-export type { EngineErrorData, EngineText, ErrorCode, Msg } from './errors';
-export { EngineError, tx } from './errors';
+export type { EngineErrorData, EngineText, EngineTextValue, ErrorCode, Msg } from './errors';
+export { EngineError, isEngineText, joinTexts, locatorFields, phaseFields, textOf, tx } from './errors';
 export {
   COMBUSTION_TEMPERATURES,
   ENERGY_UNITS,

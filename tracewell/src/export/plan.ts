@@ -6,11 +6,14 @@
 import {
   EXCEL_MAX_CELL_CHARS,
   EXCEL_MAX_DATA_ROWS,
+  textOf as templateOf,
+  tx,
   type ColumnId,
   type CrsRef,
   type Detection,
   type ExportProfileId,
   type ExportProfileStatus,
+  type Msg,
   type Substitution,
 } from '@tw/model';
 import { esriWkt } from '@tw/geo';
@@ -46,8 +49,9 @@ export const DEFAULT_LIMITS: ExportLimits = Object.freeze({ shapefileMaxBytes: S
 export interface ExportPlan {
   profile: ExportProfileId;
   available: boolean;
-  reason?: string;
-  fix?: string;
+  /** Why the profile is refused, and how to fix it, written for translation. */
+  reason?: Msg;
+  fix?: Msg;
   substitutions: Substitution[];
   dataFiles: { path: string; kind: DataKind; columns: ColumnId[] }[];
 }
@@ -124,17 +128,19 @@ function geojsonPlan(view: View, crs: Detection<CrsRef> | null): ExportPlan {
     return {
       ...base,
       available: false,
-      reason: 'The dataset has no geometry column and no latitude and longitude columns.',
-      fix: 'Set the latitude and longitude roles on the coordinate columns, or export as CSV or Excel.',
+      reason: tx`The dataset has no geometry column and no latitude and longitude columns.`,
+      fix: tx`Set the latitude and longitude roles on the coordinate columns, or export as CSV or Excel.`,
     };
   }
   if (crs === null || !WGS84.has(crs.value.code)) {
-    const code = crs?.value.code ?? 'an undeclared coordinate system';
     return {
       ...base,
       available: false,
-      reason: `GeoJSON requires WGS84 coordinates (TW-EXP-003); this dataset is in ${code}.`,
-      fix: 'Transform the coordinates to EPSG:4326 first (Data › Transform coordinates), or export as CSV or Excel.',
+      reason:
+        crs === null
+          ? tx`GeoJSON requires WGS84 coordinates (TW-EXP-003); this dataset is in an undeclared coordinate system.`
+          : tx`GeoJSON requires WGS84 coordinates (TW-EXP-003); this dataset is in ${crs.value.code}.`,
+      fix: tx`Transform the coordinates to EPSG:4326 first (Data › Transform coordinates), or export as CSV or Excel.`,
     };
   }
   return {
@@ -152,32 +158,32 @@ export function knownCrs(crs: Detection<CrsRef> | null): string | null {
 
 function shapefilePlan(view: View, crs: Detection<CrsRef> | null, limits: ExportLimits): ExportPlan {
   const base = { profile: 'shapefile' as const, substitutions: [], dataFiles: [] };
-  const refused = (reason: string, fix: string): ExportPlan => ({ ...base, available: false, reason, fix });
+  const refused = (reason: Msg, fix: Msg): ExportPlan => ({ ...base, available: false, reason, fix });
   const code = knownCrs(crs);
   const source = shapeSource(view, code);
   if (source === null) {
     return refused(
-      'The dataset has no geometry column and no coordinate columns (longitude and latitude, or easting and northing).',
-      'Set the coordinate roles on the coordinate columns, or export as CSV or Excel.',
+      tx`The dataset has no geometry column and no coordinate columns (longitude and latitude, or easting and northing).`,
+      tx`Set the coordinate roles on the coordinate columns, or export as CSV or Excel.`,
     );
   }
   if (code === null) {
     return refused(
-      'The coordinate reference system of the data is not known, and a Shapefile records it in its .prj file.',
-      'Set the coordinate reference system of the dataset first.',
+      tx`The coordinate reference system of the data is not known, and a Shapefile records it in its .prj file.`,
+      tx`Set the coordinate reference system of the dataset first.`,
     );
   }
   if (esriWkt(code) === null) {
     return refused(
-      `A Shapefile records its coordinate reference system in its .prj file, and ${code} is not one this edition can describe.`,
-      'Transform the coordinates to a listed coordinate reference system first (Data › Transform coordinates).',
+      tx`A Shapefile records its coordinate reference system in its .prj file, and ${code} is not one this edition can describe.`,
+      tx`Transform the coordinates to a listed coordinate reference system first (Data › Transform coordinates).`,
     );
   }
   const shapes = analyseShapes(view, source);
   if (shapes.problem !== null) {
     return refused(
       shapes.problem,
-      'Filter the rows to one kind of geometry, or export as FlatGeobuf or GeoJSON, which hold any mix.',
+      tx`Filter the rows to one kind of geometry, or export as FlatGeobuf or GeoJSON, which hold any mix.`,
     );
   }
   const attributes = view
@@ -241,32 +247,32 @@ function shapefilePlan(view: View, crs: Detection<CrsRef> | null, limits: Export
 
 function flatgeobufPlan(view: View, crs: Detection<CrsRef> | null): ExportPlan {
   const base = { profile: 'flatgeobuf' as const, substitutions: [], dataFiles: [] };
-  const refused = (reason: string, fix: string): ExportPlan => ({ ...base, available: false, reason, fix });
+  const refused = (reason: Msg, fix: Msg): ExportPlan => ({ ...base, available: false, reason, fix });
   const code = knownCrs(crs);
   const source: ShapeSource | null = shapeSource(view, code);
   if (source === null) {
     return refused(
-      'The dataset has no geometry column and no coordinate columns (longitude and latitude, or easting and northing).',
-      'Set the coordinate roles on the coordinate columns, or export as CSV or Excel.',
+      tx`The dataset has no geometry column and no coordinate columns (longitude and latitude, or easting and northing).`,
+      tx`Set the coordinate roles on the coordinate columns, or export as CSV or Excel.`,
     );
   }
   if (code === null) {
     return refused(
-      'The coordinate reference system of the data is not known, and a FlatGeobuf file records it.',
-      'Set the coordinate reference system of the dataset first.',
+      tx`The coordinate reference system of the data is not known, and a FlatGeobuf file records it.`,
+      tx`Set the coordinate reference system of the dataset first.`,
     );
   }
   if (fgbCrs(code) === null) {
     return refused(
-      `A FlatGeobuf file records its coordinate reference system by EPSG code, and ${code} has none.`,
-      'Transform the coordinates to a listed coordinate reference system first (Data › Transform coordinates).',
+      tx`A FlatGeobuf file records its coordinate reference system by EPSG code, and ${code} has none.`,
+      tx`Transform the coordinates to a listed coordinate reference system first (Data › Transform coordinates).`,
     );
   }
   const a = analyseFgb(view, source);
   if (a.mixed) {
     return refused(
-      'A FlatGeobuf file holds geometries all with heights or all without, and this dataset has both.',
-      'Filter the rows to geometries all with or all without heights, or export as GeoJSON, which holds any mix.',
+      tx`A FlatGeobuf file holds geometries all with heights or all without, and this dataset has both.`,
+      tx`Filter the rows to geometries all with or all without heights, or export as GeoJSON, which holds any mix.`,
     );
   }
   const geometries = (n: number) => `${n} geometr${n > 1 ? 'ies' : 'y'}`;
@@ -297,31 +303,31 @@ function flatgeobufPlan(view: View, crs: Detection<CrsRef> | null): ExportPlan {
 
 function geopackagePlan(view: View, crs: Detection<CrsRef> | null): ExportPlan {
   const base = { profile: 'geopackage' as const, substitutions: [], dataFiles: [] };
-  const refused = (reason: string, fix: string): ExportPlan => ({ ...base, available: false, reason, fix });
+  const refused = (reason: Msg, fix: Msg): ExportPlan => ({ ...base, available: false, reason, fix });
   const code = knownCrs(crs);
   const source: ShapeSource | null = shapeSource(view, code);
   if (source === null) {
     return refused(
-      'The dataset has no geometry column and no coordinate columns (longitude and latitude, or easting and northing).',
-      'Set the coordinate roles on the coordinate columns, or export as CSV or Excel.',
+      tx`The dataset has no geometry column and no coordinate columns (longitude and latitude, or easting and northing).`,
+      tx`Set the coordinate roles on the coordinate columns, or export as CSV or Excel.`,
     );
   }
   if (code === null) {
     return refused(
-      'The coordinate reference system of the data is not known, and a GeoPackage records it.',
-      'Set the coordinate reference system of the dataset first.',
+      tx`The coordinate reference system of the data is not known, and a GeoPackage records it.`,
+      tx`Set the coordinate reference system of the dataset first.`,
     );
   }
   if (gpkgSrs(code) === null) {
     return refused(
-      `A GeoPackage describes its coordinate reference system in Well-Known Text, and Tracewell has no description of ${code}.`,
-      'Export as FlatGeobuf, which records the EPSG code alone, or transform the coordinates to a listed coordinate reference system first (Data › Transform coordinates).',
+      tx`A GeoPackage describes its coordinate reference system in Well-Known Text, and Tracewell has no description of ${code}.`,
+      tx`Export as FlatGeobuf, which records the EPSG code alone, or transform the coordinates to a listed coordinate reference system first (Data › Transform coordinates).`,
     );
   }
   const attributes = gpkgAttributes(view, source);
   const headers = attributes.map((c) => headerFor(c));
   const problem = gpkgNameProblem(headers);
-  if (problem !== null) return refused(problem, 'Rename one of the columns first.');
+  if (problem !== null) return refused(problem, tx`Rename one of the columns first.`);
   const a = analyseGpkg(view, source);
   const geometries = (n: number) => `${n} geometr${n > 1 ? 'ies' : 'y'}`;
   const substitutions: Substitution[] = [];
@@ -373,16 +379,19 @@ function kmlPlan(view: View, crs: Detection<CrsRef> | null): ExportPlan {
     return {
       ...base,
       available: false,
-      reason: 'The dataset has no geometry column and no latitude and longitude columns.',
-      fix: 'Set the latitude and longitude roles on the coordinate columns, or export as CSV or Excel.',
+      reason: tx`The dataset has no geometry column and no latitude and longitude columns.`,
+      fix: tx`Set the latitude and longitude roles on the coordinate columns, or export as CSV or Excel.`,
     };
   }
   if (crs === null || !WGS84.has(crs.value.code)) {
     return {
       ...base,
       available: false,
-      reason: `KML holds WGS 84 longitude and latitude; this dataset is in ${crs?.value.code ?? 'an undeclared coordinate system'}.`,
-      fix: 'Transform the coordinates to EPSG:4326 first (Data › Transform coordinates), or export as a Shapefile, which keeps the coordinate reference system of the data.',
+      reason:
+        crs === null
+          ? tx`KML holds WGS 84 longitude and latitude; this dataset is in an undeclared coordinate system.`
+          : tx`KML holds WGS 84 longitude and latitude; this dataset is in ${crs.value.code}.`,
+      fix: tx`Transform the coordinates to EPSG:4326 first (Data › Transform coordinates), or export as a Shapefile, which keeps the coordinate reference system of the data.`,
     };
   }
   const attributes = kmlAttributes(view, source);
@@ -479,8 +488,8 @@ export function profileStatuses(view: View, crs: Detection<CrsRef> | null): Expo
     return {
       profile,
       available: plan.available,
-      ...(plan.reason === undefined ? {} : { reason: plan.reason }),
-      ...(plan.fix === undefined ? {} : { fix: plan.fix }),
+      ...(plan.reason === undefined ? {} : { reason: plan.reason.text, reasonText: templateOf(plan.reason) }),
+      ...(plan.fix === undefined ? {} : { fix: plan.fix.text, fixText: templateOf(plan.fix) }),
       substitutions: plan.substitutions,
     };
   });

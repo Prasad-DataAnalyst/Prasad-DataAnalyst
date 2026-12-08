@@ -114,6 +114,8 @@ test('an engine’s refusal shows in the language chosen, with the values as the
   await expect(banner.locator('strong')).toHaveText('["abc" îîš ñööţ áá ṽááļîîð number ṽááļûûéé ƒööŕ Pressure.]');
   await expect(banner.locator('strong + div')).toHaveText('[ÉÉñţééŕ áá ñûûɱƀééŕ šûûçĥ ááš 1205.3.]');
   await expect(cell).not.toHaveClass(/tw-cell-edited/);
+  // A row's place in the file is the engine's text too: translated, with its line number as written.
+  await expect(page.locator('.tw-grid-rowhead').first()).toHaveAttribute('title', '[ļîîñéé 2]');
 });
 
 test('a right-to-left language mirrors the frame, its keys follow the eye, and numbers stay left to right', async ({

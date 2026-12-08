@@ -214,7 +214,11 @@ export function JobsPanel(p: { engine: EngineClient }): React.JSX.Element {
                     <Progress
                       done={j.progress?.done ?? 0}
                       {...(j.progress?.total === undefined ? {} : { total: j.progress.total })}
-                      label={j.progress?.phase ?? t('Waiting')}
+                      label={
+                        j.progress?.phase === undefined
+                          ? t('Waiting')
+                          : engineText(j.progress.phase, j.progress.phaseText, t)
+                      }
                     />
                   ) : (
                     ''

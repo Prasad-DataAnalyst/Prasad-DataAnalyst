@@ -6,7 +6,7 @@
 import { useState } from 'react';
 import type { EngineClient } from '@tw/engine-api';
 import type { DatasetId, ExportProfileId, ExportProfileStatus, ExportResult } from '@tw/model';
-import { msg, useJob, useT, useWorkbench, type CentreViewProps, type Translate } from '@tw/ui-shell';
+import { engineText, msg, useJob, useT, useWorkbench, type CentreViewProps, type Translate } from '@tw/ui-shell';
 import { ErrorNote, Progress, downloadBytes, formatBytes } from './common';
 import { attempt, datasetFor, useEngineQuery, useProject } from './hooks';
 import { exportKey, useViews, views } from './store';
@@ -140,8 +140,8 @@ function ExportCard(p: {
       <p className="tw-card-text">{profile.description}</p>
       {!status.available && (
         <div className="tw-error-note" role="note">
-          <strong>{status.reason}</strong>
-          {status.fix !== undefined && <div>{status.fix}</div>}
+          <strong>{engineText(status.reason ?? '', status.reasonText, t)}</strong>
+          {status.fix !== undefined && <div>{engineText(status.fix, status.fixText, t)}</div>}
         </div>
       )}
       {status.substitutions.map((s, i) => (
@@ -184,7 +184,11 @@ function ExportCard(p: {
           <Progress
             done={job.progress?.done ?? 0}
             {...(job.progress?.total === undefined ? {} : { total: job.progress.total })}
-            label={job.progress?.phase ?? t('Starting')}
+            label={
+              job.progress?.phase === undefined
+                ? t('Starting')
+                : engineText(job.progress.phase, job.progress.phaseText, t)
+            }
           />
         )}
         {job.state === 'failed' && <ErrorNote error={job.error} />}

@@ -7,7 +7,7 @@ use crate::canonical::sha256_hex;
 use crate::checks::{Change, CheckCtx, Col, summarize};
 use crate::csv::Note;
 use crate::detect::geometry_column_of;
-use crate::error::{EngineError, Result};
+use crate::error::{EngineError, Result, Text};
 use crate::framing::{Incoming, write_message};
 use crate::import::{
     EXCEPTIONS_SUFFIX, ImportPlan, import_plan, import_source, quote_ident, quote_text,
@@ -244,6 +244,13 @@ fn sheet_ref(name: &str) -> String {
 /// key "rate"' for JSON, 'row 4, column "rate"' for Parquet and 'feature 7, property "rate"' or
 /// 'feature 7, geometry' for GeoJSON, columns named as the file names them.
 fn locator(spec: &Value, loc: i64, column: Option<&Value>) -> String {
+    locator_text(spec, loc, column).text
+}
+
+/// The locator with its template and values, for the interface to translate (locatorText). A
+/// workbook cell's reference, such as Sheet1!C17, reads the same in every language and is its own
+/// value.
+fn locator_text(spec: &Value, loc: i64, column: Option<&Value>) -> crate::error::Text {
     let source_name = |c: &Value| {
         c["sourceHeader"][0]
             .as_str()
@@ -251,14 +258,9 @@ fn locator(spec: &Value, loc: i64, column: Option<&Value>) -> String {
             .unwrap_or("")
             .to_string()
     };
-    let json_at = || {
-        let unit = if spec["options"]["json"]["layout"] == "lines" {
-            "line"
-        } else {
-            "record"
-        };
-        format!("{unit} {loc}")
-    };
+    let quoted = |c: &Value| serde_json::to_string(&source_name(c)).unwrap_or_default();
+    let is_geometry =
+        |c: &Value| c["id"].as_str().is_some() && c["id"].as_str() == geometry_column_of(spec);
     let sheet = || {
         sheet_ref(
             spec["options"]["xlsx"]["sheet"]
@@ -266,93 +268,72 @@ fn locator(spec: &Value, loc: i64, column: Option<&Value>) -> String {
                 .unwrap_or("Sheet1"),
         )
     };
+    let lines = spec["options"]["json"]["layout"] == "lines";
     match (spec["options"]["format"].as_str(), column) {
-        (Some("xlsx"), None) => format!("{} row {loc}", sheet()),
-        (Some("xlsx"), Some(c)) => format!(
+        (Some("xlsx"), None) => tx!("{} row {}", sheet(), loc),
+        (Some("xlsx"), Some(c)) => crate::error::Text::verbatim(format!(
             "{}!{}{loc}",
             sheet(),
             crate::xlsx::column_name(c["sourceIndex"].as_u64().unwrap_or(0) as u32)
-        ),
-        (Some("json"), None) => json_at(),
-        (Some("json"), Some(c)) => format!(
-            "{}, key {}",
-            json_at(),
-            serde_json::to_string(&source_name(c)).unwrap_or_default()
-        ),
-        (Some("parquet"), None) => format!("row {loc}"),
-        (Some("parquet"), Some(c)) => format!(
-            "row {loc}, column {}",
-            serde_json::to_string(&source_name(c)).unwrap_or_default()
-        ),
+        )),
+        (Some("json"), None) if lines => tx!("line {}", loc),
+        (Some("json"), None) => tx!("record {}", loc),
+        (Some("json"), Some(c)) if lines => tx!("line {}, key {}", loc, quoted(c)),
+        (Some("json"), Some(c)) => tx!("record {}, key {}", loc, quoted(c)),
+        (Some("parquet"), None) => tx!("row {}", loc),
+        (Some("parquet"), Some(c)) => tx!("row {}, column {}", loc, quoted(c)),
         (Some("geotiff"), c) => {
             let loc = loc.max(0) as u64;
-            let at = format!(
-                "cell at row {}, column {}",
-                loc / crate::geotiff::GEOTIFF_ROW_STRIDE,
-                loc % crate::geotiff::GEOTIFF_ROW_STRIDE
-            );
+            let row = loc / crate::geotiff::GEOTIFF_ROW_STRIDE;
+            let col = loc % crate::geotiff::GEOTIFF_ROW_STRIDE;
             match c.map(source_name) {
-                None => at,
+                None => tx!("cell at row {}, column {}", row, col),
                 // A band by number, else what the reader computed (row, column, coordinates).
                 Some(name) => match name
                     .strip_prefix("band_")
                     .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
                 {
-                    Some(n) => format!("{at}, band {n}"),
-                    None => format!("{at}, {name}"),
+                    Some(n) => tx!("cell at row {}, column {}, band {}", row, col, n),
+                    None => tx!("cell at row {}, column {}, {}", row, col, name),
                 },
             }
         }
-        (Some("geopackage"), None) => format!("feature {loc}"),
-        (Some("geopackage"), Some(c)) => {
-            if c["id"].as_str().is_some() && c["id"].as_str() == geometry_column_of(spec) {
-                format!("feature {loc}, geometry")
-            } else {
-                format!(
-                    "feature {loc}, field {}",
-                    serde_json::to_string(&source_name(c)).unwrap_or_default()
-                )
-            }
+        (Some("geopackage"), None) => tx!("feature {}", loc),
+        (Some("geopackage"), Some(c)) if is_geometry(c) => tx!("feature {}, geometry", loc),
+        (Some("geopackage"), Some(c)) => tx!("feature {}, field {}", loc, quoted(c)),
+        (Some("shapefile"), None) => tx!("record {}", loc),
+        (Some("shapefile"), Some(c)) if is_geometry(c) => tx!("record {}, geometry", loc),
+        (Some("shapefile"), Some(c)) => tx!("record {}, field {}", loc, quoted(c)),
+        (Some("kml"), None) => tx!("placemark {}", loc),
+        (Some("kml"), Some(c)) if is_geometry(c) => tx!("placemark {}, geometry", loc),
+        (Some("kml"), Some(c)) => tx!("placemark {}, field {}", loc, quoted(c)),
+        (Some("geojson" | "flatgeobuf"), None) => tx!("feature {}", loc),
+        (Some("geojson" | "flatgeobuf"), Some(c)) if is_geometry(c) => {
+            tx!("feature {}, geometry", loc)
         }
-        (Some("shapefile"), None) => format!("record {loc}"),
-        (Some("shapefile"), Some(c)) => {
-            if c["id"].as_str().is_some() && c["id"].as_str() == geometry_column_of(spec) {
-                format!("record {loc}, geometry")
-            } else {
-                format!(
-                    "record {loc}, field {}",
-                    serde_json::to_string(&source_name(c)).unwrap_or_default()
-                )
-            }
-        }
-        (Some("kml"), None) => format!("placemark {loc}"),
-        (Some("kml"), Some(c)) => {
-            if c["id"].as_str().is_some() && c["id"].as_str() == geometry_column_of(spec) {
-                format!("placemark {loc}, geometry")
-            } else {
-                format!(
-                    "placemark {loc}, field {}",
-                    serde_json::to_string(&source_name(c)).unwrap_or_default()
-                )
-            }
-        }
-        (Some("geojson" | "flatgeobuf"), None) => format!("feature {loc}"),
         (Some("geojson" | "flatgeobuf"), Some(c)) => {
-            if c["id"].as_str().is_some() && c["id"].as_str() == geometry_column_of(spec) {
-                format!("feature {loc}, geometry")
-            } else {
-                format!(
-                    "feature {loc}, property {}",
-                    serde_json::to_string(&source_name(c)).unwrap_or_default()
-                )
-            }
+            tx!("feature {}, property {}", loc, quoted(c))
         }
-        (_, None) => format!("line {loc}"),
-        (_, Some(c)) => format!(
-            "line {loc}, field {}",
+        (_, None) => tx!("line {}", loc),
+        (_, Some(c)) => tx!(
+            "line {}, field {}",
+            loc,
             c["sourceIndex"].as_u64().unwrap_or(0) + 1
         ),
     }
+}
+
+/// A job's progress (JobProgress): its phase in English and, beside it, its template and values
+/// (`phase`, `phaseText`), the work done, the total when known, and the unit.
+fn job_progress(phase: &Text, done: u64, total: Option<u64>, unit: &str) -> Value {
+    let mut p = json!({});
+    phase.put(&mut p, "phase");
+    p["done"] = json!(done);
+    if let Some(total) = total {
+        p["total"] = json!(total);
+    }
+    p["unit"] = json!(unit);
+    p
 }
 
 /// Columns as an export or a digest takes them.
@@ -1033,7 +1014,7 @@ impl Engine {
         q: &Value,
         visit: &mut dyn FnMut(i64, crate::json::J) -> Result<()>,
     ) -> Result<(String, u64, Value)> {
-        use crate::steps::{Coordinates, coordinate_source, pair_name};
+        use crate::steps::{Coordinates, coordinate_source};
         let d = self.dataset(&q["datasetId"])?;
         let stage = q["stage"].as_str().unwrap_or("");
         if stage != "working" && stage != "output" {
@@ -1060,7 +1041,11 @@ impl Engine {
         };
         let crs = places.code().filter(|c| *c != "unknown").map(String::from);
         let id = d.id.clone();
-        let nothing = |reason: String, fix: &str| {
+        // Why nothing can be placed, and the fix, each with its template beside it (walkPlaces).
+        let nothing = |reason: Text, fix: Text| {
+            let mut unplaced = json!({});
+            reason.put(&mut unplaced, "reason");
+            fix.put(&mut unplaced, "fix");
             Ok((
                 id.clone(),
                 rows,
@@ -1068,30 +1053,43 @@ impl Engine {
                     "crs": crs,
                     "source": null,
                     "transformed": false,
-                    "unplaced": { "reason": reason, "fix": fix },
+                    "unplaced": unplaced,
                 }),
             ))
         };
         let Some(code) = crs.as_deref() else {
             return nothing(
-                "The coordinate reference system of the data is not known, so its rows cannot be placed on the map.".into(),
-                "Set the coordinate reference system of the dataset first.",
+                tx!(
+                    "The coordinate reference system of the data is not known, so its rows cannot be placed on the map."
+                ),
+                tx!("Set the coordinate reference system of the dataset first."),
             );
         };
         let Some(t) = crate::geodesy::Transformer::new(code, "EPSG:4326") else {
             return nothing(
-                format!("{code} is not a coordinate reference system this edition can transform."),
-                "Choose a listed coordinate reference system.",
+                tx!(
+                    "{} is not a coordinate reference system this edition can transform.",
+                    code
+                ),
+                tx!("Choose a listed coordinate reference system."),
             );
         };
         let Some(src) = coordinate_source(cols, &places, t.from.geographic) else {
-            let pair = pair_name(t.from.geographic);
-            return nothing(
-                format!(
-                    "The data has no geometry column and no numeric {pair} columns, so its rows cannot be placed on the map."
-                ),
-                &format!("Set the {pair} roles on the coordinate columns first."),
-            );
+            return if t.from.geographic {
+                nothing(
+                    tx!(
+                        "The data has no geometry column and no numeric latitude and longitude columns, so its rows cannot be placed on the map."
+                    ),
+                    tx!("Set the latitude and longitude roles on the coordinate columns first."),
+                )
+            } else {
+                nothing(
+                    tx!(
+                        "The data has no geometry column and no numeric easting and northing columns, so its rows cannot be placed on the map."
+                    ),
+                    tx!("Set the easting and northing roles on the coordinate columns first."),
+                )
+            };
         };
         let (select, source) = match &src {
             Coordinates::Geometry(g) => (quote_ident(g.id()), json!({ "geometry": g.id() })),
@@ -1558,9 +1556,11 @@ impl Engine {
                 cells.push(Self::cell(row, j + 2, *kind)?);
             }
             if resampled {
+                let at = tx!("row {} of the resample", rid + 1);
                 out.push(json!({
                     "rowId": rid,
-                    "locator": format!("row {} of the resample", rid + 1),
+                    "locator": at.text,
+                    "locatorText": at.json(),
                     "cells": cells,
                     "edited": vec![false; cols.len()],
                     "issue": vec![Value::Null; cols.len()],
@@ -1592,9 +1592,11 @@ impl Engine {
                         .map_or(Value::Null, |s| json!(s))
                 })
                 .collect();
+            let at = locator_text(&d.spec, loc, None);
             out.push(json!({
                 "rowId": rid,
-                "locator": locator(&d.spec, loc, None),
+                "locator": at.text,
+                "locatorText": at.json(),
                 "cells": cells,
                 "edited": cols.iter().zip(&roots).map(|((id, _, _), root)| d.edits.contains_key(&(id.clone(), r)) || d.edits.contains_key(&(root.clone(), r))).collect::<Vec<_>>(),
                 "issue": issue,
@@ -1873,14 +1875,15 @@ impl Engine {
                     ),
                     None => (Value::Null, Value::Null),
                 };
-                let locator = locator(&d.spec, loc, plan.as_ref());
+                let at = locator_text(&d.spec, loc, plan.as_ref());
                 items.push(json!({
                     "issueId": id,
                     "rowId": rid,
                     "columnId": first,
                     "value": value,
                     "raw": raw,
-                    "locator": locator,
+                    "locator": at.text,
+                    "locatorText": at.json(),
                     "state": occurrence_state(st, &d.excluded, rid as u64),
                     "decidedBy": match occurrence_state(st, &d.excluded, rid as u64) {
                         "excluded" => json!(d.excluded_by(rid as u64)),
@@ -5310,6 +5313,7 @@ impl Engine {
             .and_then(|o| o["name"].as_str())
             .or(d.spec["fileName"].as_str())
             .unwrap_or_default();
+        let at = locator_text(&d.spec, loc, Some(&plan));
         Ok(json!({
             "datasetId": d.id,
             "rowId": r,
@@ -5317,7 +5321,8 @@ impl Engine {
             "source": {
                 "fileId": file_id,
                 "fileName": file_name,
-                "locator": locator(&d.spec, loc, Some(&plan)),
+                "locator": at.text,
+                "locatorText": at.json(),
                 "rawText": raw_text,
             },
             "parse": {
@@ -6048,8 +6053,12 @@ pub fn run_checks(shared: &Arc<Shared>, dataset: &Value) -> Result<Value> {
                 return;
             }
             last = Instant::now();
-            let p =
-                json!({ "phase": "Running checks", "done": done, "total": total, "unit": "items" });
+            let p = job_progress(
+                &tx!("Running checks"),
+                done as u64,
+                Some(total as u64),
+                "items",
+            );
             if let Ok(mut e) = progress_shared.engine.lock() {
                 e.jobs.insert(
                     progress_job.clone(),
@@ -6253,8 +6262,8 @@ pub fn export_data(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
     std::thread::spawn(move || {
         let progress_shared = shared.clone();
         let progress_job = job_id.clone();
-        let mut progress = move |phase: &str, done: u64| {
-            let p = json!({ "phase": phase, "done": done, "total": 4, "unit": "items" });
+        let mut progress = move |phase: &Text, done: u64| {
+            let p = job_progress(phase, done, Some(4), "items");
             if let Ok(mut e) = progress_shared.engine.lock() {
                 e.jobs.insert(
                     progress_job.clone(),
@@ -6474,12 +6483,12 @@ pub fn save_project(shared: &Arc<Shared>, target: &Value) -> Result<Value> {
         let progress_shared = shared.clone();
         let progress_job = job_id.clone();
         let mut last = Instant::now();
-        let mut progress = move |phase: &str, done: u64| {
+        let mut progress = move |phase: &Text, done: u64| {
             if last.elapsed().as_millis() < 100 {
                 return;
             }
             last = Instant::now();
-            let p = json!({ "phase": phase, "done": done, "unit": "bytes" });
+            let p = job_progress(phase, done, None, "bytes");
             if let Ok(mut e) = progress_shared.engine.lock() {
                 e.jobs.insert(
                     progress_job.clone(),
@@ -6502,7 +6511,7 @@ pub fn save_project(shared: &Arc<Shared>, target: &Value) -> Result<Value> {
         let outcome = (|| -> Result<Value> {
             let mut digests = Vec::new();
             for d in &datasets {
-                progress("Computing the dataset digests", 0);
+                progress(&tx!("Computing the dataset digests"), 0);
                 let sha = crate::export::dataset_digest(
                     &conn, &d.view, d.edited, &d.columns, d.visible, threads,
                 )?;
@@ -6521,7 +6530,7 @@ pub fn save_project(shared: &Arc<Shared>, target: &Value) -> Result<Value> {
             }
             // Checked before the save is recorded, so a changed original leaves no save behind.
             for (info, source) in &originals {
-                progress("Checking the original files", 0);
+                progress(&tx!("Checking the original files"), 0);
                 let place = match source {
                     crate::project::OriginalSource::File(path) => path.display().to_string(),
                     crate::project::OriginalSource::Entry { archive, .. } => {
@@ -6925,6 +6934,7 @@ pub fn import_file(shared: &Arc<Shared>, msg: &Incoming, file: &Value, o: &Value
     let workdir = engine.workdir.join(&project_id);
     let threads = engine.threads;
     let total = std::fs::metadata(&path)?.len();
+    let phase = tx!("Importing {}", name);
     drop(engine);
 
     let shared = shared.clone();
@@ -6938,7 +6948,7 @@ pub fn import_file(shared: &Arc<Shared>, msg: &Incoming, file: &Value, o: &Value
                 return;
             }
             last = Instant::now();
-            let p = json!({ "phase": "Importing", "done": bytes.min(total), "total": total, "unit": "bytes" });
+            let p = job_progress(&phase, bytes.min(total), Some(total), "bytes");
             if let Ok(mut e) = progress_shared.engine.lock() {
                 e.jobs.insert(
                     progress_job.clone(),
@@ -7304,7 +7314,7 @@ impl Reopen<'_> {
         log: &AuditLog,
         read: &crate::project::TwpRead,
         manifest: &Value,
-        progress: &mut dyn FnMut(&str, u64),
+        progress: &mut dyn FnMut(&Text, u64),
     ) -> Result<Replayed> {
         let mut out = Replayed::default();
         for e in log.entries() {
@@ -7325,14 +7335,14 @@ impl Reopen<'_> {
                     Ok(())
                 }
                 "source.add" => {
-                    progress("Restoring the datasets", 0);
+                    progress(&tx!("Restoring the datasets"), 0);
                     self.source_add(p, read, manifest, e, progress)
                         .map(|cached| {
                             if cached {
                                 out.from_cache += 1;
                             }
                             if let Some(d) = p.datasets.last() {
-                                progress("Restoring the saved check results", 0);
+                                progress(&tx!("Restoring the saved check results"), 0);
                                 if let Some((after, issues)) = self.load_issues(read, manifest, d) {
                                     self.issue_caches
                                         .insert(d.id.clone(), (after, Some(issues)));
@@ -7430,7 +7440,7 @@ impl Reopen<'_> {
         read: &crate::project::TwpRead,
         manifest: &Value,
         e: &Value,
-        progress: &mut dyn FnMut(&str, u64),
+        progress: &mut dyn FnMut(&Text, u64),
     ) -> Result<bool> {
         let dataset_id = e["target"]["datasetId"].as_str().unwrap_or("").to_string();
         let seq = e["seq"].as_u64().unwrap_or(0);
@@ -7526,6 +7536,7 @@ impl Reopen<'_> {
                     }
                 };
                 let job = format!("open_{dataset_id}");
+                let again = tx!("Importing the original files again");
                 let imported = import_source(
                     self.conn,
                     &path,
@@ -7534,7 +7545,7 @@ impl Reopen<'_> {
                     &dir,
                     self.threads,
                     self.cancel,
-                    &mut |n| progress("Importing the original files again", n),
+                    &mut |n| progress(&again, n),
                 )?;
                 self.conn.execute_batch(&format!(
                     "DROP VIEW IF EXISTS {}; DROP VIEW IF EXISTS {};",
@@ -7646,7 +7657,7 @@ impl Reopen<'_> {
         &self,
         p: &mut Project,
         e: &Value,
-        progress: &mut dyn FnMut(&str, u64),
+        progress: &mut dyn FnMut(&Text, u64),
     ) -> Result<CheckReplay> {
         let with = run_with(p);
         let seq = e["seq"].as_u64().unwrap_or(0);
@@ -7663,7 +7674,7 @@ impl Reopen<'_> {
         if self.cached(id, seq) {
             return Ok(CheckReplay::Superseded);
         }
-        progress("Running the recorded checks", 0);
+        progress(&tx!("Running the recorded checks"), 0);
         let drafts = check_drafts(self.conn, d, &with, self.cancel)?;
         let rows = d.row_count;
         merge_check_run(&mut d.issues, drafts, seq, rows);
@@ -7696,12 +7707,12 @@ pub fn open_project(shared: &Arc<Shared>, msg: &Incoming, file: &Value) -> Resul
         let progress_shared = shared.clone();
         let progress_job = job_id.clone();
         let mut last = Instant::now();
-        let mut progress = move |phase: &str, done: u64| {
+        let mut progress = move |phase: &Text, done: u64| {
             if last.elapsed().as_millis() < 100 {
                 return;
             }
             last = Instant::now();
-            let p = json!({ "phase": phase, "done": done, "unit": "bytes" });
+            let p = job_progress(phase, done, None, "bytes");
             if let Ok(mut e) = progress_shared.engine.lock() {
                 e.jobs.insert(
                     progress_job.clone(),
@@ -7838,7 +7849,7 @@ pub fn open_project(shared: &Arc<Shared>, msg: &Incoming, file: &Value) -> Resul
                         ));
                         continue;
                     };
-                    progress("Comparing the dataset digests", 0);
+                    progress(&tx!("Comparing the dataset digests"), 0);
                     let stages = d.stages()?;
                     let working = crate::export::dataset_digest(
                         &conn,

@@ -4,7 +4,7 @@
  * "rate"' for JSON ('line 13, key "rate"' for JSON Lines), 'row 12, column "rate"' for Parquet and
  * 'cell at row 4, column 7, band 1' for a GeoTIFF (the row and column come from the locator).
  */
-import type { ColumnSchema, TableSchema } from '@tw/model';
+import { tx, type ColumnSchema, type Msg, type TableSchema } from '@tw/model';
 
 /** 0 -> 'A', 25 -> 'Z', 26 -> 'AA', 51 -> 'AZ' (bijective base 26, as spreadsheets number columns). */
 export function columnLetters(index: number): string {
@@ -28,58 +28,76 @@ function sheetRef(name: string): string {
  * `sourceIndex` is read as its 0-based sheet column, and `srcLoc` is the 1-based sheet row.
  */
 export function locator(schema: TableSchema, srcLoc: number, column?: ColumnSchema): string {
+  return locatorText(schema, srcLoc, column).text;
+}
+
+/**
+ * The locator with its template and values, for the interface to translate (UI-09, D-29). A
+ * workbook cell's reference, such as Sheet1!C17, reads the same in every language and is its own
+ * value.
+ */
+export function locatorText(schema: TableSchema, srcLoc: number, column?: ColumnSchema): Msg {
   switch (schema.source.format) {
     case 'csv':
     case 'tsv':
-      return column === undefined ? `line ${srcLoc}` : `line ${srcLoc}, field ${column.sourceIndex + 1}`;
+      return column === undefined ? tx`line ${srcLoc}` : tx`line ${srcLoc}, field ${column.sourceIndex + 1}`;
     case 'xlsx': {
       const sheet = sheetRef(schema.source.sheet ?? 'Sheet1');
-      return column === undefined ? `${sheet} row ${srcLoc}` : `${sheet}!${columnLetters(column.sourceIndex)}${srcLoc}`;
+      return column === undefined
+        ? tx`${sheet} row ${srcLoc}`
+        : verbatim(`${sheet}!${columnLetters(column.sourceIndex)}${srcLoc}`);
     }
     case 'geojson':
     case 'flatgeobuf':
-      return column === undefined ? `feature ${srcLoc}` : `feature ${srcLoc}, ${geoJsonMember(schema, column)}`;
+      if (column === undefined) return tx`feature ${srcLoc}`;
+      return column.id === schema.geometryColumn
+        ? tx`feature ${srcLoc}, geometry`
+        : tx`feature ${srcLoc}, property ${JSON.stringify(sourceName(column))}`;
     case 'geopackage':
-      return column === undefined
-        ? `feature ${srcLoc}`
-        : `feature ${srcLoc}, ${column.id === schema.geometryColumn ? 'geometry' : `field ${JSON.stringify(sourceName(column))}`}`;
+      if (column === undefined) return tx`feature ${srcLoc}`;
+      return column.id === schema.geometryColumn
+        ? tx`feature ${srcLoc}, geometry`
+        : tx`feature ${srcLoc}, field ${JSON.stringify(sourceName(column))}`;
     case 'shapefile':
-      return column === undefined
-        ? `record ${srcLoc}`
-        : `record ${srcLoc}, ${column.id === schema.geometryColumn ? 'geometry' : `field ${JSON.stringify(sourceName(column))}`}`;
+      if (column === undefined) return tx`record ${srcLoc}`;
+      return column.id === schema.geometryColumn
+        ? tx`record ${srcLoc}, geometry`
+        : tx`record ${srcLoc}, field ${JSON.stringify(sourceName(column))}`;
     case 'kml':
-      return column === undefined
-        ? `placemark ${srcLoc}`
-        : `placemark ${srcLoc}, ${column.id === schema.geometryColumn ? 'geometry' : `field ${JSON.stringify(sourceName(column))}`}`;
+      if (column === undefined) return tx`placemark ${srcLoc}`;
+      return column.id === schema.geometryColumn
+        ? tx`placemark ${srcLoc}, geometry`
+        : tx`placemark ${srcLoc}, field ${JSON.stringify(sourceName(column))}`;
     case 'json': {
-      const at = `${schema.source.layout === 'lines' ? 'line' : 'record'} ${srcLoc}`;
-      return column === undefined ? at : `${at}, key ${JSON.stringify(sourceName(column))}`;
+      const key = column === undefined ? null : JSON.stringify(sourceName(column));
+      if (schema.source.layout === 'lines') return key === null ? tx`line ${srcLoc}` : tx`line ${srcLoc}, key ${key}`;
+      return key === null ? tx`record ${srcLoc}` : tx`record ${srcLoc}, key ${key}`;
     }
     case 'parquet':
-      return column === undefined ? `row ${srcLoc}` : `row ${srcLoc}, column ${JSON.stringify(sourceName(column))}`;
+      return column === undefined ? tx`row ${srcLoc}` : tx`row ${srcLoc}, column ${JSON.stringify(sourceName(column))}`;
     case 'geotiff': {
-      const at = `cell at row ${Math.floor(srcLoc / GEOTIFF_ROW_STRIDE)}, column ${srcLoc % GEOTIFF_ROW_STRIDE}`;
-      return column === undefined ? at : `${at}, ${geoTiffField(column)}`;
+      const row = Math.floor(srcLoc / GEOTIFF_ROW_STRIDE);
+      const col = srcLoc % GEOTIFF_ROW_STRIDE;
+      if (column === undefined) return tx`cell at row ${row}, column ${col}`;
+      // A band by number, else what the reader computed (row, column, coordinates).
+      const name = sourceName(column);
+      const band = /^band_(\d+)$/.exec(name)?.[1];
+      return band === undefined
+        ? tx`cell at row ${row}, column ${col}, ${name}`
+        : tx`cell at row ${row}, column ${col}, band ${band}`;
     }
   }
+}
+
+/** A text that reads the same in every language: its own template's only value. */
+function verbatim(text: string): Msg {
+  return { text, template: '{0}', values: [text] };
 }
 
 /** A GeoTIFF cell's locator is its row times this, plus its column. */
 const GEOTIFF_ROW_STRIDE = 65_536;
 
-/** A GeoTIFF column: a band by number, else what the reader computed (row, column, coordinates). */
-function geoTiffField(column: ColumnSchema): string {
-  const name = sourceName(column);
-  const band = /^band_(\d+)$/.exec(name);
-  return band === null ? name : `band ${band[1]}`;
-}
-
 /** The column's name in the source file, before any renaming. */
 function sourceName(column: ColumnSchema): string {
   return column.sourceHeader[0] ?? column.name;
-}
-
-function geoJsonMember(schema: TableSchema, column: ColumnSchema): string {
-  if (column.id === schema.geometryColumn) return 'geometry';
-  return `property ${JSON.stringify(sourceName(column))}`;
 }

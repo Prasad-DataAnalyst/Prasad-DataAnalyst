@@ -9,7 +9,16 @@
  * or all without heights. Outer rings are written clockwise and holes anticlockwise, as the format
  * requires; a reader groups each outer ring with the holes after it.
  */
-import { isGeometryCell, type CellValue, type ColumnId, type ColumnSchema, type Geometry } from '@tw/model';
+import {
+  isGeometryCell,
+  joinTexts,
+  tx,
+  type CellValue,
+  type ColumnId,
+  type ColumnSchema,
+  type Geometry,
+  type Msg,
+} from '@tw/model';
 import { crsDefinition, isGeometry } from '@tw/geo';
 import type { View } from '@tw/table';
 import { exportable, textOf } from './values';
@@ -61,12 +70,12 @@ const FAMILY: Record<Geometry['type'], Family> = {
   GeometryCollection: 'collection',
 };
 
-const FAMILY_NAMES: Record<Family, string> = {
-  point: 'points',
-  multipoint: 'points',
-  line: 'lines',
-  polygon: 'polygons',
-  collection: 'geometry collections',
+const FAMILY_NAMES: Record<Family, Msg> = {
+  point: tx`points`,
+  multipoint: tx`points`,
+  line: tx`lines`,
+  polygon: tx`polygons`,
+  collection: tx`geometry collections`,
 };
 
 /** The geometry of a row as the source gives it, or null; `bad` when a value has no valid shape. */
@@ -113,7 +122,7 @@ export interface ShapeAnalysis {
   /** Rows whose geometry has no valid shape, written as null shapes. */
   bad: number;
   /** Why the shapes cannot be one Shapefile, or null. */
-  problem: string | null;
+  problem: Msg | null;
 }
 
 export function analyseShapes(view: View, source: ShapeSource): ShapeAnalysis {
@@ -127,12 +136,16 @@ export function analyseShapes(view: View, source: ShapeSource): ShapeAnalysis {
     families.add(FAMILY[g.type]);
     eachPosition(g, (p) => dims.add(p.length));
   }
-  const kinds = new Set([...families].map((f) => FAMILY_NAMES[f]));
-  let problem: string | null = null;
+  const kinds = new Map([...families].map((f) => [FAMILY_NAMES[f].text, FAMILY_NAMES[f]]));
+  let problem: Msg | null = null;
   if (families.has('collection') || kinds.size > 1) {
-    problem = `A Shapefile holds one kind of geometry, and this dataset has ${[...kinds].sort().join(' and ')}.`;
+    const listed = joinTexts(
+      [...kinds.keys()].sort().map((k) => kinds.get(k) as Msg),
+      'and',
+    );
+    problem = tx`A Shapefile holds one kind of geometry, and this dataset has ${listed}.`;
   } else if (dims.size > 1 || [...dims].some((d) => d > 3)) {
-    problem = 'A Shapefile holds geometries all with heights or all without, and this dataset has both.';
+    problem = tx`A Shapefile holds geometries all with heights or all without, and this dataset has both.`;
   }
   const z = dims.has(3) && dims.size === 1;
   const family = families.has('multipoint') ? 'multipoint' : ([...families][0] ?? 'point');

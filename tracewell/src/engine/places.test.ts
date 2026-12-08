@@ -57,9 +57,15 @@ describe('getPlaces', () => {
       value: { code: 'EPSG:3857', source: 'user' },
       reason: 'Web map coordinates',
     });
+    // The reason and the fix each carry their template, for the interface to translate.
     expect((await engine.getPlaces({ datasetId: id, stage: 'working' })).unplaced).toEqual({
       reason: 'EPSG:3857 is not a coordinate reference system this edition can transform.',
+      reasonText: {
+        template: '{0} is not a coordinate reference system this edition can transform.',
+        values: ['EPSG:3857'],
+      },
       fix: 'Choose a listed coordinate reference system.',
+      fixText: { template: 'Choose a listed coordinate reference system.', values: [] },
     });
   });
 

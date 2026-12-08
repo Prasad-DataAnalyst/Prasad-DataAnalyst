@@ -5,6 +5,7 @@
  * makes, and the layers of a basemap read from a PMTiles file.
  */
 import type { DensityGrid, Geometry, PlacesWindow, Predicate, RowId } from '@tw/model';
+import { engineText, t } from '@tw/ui-shell';
 
 /** [west, south, east, north] in degrees. */
 export type LonLatBox = [number, number, number, number];
@@ -228,10 +229,21 @@ export function boxFeature(box: LonLatBox): { type: 'Feature'; properties: objec
  * reason says to transform the coordinates first.
  */
 export function areaPredicate(p: PlacesWindow, box: LonLatBox): { predicate: Predicate } | { reason: string } {
-  if (p.source === null) return { reason: p.unplaced?.reason ?? 'The data has no coordinates to filter by.' };
+  if (p.source === null) {
+    const u = p.unplaced;
+    return { reason: u === null ? t('The data has no coordinates to filter by.') : engineText(u.reason, u.reasonText) };
+  }
   if (p.transformed) {
     return {
-      reason: `The data is in ${p.crs ?? 'another coordinate reference system'}, and a drawn area is in WGS 84 longitude and latitude. Transform the coordinates to EPSG:4326 first (Data › Transform coordinates).`,
+      reason:
+        p.crs === null
+          ? t(
+              'The data is in another coordinate reference system, and a drawn area is in WGS 84 longitude and latitude. Transform the coordinates to EPSG:4326 first (Data › Transform coordinates).',
+            )
+          : t(
+              'The data is in {crs}, and a drawn area is in WGS 84 longitude and latitude. Transform the coordinates to EPSG:4326 first (Data › Transform coordinates).',
+              { crs: p.crs },
+            ),
     };
   }
   return 'geometry' in p.source

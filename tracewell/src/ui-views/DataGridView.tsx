@@ -10,6 +10,7 @@ import type { EngineClient } from '@tw/engine-api';
 import type { CellValue, ColumnId, DatasetId, RowId, RowWindow, RowWindowColumn, Severity } from '@tw/model';
 import {
   cellTooltip,
+  engineText,
   formatCell,
   msg,
   roleOf,
@@ -251,7 +252,9 @@ function Grid(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX.Elem
     setEditing(null);
     pendingFocus.current = true;
     if (r === undefined || c === undefined || text === editText(r.cells[edit.col] ?? null)) return;
-    const why = await reason.ask(t('Edit {column}, {where}', { column: c.name, where: r.locator }));
+    const why = await reason.ask(
+      t('Edit {column}, {where}', { column: c.name, where: engineText(r.locator, r.locatorText, t) }),
+    );
     if (why === null) return;
     await attempt(() =>
       engine.decide({ kind: 'edit_cell', datasetId, rowId: r.rowId, columnId: c.id, value: { text }, reason: why }),
@@ -415,7 +418,12 @@ function Grid(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX.Elem
                   className="tw-grid-row"
                   style={{ gridTemplateColumns: template, transform: `translateY(${item.start}px)`, height: rowHeight }}
                 >
-                  <div role="rowheader" aria-colindex={1} className="tw-grid-rowhead" title={row?.locator}>
+                  <div
+                    role="rowheader"
+                    aria-colindex={1}
+                    className="tw-grid-rowhead"
+                    title={row === undefined ? undefined : engineText(row.locator, row.locatorText, t)}
+                  >
                     {row === undefined ? '' : row.rowId + 1}
                   </div>
                   {columns.map((c, j) => {

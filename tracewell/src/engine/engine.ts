@@ -12,6 +12,7 @@ import { blobSource, bytesSource, sha256Hex } from '@tw/io';
 import {
   EngineError,
   checkedProfile,
+  phaseFields,
   roleRefusal,
   schemas,
   signOffsOf,
@@ -405,12 +406,13 @@ export class LocalEngine implements EngineImpl {
     const name = this.fileName(file);
     return this.jobs.start('open', (ctx) =>
       this.exclusive(async () => {
-        ctx.progress({ phase: `Reading ${name}`, done: 0, unit: 'items' });
+        ctx.progress({ ...phaseFields(tx`Reading ${name}`), done: 0, unit: 'items' });
         const bytes = await this.readAll(file);
         const opened = await openProjectBytes(bytes, name, {
           memoryBudgetBytes: this.memoryBudgetBytes,
           signal: ctx.signal,
-          onProgress: (done, total) => ctx.progress({ phase: `Rebuilding ${name}`, done, total, unit: 'items' }),
+          onProgress: (done, total) =>
+            ctx.progress({ ...phaseFields(tx`Rebuilding ${name}`), done, total, unit: 'items' }),
         });
         ctx.checkCancelled();
         this.state = opened.state;
@@ -433,7 +435,7 @@ export class LocalEngine implements EngineImpl {
     return this.jobs.start('save', (ctx) =>
       this.exclusive(async () => {
         const state = this.writable();
-        ctx.progress({ phase: 'Writing the project file', done: 0, total: 2, unit: 'items' });
+        ctx.progress({ ...phaseFields(tx`Writing the project file`), done: 0, total: 2, unit: 'items' });
         const digests = datasetDigests(state);
         ctx.checkCancelled();
         const fileName = suggestedFileName(state.name);
@@ -444,7 +446,7 @@ export class LocalEngine implements EngineImpl {
           payload: asJson({ datasets: digests }),
         });
         const bytes = projectBytes(state, this.o.appVersion, digests);
-        ctx.progress({ phase: 'Writing the project file', done: 2, total: 2, unit: 'items' });
+        ctx.progress({ ...phaseFields(tx`Writing the project file`), done: 2, total: 2, unit: 'items' });
         const result: SaveResult = { fileName, size: bytes.byteLength, sha256: sha256Hex(bytes) };
         if (target?.kind === 'path') await this.fs().writeFile(target.path, bytes);
         else result.bytes = bytes;
@@ -523,7 +525,7 @@ export class LocalEngine implements EngineImpl {
     return this.jobs.start('import', (ctx) =>
       this.exclusive(async () => {
         const state = this.writable();
-        ctx.progress({ phase: `Reading ${name}`, done: 0, unit: 'bytes' });
+        ctx.progress({ ...phaseFields(tx`Reading ${name}`), done: 0, unit: 'bytes' });
         const bytes = await this.readAll(file);
         const src = bytesSource(bytes, name);
         const budget = { memoryBudgetBytes: this.memoryBudgetBytes };
@@ -552,7 +554,7 @@ export class LocalEngine implements EngineImpl {
         const outcome = await importSource(src, datasetId, spec, {
           signal: ctx.signal,
           memoryBudgetBytes: this.memoryBudgetBytes,
-          onProgress: (p) => ctx.progress({ ...p, phase: `Importing ${name}` }),
+          onProgress: (p) => ctx.progress({ ...p, ...phaseFields(tx`Importing ${name}`) }),
         });
         ctx.checkCancelled();
 
@@ -661,11 +663,12 @@ export class LocalEngine implements EngineImpl {
             tx`Start a new project or open one.`,
           );
         }
-        ctx.progress({ phase: `Recovering ${found.name}`, done: 0, unit: 'items' });
+        ctx.progress({ ...phaseFields(tx`Recovering ${found.name}`), done: 0, unit: 'items' });
         const opened = await openJournal(found, {
           memoryBudgetBytes: this.memoryBudgetBytes,
           signal: ctx.signal,
-          onProgress: (done, total) => ctx.progress({ phase: `Rebuilding ${found.name}`, done, total, unit: 'items' }),
+          onProgress: (done, total) =>
+            ctx.progress({ ...phaseFields(tx`Rebuilding ${found.name}`), done, total, unit: 'items' }),
         });
         ctx.checkCancelled();
         this.state = opened.state;
@@ -852,7 +855,7 @@ export class LocalEngine implements EngineImpl {
         for (const [i, input] of steps.entries()) {
           ctx.checkCancelled();
           ctx.progress({
-            phase: `Applying step ${i + 1} of ${steps.length}`,
+            ...phaseFields(tx`Applying step ${i + 1} of ${steps.length}`),
             done: i,
             total: steps.length,
             unit: 'items',
@@ -973,7 +976,7 @@ export class LocalEngine implements EngineImpl {
     ctx: { signal: AbortSignal; progress(p: JobProgress): void; checkCancelled(): void },
   ): Promise<{ drafts: IssueDraft[]; packs: RulePackRef[] }> {
     const drafts = await checkDrafts(state, ds, ctx.signal, (done, total) =>
-      ctx.progress({ phase: 'Running checks', done, total, unit: 'items' }),
+      ctx.progress({ ...phaseFields(tx`Running checks`), done, total, unit: 'items' }),
     );
     ctx.checkCancelled();
     const packs = packRefsOf(state, ds);
@@ -1178,9 +1181,9 @@ export class LocalEngine implements EngineImpl {
     this.project();
     return this.jobs.start('compare', (ctx) =>
       this.exclusive(async () => {
-        ctx.progress({ phase: 'Comparing', done: 0, total: 1, unit: 'items' });
+        ctx.progress({ ...phaseFields(tx`Comparing`), done: 0, total: 1, unit: 'items' });
         const result = compareDatasets(this.project(), req, ctx);
-        ctx.progress({ phase: 'Comparing', done: 1, total: 1, unit: 'items' });
+        ctx.progress({ ...phaseFields(tx`Comparing`), done: 1, total: 1, unit: 'items' });
         return result;
       }),
     );

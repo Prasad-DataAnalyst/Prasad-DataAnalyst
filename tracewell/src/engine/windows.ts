@@ -5,6 +5,7 @@
 import {
   EngineError,
   ROW_WINDOW_MAX,
+  locatorFields,
   canonicalCell,
   isDateCell,
   isDateTimeCell,
@@ -19,7 +20,7 @@ import {
   tx,
   type Msg,
 } from '@tw/model';
-import { locator, type View } from '@tw/table';
+import { locatorText, type View } from '@tw/table';
 import { worse } from './issues-state';
 import type { DatasetState } from './state';
 import { viewFor, workingView } from './views';
@@ -131,7 +132,7 @@ export function rowWindow(ds: DatasetState, q: RowWindowRequest): RowWindow {
       })),
       rows: rowIds.map((rowId) => ({
         rowId,
-        locator: `row ${rowId + 1} of the resample`,
+        ...locatorFields(tx`row ${rowId + 1} of the resample`),
         cells: columns.map((c) => view.value(rowId, c.id)),
         edited: columns.map(() => false),
         issue: columns.map(() => null),
@@ -155,7 +156,7 @@ export function rowWindow(ds: DatasetState, q: RowWindowRequest): RowWindow {
     })),
     rows: rowIds.map((rowId) => ({
       rowId,
-      locator: locator(ds.dataset.schema, ds.dataset.srcLoc(rowId)),
+      ...locatorFields(locatorText(ds.dataset.schema, ds.dataset.srcLoc(rowId))),
       cells: columns.map((c) => view.value(rowId, c.id)),
       edited: columns.map((c, j) => view.isEdited(rowId, c.id) || view.isEdited(rowId, roots[j] as ColumnId)),
       // Checks run on the working view, so an issue may name a converted column or its source.

@@ -6,7 +6,7 @@
 //! the file one feature at a time, so a dataset of any size is never held in memory.
 
 use crate::digest::{Cell, ColumnDigest};
-use crate::error::{EngineError, Result};
+use crate::error::{EngineError, Result, Text};
 use crate::export::{
     Expected, OutColumn, Spatial, check, header_check, retype_text, rows_check, values_check,
 };
@@ -564,15 +564,15 @@ fn analyse(
 }
 
 pub struct FgbPlan {
-    pub refusal: Option<(String, String)>,
+    pub refusal: Option<(Text, Text)>,
     pub substitutions: Vec<Value>,
     /// The columns the features hold as properties: every column but the geometry column.
     pub attributes: Vec<usize>,
 }
 
-fn refused(reason: String, fix: &str) -> FgbPlan {
+fn refused(reason: Text, fix: Text) -> FgbPlan {
     FgbPlan {
-        refusal: Some((reason, fix.into())),
+        refusal: Some((reason, fix)),
         substitutions: Vec::new(),
         attributes: Vec::new(),
     }
@@ -586,29 +586,40 @@ pub fn plan(
 ) -> Result<FgbPlan> {
     let Some(source) = shape_source(columns, spatial) else {
         return Ok(refused(
-            "The dataset has no geometry column and no coordinate columns (longitude and latitude, or easting and northing).".into(),
-            "Set the coordinate roles on the coordinate columns, or export as CSV or Excel.",
+            tx!(
+                "The dataset has no geometry column and no coordinate columns (longitude and latitude, or easting and northing)."
+            ),
+            tx!("Set the coordinate roles on the coordinate columns, or export as CSV or Excel."),
         ));
     };
     let Some(code) = known_crs(spatial) else {
         return Ok(refused(
-            "The coordinate reference system of the data is not known, and a FlatGeobuf file records it.".into(),
-            "Set the coordinate reference system of the dataset first.",
+            tx!(
+                "The coordinate reference system of the data is not known, and a FlatGeobuf file records it."
+            ),
+            tx!("Set the coordinate reference system of the dataset first."),
         ));
     };
     if fgb_crs(code).is_none() {
         return Ok(refused(
-            format!(
-                "A FlatGeobuf file records its coordinate reference system by EPSG code, and {code} has none."
+            tx!(
+                "A FlatGeobuf file records its coordinate reference system by EPSG code, and {} has none.",
+                code
             ),
-            "Transform the coordinates to a listed coordinate reference system first (Data › Transform coordinates).",
+            tx!(
+                "Transform the coordinates to a listed coordinate reference system first (Data › Transform coordinates)."
+            ),
         ));
     }
     let a = analyse(conn, view, columns, source)?;
     if a.mixed {
         return Ok(refused(
-            "A FlatGeobuf file holds geometries all with heights or all without, and this dataset has both.".into(),
-            "Filter the rows to geometries all with or all without heights, or export as GeoJSON, which holds any mix.",
+            tx!(
+                "A FlatGeobuf file holds geometries all with heights or all without, and this dataset has both."
+            ),
+            tx!(
+                "Filter the rows to geometries all with or all without heights, or export as GeoJSON, which holds any mix."
+            ),
         ));
     }
     let geometries = |n: u64| format!("{n} geometr{}", if n > 1 { "ies" } else { "y" });

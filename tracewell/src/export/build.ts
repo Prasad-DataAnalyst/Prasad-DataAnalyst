@@ -7,9 +7,11 @@ import {
   conventionsText,
   EngineError,
   canonicalJson,
+  phaseFields,
   schemas,
   type Assumption,
   type AuditEntry,
+  type Msg,
   type AuditSeq,
   type CrsRef,
   type Detection,
@@ -400,15 +402,15 @@ export async function buildExport(
       },
     );
   }
-  const step = (phase: string, done: number) => {
+  const step = (phase: Msg, done: number) => {
     if (ctx.signal.aborted) throw cancelled();
-    ctx.onProgress({ phase, done, total: 4, unit: 'items' });
+    ctx.onProgress({ ...phaseFields(phase), done, total: 4, unit: 'items' });
   };
 
-  step('Writing', 0);
+  step(tx`Writing`, 0);
   const files = writeFiles(input, plan, writers);
   await Promise.resolve();
-  step('Reading back', 1);
+  step(tx`Reading back`, 1);
   const dataChecks = (await Promise.all(files.map((f) => validateFile(f, partsOf(f), input)))).flat();
   const written = files.flatMap((f) => [{ path: f.path, bytes: f.bytes }, ...f.companions]);
 
@@ -479,7 +481,7 @@ export async function buildExport(
   }
   const manifestBytes = encoder.encode(`${canonicalJson(manifest as unknown as JsonValue)}\n`);
 
-  step('Packaging', 2);
+  step(tx`Packaging`, 2);
   const entries: ZipEntryInput[] = [
     ...written.map((f) => ({ path: f.path, data: f.bytes })),
     { path: readmeFile, data: readmeBytes },
@@ -490,7 +492,7 @@ export async function buildExport(
   const sums = checksumsFile(entries.map((e) => ({ path: e.path, sha256: sha256Hex(e.data) })));
   const zip = writeZip([...entries, { path: 'CHECKSUMS.sha256', data: encoder.encode(sums) }], { sort: true });
 
-  step('Verifying the package', 3);
+  step(tx`Verifying the package`, 3);
   const packageChecks = readBack.package(zip, manifest);
   const reopened = readZip(zip);
   const insideChecks = (
@@ -508,7 +510,7 @@ export async function buildExport(
     ...insideChecks.map((c) => ({ ...c, file: `package:${c.file ?? ''}` })),
   ];
   const ok = checks.every((c) => c.ok);
-  ctx.onProgress({ phase: 'Done', done: 4, total: 4, unit: 'items' });
+  ctx.onProgress({ ...phaseFields(tx`Done`), done: 4, total: 4, unit: 'items' });
 
   const packageName = `${safeBase(input.baseName)}-${input.exportId}.zip`;
   return {

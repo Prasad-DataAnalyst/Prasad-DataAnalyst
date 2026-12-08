@@ -23,6 +23,7 @@ import {
   type ColumnSchema,
   type Geometry,
   type LogicalType,
+  type Msg,
   type Position,
   tx,
 } from '@tw/model';
@@ -106,15 +107,15 @@ export function gpkgOwnColumns(headers: readonly string[]): { fid: string; geom:
 }
 
 /** Why the columns cannot be fields of one table, or null: two names SQLite takes as one, or a NUL. */
-export function gpkgNameProblem(headers: readonly string[]): string | null {
+export function gpkgNameProblem(headers: readonly string[]): Msg | null {
   const seen = new Map<string, string>();
   for (const h of headers) {
     if (h.includes('\u0000'))
-      return `The column name ${JSON.stringify(h)} holds a NUL character, which a GeoPackage field name cannot hold.`;
+      return tx`The column name ${JSON.stringify(h)} holds a NUL character, which a GeoPackage field name cannot hold.`;
     const key = sqlUpper(h);
     const other = seen.get(key);
     if (other !== undefined) {
-      return `A GeoPackage field name is unique whatever the case of its letters, and the columns "${other}" and "${h}" differ only in case.`;
+      return tx`A GeoPackage field name is unique whatever the case of its letters, and the columns "${other}" and "${h}" differ only in case.`;
     }
     seen.set(key, h);
   }

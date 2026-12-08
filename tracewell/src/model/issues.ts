@@ -2,6 +2,7 @@
  * Issues (SAD section 7.7): grouped per (rule, dataset, columns) with the affected rows held as a
  * set, so a million missing values is one issue with drill-down.
  */
+import type { EngineText } from './errors';
 import type { AuditSeq, ColumnId, DatasetId, IsoUtc, IssueId, JsonValue, RowId } from './ids';
 import type { IssueDelta } from './recipes';
 import type { RuleCategory, Severity } from './rules';
@@ -76,6 +77,8 @@ export interface IssueOccurrence {
   raw: string | null;
   /** Source locator, e.g. 'line 1042', 'Sheet1!C17' or 'feature 12'. */
   locator: string;
+  /** The locator's template and values, for the interface to translate (protocol 0.21). */
+  locatorText?: EngineText;
   state: 'open' | 'accepted' | 'excluded' | 'fixed';
   decidedBy: AuditSeq | null;
 }

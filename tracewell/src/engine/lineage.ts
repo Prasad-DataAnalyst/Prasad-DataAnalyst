@@ -6,6 +6,7 @@
 import { importerFor } from '@tw/ingest';
 import {
   EngineError,
+  locatorFields,
   rawToText,
   type AuditEntry,
   type CellLineage,
@@ -15,7 +16,7 @@ import {
   type RowId,
   tx,
 } from '@tw/model';
-import { locator } from '@tw/table';
+import { locatorText } from '@tw/table';
 import { changesRows, originalSource } from './reducer';
 import type { DatasetState, ProjectState } from './state';
 import { workingView } from './views';
@@ -150,7 +151,7 @@ export async function explainCell(
     source: {
       fileId: ds.fileId,
       fileName: original?.info.name ?? ds.spec.fileName,
-      locator: locator(ds.dataset.schema, ds.dataset.srcLoc(rowId), plan),
+      ...locatorFields(locatorText(ds.dataset.schema, ds.dataset.srcLoc(rowId), plan)),
       rawText: await sourceText(state, ds, rowId, plan),
     },
     parse: {

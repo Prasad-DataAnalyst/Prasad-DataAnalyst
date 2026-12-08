@@ -2,6 +2,7 @@
 import { findRule, issueId } from '@tw/rules';
 import {
   EngineError,
+  locatorFields,
   type ColumnId,
   type DatasetHealth,
   type DatasetId,
@@ -16,7 +17,7 @@ import {
   type UnitInfo,
   tx,
 } from '@tw/model';
-import { locator, RowSet } from '@tw/table';
+import { locatorText, RowSet } from '@tw/table';
 import { allUnits, compatibleUnits, getUnit, unitInfo } from '@tw/units';
 import { datasetOf } from './decisions';
 import { issueCounts, occurrenceState, severityRank, toIssue } from './issues-state';
@@ -219,7 +220,7 @@ export function listOccurrences(state: ProjectState, id: string, p: PageRequest)
       columnId: first ?? null,
       value: column === undefined ? null : view.value(rowId, column.id),
       raw: column === undefined ? null : (view.raw(rowId, column.id) ?? null),
-      locator: locator(ds.dataset.schema, ds.dataset.srcLoc(rowId), plan),
+      ...locatorFields(locatorText(ds.dataset.schema, ds.dataset.srcLoc(rowId), plan)),
       state,
       decidedBy,
     };

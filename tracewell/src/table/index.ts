@@ -16,4 +16,4 @@ export { View } from './view';
 export type { ViewDigest } from './digest';
 export { columnDigest, viewDigest } from './digest';
 
-export { locator } from './locator';
+export { locator, locatorText } from './locator';

@@ -312,7 +312,15 @@ function PlacesMap(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX
         </span>
       </div>
       {data?.unplaced != null && (
-        <ErrorNote error={{ code: 'INVALID_INPUT', message: data.unplaced.reason, fix: data.unplaced.fix }} />
+        <ErrorNote
+          error={{
+            code: 'INVALID_INPUT',
+            message: data.unplaced.reason,
+            fix: data.unplaced.fix,
+            ...(data.unplaced.reasonText === undefined ? {} : { messageText: data.unplaced.reasonText }),
+            ...(data.unplaced.fixText === undefined ? {} : { fixText: data.unplaced.fixText }),
+          }}
+        />
       )}
       {failed !== null && (
         <div className="tw-error-note" role="alert">

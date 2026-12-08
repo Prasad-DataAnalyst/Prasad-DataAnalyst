@@ -27,12 +27,16 @@ export type ErrorCode =
 
 /**
  * A message as an engine wrote it, for the interface to translate (UI-09, SAD decision D-29): the
- * English template with numbered placeholders, {0}, {1}…, and the values that fill them, as text.
+ * English template with numbered placeholders, {0}, {1}…, and the values that fill them: text as
+ * the engine wrote it, or a part written with `tx` itself (a predicate in a step's description,
+ * say), which is translated before it fills its place.
  */
 export interface EngineText {
   template: string;
-  values: string[];
+  values: EngineTextValue[];
 }
+
+export type EngineTextValue = string | EngineText;
 
 /** The structured-clone-safe form of an EngineError, as sent over the engine protocol. */
 export interface EngineErrorData {
@@ -49,34 +53,73 @@ export interface EngineErrorData {
 export interface Msg {
   readonly text: string;
   readonly template: string;
-  readonly values: readonly string[];
+  readonly values: readonly EngineTextValue[];
+}
+
+function isMsg(v: unknown): v is Msg {
+  return (
+    isRecord(v) && typeof v['text'] === 'string' && typeof v['template'] === 'string' && Array.isArray(v['values'])
+  );
 }
 
 /**
  * Writes an engine's message so the interface can translate it: tx`Dataset ${id} has no row ${row}.`
  * gives that English text, the template "Dataset {0} has no row {1}." and the values as text, so a
- * number such as an EPSG code reads exactly as the engine wrote it.
+ * number such as an EPSG code reads exactly as the engine wrote it. A value written with `tx` is
+ * kept as a part to translate, and its English goes into the text.
  */
 export function tx(strings: TemplateStringsArray, ...values: readonly unknown[]): Msg {
   let text = strings[0] ?? '';
   let template = text;
-  const written: string[] = [];
+  const written: EngineTextValue[] = [];
   values.forEach((v, i) => {
-    const s = String(v);
     const after = strings[i + 1] ?? '';
-    written.push(s);
-    text += s + after;
+    if (isMsg(v)) {
+      written.push(textOf(v));
+      text += v.text + after;
+    } else {
+      const s = String(v);
+      written.push(s);
+      text += s + after;
+    }
     template += `{${i}}${after}`;
   });
   return { text, template, values: written };
 }
 
-function isEngineText(v: unknown): v is EngineText {
+/** A message's template and values, as the protocol carries them beside its English. */
+export function textOf(m: Pick<Msg, 'template' | 'values'>): EngineText {
+  return { template: m.template, values: m.values.map((v) => (typeof v === 'string' ? v : textOf(v))) };
+}
+
+/** A locator's English and, beside it, its template and values (`locator`, `locatorText`). */
+export function locatorFields(m: Msg): { locator: string; locatorText: EngineText } {
+  return { locator: m.text, locatorText: textOf(m) };
+}
+
+/** A job phase's English and, beside it, its template and values (`phase`, `phaseText`). */
+export function phaseFields(m: Msg): { phase: string; phaseText: EngineText } {
+  return { phase: m.text, phaseText: textOf(m) };
+}
+
+/** Message parts joined as a list ("a, b and c"), each kept for translation. */
+export function joinTexts(parts: readonly Msg[], word: 'and' | 'or'): Msg {
+  if (parts.length === 0) return { text: '', template: '', values: [] };
+  let joined = parts[0] as Msg;
+  for (let i = 1; i < parts.length; i++) {
+    const part = parts[i] as Msg;
+    if (i < parts.length - 1) joined = tx`${joined}, ${part}`;
+    else joined = word === 'and' ? tx`${joined} and ${part}` : tx`${joined} or ${part}`;
+  }
+  return joined;
+}
+
+export function isEngineText(v: unknown): v is EngineText {
   return (
     isRecord(v) &&
     typeof v['template'] === 'string' &&
     Array.isArray(v['values']) &&
-    v['values'].every((x) => typeof x === 'string')
+    v['values'].every((x) => typeof x === 'string' || isEngineText(x))
   );
 }
 
@@ -123,8 +166,8 @@ function asErrorData(v: unknown): EngineErrorData | null {
   if (!isErrorCode(code) || typeof message !== 'string' || typeof fix !== 'string') return null;
   const data: EngineErrorData = { code, message, fix };
   if (detail !== undefined) data.detail = detail as JsonValue;
-  if (isEngineText(messageText)) data.messageText = { template: messageText.template, values: [...messageText.values] };
-  if (isEngineText(fixText)) data.fixText = { template: fixText.template, values: [...fixText.values] };
+  if (isEngineText(messageText)) data.messageText = textOf(messageText);
+  if (isEngineText(fixText)) data.fixText = textOf(fixText);
   return data;
 }
 
@@ -147,8 +190,8 @@ export class EngineError extends Error {
     this.code = code;
     this.fix = typeof fix === 'string' ? fix : fix.text;
     if (detail !== undefined) this.detail = detail;
-    if (typeof message !== 'string') this.messageText = { template: message.template, values: [...message.values] };
-    if (typeof fix !== 'string') this.fixText = { template: fix.template, values: [...fix.values] };
+    if (typeof message !== 'string') this.messageText = textOf(message);
+    if (typeof fix !== 'string') this.fixText = textOf(fix);
   }
 
   toData(): EngineErrorData {

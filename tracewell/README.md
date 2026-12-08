@@ -122,7 +122,7 @@ View › Language… chooses the interface's language. English is the only trans
 pseudo-languages check that every message is translated (accented, in brackets) and that the
 window mirrors for a right-to-left language (SAD decision D-29). An engine's error message and fix
 are translated too, with their values (a file name, a value typed, a column) as the engine wrote
-them.
+them, and so are a job's phase, a cell's source location, and why a map or an export is refused.
 
 The Project, Properties, Issues, Log and Jobs panels can be docked left, right or below the views, or
 hidden, with View › Panels… or the button at the end of a dock; View › Layouts… saves the arrangement
@@ -202,7 +202,8 @@ next start offers to recover it exactly as it was.
 Messages are written in English in the code. The interface passes them through `t()` (or marks
 them with `msg()` where they are defined), and the engines write their errors with `tx`
 (`` tx`…` `` in the TypeScript engine, `tx!(…)` in the native one), so an error carries its
-template, with its values numbered `{0}`, `{1}`, as well as its English text. To translate:
+template, with its values numbered `{0}`, `{1}`, as well as its English text. A value can itself be
+a message written with `tx`, translated before it fills its place. To translate:
 
 1. Run `npm run i18n:template`, which writes every message to `src/ui-shell/locales/template.json`.
 2. Copy it to a file for the language, such as `src/ui-shell/locales/fr.json`, and fill in each
@@ -213,9 +214,9 @@ template, with its values numbered `{0}`, `{1}`, as well as its English text. To
    file.
 
 `npm test` checks that every translation keeps its English's placeholders and that no message is
-left over from an older version. The interface and the engines' error messages are translated; the
-engines' other texts (a step's description, a rule's issue text, a cell's locator, the reason an
-export or a unit conversion is refused) follow.
+left over from an older version. The interface, the engines' error messages, job phases, cell
+locations, and the reasons a map or an export is refused are translated; the engines' other texts
+(a step's description, a rule's issue text, the reason a unit conversion is refused) follow.
 
 ## Measured performance (slice 1)
 

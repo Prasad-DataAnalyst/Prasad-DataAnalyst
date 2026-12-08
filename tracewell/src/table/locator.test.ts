@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TableSchema } from '@tw/model';
-import { locator } from './index';
+import { locator, locatorText } from './index';
 import { columnLetters } from './locator';
 import { columnSchema, tableSchema } from './__fixtures__/tables';
 
@@ -52,5 +52,26 @@ describe('locator', () => {
     expect(locator(tif, 2 ** 32 - 1, columnSchema('c2', 'number', { header: 'longitude' }))).toBe(
       'cell at row 65535, column 65535, longitude',
     );
+  });
+
+  it('gives each locator a template to translate, and a workbook cell as its own value', () => {
+    const csv = schema([], 'csv');
+    expect(locatorText(csv, 1042, columnSchema('c2', 'number', { sourceIndex: 2 }))).toEqual({
+      text: 'line 1042, field 3',
+      template: 'line {0}, field {1}',
+      values: ['1042', '3'],
+    });
+    const geo = schema([], 'geojson', { geometryColumn: 'cg' });
+    expect(locatorText(geo, 12, columnSchema('c1', 'number', { header: 'rate' }))).toMatchObject({
+      template: 'feature {0}, property {1}',
+      values: ['12', '"rate"'],
+    });
+    const xlsx = schema([], 'xlsx', { source: { fileId: 'f', fileName: 'a.xlsx', format: 'xlsx', sheet: 'Sheet1' } });
+    expect(locatorText(xlsx, 17, columnSchema('c', 'string', { sourceIndex: 2 }))).toEqual({
+      text: 'Sheet1!C17',
+      template: '{0}',
+      values: ['Sheet1!C17'],
+    });
+    expect(locatorText(xlsx, 17)).toMatchObject({ template: '{0} row {1}', values: ['Sheet1', '17'] });
   });
 });

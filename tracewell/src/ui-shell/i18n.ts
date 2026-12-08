@@ -361,11 +361,23 @@ export function formatList(items: readonly string[]): string {
 
 /**
  * A message an engine wrote, in the language in use: from its template and values when the engine
- * wrote it with `tx`, else as it was written (UI-09, D-29).
+ * wrote it with `tx`, else as it was written (UI-09, D-29). A value that is a part written with
+ * `tx` is translated first; if any template cannot be read, the whole message shows as written.
  */
 export function engineText(plain: string, text: EngineText | undefined, tr: Translate = t): string {
-  if (text === undefined || messageProblem(text.template) !== null) return plain;
-  return tr(text.template, Object.fromEntries(text.values.map((v, i) => [String(i), v])));
+  if (text === undefined) return plain;
+  return filled(text, tr) ?? plain;
+}
+
+function filled(text: EngineText, tr: Translate): string | null {
+  if (messageProblem(text.template) !== null) return null;
+  const params: Record<string, string> = {};
+  for (const [i, v] of text.values.entries()) {
+    const value = typeof v === 'string' ? v : filled(v, tr);
+    if (value === null) return null;
+    params[String(i)] = value;
+  }
+  return tr(text.template, params);
 }
 
 /** An engine error's message and fix in the language in use. */

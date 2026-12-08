@@ -5,7 +5,7 @@
 //! size is never held in memory; the read-back reads it back a page at a time.
 
 use crate::digest::{Cell, ColumnDigest};
-use crate::error::{EngineError, Result};
+use crate::error::{EngineError, Result, Text};
 use crate::export::{
     Expected, OutColumn, Spatial, check, header_check, retype_text, rows_check, values_check,
 };
@@ -138,18 +138,20 @@ pub fn own_columns(headers: &[String]) -> (String, String) {
 }
 
 /// Why the columns cannot be fields of one table (gpkgNameProblem): two names SQLite takes as one, or a NUL.
-fn name_problem(headers: &[String]) -> Option<String> {
+fn name_problem(headers: &[String]) -> Option<Text> {
     let mut seen: HashMap<String, &String> = HashMap::new();
     for h in headers {
         if h.contains('\0') {
-            return Some(format!(
+            return Some(tx!(
                 "The column name {} holds a NUL character, which a GeoPackage field name cannot hold.",
                 json!(h)
             ));
         }
         if let Some(other) = seen.get(&sql_upper(h)) {
-            return Some(format!(
-                "A GeoPackage field name is unique whatever the case of its letters, and the columns \"{other}\" and \"{h}\" differ only in case."
+            return Some(tx!(
+                "A GeoPackage field name is unique whatever the case of its letters, and the columns \"{}\" and \"{}\" differ only in case.",
+                other,
+                h
             ));
         }
         seen.insert(sql_upper(h), h);
@@ -661,15 +663,15 @@ fn form(g: &Geom, keep: usize) -> Value {
 // The plan
 
 pub struct GpkgPlan {
-    pub refusal: Option<(String, String)>,
+    pub refusal: Option<(Text, Text)>,
     pub substitutions: Vec<Value>,
     /// The columns the features hold as fields: every column but the geometry column.
     pub attributes: Vec<usize>,
 }
 
-fn refused(reason: String, fix: &str) -> GpkgPlan {
+fn refused(reason: Text, fix: Text) -> GpkgPlan {
     GpkgPlan {
-        refusal: Some((reason, fix.into())),
+        refusal: Some((reason, fix)),
         substitutions: Vec::new(),
         attributes: Vec::new(),
     }
@@ -689,28 +691,35 @@ pub fn plan(
 ) -> Result<GpkgPlan> {
     let Some(source) = shape_source(columns, spatial) else {
         return Ok(refused(
-            "The dataset has no geometry column and no coordinate columns (longitude and latitude, or easting and northing).".into(),
-            "Set the coordinate roles on the coordinate columns, or export as CSV or Excel.",
+            tx!(
+                "The dataset has no geometry column and no coordinate columns (longitude and latitude, or easting and northing)."
+            ),
+            tx!("Set the coordinate roles on the coordinate columns, or export as CSV or Excel."),
         ));
     };
     let Some(code) = known_crs(spatial) else {
         return Ok(refused(
-            "The coordinate reference system of the data is not known, and a GeoPackage records it.".into(),
-            "Set the coordinate reference system of the dataset first.",
+            tx!(
+                "The coordinate reference system of the data is not known, and a GeoPackage records it."
+            ),
+            tx!("Set the coordinate reference system of the dataset first."),
         ));
     };
     if gpkg_srs(code).is_none() {
         return Ok(refused(
-            format!(
-                "A GeoPackage describes its coordinate reference system in Well-Known Text, and Tracewell has no description of {code}."
+            tx!(
+                "A GeoPackage describes its coordinate reference system in Well-Known Text, and Tracewell has no description of {}.",
+                code
             ),
-            "Export as FlatGeobuf, which records the EPSG code alone, or transform the coordinates to a listed coordinate reference system first (Data › Transform coordinates).",
+            tx!(
+                "Export as FlatGeobuf, which records the EPSG code alone, or transform the coordinates to a listed coordinate reference system first (Data › Transform coordinates)."
+            ),
         ));
     }
     let attrs = attributes(columns, source);
     let headers: Vec<String> = attrs.iter().map(|&j| columns[j].header()).collect();
     if let Some(problem) = name_problem(&headers) {
-        return Ok(refused(problem, "Rename one of the columns first."));
+        return Ok(refused(problem, tx!("Rename one of the columns first.")));
     }
     let a = analyse(conn, view, columns, source)?;
     let geometries = |n: u64| format!("{n} geometr{}", if n > 1 { "ies" } else { "y" });
@@ -1522,7 +1531,7 @@ mod tests {
             ("fid_1".into(), "geom_2".into())
         );
         assert_eq!(
-            name_problem(&h(&["Depth", "depth"])).unwrap(),
+            name_problem(&h(&["Depth", "depth"])).unwrap().text,
             "A GeoPackage field name is unique whatever the case of its letters, and the columns \"Depth\" and \"depth\" differ only in case."
         );
         assert!(name_problem(&h(&["Ä", "ä"])).is_none());

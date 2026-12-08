@@ -9,6 +9,7 @@ import { collectAssumptions } from '@tw/detect';
 import { sha256, sha256OfSource } from '@tw/io';
 import {
   EngineError,
+  phaseFields,
   type Assumption,
   type ByteSource,
   type CellValue,
@@ -156,7 +157,12 @@ export async function importSource(
     for await (const batch of importer.read(hashing.wrapped, spec.options, readCtx)) {
       if (ctx.signal.aborted) throw cancelled();
       for (const row of batch.rows) builder.pushRow(row.srcLoc, parse(row));
-      ctx.onProgress({ phase: 'Importing', done: Math.min(bytes, src.size), total: src.size, unit: 'bytes' });
+      ctx.onProgress({
+        ...phaseFields(tx`Importing`),
+        done: Math.min(bytes, src.size),
+        total: src.size,
+        unit: 'bytes',
+      });
       if (builder.estimatedBytes() > ctx.memoryBudgetBytes) {
         partial = true;
         notes.push(budgetNote(builder.rowCount, ctx.memoryBudgetBytes));

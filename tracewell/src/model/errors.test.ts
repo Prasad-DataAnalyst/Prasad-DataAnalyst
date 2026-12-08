@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EngineError, tx, type EngineErrorData } from './errors';
+import { EngineError, joinTexts, locatorFields, phaseFields, tx, type EngineErrorData } from './errors';
 
 const DEFAULT_INTERNAL_FIX_START = 'Try the operation again.';
 
@@ -159,5 +159,47 @@ describe('tx', () => {
     expect(e.message).toBe('m 1');
     expect(e.messageText).toBeUndefined();
     expect(e.fixText).toBeUndefined();
+  });
+
+  it('keeps a value written with tx as a part, translated before it fills its place', () => {
+    const part = tx`${'rate'} is empty`;
+    const whole = tx`Keep rows where ${part}`;
+    expect(whole).toEqual({
+      text: 'Keep rows where rate is empty',
+      template: 'Keep rows where {0}',
+      values: [{ template: '{0} is empty', values: ['rate'] }],
+    });
+    // Parts travel with an error's data and survive a structured clone.
+    const e = new EngineError('INVALID_INPUT', whole, tx`Fix it.`);
+    expect(EngineError.from(structuredClone(e.toData())).messageText).toEqual(e.messageText);
+  });
+
+  it('joins parts as a list, each kept for translation', () => {
+    const kinds = [tx`lines`, tx`points`, tx`polygons`];
+    expect(joinTexts(kinds.slice(0, 1), 'and').text).toBe('lines');
+    expect(joinTexts(kinds.slice(0, 2), 'and').text).toBe('lines and points');
+    expect(joinTexts(kinds, 'or')).toEqual({
+      text: 'lines, points or polygons',
+      template: '{0} or {1}',
+      values: [
+        {
+          template: '{0}, {1}',
+          values: [
+            { template: 'lines', values: [] },
+            { template: 'points', values: [] },
+          ],
+        },
+        { template: 'polygons', values: [] },
+      ],
+    });
+    expect(joinTexts([], 'and').text).toBe('');
+  });
+
+  it('puts a locator or a phase beside its template', () => {
+    expect(locatorFields(tx`line ${12}`)).toEqual({
+      locator: 'line 12',
+      locatorText: { template: 'line {0}', values: ['12'] },
+    });
+    expect(Object.keys(phaseFields(tx`Writing`))).toEqual(['phase', 'phaseText']);
   });
 });

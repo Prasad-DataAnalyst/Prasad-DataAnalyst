@@ -11,15 +11,19 @@
 import {
   EngineError,
   isGeometryCell,
+  textOf,
+  tx,
   type CellValue,
   type DensityGrid,
   type Geometry,
   type GeometryCell,
+  type Msg,
   type PlacesWindow,
+  type Unplaced,
 } from '@tw/model';
 import { crsTransformer, isGeometry, mercatorCell, positionsOf, type CrsTransformer } from '@tw/geo';
 import type { View } from '@tw/table';
-import { coordinateSource, pairName } from './views';
+import { coordinateSource } from './views';
 
 const FAILED = Symbol('failed');
 
@@ -77,7 +81,7 @@ interface Placing {
   crs: string | null;
   source: PlacesWindow['source'];
   transformed: boolean;
-  unplaced: { reason: string; fix: string } | null;
+  unplaced: Unplaced | null;
 }
 
 /**
@@ -88,16 +92,19 @@ interface Placing {
 function walkPlaces(view: View, visit: (rowId: number, g: Geometry) => void): Placing {
   const code = view.schema.crs?.value.code;
   const crs = code === undefined || code === 'unknown' ? null : code;
-  const nothing = (reason: string, fix: string): Placing => ({
-    crs,
-    source: null,
-    transformed: false,
-    unplaced: { reason, fix },
+  const nothing = (unplaced: Unplaced): Placing => ({ crs, source: null, transformed: false, unplaced });
+  const why = (reason: Msg, fix: Msg): Unplaced => ({
+    reason: reason.text,
+    reasonText: textOf(reason),
+    fix: fix.text,
+    fixText: textOf(fix),
   });
   if (crs === null) {
     return nothing(
-      'The coordinate reference system of the data is not known, so its rows cannot be placed on the map.',
-      'Set the coordinate reference system of the dataset first.',
+      why(
+        tx`The coordinate reference system of the data is not known, so its rows cannot be placed on the map.`,
+        tx`Set the coordinate reference system of the dataset first.`,
+      ),
     );
   }
   let t: CrsTransformer;
@@ -105,15 +112,26 @@ function walkPlaces(view: View, visit: (rowId: number, g: Geometry) => void): Pl
     t = crsTransformer(crs, 'EPSG:4326');
   } catch (e) {
     const err = EngineError.from(e);
-    return nothing(err.message, err.fix);
+    return nothing({
+      reason: err.message,
+      ...(err.messageText === undefined ? {} : { reasonText: err.messageText }),
+      fix: err.fix,
+      ...(err.fixText === undefined ? {} : { fixText: err.fixText }),
+    });
   }
   const geographic = t.from.kind === 'geographic';
   const src = coordinateSource(view.schema, geographic);
   if (src === null) {
-    const pair = pairName(geographic);
     return nothing(
-      `The data has no geometry column and no numeric ${pair} columns, so its rows cannot be placed on the map.`,
-      `Set the ${pair} roles on the coordinate columns first.`,
+      geographic
+        ? why(
+            tx`The data has no geometry column and no numeric latitude and longitude columns, so its rows cannot be placed on the map.`,
+            tx`Set the latitude and longitude roles on the coordinate columns first.`,
+          )
+        : why(
+            tx`The data has no geometry column and no numeric easting and northing columns, so its rows cannot be placed on the map.`,
+            tx`Set the easting and northing roles on the coordinate columns first.`,
+          ),
     );
   }
   for (const r of view.rows()) {

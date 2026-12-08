@@ -6,7 +6,7 @@
 //! an opening engine may use instead of importing the originals again.
 
 use crate::canonical::{canonical_json, sha256_hex};
-use crate::error::{EngineError, Result};
+use crate::error::{EngineError, Result, Text};
 use crate::tx;
 use crate::units::is_js_space;
 use crate::zip::ZipWriter;
@@ -252,7 +252,7 @@ fn readme(m: &Map<String, Value>) -> String {
 pub fn write_twp(
     target: &Path,
     input: SaveInput,
-    progress: &mut dyn FnMut(&str, u64),
+    progress: &mut dyn FnMut(&Text, u64),
 ) -> Result<()> {
     let registry_sha = sha256_hex(input.registry.1.as_bytes());
     let mut items: Vec<Item> = vec![bytes_item(
@@ -308,7 +308,7 @@ pub fn write_twp(
         items.push(bytes_item(path, data));
     }
     for (cache, source) in input.caches {
-        progress("Reading the working data", 0);
+        progress(&tx!("Reading the working data"), 0);
         let path = cache_path(
             cache["datasetId"].as_str().unwrap_or(""),
             cache["kind"].as_str().unwrap_or(""),
@@ -389,20 +389,20 @@ pub fn write_twp(
             Source::Bytes(data) => zip.add_bytes(&item.path, &data)?,
             Source::File(_) | Source::Range(..) => {
                 let phase = if item.path.starts_with("originals/") {
-                    "Copying the original files"
+                    tx!("Copying the original files")
                 } else {
-                    "Copying the working data"
+                    tx!("Copying the working data")
                 };
                 let base = written;
                 let (sha, from) = match &item.source {
                     Source::Range(archive, offset, size) => (
                         zip.add_range(&item.path, archive, *offset, *size, &mut |n| {
-                            progress(phase, base + n)
+                            progress(&phase, base + n)
                         })?,
                         archive.clone(),
                     ),
                     Source::File(src) => (
-                        zip.add_file(&item.path, src, &mut |n| progress(phase, base + n))?,
+                        zip.add_file(&item.path, src, &mut |n| progress(&phase, base + n))?,
                         src.clone(),
                     ),
                     Source::Bytes(_) => unreachable!(),
@@ -623,7 +623,7 @@ fn checksum_lines(text: &str) -> Option<Vec<(String, String)>> {
 /// Reads and checks a project file as the TypeScript reader does (twp.ts readTwp), with the same
 /// findings in the same order. It never fails on bad content: what cannot be read is a failed
 /// check, so a damaged project still opens read-only for inspection.
-pub fn read_twp(archive: &Path, progress: &mut dyn FnMut(&str, u64)) -> TwpRead {
+pub fn read_twp(archive: &Path, progress: &mut dyn FnMut(&Text, u64)) -> TwpRead {
     use std::collections::{HashMap, HashSet};
     let mut out = TwpRead {
         entries: Vec::new(),
@@ -805,7 +805,8 @@ pub fn read_twp(archive: &Path, progress: &mut dyn FnMut(&str, u64)) -> TwpRead 
     // Each entry's SHA-256, read once: None when it is missing or cannot be read.
     let mut digests: HashMap<String, Option<String>> = HashMap::new();
     let mut done = 0u64;
-    let mut digest = |path: &str, progress: &mut dyn FnMut(&str, u64)| -> Option<String> {
+    let verifying = tx!("Verifying the project file");
+    let mut digest = |path: &str, progress: &mut dyn FnMut(&Text, u64)| -> Option<String> {
         if let Some(d) = digests.get(path) {
             return d.clone();
         }
@@ -814,7 +815,7 @@ pub fn read_twp(archive: &Path, progress: &mut dyn FnMut(&str, u64)) -> TwpRead 
             let mut seen = 0u64;
             let sha = crate::zip::read_entry(archive, &e, &mut |b| {
                 seen += b.len() as u64;
-                progress("Verifying the project file", base + seen);
+                progress(&verifying, base + seen);
                 Ok(())
             });
             done += e.size;

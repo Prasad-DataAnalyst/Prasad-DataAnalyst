@@ -4,7 +4,7 @@
  */
 import type { AuditAction, AuditEntry } from './audit';
 import type { Assumption, Detection } from './detection';
-import type { EngineErrorData } from './errors';
+import type { EngineErrorData, EngineText } from './errors';
 import type { FormatOptions, SniffResult } from './formats';
 import type { AuditSeq, ColumnId, DatasetId, FileId, IsoUtc, JobId, JsonValue, RowId } from './ids';
 import type { RulePackRef, Severity } from './rules';
@@ -48,6 +48,16 @@ export interface PlacesRequest {
 }
 
 /**
+ * Why a stage's rows cannot be placed on the map, and what to do about it, each with its template
+ * and values beside it for the interface to translate (protocol 0.21).
+ */
+export interface Unplaced {
+  reason: string;
+  reasonText?: EngineText;
+  fix: string;
+  fixText?: EngineText;
+}
+/**
  * Where the rows of a dataset's stage are, as WGS 84 longitude and latitude: each row's geometry,
  * or the point of its coordinate columns, transformed from the data's CRS when it is another.
  */
@@ -61,7 +71,7 @@ export interface PlacesWindow {
   /** True when the positions were transformed to WGS 84; false when the data is in it already. */
   transformed: boolean;
   /** Why no row can be placed, and what to do about it; null when the rows can be. */
-  unplaced: { reason: string; fix: string } | null;
+  unplaced: Unplaced | null;
   /** Rows at this stage. */
   rows: number;
   /** Rows with a position: a geometry of a valid shape, or two numbers, inside what the CRS holds. */
@@ -97,7 +107,7 @@ export interface DensityGrid {
   level: number;
   crs: string | null;
   transformed: boolean;
-  unplaced: { reason: string; fix: string } | null;
+  unplaced: Unplaced | null;
   rows: number;
   placed: number;
   /** Placed rows whose point is in the box; all placed rows when no box was asked for. */
@@ -184,8 +194,18 @@ export interface RowWindow {
   offset: number;
   totalRows: number;
   columns: RowWindowColumn[];
-  /** `cells`, `edited` and `issue` are parallel to `columns`; `issue` is the worst open severity. */
-  rows: { rowId: RowId; locator: string; cells: CellValue[]; edited: boolean[]; issue: (Severity | null)[] }[];
+  /**
+   * `cells`, `edited` and `issue` are parallel to `columns`; `issue` is the worst open severity.
+   * `locatorText` is the locator's template and values (protocol 0.21).
+   */
+  rows: {
+    rowId: RowId;
+    locator: string;
+    locatorText?: EngineText;
+    cells: CellValue[];
+    edited: boolean[];
+    issue: (Severity | null)[];
+  }[];
 }
 
 export interface ColumnStats {
@@ -215,7 +235,7 @@ export interface CellLineage {
   datasetId: DatasetId;
   rowId: RowId;
   columnId: ColumnId;
-  source: { fileId: FileId; fileName: string; locator: string; rawText: string | null };
+  source: { fileId: FileId; fileName: string; locator: string; locatorText?: EngineText; rawText: string | null };
   parse: { type: LogicalType; method: string; nullMarker: string | null; ok: boolean };
   history: {
     seq: AuditSeq;
@@ -317,6 +337,8 @@ export interface JobHandle {
 
 export interface JobProgress {
   phase: string;
+  /** The phase's template and values, for the interface to translate (protocol 0.21). */
+  phaseText?: EngineText;
   done: number;
   total?: number;
   unit: 'bytes' | 'rows' | 'items';

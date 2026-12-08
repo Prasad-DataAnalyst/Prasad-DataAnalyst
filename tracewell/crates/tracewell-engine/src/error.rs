@@ -5,18 +5,77 @@
 use serde_json::{Value, json};
 
 /// A message as the engine wrote it: the English text and, when it was written with `tx!`, its
-/// template with numbered placeholders ({0}, {1}…) and the values that fill them, as text.
+/// template with numbered placeholders ({0}, {1}…) and the values that fill them.
 #[derive(Debug, Clone)]
 pub struct Text {
     pub text: String,
     pub template: Option<String>,
-    pub values: Vec<String>,
+    pub values: Vec<TextValue>,
+}
+
+/// A value that fills a template's place: text as the engine wrote it, or a part written with
+/// `tx!` itself (a predicate in a step's description, say), which the interface translates first.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TextValue {
+    Plain(String),
+    Part(Box<Text>),
+}
+
+impl TextValue {
+    /// The value's English.
+    pub fn english(&self) -> &str {
+        match self {
+            TextValue::Plain(s) => s,
+            TextValue::Part(t) => &t.text,
+        }
+    }
+
+    fn json(&self) -> Value {
+        match self {
+            TextValue::Plain(s) => json!(s),
+            TextValue::Part(t) => t.json().unwrap_or_else(|| json!(t.text)),
+        }
+    }
+}
+
+impl PartialEq for Text {
+    fn eq(&self, other: &Self) -> bool {
+        self.text == other.text && self.template == other.template && self.values == other.values
+    }
+}
+
+/// What `tx!` takes for a value: anything it can write as text, or a `Text`, kept as a part.
+pub trait TextArg {
+    fn text_value(&self) -> TextValue;
+}
+
+impl<T: std::fmt::Display + ?Sized> TextArg for T {
+    fn text_value(&self) -> TextValue {
+        TextValue::Plain(self.to_string())
+    }
+}
+
+impl TextArg for Text {
+    fn text_value(&self) -> TextValue {
+        if self.template.is_some() {
+            TextValue::Part(Box::new(self.clone()))
+        } else {
+            TextValue::Plain(self.text.clone())
+        }
+    }
+}
+
+impl TextArg for &Text {
+    fn text_value(&self) -> TextValue {
+        (*self).text_value()
+    }
 }
 
 impl Text {
     /// The text `format!` would write for `fmt` and `args`, with its numbered template. Only `{}`
     /// placeholders are read; `{{` and `}}` are literal braces.
-    pub fn numbered(fmt: &str, args: &[&dyn std::fmt::Display]) -> Text {
+    pub fn numbered(fmt: &str, args: Vec<TextValue>) -> Text {
+        let mut args = args.into_iter();
         let mut text = String::new();
         let mut template = String::new();
         let mut values = Vec::new();
@@ -36,8 +95,10 @@ impl Text {
                 '{' if chars.peek() == Some(&'}') => {
                     chars.next();
                     let i = values.len();
-                    let value = args.get(i).map(|a| a.to_string()).unwrap_or_default();
-                    text.push_str(&value);
+                    let value = args
+                        .next()
+                        .unwrap_or_else(|| TextValue::Plain(String::new()));
+                    text.push_str(value.english());
                     template.push_str(&format!("{{{i}}}"));
                     values.push(value);
                 }
@@ -63,11 +124,51 @@ impl Text {
         }
     }
 
-    fn json(&self) -> Option<Value> {
-        self.template
-            .as_ref()
-            .map(|t| json!({ "template": t, "values": self.values }))
+    /// A text that reads the same in every language, such as a workbook cell's reference: its own
+    /// template's only value.
+    pub fn verbatim(text: String) -> Text {
+        Text {
+            text: text.clone(),
+            template: Some("{0}".to_string()),
+            values: vec![TextValue::Plain(text)],
+        }
     }
+
+    /// The template and values as the protocol carries them beside the English (`EngineText`),
+    /// or None for a text written without `tx!`.
+    pub fn json(&self) -> Option<Value> {
+        self.template.as_ref().map(|t| {
+            json!({ "template": t, "values": self.values.iter().map(TextValue::json).collect::<Vec<_>>() })
+        })
+    }
+
+    /// Puts the English text in `field` of `object` and, when it has them, its template and values
+    /// beside it in `<field>Text` (`phase` and `phaseText`, `locator` and `locatorText`).
+    pub fn put(&self, object: &mut Value, field: &str) {
+        object[field] = json!(self.text);
+        if let Some(t) = self.json() {
+            object[format!("{field}Text")] = t;
+        }
+    }
+}
+
+/// Message parts joined as a list ("a, b and c"), each kept for translation (joinTexts); `word` is
+/// "and" or "or".
+pub fn join_texts(parts: &[Text], word: &str) -> Text {
+    let Some(first) = parts.first() else {
+        return Text::fixed("");
+    };
+    let mut joined = first.clone();
+    for (i, part) in parts.iter().enumerate().skip(1) {
+        joined = if i < parts.len() - 1 {
+            crate::tx!("{}, {}", joined, part)
+        } else if word == "or" {
+            crate::tx!("{} or {}", joined, part)
+        } else {
+            crate::tx!("{} and {}", joined, part)
+        };
+    }
+    joined
 }
 
 /// A message written without `tx!`: its text, which the interface shows as it is.
@@ -99,7 +200,7 @@ impl From<&String> for Text {
 #[macro_export]
 macro_rules! tx {
     ($fmt:literal $(, $arg:expr)* $(,)?) => {
-        $crate::error::Text::numbered($fmt, &[$(&$arg as &dyn std::fmt::Display),*])
+        $crate::error::Text::numbered($fmt, vec![$($crate::error::TextArg::text_value(&$arg)),*])
     };
     ($constant:ident) => {
         $crate::error::Text::fixed($constant)
@@ -200,7 +301,13 @@ mod tests {
         let t = crate::tx!("Dataset {} has no row {}.", id, row);
         assert_eq!(t.text, "Dataset d1 has no row 5.");
         assert_eq!(t.template.as_deref(), Some("Dataset {0} has no row {1}."));
-        assert_eq!(t.values, vec!["d1".to_string(), "5".to_string()]);
+        assert_eq!(
+            t.values,
+            vec![
+                TextValue::Plain("d1".to_string()),
+                TextValue::Plain("5".to_string())
+            ]
+        );
         // Doubled braces are literal braces, and a message with no values is its own template.
         let braces = crate::tx!("Write {{a}} as {}.", "x");
         assert_eq!(braces.text, "Write {a} as x.");
@@ -226,5 +333,58 @@ mod tests {
         assert_eq!(v["messageText"]["values"][0], "7");
         assert!(v.get("fixText").is_none());
         assert_eq!(v["fix"], "Choose a shown row.");
+    }
+
+    #[test]
+    fn a_text_written_with_tx_is_kept_as_a_part_of_another() {
+        let column = "rate";
+        let part = crate::tx!("{} is empty", column);
+        let whole = crate::tx!("Keep rows where {}", part);
+        assert_eq!(whole.text, "Keep rows where rate is empty");
+        assert_eq!(whole.template.as_deref(), Some("Keep rows where {0}"));
+        assert_eq!(
+            whole.json().unwrap(),
+            json!({ "template": "Keep rows where {0}", "values": [{ "template": "{0} is empty", "values": ["rate"] }] })
+        );
+        // A text written without tx! is a plain value.
+        let plain = Text::from("as written");
+        assert_eq!(
+            crate::tx!("Shown {}", plain).json().unwrap()["values"][0],
+            "as written"
+        );
+        let mut object = json!({});
+        whole.put(&mut object, "description");
+        assert_eq!(object["description"], "Keep rows where rate is empty");
+        assert_eq!(object["descriptionText"]["template"], "Keep rows where {0}");
+    }
+
+    #[test]
+    fn parts_are_joined_as_a_list_and_a_verbatim_text_is_its_own_value() {
+        let kinds = [
+            crate::tx!("lines"),
+            crate::tx!("points"),
+            crate::tx!("polygons"),
+        ];
+        assert_eq!(join_texts(&kinds[..1], "and").text, "lines");
+        assert_eq!(join_texts(&kinds[..2], "and").text, "lines and points");
+        let three = join_texts(&kinds, "or");
+        assert_eq!(three.text, "lines, points or polygons");
+        assert_eq!(
+            three.json().unwrap(),
+            json!({ "template": "{0} or {1}", "values": [
+                { "template": "{0}, {1}", "values": [
+                    { "template": "lines", "values": [] },
+                    { "template": "points", "values": [] },
+                ] },
+                { "template": "polygons", "values": [] },
+            ] })
+        );
+        assert_eq!(join_texts(&[], "and").text, "");
+        let cell = Text::verbatim("Sheet1!C17".to_string());
+        assert_eq!(cell.text, "Sheet1!C17");
+        assert_eq!(
+            cell.json().unwrap(),
+            json!({ "template": "{0}", "values": ["Sheet1!C17"] })
+        );
     }
 }

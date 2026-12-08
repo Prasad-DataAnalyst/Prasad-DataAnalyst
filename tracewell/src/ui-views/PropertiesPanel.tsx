@@ -14,7 +14,17 @@ import {
   type ProjectSummary,
   type SignOff,
 } from '@tw/model';
-import { ROLE_NAMES, formatCell, formatCount, msg, richText, useT, useWorkbench, type Selection } from '@tw/ui-shell';
+import {
+  ROLE_NAMES,
+  engineText,
+  formatCell,
+  formatCount,
+  msg,
+  richText,
+  useT,
+  useWorkbench,
+  type Selection,
+} from '@tw/ui-shell';
 import { DetectionValue, ErrorNote, SeverityBadge, TYPE_TEXT, formatBytes, useReasonPrompt } from './common';
 import { attempt, useEngineQuery, useProject } from './hooks';
 import { TID } from './testids';
@@ -418,7 +428,7 @@ function CellProps(p: {
           <dt>{t('Source')}</dt>
           <dd>
             {l.source.fileName}
-            <div className="tw-mono">{l.source.locator}</div>
+            <div className="tw-mono">{engineText(l.source.locator, l.source.locatorText, t)}</div>
           </dd>
           <dt>{t('Original text')}</dt>
           <dd className="tw-mono">

@@ -3,6 +3,7 @@
  * read back and re-verified before it is offered.
  */
 import type { Assumption } from './detection';
+import type { EngineText } from './errors';
 import type { FileTarget } from './formats';
 import type { AuditSeq, ColumnId, DatasetId, FileId, IsoUtc, ProjectId, Sha256Hex } from './ids';
 import type { Conventions } from './conventions';
@@ -27,7 +28,10 @@ export interface ExportProfileStatus {
   available: boolean;
   /** Why the profile is unavailable, e.g. GeoJSON for data that is not WGS84 (TW-EXP-003). */
   reason?: string;
+  /** The reason's template and values, for the interface to translate (protocol 0.21); `fixText` the fix's. */
+  reasonText?: EngineText;
   fix?: string;
+  fixText?: EngineText;
   substitutions: Substitution[];
 }
 

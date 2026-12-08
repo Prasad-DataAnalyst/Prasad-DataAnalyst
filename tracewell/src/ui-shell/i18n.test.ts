@@ -120,6 +120,26 @@ describe('the engines’ messages', () => {
     expect(engineText('Dataset d1 has no row 1234.', row, translator(fr))).toBe('Le jeu d1 n’a pas de ligne 1234.');
   });
 
+  it('translate a part written with tx before it fills its place', () => {
+    const nested = {
+      template: 'Keep rows where {0}',
+      values: [{ template: '{0} is empty', values: ['rate'] }],
+    };
+    expect(engineText('Keep rows where rate is empty', nested, translator(en))).toBe('Keep rows where rate is empty');
+    const fr: LocaleInfo = {
+      ...en,
+      id: 'fr',
+      formats: 'fr',
+      messages: { 'Keep rows where {0}': 'Garder les lignes où {0}', '{0} is empty': '{0} est vide' },
+    };
+    expect(engineText('Keep rows where rate is empty', nested, translator(fr))).toBe(
+      'Garder les lignes où rate est vide',
+    );
+    // A part the format cannot read shows the whole message as written.
+    const broken = { template: 'Keep rows where {0}', values: [{ template: 'Close }', values: [] }] };
+    expect(engineText('As written', broken, translator(fr))).toBe('As written');
+  });
+
   it('show as written when the engine sent no template, or one the format cannot read', () => {
     expect(engineText('Plain text.', undefined, translator(accents))).toBe('Plain text.');
     expect(engineText('Close }', { template: 'Close }', values: [] }, translator(accents))).toBe('Close }');

@@ -7,7 +7,7 @@
 
 use crate::canonical::canonical_number;
 use crate::digest::{Cell, ColumnDigest, cell_at};
-use crate::error::{EngineError, Result};
+use crate::error::{EngineError, Result, Text};
 use crate::export::{Expected, OutColumn, Spatial, check, retype_text, rows_check, values_check};
 use crate::import::quote_ident;
 use crate::json::{J, parse};
@@ -180,23 +180,31 @@ pub struct KmlPlan {
 }
 
 /// Why KML cannot hold this dataset (kmlPlan's refusals), before any data is read.
-pub fn refusal(columns: &[OutColumn], spatial: &Spatial) -> Option<(String, String)> {
+pub fn refusal(columns: &[OutColumn], spatial: &Spatial) -> Option<(Text, Text)> {
     if source(columns, spatial).is_none() {
         return Some((
-            "The dataset has no geometry column and no latitude and longitude columns.".into(),
-            "Set the latitude and longitude roles on the coordinate columns, or export as CSV or Excel.".into(),
+            tx!("The dataset has no geometry column and no latitude and longitude columns."),
+            tx!(
+                "Set the latitude and longitude roles on the coordinate columns, or export as CSV or Excel."
+            ),
         ));
     }
-    match spatial.crs.as_deref() {
-        Some("OGC:CRS84" | "EPSG:4326") => None,
-        other => Some((
-            format!(
-                "KML holds WGS 84 longitude and latitude; this dataset is in {}.",
-                other.unwrap_or("an undeclared coordinate system")
-            ),
-            "Transform the coordinates to EPSG:4326 first (Data › Transform coordinates), or export as a Shapefile, which keeps the coordinate reference system of the data.".into(),
-        )),
-    }
+    let reason = match spatial.crs.as_deref() {
+        Some("OGC:CRS84" | "EPSG:4326") => return None,
+        Some(code) => tx!(
+            "KML holds WGS 84 longitude and latitude; this dataset is in {}.",
+            code
+        ),
+        None => tx!(
+            "KML holds WGS 84 longitude and latitude; this dataset is in an undeclared coordinate system."
+        ),
+    };
+    Some((
+        reason,
+        tx!(
+            "Transform the coordinates to EPSG:4326 first (Data › Transform coordinates), or export as a Shapefile, which keeps the coordinate reference system of the data."
+        ),
+    ))
 }
 
 pub fn plan(

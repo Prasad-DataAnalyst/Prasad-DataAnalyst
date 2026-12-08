@@ -5,7 +5,7 @@
 //! and .shx headers, which state the bounds of every shape, are written last.
 
 use crate::digest::{Cell, ColumnDigest, cell_at};
-use crate::error::{EngineError, Result};
+use crate::error::{EngineError, Result, Text, join_texts};
 use crate::export::{
     Expected, OutColumn, Spatial, check, csv_bytes, header_check, retype_text, rows_check,
     values_check,
@@ -188,12 +188,12 @@ fn family_of(g: &Geom) -> Family {
     }
 }
 
-fn family_name(f: Family) -> &'static str {
+fn family_name(f: Family) -> Text {
     match f {
-        Family::Point | Family::MultiPoint => "points",
-        Family::Line => "lines",
-        Family::Polygon => "polygons",
-        Family::Collection => "geometry collections",
+        Family::Point | Family::MultiPoint => tx!("points"),
+        Family::Line => tx!("lines"),
+        Family::Polygon => tx!("polygons"),
+        Family::Collection => tx!("geometry collections"),
     }
 }
 
@@ -229,8 +229,8 @@ impl Survey {
         });
     }
 
-    fn finish(self) -> std::result::Result<Analysis, String> {
-        let mut kinds: Vec<&str> = Vec::new();
+    fn finish(self) -> std::result::Result<Analysis, Text> {
+        let mut kinds: Vec<Text> = Vec::new();
         for f in &self.families {
             let name = family_name(*f);
             if !kinds.contains(&name) {
@@ -238,17 +238,17 @@ impl Survey {
             }
         }
         if self.families.contains(&Family::Collection) || kinds.len() > 1 {
-            kinds.sort_unstable();
-            return Err(format!(
+            kinds.sort_unstable_by(|a, b| a.text.cmp(&b.text));
+            let listed = join_texts(&kinds, "and");
+            return Err(tx!(
                 "A Shapefile holds one kind of geometry, and this dataset has {}.",
-                kinds.join(" and ")
+                listed
             ));
         }
         if self.dims.len() > 1 || self.dims.iter().any(|d| *d > 3) {
-            return Err(
+            return Err(tx!(
                 "A Shapefile holds geometries all with heights or all without, and this dataset has both."
-                    .into(),
-            );
+            ));
         }
         let z = self.dims == [3];
         let base = if self.families.contains(&Family::MultiPoint) {
@@ -545,7 +545,7 @@ pub(crate) fn source_columns(source: ShapeSource) -> Vec<usize> {
 
 /// What the Shapefile profile makes of the output view (shapefilePlan).
 pub struct ShapePlan {
-    pub refusal: Option<(String, String)>,
+    pub refusal: Option<(Text, Text)>,
     pub substitutions: Vec<Value>,
     /// The columns the .dbf holds, and those that go to data-long-text.csv.
     pub dbf_columns: Vec<usize>,
@@ -555,9 +555,9 @@ pub struct ShapePlan {
     pub flatgeobuf: Option<Vec<usize>>,
 }
 
-fn refused(reason: String, fix: &str) -> ShapePlan {
+fn refused(reason: Text, fix: Text) -> ShapePlan {
     ShapePlan {
-        refusal: Some((reason, fix.into())),
+        refusal: Some((reason, fix)),
         substitutions: Vec::new(),
         dbf_columns: Vec::new(),
         unfit: Vec::new(),
@@ -636,22 +636,29 @@ pub fn plan(
 ) -> Result<ShapePlan> {
     let Some(source) = shape_source(columns, spatial) else {
         return Ok(refused(
-            "The dataset has no geometry column and no coordinate columns (longitude and latitude, or easting and northing).".into(),
-            "Set the coordinate roles on the coordinate columns, or export as CSV or Excel.",
+            tx!(
+                "The dataset has no geometry column and no coordinate columns (longitude and latitude, or easting and northing)."
+            ),
+            tx!("Set the coordinate roles on the coordinate columns, or export as CSV or Excel."),
         ));
     };
     let Some(code) = known_crs(spatial) else {
         return Ok(refused(
-            "The coordinate reference system of the data is not known, and a Shapefile records it in its .prj file.".into(),
-            "Set the coordinate reference system of the dataset first.",
+            tx!(
+                "The coordinate reference system of the data is not known, and a Shapefile records it in its .prj file."
+            ),
+            tx!("Set the coordinate reference system of the dataset first."),
         ));
     };
     if crate::geodesy::esri_wkt(code).is_none() {
         return Ok(refused(
-            format!(
-                "A Shapefile records its coordinate reference system in its .prj file, and {code} is not one this edition can describe."
+            tx!(
+                "A Shapefile records its coordinate reference system in its .prj file, and {} is not one this edition can describe.",
+                code
             ),
-            "Transform the coordinates to a listed coordinate reference system first (Data › Transform coordinates).",
+            tx!(
+                "Transform the coordinates to a listed coordinate reference system first (Data › Transform coordinates)."
+            ),
         ));
     }
     let attributes: Vec<usize> = (0..columns.len())
@@ -663,7 +670,9 @@ pub fn plan(
         Err(problem) => {
             return Ok(refused(
                 problem,
-                "Filter the rows to one kind of geometry, or export as FlatGeobuf or GeoJSON, which hold any mix.",
+                tx!(
+                    "Filter the rows to one kind of geometry, or export as FlatGeobuf or GeoJSON, which hold any mix."
+                ),
             ));
         }
     };
@@ -700,7 +709,7 @@ pub fn plan(
         // FR-EXP-03: the data goes to FlatGeobuf, which keeps the CRS, every column and any size.
         let fgb = crate::flatgeobuf::plan(conn, view, columns, spatial)?;
         if let Some((reason, fix)) = fgb.refusal {
-            return Ok(refused(reason, &fix));
+            return Ok(refused(reason, fix));
         }
         let mut substitutions = vec![json!({
             "ruleId": "TW-EXP-002",

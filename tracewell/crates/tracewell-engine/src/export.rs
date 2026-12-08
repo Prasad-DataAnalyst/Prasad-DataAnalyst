@@ -12,7 +12,7 @@ use crate::canonical::{canonical_json, json_string, sha256_hex, stringify};
 use crate::csv::{TableLayout, TableReader};
 use crate::digest::{Cell, ColumnDigest, cell_at, read_back_cell};
 use crate::encoding::TextDecoder;
-use crate::error::{EngineError, Result};
+use crate::error::{EngineError, Result, Text};
 use crate::import::{quote_ident, quote_text};
 use crate::json::J;
 use crate::parse::Kind;
@@ -93,11 +93,7 @@ fn geometry_source(columns: &[OutColumn], spatial: &Spatial) -> Option<GeoSource
 }
 
 /// Why the profile cannot write this dataset, with what to do instead; None when it can.
-pub fn refusal(
-    columns: &[OutColumn],
-    spatial: &Spatial,
-    profile: &str,
-) -> Option<(String, String)> {
+pub fn refusal(columns: &[OutColumn], spatial: &Spatial, profile: &str) -> Option<(Text, Text)> {
     if profile == "kml" {
         return crate::kml::refusal(columns, spatial);
     }
@@ -106,20 +102,28 @@ pub fn refusal(
     }
     if geometry_source(columns, spatial).is_none() {
         return Some((
-            "The dataset has no geometry column and no latitude and longitude columns.".into(),
-            "Set the latitude and longitude roles on the coordinate columns, or export as CSV or Excel.".into(),
+            tx!("The dataset has no geometry column and no latitude and longitude columns."),
+            tx!(
+                "Set the latitude and longitude roles on the coordinate columns, or export as CSV or Excel."
+            ),
         ));
     }
-    match spatial.crs.as_deref() {
-        Some(code) if WGS84.contains(&code) => None,
-        other => Some((
-            format!(
-                "GeoJSON requires WGS84 coordinates (TW-EXP-003); this dataset is in {}.",
-                other.unwrap_or("an undeclared coordinate system")
-            ),
-            "Transform the coordinates to EPSG:4326 first (Data › Transform coordinates), or export as CSV or Excel.".into(),
-        )),
-    }
+    let reason = match spatial.crs.as_deref() {
+        Some(code) if WGS84.contains(&code) => return None,
+        Some(code) => tx!(
+            "GeoJSON requires WGS84 coordinates (TW-EXP-003); this dataset is in {}.",
+            code
+        ),
+        None => tx!(
+            "GeoJSON requires WGS84 coordinates (TW-EXP-003); this dataset is in an undeclared coordinate system."
+        ),
+    };
+    Some((
+        reason,
+        tx!(
+            "Transform the coordinates to EPSG:4326 first (Data › Transform coordinates), or export as CSV or Excel."
+        ),
+    ))
 }
 
 /// Why the profile cannot write this dataset, from its plan, which may read the data.
@@ -130,7 +134,7 @@ pub fn plan_refusal(
     rows: u64,
     profile: &str,
     spatial: &Spatial,
-) -> Result<Option<(String, String)>> {
+) -> Result<Option<(Text, Text)>> {
     Ok(plan_export(conn, view, columns, rows, profile, spatial)?.refusal)
 }
 
@@ -148,15 +152,13 @@ pub fn profile_statuses_for(
         .map(|p| {
             let id = p["id"].as_str().unwrap_or("").to_string();
             let plan = plan_export(conn, view, columns, rows, &id, spatial)?;
-            let mut status = Map::new();
-            status.insert("profile".into(), p);
-            status.insert("available".into(), json!(plan.refusal.is_none()));
+            let mut status = json!({ "profile": p, "available": plan.refusal.is_none() });
             if let Some((reason, fix)) = &plan.refusal {
-                status.insert("reason".into(), json!(reason));
-                status.insert("fix".into(), json!(fix));
+                reason.put(&mut status, "reason");
+                fix.put(&mut status, "fix");
             }
-            status.insert("substitutions".into(), json!(plan.substitutions));
-            Ok(Value::Object(status))
+            status["substitutions"] = json!(plan.substitutions);
+            Ok(status)
         })
         .collect()
 }
@@ -190,7 +192,7 @@ struct DataFile {
 struct Plan {
     substitutions: Vec<Value>,
     files: Vec<DataFile>,
-    refusal: Option<(String, String)>,
+    refusal: Option<(Text, Text)>,
 }
 
 /// Text columns holding a value longer than an Excel cell holds, counted in UTF-16 units as
@@ -2632,13 +2634,13 @@ pub fn build_export(
     conn: &Connection,
     input: &ExportInput,
     cancel: &AtomicBool,
-    progress: &mut dyn FnMut(&str, u64),
+    progress: &mut dyn FnMut(&Text, u64),
 ) -> Result<ExportOutcome> {
-    let step = |phase: &str, done: u64, progress: &mut dyn FnMut(&str, u64)| -> Result<()> {
+    let step = |phase: Text, done: u64, progress: &mut dyn FnMut(&Text, u64)| -> Result<()> {
         if cancel.load(Ordering::Relaxed) {
             return Err(cancelled());
         }
-        progress(phase, done);
+        progress(&phase, done);
         Ok(())
     };
     let plan = plan_export(
@@ -2656,7 +2658,7 @@ pub fn build_export(
     std::fs::create_dir_all(&tmp)?;
     let cleanup = scopeguard(tmp.clone());
 
-    step("Writing", 0, progress)?;
+    step(tx!("Writing"), 0, progress)?;
     let digests = view_digests(conn, input)?;
     let summary = json!({
         "rowCount": input.row_count,
@@ -2750,7 +2752,7 @@ pub fn build_export(
         }
     }
 
-    step("Reading back", 1, progress)?;
+    step(tx!("Reading back"), 1, progress)?;
     let expected_of = |k: usize| Expected {
         rows: input.row_count,
         columns: &shapes[k].0,
@@ -2872,7 +2874,7 @@ pub fn build_export(
     manifest["files"] = json!(files);
     let manifest_text = format!("{}\n", canonical_json(&manifest));
 
-    step("Packaging", 2, progress)?;
+    step(tx!("Packaging"), 2, progress)?;
     let small: Vec<(String, Vec<u8>)> = vec![
         ("README.txt".into(), readme.into_bytes()),
         ("audit.jsonl".into(), audit_text.into_bytes()),
@@ -2925,7 +2927,7 @@ pub fn build_export(
         std::fs::remove_file(tmp.join(path))?;
     }
 
-    step("Verifying the package", 3, progress)?;
+    step(tx!("Verifying the package"), 3, progress)?;
     let extracted: Vec<(String, PathBuf)> = plan
         .files
         .iter()
@@ -2958,7 +2960,7 @@ pub fn build_export(
     checks.extend(package_checks);
     checks.extend(inside);
     let ok = checks.iter().all(|c| c["ok"] == true);
-    progress("Done", 4);
+    progress(&tx!("Done"), 4);
 
     let (package_sha, size) = file_sha256(&package_path)?;
     let mut result = json!({

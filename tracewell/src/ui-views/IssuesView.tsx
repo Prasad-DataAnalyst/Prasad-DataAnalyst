@@ -7,6 +7,7 @@ import { useMemo, useState } from 'react';
 import type { EngineClient } from '@tw/engine-api';
 import type { DatasetId, Issue, IssueDelta, IssueOccurrence, IssueQuery, RowId, Severity } from '@tw/model';
 import {
+  engineText,
   formatCell,
   formatCount,
   msg,
@@ -495,7 +496,7 @@ function IssueDetail(p: { engine: EngineClient; issue: Issue; onClose(): void })
                       </label>
                     </td>
                     <td className="tw-num">{o.rowId + 1}</td>
-                    <td className="tw-mono">{o.locator}</td>
+                    <td className="tw-mono">{engineText(o.locator, o.locatorText, t)}</td>
                     <td>
                       {o.value === null ? (
                         <span className="tw-muted">{t('empty')}</span>
