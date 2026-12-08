@@ -12,7 +12,7 @@ export type {
   RpcResponse,
   Transport,
 } from './protocol';
-export { PROTOCOL_VERSION } from './protocol';
+export { HELD_WHILE_PAUSED, PROTOCOL_VERSION } from './protocol';
 export type { ByteChannel } from './framing';
 export { FrameDecoder, encodeFrame } from './framing';
 export { inProcessTransport, portTransport, stdioTransport, workerTransport } from './transport';

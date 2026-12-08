@@ -48,7 +48,9 @@ export interface TrackedJob {
   handle: JobHandle;
   label: string;
   progress: JobProgress | null;
-  state: 'running' | 'done' | 'failed' | 'cancelled';
+  state: 'running' | 'paused' | 'done' | 'failed' | 'cancelled';
+  /** Asked to pause and not at a pause point yet (NFR-05, decision D-33). */
+  pausing?: boolean;
   error?: EngineErrorData;
 }
 
@@ -94,6 +96,8 @@ export interface WorkbenchState {
   deleteSavedLayout(name: string): void;
   trackJob(h: JobHandle, label: string): void;
   updateJob(e: EngineEvent): void;
+  /** Marks a job as asked to pause, or not, until the engine says it has paused. */
+  setPausing(jobId: JobId, pausing: boolean): void;
   setTheme(t: 'light' | 'dark'): void;
   setDensity(d: 'compact' | 'comfortable'): void;
   setLocale(id: string): void;
@@ -261,11 +265,17 @@ export function createWorkbenchStore() {
       updateJob: (e) => {
         if (!e.type.startsWith('job.') || !('jobId' in e)) return;
         const job = get().jobs[e.jobId];
-        if (job === undefined || job.state !== 'running') return;
+        if (job === undefined || (job.state !== 'running' && job.state !== 'paused')) return;
         let next: TrackedJob;
         switch (e.type) {
           case 'job.progress':
             next = { ...job, progress: e.progress };
+            break;
+          case 'job.paused':
+            next = { ...job, state: 'paused', pausing: false };
+            break;
+          case 'job.resumed':
+            next = { ...job, state: 'running', pausing: false };
             break;
           case 'job.done':
             next = { ...job, state: 'done' };
@@ -280,6 +290,12 @@ export function createWorkbenchStore() {
             return;
         }
         set((s) => ({ jobs: { ...s.jobs, [e.jobId]: next } }));
+      },
+
+      setPausing: (jobId, pausing) => {
+        const job = get().jobs[jobId];
+        if (job === undefined) return;
+        set((s) => ({ jobs: { ...s.jobs, [jobId]: { ...job, pausing } } }));
       },
 
       setTheme: (theme) => {

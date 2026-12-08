@@ -32,6 +32,8 @@ export interface ImportContext {
   signal: AbortSignal;
   memoryBudgetBytes: number;
   onProgress(p: JobProgress): void;
+  /** Where an import job may pause (SAD decision D-33): after each batch of rows. */
+  pausePoint?: () => Promise<void>;
 }
 
 /** A reader note, or one of the two notes ingest itself raises. */
@@ -168,6 +170,7 @@ export async function importSource(
         notes.push(budgetNote(builder.rowCount, ctx.memoryBudgetBytes));
         break;
       }
+      await ctx.pausePoint?.();
     }
   } catch (e) {
     if (ctx.signal.aborted) throw cancelled();

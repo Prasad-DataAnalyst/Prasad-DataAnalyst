@@ -161,6 +161,7 @@ export function checkDrafts(
   ds: DatasetState,
   signal: AbortSignal,
   onProgress: (done: number, total: number) => void,
+  pausePoint?: () => Promise<void>,
 ): Promise<IssueDraft[]> {
   return runRules(packsFor(state, ds), {
     view: workingView(ds),
@@ -169,6 +170,7 @@ export function checkDrafts(
     projectArea: state.projectArea,
     signal,
     onProgress,
+    ...(pausePoint === undefined ? {} : { pausePoint }),
   });
 }
 

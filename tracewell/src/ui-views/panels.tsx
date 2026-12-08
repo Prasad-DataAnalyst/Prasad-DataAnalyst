@@ -1,10 +1,10 @@
 /** The bottom panels: the audit log, read-only with its chain status, and the jobs list. */
 import { useState } from 'react';
 import type { EngineClient } from '@tw/engine-api';
-import type { AuditAction, AuditEntry, JsonValue } from '@tw/model';
-import { engineText, msg, useT, useWorkbench, type Translate } from '@tw/ui-shell';
+import { isPausable, type AuditAction, type AuditEntry, type JobId, type JsonValue } from '@tw/model';
+import { engineText, msg, useT, useWorkbench, type TrackedJob, type Translate } from '@tw/ui-shell';
 import { ErrorNote, Progress } from './common';
-import { useEngineQuery, useProject } from './hooks';
+import { attempt, useEngineQuery, useProject } from './hooks';
 import { TID } from './testids';
 
 const PAGE = 100;
@@ -38,6 +38,8 @@ const ACTION_TEXT: Record<AuditAction, string> = {
 /** What a job's state is called. */
 const JOB_STATE_TEXT: Readonly<Record<string, string>> = {
   running: msg('running'),
+  pausing: msg('pausing'),
+  paused: msg('paused'),
   done: msg('done'),
   failed: msg('failed'),
   cancelled: msg('cancelled'),
@@ -179,10 +181,24 @@ export function LogPanel(p: { engine: EngineClient }): React.JSX.Element {
   );
 }
 
+/** The state a job is shown in: a running job asked to pause is "pausing" until it reaches a pause point. */
+function shownState(j: TrackedJob): string {
+  return j.state === 'running' && j.pausing === true ? 'pausing' : j.state;
+}
+
 export function JobsPanel(p: { engine: EngineClient }): React.JSX.Element {
   const t = useT();
   const jobs = useWorkbench((s) => s.jobs);
   const list = Object.values(jobs).reverse();
+  // Marked before the call, as the engine may say it has paused before the call returns.
+  const pause = async (jobId: JobId) => {
+    useWorkbench.getState().setPausing(jobId, true);
+    if ((await attempt(() => p.engine.pauseJob(jobId))) === null) useWorkbench.getState().setPausing(jobId, false);
+  };
+  const resume = async (jobId: JobId) => {
+    useWorkbench.getState().setPausing(jobId, false);
+    await attempt(() => p.engine.resumeJob(jobId));
+  };
   return (
     <div className="tw-jobs" data-testid={TID.jobs}>
       {list.length === 0 ? (
@@ -201,16 +217,18 @@ export function JobsPanel(p: { engine: EngineClient }): React.JSX.Element {
           </thead>
           <tbody>
             {list.map((j) => (
-              <tr key={j.handle.jobId} data-state={j.state}>
+              <tr key={j.handle.jobId} data-state={shownState(j)}>
                 <td>{j.label}</td>
                 <td>
-                  <span className={`tw-job tw-job-${j.state}`}>{t(JOB_STATE_TEXT[j.state] ?? j.state)}</span>
+                  <span className={`tw-job tw-job-${shownState(j)}`}>
+                    {t(JOB_STATE_TEXT[shownState(j)] ?? shownState(j))}
+                  </span>
                   {j.error !== undefined && (
                     <div className="tw-fail">{engineText(j.error.message, j.error.messageText, t)}</div>
                   )}
                 </td>
                 <td>
-                  {j.state === 'running' ? (
+                  {j.state === 'running' || j.state === 'paused' ? (
                     <Progress
                       done={j.progress?.done ?? 0}
                       {...(j.progress?.total === undefined ? {} : { total: j.progress.total })}
@@ -225,10 +243,22 @@ export function JobsPanel(p: { engine: EngineClient }): React.JSX.Element {
                   )}
                 </td>
                 <td>
-                  {j.state === 'running' && (
-                    <button type="button" onClick={() => void p.engine.cancelJob(j.handle.jobId)}>
-                      {t('Cancel')}
-                    </button>
+                  {(j.state === 'running' || j.state === 'paused') && (
+                    <span className="tw-job-actions">
+                      {isPausable(j.handle.kind) &&
+                        (j.state === 'paused' || j.pausing === true ? (
+                          <button type="button" data-testid={TID.resumeJob} onClick={() => void resume(j.handle.jobId)}>
+                            {t('Resume')}
+                          </button>
+                        ) : (
+                          <button type="button" data-testid={TID.pauseJob} onClick={() => void pause(j.handle.jobId)}>
+                            {t('Pause')}
+                          </button>
+                        ))}
+                      <button type="button" onClick={() => void p.engine.cancelJob(j.handle.jobId)}>
+                        {t('Cancel')}
+                      </button>
+                    </span>
                   )}
                 </td>
               </tr>

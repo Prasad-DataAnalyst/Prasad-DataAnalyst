@@ -235,6 +235,14 @@
 .tw-job-done {
   color: var(--tw-ok);
 }
+.tw-job-pausing,
+.tw-job-paused {
+  color: var(--tw-text-muted);
+}
+.tw-job-actions {
+  display: inline-flex;
+  gap: 4px;
+}
 
 /* Notes and banners */
 .tw-readonly-banner,

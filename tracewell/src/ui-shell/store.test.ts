@@ -70,6 +70,28 @@ describe('jobs', () => {
     expect(store.getState().jobs['j1']).toMatchObject({ state: 'cancelled', progress: null });
   });
 
+  it('follows a job that pauses and goes on (NFR-05), and ends a paused job that is cancelled', () => {
+    const store = createWorkbenchStore();
+    store.getState().trackJob(handle, 'Importing');
+    store
+      .getState()
+      .updateJob({ type: 'job.progress', jobId: 'j1', progress: { phase: 'read', done: 5, unit: 'rows' } });
+    store.getState().setPausing('j1', true);
+    expect(store.getState().jobs['j1']).toMatchObject({ state: 'running', pausing: true });
+    store.getState().updateJob({ type: 'job.paused', jobId: 'j1' });
+    expect(store.getState().jobs['j1']).toMatchObject({ state: 'paused', pausing: false, progress: { done: 5 } });
+    store.getState().updateJob({ type: 'job.resumed', jobId: 'j1' });
+    expect(store.getState().jobs['j1']).toMatchObject({ state: 'running', pausing: false });
+    store.getState().updateJob({ type: 'job.paused', jobId: 'j1' });
+    store.getState().updateJob({ type: 'job.cancelled', jobId: 'j1' });
+    expect(store.getState().jobs['j1']?.state).toBe('cancelled');
+    // A finished job does not pause on a late event, and an unknown job is not tracked.
+    store.getState().updateJob({ type: 'job.paused', jobId: 'j1' });
+    store.getState().setPausing('other', true);
+    expect(store.getState().jobs['j1']?.state).toBe('cancelled');
+    expect(Object.keys(store.getState().jobs)).toEqual(['j1']);
+  });
+
   it('ignores events for jobs it does not track and non-job events', () => {
     const store = createWorkbenchStore();
     store.getState().updateJob({ type: 'job.done', jobId: 'other' });

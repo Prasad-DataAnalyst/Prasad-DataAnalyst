@@ -17,7 +17,7 @@
   - Panels docked and sized without dragging, a map area drawn with two clicks, and a chart's range typed or zoomed (2.5.7).
   - No sideways scrolling and dialogs that fit at 320 CSS pixels (1.4.10).
   - No text cut off with the criterion's text spacing applied (1.4.12).
-  - The end of a job announced in a live region (4.1.3).
+  - The end of a job, and its pausing and going on, announced in a live region (4.1.3).
   - A keyboard-only import, check, cell edit and export (2.1.1).
 - **Review.** The criteria that need judgment were reviewed against the code; the remarks below say how each is met.
 
@@ -40,7 +40,7 @@ Conformance terms: **Supports** (the criterion is met with no known defect), **P
 | 2.1.2 No Keyboard Trap | Supports | Escape closes every dialog, menu, cell editor and the palette, and a chart's list of columns; Tab leaves the map and the chart. |
 | 2.1.4 Character Key Shortcuts | Supports | Shortcuts use Ctrl or a function key. Enter and F2 edit a cell, and Delete closes a tab, only while that cell or tab has the focus. |
 | 2.2.1 Timing Adjustable | Supports | Nothing has a time limit. |
-| 2.2.2 Pause, Stop, Hide | Supports | Nothing moves, blinks or scrolls by itself. A progress bar shows a running job and stops when it ends, and a job can be cancelled. |
+| 2.2.2 Pause, Stop, Hide | Supports | Nothing moves, blinks or scrolls by itself. A progress bar shows a running job and stops when it ends, and a job can be cancelled; a long one can be paused and resumed (decision D-33). |
 | 2.3.1 Three Flashes or Below Threshold | Supports | Nothing flashes. |
 | 2.4.1 Bypass Blocks | Supports | F6 and Shift+F6 move between the regions and F10 goes to the menu bar. Each pane has a heading, and the work area is the main landmark. |
 | 2.4.2 Page Titled | Supports | The window title names the view in front and the project, such as "well_daily – North Sea wells – Tracewell". |
@@ -86,7 +86,7 @@ Conformance terms: **Supports** (the criterion is met with no known defect), **P
 | 3.3.3 Error Suggestion | Supports | Every engine error carries a fix (UI-07), shown with the message. |
 | 3.3.4 Error Prevention (Legal, Financial, Data) | Supports | Each change to data needs a recorded reason and can be reverted with a compensating entry; nothing is deleted. Steps show a preview before they are applied. |
 | 3.3.8 Accessible Authentication (Minimum) | Not applicable | There is no authentication; a profile is chosen by its name. |
-| 4.1.3 Status Messages | Supports | The end of each job (finished, failed or cancelled) is said in a polite live region. The status bar, the issue count, the previews, the map status and a chart's status and the value at its cursor are live regions, and errors are alerts. |
+| 4.1.3 Status Messages | Supports | The end of each job (finished, failed or cancelled), and a job pausing or going on, is said in a polite live region. The status bar, the issue count, the previews, the map status and a chart's status and the value at its cursor are live regions, and errors are alerts. |
 
 ## Known limitations
 

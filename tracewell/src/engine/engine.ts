@@ -12,6 +12,7 @@ import { blobSource, bytesSource, sha256Hex } from '@tw/io';
 import {
   EngineError,
   checkedProfile,
+  jobPausedError,
   phaseFields,
   roleRefusal,
   schemas,
@@ -66,7 +67,6 @@ import {
   type JobHandle,
   type JobId,
   type JobOutcome,
-  type JobProgress,
   type JsonValue,
   type MappingTemplate,
   type OverridableProperty,
@@ -120,7 +120,7 @@ import {
 import { REGISTRY_JSON, REGISTRY_VERSION } from '@tw/units';
 import { checkOverrideValue, datasetOf, decisionDraft, requireReason, requireStepsBuild } from './decisions';
 import { toIssue } from './issues-state';
-import { JobManager } from './jobs';
+import { JobManager, type JobContext } from './jobs';
 import {
   baselineOf,
   buildRecipe,
@@ -371,6 +371,7 @@ export class LocalEngine implements EngineImpl {
   // Project
 
   async newProject(o: { name: string; profile: UserProfile; unitSystem?: 'SI' | 'Oilfield' }): Promise<ProjectSummary> {
+    this.notWhilePaused();
     const profile = requireProjectOptions(o);
     return this.exclusive(async () => {
       this.user = profile;
@@ -397,6 +398,7 @@ export class LocalEngine implements EngineImpl {
    * what they may do. Protocol 0.12.
    */
   async setProfile(profile: UserProfile): Promise<void> {
+    this.notWhilePaused();
     const checked = checkedProfile(profile);
     return this.exclusive(async () => {
       this.user = checked;
@@ -405,6 +407,7 @@ export class LocalEngine implements EngineImpl {
   }
 
   async openProject(file: FileInput): Promise<JobHandle> {
+    this.notWhilePaused();
     const name = this.fileName(file);
     return this.jobs.start('open', (ctx) =>
       this.exclusive(async () => {
@@ -415,6 +418,7 @@ export class LocalEngine implements EngineImpl {
           signal: ctx.signal,
           onProgress: (done, total) =>
             ctx.progress({ ...phaseFields(tx`Rebuilding ${name}`), done, total, unit: 'items' }),
+          pausePoint: () => ctx.pausePoint(),
         });
         ctx.checkCancelled();
         this.state = opened.state;
@@ -431,6 +435,7 @@ export class LocalEngine implements EngineImpl {
   }
 
   async saveProject(target?: FileTarget): Promise<JobHandle> {
+    this.notWhilePaused();
     this.allow('save');
     this.writable();
     this.requireTarget(target);
@@ -439,7 +444,8 @@ export class LocalEngine implements EngineImpl {
         const state = this.writable();
         ctx.progress({ ...phaseFields(tx`Writing the project file`), done: 0, total: 2, unit: 'items' });
         const digests = datasetDigests(state);
-        ctx.checkCancelled();
+        // The last place to pause: the save is recorded next.
+        await ctx.pausePoint();
         const fileName = suggestedFileName(state.name);
         await this.commit(state, {
           action: 'project.save',
@@ -519,6 +525,7 @@ export class LocalEngine implements EngineImpl {
    * shows what was detected, what the template set and what the user chose.
    */
   async importFile(file: FileInput, o?: ImportRequestOptions): Promise<JobHandle> {
+    this.notWhilePaused();
     this.allow('import');
     this.writable();
     const name = this.fileName(file);
@@ -557,6 +564,7 @@ export class LocalEngine implements EngineImpl {
           signal: ctx.signal,
           memoryBudgetBytes: this.memoryBudgetBytes,
           onProgress: (p) => ctx.progress({ ...p, ...phaseFields(tx`Importing ${name}`) }),
+          pausePoint: () => ctx.pausePoint(),
         });
         ctx.checkCancelled();
 
@@ -654,6 +662,7 @@ export class LocalEngine implements EngineImpl {
 
   /** Result: ProjectOpenReport. Rebuilds the unsaved project and makes it this session's project. */
   async recoverProject(): Promise<JobHandle> {
+    this.notWhilePaused();
     return this.jobs.start('open', (ctx) =>
       this.exclusive(async () => {
         const store = this.o.journal;
@@ -671,6 +680,7 @@ export class LocalEngine implements EngineImpl {
           signal: ctx.signal,
           onProgress: (done, total) =>
             ctx.progress({ ...phaseFields(tx`Rebuilding ${found.name}`), done, total, unit: 'items' }),
+          pausePoint: () => ctx.pausePoint(),
         });
         ctx.checkCancelled();
         this.state = opened.state;
@@ -828,6 +838,7 @@ export class LocalEngine implements EngineImpl {
    * fit the dataset is refused before anything is recorded.
    */
   async applyRecipe(datasetId: DatasetId, file: FileInput, reason: string): Promise<JobHandle> {
+    this.notWhilePaused();
     this.allow('run_recipe');
     const text = requireReason(reason);
     datasetOf(this.writable(), datasetId);
@@ -943,6 +954,7 @@ export class LocalEngine implements EngineImpl {
   // Checks and issues
 
   async runChecks(datasetId: DatasetId): Promise<JobHandle> {
+    this.notWhilePaused();
     this.allow('check');
     datasetOf(this.writable(), datasetId);
     return this.jobs.start('check', (ctx) =>
@@ -975,10 +987,14 @@ export class LocalEngine implements EngineImpl {
   private async checkNow(
     state: ProjectState,
     ds: DatasetState,
-    ctx: { signal: AbortSignal; progress(p: JobProgress): void; checkCancelled(): void },
+    ctx: JobContext,
   ): Promise<{ drafts: IssueDraft[]; packs: RulePackRef[] }> {
-    const drafts = await checkDrafts(state, ds, ctx.signal, (done, total) =>
-      ctx.progress({ ...phaseFields(tx`Running checks`), done, total, unit: 'items' }),
+    const drafts = await checkDrafts(
+      state,
+      ds,
+      ctx.signal,
+      (done, total) => ctx.progress({ ...phaseFields(tx`Running checks`), done, total, unit: 'items' }),
+      () => ctx.pausePoint(),
     );
     ctx.checkCancelled();
     const packs = packRefsOf(state, ds);
@@ -1003,6 +1019,7 @@ export class LocalEngine implements EngineImpl {
   }
 
   async decide(d: Decision): Promise<AuditEntry[]> {
+    this.notWhilePaused();
     const kind = d?.kind;
     if (typeof kind === 'string' && Object.hasOwn(DECISION_OPERATIONS, kind)) this.allow(DECISION_OPERATIONS[kind]);
     this.writable();
@@ -1023,6 +1040,7 @@ export class LocalEngine implements EngineImpl {
    * carries the pack itself, so the log alone replays it.
    */
   async installRulePack(file: FileInput, reason: string): Promise<AuditEntry[]> {
+    this.notWhilePaused();
     this.allow('install_rulepack');
     this.writable();
     const why = requireReason(reason);
@@ -1062,6 +1080,7 @@ export class LocalEngine implements EngineImpl {
   }
 
   async applyStep(datasetId: DatasetId, s: StepInput, reason: string): Promise<JobHandle> {
+    this.notWhilePaused();
     this.allow('apply_step');
     const text = requireReason(reason);
     const state = this.writable();
@@ -1134,6 +1153,7 @@ export class LocalEngine implements EngineImpl {
   }
 
   async removeStep(datasetId: DatasetId, stepId: StepId, reason: string): Promise<AuditEntry> {
+    this.notWhilePaused();
     this.allow('remove_step');
     const text = requireReason(reason);
     this.writable();
@@ -1185,6 +1205,7 @@ export class LocalEngine implements EngineImpl {
    * Result: Comparison.
    */
   async compareDatasets(req: CompareRequest): Promise<JobHandle> {
+    this.notWhilePaused();
     this.project();
     return this.jobs.start('compare', (ctx) =>
       this.exclusive(async () => {
@@ -1203,6 +1224,7 @@ export class LocalEngine implements EngineImpl {
   }
 
   async exportData(req: ExportRequest): Promise<JobHandle> {
+    this.notWhilePaused();
     this.allow('export');
     const ds = datasetOf(this.writable(), req?.datasetId);
     if (!EXPORT_PROFILES.some((p) => p.id === req.profile)) {
@@ -1232,6 +1254,7 @@ export class LocalEngine implements EngineImpl {
         const result: ExportResult = await buildExport(input, {
           signal: ctx.signal,
           onProgress: (p) => ctx.progress(p),
+          pausePoint: () => ctx.pausePoint(),
         });
         ctx.checkCancelled();
         if (result.ok && result.packageSha256 !== null) {
@@ -1273,12 +1296,29 @@ export class LocalEngine implements EngineImpl {
     this.jobs.cancel(jobId);
   }
 
+  async pauseJob(jobId: JobId): Promise<void> {
+    this.jobs.pause(jobId);
+  }
+
+  async resumeJob(jobId: JobId): Promise<void> {
+    this.jobs.resume(jobId);
+  }
+
   async jobOutcome(jobId: JobId): Promise<JobOutcome<unknown>> {
     return this.jobs.outcome(jobId);
   }
 
   // -------------------------------------------------------------------------------------------
   // Internals
+
+  /**
+   * Refuses a change, or a new job, while a job is paused or asked to pause (SAD decision D-33):
+   * changes run one at a time, so it would otherwise wait for the paused job.
+   */
+  private notWhilePaused(): void {
+    const held = this.jobs.held();
+    if (held !== null) throw jobPausedError(held);
+  }
 
   /** Runs changes one at a time, in call order; a failed change does not stop the ones after it. */
   private exclusive<T>(fn: () => Promise<T>): Promise<T> {

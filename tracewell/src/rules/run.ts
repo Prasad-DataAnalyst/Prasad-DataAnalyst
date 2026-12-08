@@ -45,7 +45,7 @@ export async function runRules(
     if (datasetRule || columns.length > 0) out.push(...CHECKS[rule.check.kind](rule, pack, columns, ctx));
     done++;
     ctx.onProgress(done, rules.length);
-    await yieldToEvents();
+    await (ctx.pausePoint ?? yieldToEvents)();
   }
   if (ctx.signal.aborted) throw cancelled();
   return out;

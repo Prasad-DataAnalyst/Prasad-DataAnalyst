@@ -131,6 +131,12 @@ The Project, Properties, Issues, Log and Jobs panels can be docked left, right o
 hidden, with View › Panels… or the button at the end of a dock; View › Layouts… saves the arrangement
 under a name and brings it back (SAD decision D-27).
 
+The Jobs panel shows each import, check run, step, export, save and opening with its progress, and
+Cancel stops one. An import, a check run, an export, a save or an opening can also be paused and
+resumed: it stops at the next place it reports progress, before it changes anything, and goes on
+from there. While a job is paused nothing else can change the project, so resume or cancel it first
+(SAD decision D-33).
+
 Data › Recipes… saves a dataset's checks, steps and export profile as a `.twr` recipe, which holds no
 data and can be shared. Run it on next month's file and the issues register shows only what is new
 or changed since the recipe was saved.

@@ -350,6 +350,8 @@ export interface JobProgress {
 
 export type JobOutcome<T> =
   | { state: 'running'; progress: JobProgress | null }
+  /** Stopped at a pause point until resumed or cancelled, keeping its last progress (protocol 0.24). */
+  | { state: 'paused'; progress: JobProgress | null }
   | { state: 'done'; result: T }
   | { state: 'failed'; error: EngineErrorData }
   | { state: 'cancelled' };

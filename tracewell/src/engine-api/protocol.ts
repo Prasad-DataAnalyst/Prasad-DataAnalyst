@@ -62,7 +62,7 @@ import type {
 } from '@tw/model';
 
 /** Semantic version of this protocol; a major mismatch between UI and engine is refused (SAD section 4.2). */
-export const PROTOCOL_VERSION = '0.23.0';
+export const PROTOCOL_VERSION = '0.24.0';
 
 /** What an engine is and can do; the UI adapts to the capabilities rather than assuming them. */
 export interface EngineInfo {
@@ -151,6 +151,15 @@ export interface EngineApi {
   /** Result: ExportResult. */
   exportData(req: ExportRequest): Promise<JobHandle>;
   cancelJob(jobId: JobId): Promise<void>;
+  /**
+   * Asks a running job to pause at its next pause point, where it reports progress (NFR-05, SAD
+   * decision D-33); the `job.paused` event says when it has. A step, a recipe run or a comparison
+   * is refused, even one that has just ended; any other job that has ended, or is paused, is left
+   * as it is. Protocol 0.24.
+   */
+  pauseJob(jobId: JobId): Promise<void>;
+  /** Lets a paused job go on, or takes back a pause it has not reached yet. Protocol 0.24. */
+  resumeJob(jobId: JobId): Promise<void>;
   jobOutcome(jobId: JobId): Promise<JobOutcome<unknown>>;
   /** The user's mapping templates, by name (FR-IMP-06). Protocol 0.4. */
   listMappingTemplates(): Promise<MappingTemplate[]>;
@@ -191,6 +200,10 @@ export type EngineEvent =
   | { type: 'job.done'; jobId: JobId }
   | { type: 'job.failed'; jobId: JobId; error: EngineErrorData }
   | { type: 'job.cancelled'; jobId: JobId }
+  /** The job stopped at a pause point (protocol 0.24). */
+  | { type: 'job.paused'; jobId: JobId }
+  /** A paused job went on (protocol 0.24). */
+  | { type: 'job.resumed'; jobId: JobId }
   | {
       type: 'project.changed';
       what: ('project' | 'datasets' | 'schema' | 'issues' | 'audit' | 'steps' | 'exports')[];
@@ -260,6 +273,8 @@ export const ENGINE_METHODS = [
   'listExportProfiles',
   'exportData',
   'cancelJob',
+  'pauseJob',
+  'resumeJob',
   'jobOutcome',
   'listMappingTemplates',
   'saveMappingTemplate',
@@ -278,6 +293,28 @@ const _everyMethodListed: [MissingMethod] extends [never] ? true : MissingMethod
 void _everyMethodListed;
 
 const METHOD_NAMES: ReadonlySet<string> = new Set(ENGINE_METHODS);
+
+/**
+ * The calls that change the project or start a job. While a job is paused, or asked to pause, both
+ * engines refuse them with JOB_PAUSED (SAD decision D-33): the browser engine runs changes one at a
+ * time, so they would otherwise wait for the paused job. Reads, previews and the job calls go on.
+ */
+export const HELD_WHILE_PAUSED = [
+  'newProject',
+  'setProfile',
+  'openProject',
+  'saveProject',
+  'importFile',
+  'runChecks',
+  'decide',
+  'installRulePack',
+  'applyStep',
+  'removeStep',
+  'compareDatasets',
+  'exportData',
+  'applyRecipe',
+  'recoverProject',
+] as const satisfies readonly (keyof EngineApi)[];
 
 export function isEngineMethod(v: unknown): v is keyof EngineApi {
   return typeof v === 'string' && METHOD_NAMES.has(v);

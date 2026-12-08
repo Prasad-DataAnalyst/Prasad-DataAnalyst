@@ -12,4 +12,6 @@ export interface RuleContext {
   projectArea: BBox | null;
   signal: AbortSignal;
   onProgress(done: number, total: number): void;
+  /** Where a check job may pause (SAD decision D-33): after each rule. */
+  pausePoint?: () => Promise<void>;
 }

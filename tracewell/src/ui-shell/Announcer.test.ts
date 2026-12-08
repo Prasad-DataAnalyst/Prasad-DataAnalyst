@@ -23,4 +23,10 @@ describe('jobAnnouncement', () => {
     expect(jobAnnouncement(job('cancelled'))).toBe('Run checks: cancelled.');
     expect(jobAnnouncement(job('failed', 'The file is not a CSV.'))).toBe('Run checks: failed. The file is not a CSV.');
   });
+
+  it('says when a job pauses and when it goes on again', () => {
+    expect(jobAnnouncement(job('paused'), undefined, 'running')).toBe('Run checks: paused.');
+    expect(jobAnnouncement(job('running'), undefined, 'paused')).toBe('Run checks: resumed.');
+    expect(jobAnnouncement(job('cancelled'), undefined, 'paused')).toBe('Run checks: cancelled.');
+  });
 });

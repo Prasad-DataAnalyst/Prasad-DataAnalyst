@@ -2,6 +2,7 @@ import {
   EngineError,
   schemas,
   type AuditEntry,
+  type CheckSummary,
   type DatasetSummary,
   type ExportResult,
   type Issue,
@@ -315,6 +316,55 @@ const SHAPES: Record<keyof EngineApi, (c: EngineClient) => Promise<void>> = {
     expect((await rejection(c.awaitJob(handle))).code).toBe('CANCELLED');
     expect(await audit(c)).toHaveLength(before);
     expect(await c.jobOutcome(handle.jobId)).toEqual({ state: 'cancelled' });
+  },
+  pauseJob: async (c) => {
+    const before = (await audit(c)).length;
+    const events: string[] = [];
+    const off = c.onEvent((e) => events.push(e.type));
+    const handle = await c.runChecks('d1');
+    await c.pauseJob(handle.jobId);
+    const paused = new Promise<void>((resolve) => {
+      const stop = c.onEvent((e) => {
+        if (e.type === 'job.paused' && e.jobId === handle.jobId) {
+          stop();
+          resolve();
+        }
+      });
+    });
+    await paused;
+    expect(await c.jobOutcome(handle.jobId)).toMatchObject({ state: 'paused' });
+    // While the job is paused nothing else changes the project, and nothing commits.
+    expect((await rejection(c.runChecks('d1'))).code).toBe('JOB_PAUSED');
+    expect(await audit(c)).toHaveLength(before);
+    await c.cancelJob(handle.jobId);
+    expect((await rejection(c.awaitJob(handle))).code).toBe('CANCELLED');
+    expect(events).toContain('job.paused');
+    expect(events).not.toContain('job.resumed');
+    off();
+    // A step is not paused, even once it has ended; an ended check run is left as it is.
+    const step = await c.applyStep('d1', { kind: 'select_columns', columnIds: ['c0', 'c2'] }, 'Only rates matter.');
+    expect((await rejection(c.pauseJob(step.jobId))).code).toBe('INVALID_INPUT');
+    await c.awaitJob(step);
+    expect((await rejection(c.pauseJob(step.jobId))).code).toBe('INVALID_INPUT');
+    const check = await c.runChecks('d1');
+    await c.awaitJob(check);
+    await c.pauseJob(check.jobId);
+    expect(await c.jobOutcome(check.jobId)).toMatchObject({ state: 'done' });
+  },
+  resumeJob: async (c) => {
+    const events: string[] = [];
+    const handle = await c.runChecks('d1');
+    const off = c.onEvent((e) => {
+      if ('jobId' in e && e.jobId === handle.jobId) events.push(e.type);
+      if (e.type === 'job.paused') void c.resumeJob(handle.jobId);
+    });
+    await c.pauseJob(handle.jobId);
+    const summary = await c.awaitJob<CheckSummary>(handle);
+    off();
+    expect(summary.datasetId).toBe('d1');
+    expect(events.filter((t) => t === 'job.paused' || t === 'job.resumed')).toEqual(['job.paused', 'job.resumed']);
+    expect(events.at(-1)).toBe('job.done');
+    await expect(c.resumeJob('j999')).rejects.toMatchObject({ code: 'NOT_FOUND' });
   },
   listMappingTemplates: async (c) => {
     expect(await c.listMappingTemplates()).toEqual([]);

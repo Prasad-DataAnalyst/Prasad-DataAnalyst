@@ -22,6 +22,7 @@ export type ErrorCode =
   | 'EXPORT_VALIDATION_FAILED'
   | 'PROJECT_INVALID'
   | 'CANCELLED'
+  | 'JOB_PAUSED'
   | 'PROTOCOL_MISMATCH'
   | 'INTERNAL';
 
@@ -171,6 +172,7 @@ const ERROR_CODES: ReadonlySet<string> = new Set(
     'EXPORT_VALIDATION_FAILED',
     'PROJECT_INVALID',
     'CANCELLED',
+    'JOB_PAUSED',
     'PROTOCOL_MISMATCH',
     'INTERNAL',
   ]),

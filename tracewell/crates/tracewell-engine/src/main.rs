@@ -48,6 +48,7 @@ mod memory;
 mod overrides;
 mod parquet;
 mod parse;
+mod pause;
 mod pdf;
 mod project;
 mod recipes;
@@ -250,6 +251,13 @@ fn param(params: &[Value], i: usize) -> &Value {
 }
 
 fn call(shared: &Arc<Shared>, msg: &Incoming, method: &str, params: &[Value]) -> Result<Value> {
+    if pause::HELD_WHILE_PAUSED.contains(&method) {
+        shared
+            .engine
+            .lock()
+            .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?
+            .not_while_paused()?;
+    }
     if method == "importFile" {
         return engine::import_file(shared, msg, param(params, 0), param(params, 1));
     }
@@ -332,6 +340,8 @@ fn call(shared: &Arc<Shared>, msg: &Incoming, method: &str, params: &[Value]) ->
         "getHealth" => e.health(param(params, 0)),
         "jobOutcome" => e.job_outcome(param(params, 0)),
         "cancelJob" => e.cancel_job(param(params, 0)),
+        "pauseJob" => e.pause_job(param(params, 0)),
+        "resumeJob" => e.resume_job(param(params, 0)),
         other => Err(EngineError::unsupported(format!("the call {other}"))),
     }
 }

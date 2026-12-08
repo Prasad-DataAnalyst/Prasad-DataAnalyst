@@ -30,7 +30,7 @@ export async function awaitJob<T>(engine: LocalEngine, handle: JobHandle): Promi
       }
     });
     void engine.jobOutcome(handle.jobId).then((o) => {
-      if (o.state !== 'running') {
+      if (o.state !== 'running' && o.state !== 'paused') {
         off();
         resolve();
       }

@@ -388,7 +388,7 @@ async function validateFile(
 
 export async function buildExport(
   input: ExportInput,
-  ctx: { signal: AbortSignal; onProgress(p: JobProgress): void },
+  ctx: { signal: AbortSignal; onProgress(p: JobProgress): void; pausePoint?: () => Promise<void> },
   writers: ExportWriters = DEFAULT_WRITERS,
 ): Promise<ExportResult> {
   const plan = planExport(input.view, input.profile, input.crs, input.limits ?? DEFAULT_LIMITS);
@@ -402,15 +402,18 @@ export async function buildExport(
       },
     );
   }
-  const step = (phase: Msg, done: number) => {
+  // Each stage starts at a pause point (SAD decision D-33): nothing is kept before the export ends.
+  const step = async (phase: Msg, done: number): Promise<void> => {
     if (ctx.signal.aborted) throw cancelled();
     ctx.onProgress({ ...phaseFields(phase), done, total: 4, unit: 'items' });
+    await ctx.pausePoint?.();
+    if (ctx.signal.aborted) throw cancelled();
   };
 
-  step(tx`Writing`, 0);
+  await step(tx`Writing`, 0);
   const files = writeFiles(input, plan, writers);
   await Promise.resolve();
-  step(tx`Reading back`, 1);
+  await step(tx`Reading back`, 1);
   const dataChecks = (await Promise.all(files.map((f) => validateFile(f, partsOf(f), input)))).flat();
   const written = files.flatMap((f) => [{ path: f.path, bytes: f.bytes }, ...f.companions]);
 
@@ -481,7 +484,7 @@ export async function buildExport(
   }
   const manifestBytes = encoder.encode(`${canonicalJson(manifest as unknown as JsonValue)}\n`);
 
-  step(tx`Packaging`, 2);
+  await step(tx`Packaging`, 2);
   const entries: ZipEntryInput[] = [
     ...written.map((f) => ({ path: f.path, data: f.bytes })),
     { path: readmeFile, data: readmeBytes },
@@ -492,7 +495,7 @@ export async function buildExport(
   const sums = checksumsFile(entries.map((e) => ({ path: e.path, sha256: sha256Hex(e.data) })));
   const zip = writeZip([...entries, { path: 'CHECKSUMS.sha256', data: encoder.encode(sums) }], { sort: true });
 
-  step(tx`Verifying the package`, 3);
+  await step(tx`Verifying the package`, 3);
   const packageChecks = readBack.package(zip, manifest);
   const reopened = readZip(zip);
   const insideChecks = (

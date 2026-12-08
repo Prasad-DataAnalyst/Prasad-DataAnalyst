@@ -58,6 +58,8 @@ export type { Assumption, Confidence, Detection } from './detection';
 export { detection, userDetection } from './detection';
 
 export { MAX_PLACE_NAME } from './project';
+export type { JobKind } from './jobs';
+export { PAUSABLE_JOBS, isPausable, jobPausedError, notPausableError } from './jobs';
 export type { EngineErrorData, EngineText, EngineTextValue, ErrorCode, Msg } from './errors';
 export {
   EngineError,

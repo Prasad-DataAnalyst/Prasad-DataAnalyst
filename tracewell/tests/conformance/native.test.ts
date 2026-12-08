@@ -8,7 +8,7 @@ import { copyFileSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AuditLog } from '@tw/audit';
-import { EngineClient, inProcessTransport, PROTOCOL_VERSION } from '@tw/engine-api';
+import { EngineClient, HELD_WHILE_PAUSED, inProcessTransport, PROTOCOL_VERSION } from '@tw/engine-api';
 import { LocalEngine, fixedClock, seededIds } from '@tw/engine';
 import { nodeFs } from '@tw/io/node';
 import {
@@ -53,6 +53,7 @@ import {
   type IssueOccurrence,
   type ImportPreview,
   type ImportRequestOptions,
+  type JobHandle,
   type MappingTemplate,
   type ProjectManifest,
   type Decision,
@@ -6345,6 +6346,151 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       rmSync(folder, { recursive: true, force: true });
     }
   }, 120_000);
+  it('pauses long jobs as the TypeScript engine does: the hold on the project, refusals, resume and cancel (NFR-05)', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'tw-pause-'));
+    const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
+    const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+    const engines = [nat.client, lite];
+    const both = async <T>(what: string, run: (e: EngineClient) => Promise<T>): Promise<[T, T]> => {
+      const [x, y] = [await settled(() => run(nat.client)), await settled(() => run(lite))];
+      expect(x, what).toEqual(y);
+      return [x as T, y as T];
+    };
+    // Each engine's job events but progress, in the order it sent them.
+    const events = new Map<EngineClient, { type: string; jobId: string }[]>();
+    for (const e of engines) {
+      const seen: { type: string; jobId: string }[] = [];
+      events.set(e, seen);
+      e.onEvent((ev) => {
+        if (ev.type.startsWith('job.') && ev.type !== 'job.progress' && 'jobId' in ev) {
+          seen.push({ type: ev.type, jobId: ev.jobId });
+        }
+      });
+    }
+    const eventsOf = (e: EngineClient, jobId: string) =>
+      (events.get(e) ?? []).filter((x) => x.jobId === jobId).map((x) => x.type);
+    const reached = async (e: EngineClient, jobId: string, type: string) => {
+      for (let waited = 0; !eventsOf(e, jobId).includes(type); waited += 5) {
+        if (waited > 60_000) throw new Error(`job ${jobId} sent no ${type}, only ${eventsOf(e, jobId).join(', ')}`);
+        await new Promise((r) => setTimeout(r, 5));
+      }
+    };
+    /** Starts a job in both engines and pauses it at once, as someone pressing Pause straight away. */
+    const paused = async (start: (e: EngineClient) => Promise<JobHandle>): Promise<Map<EngineClient, string>> => {
+      const jobs = new Map<EngineClient, string>();
+      for (const e of engines) {
+        const h = await start(e);
+        await e.pauseJob(h.jobId);
+        await reached(e, h.jobId, 'job.paused');
+        jobs.set(e, h.jobId);
+      }
+      return jobs;
+    };
+    const id = (jobs: Map<EngineClient, string>, e: EngineClient) => jobs.get(e) ?? 'none';
+    // A call that answers nothing: the native engine sends null where the TypeScript engine sends
+    // undefined, so only whether it was taken or refused is compared.
+    const taken = (call: Promise<void>) => call.then(() => 'taken');
+    try {
+      for (const e of engines) await e.newProject({ name: 'Pauses', profile: { ...PROFILE } });
+      // Long enough that both engines reach a pause point well before they finish.
+      const path = join(folder, 'long_rates.csv');
+      const lines = ['well,date,oil_rate,gas_rate'];
+      for (let i = 0; i < 200_000; i++) {
+        const day = new Date(Date.UTC(2020, 0, 1) + (i % 2000) * 86_400_000).toISOString().slice(0, 10);
+        lines.push(`W-${(i % 40) + 1},${day},${((i * 37) % 9973) / 10},${((i * 53) % 7919) / 4}`);
+      }
+      writeFileSync(path, `${lines.join('\n')}\n`);
+      const file = { kind: 'path' as const, path };
+      // Every call that would change the project or start a job; a paused job refuses them all
+      // before it looks at what they ask.
+      const held: Record<(typeof HELD_WHILE_PAUSED)[number], (e: EngineClient) => Promise<unknown>> = {
+        newProject: (e) => e.newProject({ name: 'Other', profile: { ...PROFILE } }),
+        setProfile: (e) => taken(e.setProfile({ ...PROFILE })),
+        openProject: (e) => e.openProject(file),
+        saveProject: (e) => e.saveProject(),
+        importFile: (e) => e.importFile(file),
+        runChecks: (e) => e.runChecks('d1'),
+        decide: (e) => e.decide({ kind: 'accept_issue', issueId: 'i1', rows: 'all', reason: 'Known.' }),
+        installRulePack: (e) => e.installRulePack(file, 'Not a pack.'),
+        applyStep: (e) => e.applyStep('d1', { kind: 'select_columns', columnIds: ['c0'] }, 'Wells only.'),
+        removeStep: (e) => e.removeStep('d1', 's1', 'Not needed.'),
+        compareDatasets: (e) =>
+          e.compareDatasets({
+            left: { datasetId: 'd1', stage: 'working' },
+            right: { datasetId: 'd1', stage: 'output' },
+            key: [],
+          }),
+        exportData: (e) => e.exportData({ datasetId: 'd1', profile: 'csv' }),
+        applyRecipe: (e) => e.applyRecipe('d1', file, 'Not a recipe.'),
+        recoverProject: (e) => e.recoverProject(),
+      };
+
+      // A paused import: the job says so, reads go on, and every change and new job is refused alike.
+      const imports = await paused((e) => e.importFile(file));
+      await both('the paused import', async (e) => (await e.jobOutcome(id(imports, e))).state);
+      await both('the datasets while the import is paused', async (e) => (await e.getProject()).datasets);
+      for (const [method, call] of Object.entries(held)) await both(`${method} while an import is paused`, call);
+      await both('pausing the import again', (e) => taken(e.pauseJob(id(imports, e))));
+      await both('resuming the import', (e) => taken(e.resumeJob(id(imports, e))));
+      const [d] = await both('the resumed import', (e) =>
+        e.awaitJob<DatasetSummary>({ jobId: id(imports, e), kind: 'import' }),
+      );
+      expect(d.rowCount).toBe(200_000);
+      const [order] = await both('the events of the import', async (e) => eventsOf(e, id(imports, e)));
+      expect(order).toEqual(['job.paused', 'job.resumed', 'job.done']);
+      await both('resuming an ended job', (e) => taken(e.resumeJob(id(imports, e))));
+
+      // A paused check run commits nothing until it goes on, then ends as an unpaused run does.
+      const head = async (e: EngineClient) => (await e.getProject()).auditHead.seq;
+      const [before] = await both('the audit before the checks', head);
+      const checks = await paused((e) => e.runChecks(d.id));
+      await both('the paused check run', async (e) => (await e.jobOutcome(id(checks, e))).state);
+      expect((await both('the audit while the checks are paused', head))[0]).toBe(before);
+      await both('runChecks while the checks are paused', (e) => e.runChecks(d.id));
+      await both('resuming the checks', (e) => taken(e.resumeJob(id(checks, e))));
+      await both('the resumed check run', async (e) => {
+        const { durationMs: _d, ...run } = await e.awaitJob<CheckSummary>({ jobId: id(checks, e), kind: 'check' });
+        return run;
+      });
+      await both('the issues found', async (e) => (await e.listIssues({ datasetId: d.id, limit: 1000 })).items);
+
+      // A paused import cancelled: it ends as cancelled and adds nothing.
+      const [after] = await both('the audit before the cancelled import', head);
+      const cancelled = await paused((e) => e.importFile(file));
+      await both('cancelling the paused import', (e) => taken(e.cancelJob(id(cancelled, e))));
+      for (const e of engines) await reached(e, id(cancelled, e), 'job.cancelled');
+      await both('the cancelled import', async (e) => (await e.jobOutcome(id(cancelled, e))).state);
+      await both('the events of the cancelled import', async (e) => eventsOf(e, id(cancelled, e)));
+      await both('the datasets after the cancelled import', async (e) => (await e.getProject()).datasets.length);
+      expect((await both('the audit after the cancelled import', head))[0]).toBe(after);
+
+      // A step does not pause, even once it has ended; neither engine knows a job it never started.
+      const [step] = await both('pausing a step', async (e) => {
+        const h = await e.applyStep(d.id, { kind: 'select_columns', columnIds: ['c0', 'c2'] }, 'Oil only.');
+        const refused = await settled(() => taken(e.pauseJob(h.jobId)));
+        await e.awaitJob<StepResult>(h);
+        return [refused, await settled(() => taken(e.pauseJob(h.jobId)))];
+      });
+      expect(step).toEqual([
+        {
+          code: 'INVALID_INPUT',
+          message: 'A step being applied cannot be paused.',
+          fix: 'Let it finish, or cancel it.',
+        },
+        {
+          code: 'INVALID_INPUT',
+          message: 'A step being applied cannot be paused.',
+          fix: 'Let it finish, or cancel it.',
+        },
+      ]);
+      await both('pausing an unknown job', (e) => taken(e.pauseJob('j999')));
+      await both('resuming an unknown job', (e) => taken(e.resumeJob('j999')));
+    } finally {
+      stopNative(nat);
+      lite.close();
+      rmSync(folder, { recursive: true, force: true });
+    }
+  }, 180_000);
 });
 
 if (!nativeBuilt) {

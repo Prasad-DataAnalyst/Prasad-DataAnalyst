@@ -7,6 +7,7 @@
 import {
   EngineError,
   checkedProfile,
+  jobPausedError,
   roleRefusal,
   type AuditEntry,
   type AuditQuery,
@@ -225,6 +226,7 @@ class StubEngine implements EngineImpl {
   }
 
   async newProject(o: { name: string; profile: UserProfile; unitSystem?: 'SI' | 'Oilfield' }): Promise<ProjectSummary> {
+    this.notWhilePaused();
     requireProjectOptions(o);
     this.project = this.emptyProject(o.name.trim(), { ...o.profile }, o.unitSystem ?? 'SI');
     this.changed(EVERYTHING);
@@ -237,11 +239,13 @@ class StubEngine implements EngineImpl {
 
   /** The stub records who is working, but does not hold them to their role. */
   async setProfile(profile: UserProfile): Promise<void> {
+    this.notWhilePaused();
     this.project.acting = checkedProfile(profile);
     this.changed(['project']);
   }
 
   async openProject(file: FileInput): Promise<JobHandle> {
+    this.notWhilePaused();
     const name = fileName(file);
     return this.jobs.start({
       kind: 'open',
@@ -260,6 +264,7 @@ class StubEngine implements EngineImpl {
   }
 
   async saveProject(target?: FileTarget): Promise<JobHandle> {
+    this.notWhilePaused();
     const project = this.writable();
     const save = planSave(project, target);
     return this.jobs.start({
@@ -284,6 +289,7 @@ class StubEngine implements EngineImpl {
   }
 
   async importFile(file: FileInput, o?: ImportRequestOptions): Promise<JobHandle> {
+    this.notWhilePaused();
     const project = this.writable();
     const source = fileName(file);
     requireSourceOptions(o?.options);
@@ -373,6 +379,7 @@ class StubEngine implements EngineImpl {
   }
 
   async runChecks(datasetId: DatasetId): Promise<JobHandle> {
+    this.notWhilePaused();
     const project = this.writable();
     const ds = project.dataset(datasetId);
     return this.jobs.start({
@@ -402,6 +409,7 @@ class StubEngine implements EngineImpl {
   }
 
   async decide(d: Decision): Promise<AuditEntry[]> {
+    this.notWhilePaused();
     const applied = decide(this.project, d);
     this.changed(applied.changed, applied.datasetId);
     return applied.entries.map((e) => structuredClone(e));
@@ -409,6 +417,7 @@ class StubEngine implements EngineImpl {
 
   /** The stub trusts no publisher, as an installation without a policy file. */
   async installRulePack(_file: FileInput, _reason: string): Promise<AuditEntry[]> {
+    this.notWhilePaused();
     throw new EngineError(
       'INVALID_INPUT',
       tx`No rule-pack publisher is trusted on this installation.`,
@@ -429,6 +438,7 @@ class StubEngine implements EngineImpl {
   }
 
   async applyStep(datasetId: DatasetId, s: StepInput, reason: string): Promise<JobHandle> {
+    this.notWhilePaused();
     const project = this.writable();
     const ds = project.dataset(datasetId);
     const apply = planStep(project, ds, s, reason);
@@ -447,6 +457,7 @@ class StubEngine implements EngineImpl {
   }
 
   async removeStep(datasetId: DatasetId, stepId: StepId, reason: string): Promise<AuditEntry> {
+    this.notWhilePaused();
     const project = this.writable();
     const entry = removeStep(project, project.dataset(datasetId), stepId, reason);
     this.changed(['steps', 'schema', 'datasets', 'issues', 'audit'], datasetId);
@@ -481,6 +492,7 @@ class StubEngine implements EngineImpl {
 
   /** The stub does not compare datasets. */
   async compareDatasets(_req: CompareRequest): Promise<JobHandle> {
+    this.notWhilePaused();
     throw new EngineError(
       'INVALID_INPUT',
       tx`The stub engine does not compare datasets.`,
@@ -493,6 +505,7 @@ class StubEngine implements EngineImpl {
   }
 
   async exportData(req: ExportRequest): Promise<JobHandle> {
+    this.notWhilePaused();
     const project = this.writable();
     const ds = project.dataset(req.datasetId);
     const write = planExport(project, ds, req);
@@ -513,6 +526,20 @@ class StubEngine implements EngineImpl {
 
   async cancelJob(jobId: JobId): Promise<void> {
     this.jobs.cancel(jobId);
+  }
+
+  async pauseJob(jobId: JobId): Promise<void> {
+    this.jobs.pause(jobId);
+  }
+
+  async resumeJob(jobId: JobId): Promise<void> {
+    this.jobs.resume(jobId);
+  }
+
+  /** As the real engines do (SAD decision D-33): no change, and no new job, while a job is paused. */
+  private notWhilePaused(): void {
+    const held = this.jobs.held();
+    if (held !== null) throw jobPausedError(held);
   }
 
   async jobOutcome(jobId: JobId): Promise<JobOutcome<unknown>> {
@@ -588,6 +615,7 @@ class StubEngine implements EngineImpl {
   }
 
   async applyRecipe(datasetId: DatasetId, file: FileInput, reason: string): Promise<JobHandle> {
+    this.notWhilePaused();
     requireReason(reason, 'run a recipe');
     this.project.dataset(datasetId);
     const recipe = stubRecipe(file);
@@ -615,6 +643,7 @@ class StubEngine implements EngineImpl {
   }
 
   async recoverProject(): Promise<JobHandle> {
+    this.notWhilePaused();
     throw new EngineError('NOT_FOUND', tx`There is no unsaved work to recover.`, tx`Start a new project or open one.`);
   }
 

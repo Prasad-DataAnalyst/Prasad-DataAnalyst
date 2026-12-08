@@ -218,6 +218,14 @@ export class EngineClient implements EngineApi {
     return this.invoke('cancelJob', jobId);
   }
 
+  pauseJob(jobId: JobId): Promise<void> {
+    return this.invoke('pauseJob', jobId);
+  }
+
+  resumeJob(jobId: JobId): Promise<void> {
+    return this.invoke('resumeJob', jobId);
+  }
+
   jobOutcome(jobId: JobId): Promise<JobOutcome<unknown>> {
     return this.invoke('jobOutcome', jobId);
   }
@@ -319,6 +327,10 @@ class JobWaiter<T> {
       case 'job.cancelled':
         this.fail(cancelledError(this.jobId));
         return;
+      case 'job.paused':
+      case 'job.resumed':
+        // A paused job is still under way: the waiter waits on, for its end.
+        return;
     }
   };
 
@@ -360,6 +372,7 @@ class JobWaiter<T> {
         this.fail(cancelledError(this.jobId));
         return;
       case 'running':
+      case 'paused':
         this.reportPolledProgress(outcome.progress);
         if (this.pollAgain) {
           this.pollAgain = false;
@@ -400,6 +413,7 @@ class JobWaiter<T> {
 
 const OUTCOME_STATES: ReadonlySet<unknown> = new Set<JobOutcome<unknown>['state']>([
   'running',
+  'paused',
   'done',
   'failed',
   'cancelled',

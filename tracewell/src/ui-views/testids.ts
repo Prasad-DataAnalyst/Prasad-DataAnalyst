@@ -65,6 +65,8 @@ export const TID = {
   logRow: (seq: number) => `tw-log-${seq}`,
   chainStatus: 'tw-chain-status',
   jobs: 'tw-jobs',
+  pauseJob: 'tw-pause-job',
+  resumeJob: 'tw-resume-job',
 
   convertDialog: 'tw-convert-dialog',
   convertUnit: 'tw-convert-unit',

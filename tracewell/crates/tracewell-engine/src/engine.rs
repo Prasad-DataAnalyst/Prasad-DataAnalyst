@@ -18,6 +18,7 @@ use crate::issues::{
 use crate::overrides::{Outcome, ReadEnv, original_file, override_of};
 use crate::parse::Kind;
 use crate::parse::Raw;
+use crate::pause::{PAUSABLE_JOBS, Pause};
 use crate::rules::{Draft, Installed, PackSet, RowSet, check_packs, find_rule};
 use crate::steps::{Places, Resampled, StageColumn, Stages};
 use crate::time::{Clock, IdSource, MS_PER_DAY, date_text, iso_from_millis};
@@ -420,6 +421,9 @@ pub struct Engine {
     /// Bytes a finished job hands back with its result (a small export package).
     pub job_bytes: HashMap<String, Vec<u8>>,
     cancels: HashMap<String, Arc<AtomicBool>>,
+    /// Each job's pause and kind (NFR-05, SAD decision D-33).
+    pauses: HashMap<String, Arc<Pause>>,
+    job_kinds: HashMap<String, &'static str>,
     next_job: u64,
     /// The file that keeps the user's mapping templates (FR-IMP-06), beside the engine rather than
     /// in a project.
@@ -681,6 +685,8 @@ impl Engine {
             jobs: HashMap::new(),
             job_bytes: HashMap::new(),
             cancels: HashMap::new(),
+            pauses: HashMap::new(),
+            job_kinds: HashMap::new(),
             next_job: 1,
             templates: PathBuf::from("mapping-templates.json"),
             reply_bytes: None,
@@ -2011,25 +2017,84 @@ impl Engine {
         })
     }
 
+    /// Whether the job is still under way: running, or paused.
+    fn under_way(&self, id: &str) -> bool {
+        self.jobs
+            .get(id)
+            .is_some_and(|o| o["state"] == "running" || o["state"] == "paused")
+    }
+
     pub fn cancel_job(&mut self, id: &Value) -> Result<Value> {
         let id = id.as_str().unwrap_or("");
         self.job_outcome(&json!(id))?;
-        if self.jobs.get(id).map(|o| o["state"] == "running") == Some(true)
+        if self.under_way(id)
             && let Some(flag) = self.cancels.get(id)
         {
             flag.store(true, Ordering::Relaxed);
+            if let Some(pause) = self.pauses.get(id) {
+                pause.wake();
+            }
         }
         Ok(Value::Null)
     }
 
-    fn start_job(&mut self) -> (String, Arc<AtomicBool>) {
+    /// Asks a running job to pause at its next pause point (NFR-05, SAD decision D-33). A job of a
+    /// kind that does not pause is refused whatever its state, so the answer does not depend on
+    /// whether it has just ended; a job that has ended or is paused is left as it is.
+    pub fn pause_job(&mut self, id: &Value) -> Result<Value> {
+        let id = id.as_str().unwrap_or("");
+        let outcome = self.job_outcome(&json!(id))?;
+        let kind = self.job_kinds.get(id).copied().unwrap_or("");
+        if !PAUSABLE_JOBS.contains(&kind) {
+            return Err(crate::pause::not_pausable(kind));
+        }
+        if outcome["state"] != "running" {
+            return Ok(Value::Null);
+        }
+        if let Some(pause) = self.pauses.get(id) {
+            pause.ask();
+        }
+        Ok(Value::Null)
+    }
+
+    /// Lets a paused job go on, or takes back a pause the job has not reached yet.
+    pub fn resume_job(&mut self, id: &Value) -> Result<Value> {
+        let id = id.as_str().unwrap_or("");
+        self.job_outcome(&json!(id))?;
+        if let Some(pause) = self.pauses.get(id) {
+            pause.release();
+        }
+        Ok(Value::Null)
+    }
+
+    /// Refuses a change, or a new job, while a job is paused or asked to pause, as the TypeScript
+    /// engine does (SAD decision D-33).
+    pub fn not_while_paused(&self) -> Result<()> {
+        let held = self
+            .pauses
+            .iter()
+            .any(|(id, pause)| pause.asked() && self.under_way(id));
+        if held {
+            return Err(crate::pause::job_paused());
+        }
+        Ok(())
+    }
+
+    fn start_job(&mut self, kind: &'static str) -> (String, Arc<AtomicBool>) {
         let id = format!("j{}", self.next_job);
         self.next_job += 1;
         let flag = Arc::new(AtomicBool::new(false));
         self.jobs
             .insert(id.clone(), json!({ "state": "running", "progress": null }));
         self.cancels.insert(id.clone(), flag.clone());
+        self.pauses.insert(id.clone(), Arc::new(Pause::default()));
+        self.job_kinds.insert(id.clone(), kind);
         (id, flag)
+    }
+
+    /// The pause of a job this engine started.
+    fn pause_of(&self, id: &str) -> Arc<Pause> {
+        self.pauses.get(id).cloned().unwrap_or_default()
     }
 }
 
@@ -4766,7 +4831,7 @@ pub fn recover_project(shared: &Arc<Shared>) -> Result<Value> {
         .engine
         .lock()
         .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
-    let (job, cancel) = engine.start_job();
+    let (job, cancel) = engine.start_job("open");
     drop(engine);
     let shared = shared.clone();
     let job_id = job.clone();
@@ -5612,7 +5677,7 @@ pub fn apply_recipe(
     engine.writable()?;
     let dataset_id = engine.dataset(dataset)?.id.clone();
     let (bytes, file_name) = input_bytes(&engine, msg, file)?;
-    let (job, cancel) = engine.start_job();
+    let (job, cancel) = engine.start_job("recipe");
     drop(engine);
     let shared = shared.clone();
     let job_id = job.clone();
@@ -5785,7 +5850,7 @@ pub fn apply_step(
     valid_step(&engine.conn, engine.project()?, d, s)?;
     let dataset_id = d.id.clone();
     let input = s.clone();
-    let (job, _cancel) = engine.start_job();
+    let (job, _cancel) = engine.start_job("step");
     drop(engine);
     let shared = shared.clone();
     let job_id = job.clone();
@@ -5943,7 +6008,7 @@ pub fn compare_datasets(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
         .lock()
         .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
     engine.project()?;
-    let (job, cancel) = engine.start_job();
+    let (job, cancel) = engine.start_job("compare");
     drop(engine);
     let shared = shared.clone();
     let req = req.clone();
@@ -6049,7 +6114,8 @@ pub fn run_checks(shared: &Arc<Shared>, dataset: &Value) -> Result<Value> {
     let with = run_with(engine.project()?);
     let packs = with.packs_for(d);
     let conn = engine.conn.try_clone()?;
-    let (job, cancel) = engine.start_job();
+    let (job, cancel) = engine.start_job("check");
+    let pause = engine.pause_of(&job);
     let started = engine.clock.now_ms();
     drop(engine);
 
@@ -6059,7 +6125,11 @@ pub fn run_checks(shared: &Arc<Shared>, dataset: &Value) -> Result<Value> {
         let progress_shared = shared.clone();
         let progress_job = job_id.clone();
         let mut last = Instant::now();
+        let progress_cancel = cancel.clone();
         let mut progress = move |done: usize, total: usize| {
+            if !pause_point(&progress_shared, &progress_job, &pause, &progress_cancel) {
+                return;
+            }
             if last.elapsed().as_millis() < 100 && done < total {
                 return;
             }
@@ -6265,7 +6335,8 @@ pub fn export_data(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
     input.export_id = engine.ids.new_export_id();
     input.at = engine.clock.now_iso();
     let conn = engine.conn.try_clone()?;
-    let (job, cancel) = engine.start_job();
+    let (job, cancel) = engine.start_job("export");
+    let pause = engine.pause_of(&job);
     drop(engine);
 
     let shared = shared.clone();
@@ -6273,7 +6344,11 @@ pub fn export_data(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
     std::thread::spawn(move || {
         let progress_shared = shared.clone();
         let progress_job = job_id.clone();
+        let progress_cancel = cancel.clone();
         let mut progress = move |phase: &Text, done: u64| {
+            if !pause_point(&progress_shared, &progress_job, &pause, &progress_cancel) {
+                return;
+            }
             let p = job_progress(phase, done, Some(4), "items");
             if let Ok(mut e) = progress_shared.engine.lock() {
                 e.jobs.insert(
@@ -6485,7 +6560,8 @@ pub fn save_project(shared: &Arc<Shared>, target: &Value) -> Result<Value> {
     let conn = engine.conn.try_clone()?;
     let threads = engine.threads;
     let workdir = engine.workdir.join(&project_id);
-    let (job, cancel) = engine.start_job();
+    let (job, cancel) = engine.start_job("save");
+    let pause = engine.pause_of(&job);
     drop(engine);
 
     let shared = shared.clone();
@@ -6494,7 +6570,16 @@ pub fn save_project(shared: &Arc<Shared>, target: &Value) -> Result<Value> {
         let progress_shared = shared.clone();
         let progress_job = job_id.clone();
         let mut last = Instant::now();
+        let progress_cancel = cancel.clone();
+        // The save may pause only until it is recorded: while it writes the file it goes on.
+        let pausable = Arc::new(AtomicBool::new(true));
+        let still_pausable = pausable.clone();
         let mut progress = move |phase: &Text, done: u64| {
+            if still_pausable.load(Ordering::Relaxed)
+                && !pause_point(&progress_shared, &progress_job, &pause, &progress_cancel)
+            {
+                return;
+            }
             if last.elapsed().as_millis() < 100 {
                 return;
             }
@@ -6570,6 +6655,7 @@ pub fn save_project(shared: &Arc<Shared>, target: &Value) -> Result<Value> {
                     return Err(cancelled());
                 }
             }
+            pausable.store(false, Ordering::Relaxed);
             let mut engine = shared
                 .engine
                 .lock()
@@ -6697,6 +6783,29 @@ pub fn save_project(shared: &Arc<Shared>, target: &Value) -> Result<Value> {
         finish_job(&shared, &job_id, outcome, &["project", "audit"], "");
     });
     Ok(json!({ "jobId": job, "kind": "save" }))
+}
+
+/// A job's pause point (NFR-05, SAD decision D-33): waits while the job is asked to pause, telling
+/// the interface when it stops and when it goes on. False when the job was cancelled meanwhile.
+fn pause_point(shared: &Arc<Shared>, job_id: &str, pause: &Pause, cancel: &AtomicBool) -> bool {
+    pause.point(
+        cancel,
+        || mark_paused(shared, job_id, true),
+        || mark_paused(shared, job_id, false),
+    )
+}
+
+/// Sets a job's outcome to paused, or back to running, keeping its last progress, and says so.
+fn mark_paused(shared: &Arc<Shared>, job_id: &str, paused: bool) {
+    if let Ok(mut e) = shared.engine.lock()
+        && let Some(outcome) = e.jobs.get_mut(job_id)
+    {
+        let progress = outcome["progress"].clone();
+        let state = if paused { "paused" } else { "running" };
+        *outcome = json!({ "state": state, "progress": progress });
+    }
+    let event = if paused { "job.paused" } else { "job.resumed" };
+    shared.event(json!({ "type": event, "jobId": job_id }));
 }
 
 /// Records a job's outcome and tells the client.
@@ -6940,12 +7049,13 @@ pub fn import_file(shared: &Arc<Shared>, msg: &Incoming, file: &Value, o: &Value
         .as_array()
         .cloned()
         .unwrap_or_default();
-    let (job, cancel) = engine.start_job();
+    let (job, cancel) = engine.start_job("import");
     let conn = engine.conn.try_clone()?;
     let workdir = engine.workdir.join(&project_id);
     let threads = engine.threads;
     let total = std::fs::metadata(&path)?.len();
     let phase = tx!("Importing {}", name);
+    let pause = engine.pause_of(&job);
     drop(engine);
 
     let shared = shared.clone();
@@ -6954,7 +7064,11 @@ pub fn import_file(shared: &Arc<Shared>, msg: &Incoming, file: &Value, o: &Value
         let mut last = Instant::now();
         let progress_shared = shared.clone();
         let progress_job = job_id.clone();
+        let progress_cancel = cancel.clone();
         let mut progress = move |bytes: u64| {
+            if !pause_point(&progress_shared, &progress_job, &pause, &progress_cancel) {
+                return;
+            }
             if last.elapsed().as_millis() < 100 {
                 return;
             }
@@ -7709,7 +7823,8 @@ pub fn open_project(shared: &Arc<Shared>, msg: &Incoming, file: &Value) -> Resul
     let conn = engine.conn.try_clone()?;
     let workdir = engine.workdir.clone();
     let threads = engine.threads;
-    let (job, cancel) = engine.start_job();
+    let (job, cancel) = engine.start_job("open");
+    let pause = engine.pause_of(&job);
     drop(engine);
 
     let shared = shared.clone();
@@ -7718,7 +7833,11 @@ pub fn open_project(shared: &Arc<Shared>, msg: &Incoming, file: &Value) -> Resul
         let progress_shared = shared.clone();
         let progress_job = job_id.clone();
         let mut last = Instant::now();
+        let progress_cancel = cancel.clone();
         let mut progress = move |phase: &Text, done: u64| {
+            if !pause_point(&progress_shared, &progress_job, &pause, &progress_cancel) {
+                return;
+            }
             if last.elapsed().as_millis() < 100 {
                 return;
             }

@@ -105,6 +105,8 @@ export interface OpenContext {
   memoryBudgetBytes: number;
   signal: AbortSignal;
   onProgress(done: number, total: number): void;
+  /** Where an opening job may pause (SAD decision D-33): between entries, before anything is kept. */
+  pausePoint?: () => Promise<void>;
 }
 
 export interface Opened {
@@ -169,15 +171,16 @@ async function replay(
   ctx: OpenContext,
 ): Promise<{ seq: number; message: string } | null> {
   for (let i = 0; i < entries.length; i++) {
-    if (ctx.signal.aborted) throw cancelledError('project opening');
+    if (ctx.signal.aborted) throw cancelledError('open');
     const e = entries[i] as AuditEntry;
     try {
       await applyEntry(state, e, { memoryBudgetBytes: ctx.memoryBudgetBytes, signal: ctx.signal });
     } catch (err) {
-      if (ctx.signal.aborted) throw cancelledError('project opening');
+      if (ctx.signal.aborted) throw cancelledError('open');
       return { seq: e.seq, message: EngineError.from(err).message };
     }
     ctx.onProgress(i + 1, entries.length);
+    await ctx.pausePoint?.();
   }
   return null;
 }
