@@ -4,7 +4,7 @@
  * same types without options. Every column is optional (nullable).
  */
 import { parquetWriteBuffer } from 'hyparquet-writer';
-import { EngineError, type CellValue, type LogicalType, tx } from '@tw/model';
+import { EngineError, type CellValue, type LogicalType, tx, typeWord } from '@tw/model';
 
 /**
  * The Parquet types of a column: the physical and converted type this writer sets, and every
@@ -43,7 +43,7 @@ const DAY_MS = 86_400_000;
 function mismatch(name: string, type: LogicalType, v: CellValue): EngineError {
   return new EngineError(
     'INTERNAL',
-    tx`The value ${JSON.stringify(v)} in column "${name}" is not a ${type} value, so it cannot be written to Parquet.`,
+    tx`The value ${JSON.stringify(v)} in column "${name}" is not a ${typeWord(type)} value, so it cannot be written to Parquet.`,
     tx`Report this problem; the export was not written.`,
   );
 }

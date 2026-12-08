@@ -342,6 +342,12 @@ pub fn quantity_label(q: &str) -> String {
         .unwrap_or_else(|| q.to_string())
 }
 
+/// A quantity's name as a part of a message: its own template, with no values, so a translation
+/// has it (quantityText). The translators' template reads the names from the quantity table.
+pub fn quantity_text(q: &str) -> crate::error::Text {
+    crate::error::Text::fixed(&quantity_label(q))
+}
+
 /// The registry's version, as conversions record it.
 pub fn registry_version() -> String {
     serde_json::from_str::<Value>(REGISTRY_JSON)

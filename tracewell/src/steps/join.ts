@@ -21,6 +21,7 @@ import {
   type StepInput,
   type TableSchema,
   tx,
+  typeWord,
   type Msg,
 } from '@tw/model';
 import type { View } from '@tw/table';
@@ -127,7 +128,7 @@ export function validateJoin(s: JoinStep, schema: TableSchema, other: JoinSource
     }
     if (family(l.type.value) !== family(r.type.value)) {
       throw invalid(
-        tx`${l.name} holds ${l.type.value} values and ${r.name} of ${other.name} holds ${r.type.value} values: they cannot be matched.`,
+        tx`${l.name} holds ${typeWord(l.type.value)} values and ${r.name} of ${other.name} holds ${typeWord(r.type.value)} values: they cannot be matched.`,
         tx`Change the type of one of them first.`,
       );
     }

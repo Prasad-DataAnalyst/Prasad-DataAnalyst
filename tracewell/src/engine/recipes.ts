@@ -25,9 +25,9 @@ import {
   type StepInput,
   type TableSchema,
   tx,
+  typeWord,
   type Msg,
 } from '@tw/model';
-import { typeWord } from '@tw/rules';
 import { sha256Hex } from '@tw/io';
 import {
   buildOutputView,

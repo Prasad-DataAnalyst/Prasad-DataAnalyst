@@ -26,9 +26,10 @@ import {
   type StepInput,
   type TableSchema,
   tx,
+  typeWord,
   type Msg,
 } from '@tw/model';
-import { getUnit, quantityLabel, sameFamily } from '@tw/units';
+import { getUnit, quantityText, sameFamily } from '@tw/units';
 
 export type CalculateStep = Extract<StepInput, { kind: 'calculate' }>;
 
@@ -142,7 +143,7 @@ function checkShape(e: unknown, schema: TableSchema, ops: { n: number }): void {
     const c = findColumn(schema, typeof e.column === 'string' ? e.column : String(e.column));
     if (c.type.value !== 'number' && c.type.value !== 'integer') {
       throw invalid(
-        tx`${c.name} holds ${c.type.value} values, and a calculation reads numbers.`,
+        tx`${c.name} holds ${typeWord(c.type.value)} values, and a calculation reads numbers.`,
         tx`Choose a number column.`,
       );
     }
@@ -212,7 +213,7 @@ function addedUnit(
       const d = DIFFERENCE_UNIT[u];
       if (d !== undefined) return { kind: 'unit', code: d };
       throw invalid(
-        tx`A difference of two ${quantityLabel(qu)} values in ${u} has no unit in the registry.`,
+        tx`A difference of two ${quantityText(qu)} values in ${u} has no unit in the registry.`,
         qu === 'pressure_gauge' ? tx`Convert both to kPag or psig first.` : tx`Convert both to kPa or psia first.`,
       );
     }
@@ -227,20 +228,20 @@ function addedUnit(
   if (isReading(qu) && DIFFERENCE_OF[qu] === qv) {
     if (DIFFERENCE_UNIT[u] === v) return { kind: 'unit', code: u };
     throw invalid(
-      tx`${ta} is in ${u} and ${tb} is in ${v}: the difference must match the unit of the ${quantityLabel(qu)}.`,
+      tx`${ta} is in ${u} and ${tb} is in ${v}: the difference must match the unit of the ${quantityText(qu)}.`,
       scaleFix(u, qu),
     );
   }
   if (isReading(qv) && DIFFERENCE_OF[qv] === qu) {
     if (op === 'subtract') {
       throw invalid(
-        tx`${ta} measures ${quantityLabel(qu)} and ${tb} measures ${quantityLabel(qv)}: a reading cannot be subtracted from a difference.`,
+        tx`${ta} measures ${quantityText(qu)} and ${tb} measures ${quantityText(qv)}: a reading cannot be subtracted from a difference.`,
         tx`Subtract the difference from the reading instead.`,
       );
     }
     if (DIFFERENCE_UNIT[v] === u) return { kind: 'unit', code: v };
     throw invalid(
-      tx`${ta} is in ${u} and ${tb} is in ${v}: the difference must match the unit of the ${quantityLabel(qv)}.`,
+      tx`${ta} is in ${u} and ${tb} is in ${v}: the difference must match the unit of the ${quantityText(qv)}.`,
       scaleFix(v, qv),
     );
   }
@@ -257,7 +258,7 @@ function addedUnit(
     );
   }
   throw invalid(
-    tx`${ta} measures ${quantityLabel(qu)} and ${tb} measures ${quantityLabel(qv)}: they cannot be ${verbed}.`,
+    tx`${ta} measures ${quantityText(qu)} and ${tb} measures ${quantityText(qv)}: they cannot be ${verbed}.`,
     tx`Calculate with values of one quantity.`,
   );
 }

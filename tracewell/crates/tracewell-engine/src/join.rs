@@ -7,6 +7,7 @@
 //! same messages.
 
 use crate::canonical::canonical_number;
+use crate::checks::type_text;
 use crate::error::{EngineError, Result, Text};
 use crate::import::quote_ident;
 use crate::steps::{StageColumn, derived_id};
@@ -172,10 +173,10 @@ pub fn validate(s: &Value, cols: &[StageColumn], here: &str, other: Option<Other
                 tx!(
                     "{} holds {} values and {} of {} holds {} values: they cannot be matched.",
                     l.name(),
-                    l.typ(),
+                    type_text(l.typ()),
                     r.name(),
                     other.name,
-                    r.typ()
+                    type_text(r.typ())
                 ),
                 tx!("Change the type of one of them first."),
             ));

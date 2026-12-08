@@ -3,17 +3,24 @@
  * y = ((x * fromFactor + fromOffset) - toOffset) / toFactor. Conversions whose result depends on
  * something the data does not say (the atmospheric pressure, the measured or reference conditions)
  * are refused with a reason and a fix instead of being guessed.
+ *
+ * Each reason and fix is one template written with tx, whole sentences for each case, so a
+ * translation can order them as its language needs (UI-09, SAD decision D-29); a quantity's name
+ * and a unit's reference conditions are parts, translated in their turn. The native engine's
+ * steps.rs writes the same templates.
  */
 import {
   canonicalNumber,
   EngineError,
+  tx,
   type ConversionMethod,
+  type Msg,
   type QuantityKind,
   type UnitConvention,
   type UnitDef,
   type UnitInfo,
 } from '@tw/model';
-import { quantityLabel, sameFamily } from './quantities';
+import { quantityText, sameFamily } from './quantities';
 import { allUnits, getUnit, REGISTRY_VERSION, unitInfo } from './registry';
 
 export type ConvertCheck =
@@ -21,52 +28,40 @@ export type ConvertCheck =
   | {
       ok: false;
       code: 'UNIT_UNKNOWN' | 'UNIT_DIMENSION' | 'UNIT_CONVENTION' | 'UNIT_GAUGE_ABSOLUTE';
-      message: string;
-      fix: string;
+      message: Msg;
+      fix: Msg;
     };
 
 type Refusal = Extract<ConvertCheck, { ok: false }>;
 type Pair = { ok: true; from: UnitDef; to: UnitDef };
 
-const CONVENTION_TEXT: Readonly<Record<UnitConvention, string>> = {
-  gauge: 'gauge, relative to the local atmospheric pressure',
-  'std-60F-14.696psia': '60 °F and 14.696 psia',
-  'std-15C-101.325kPa': '15 °C and 101.325 kPa',
-  'std-0C-101.325kPa': '0 °C and 101.325 kPa',
+/** A convention's reference conditions; the temperatures and pressures read as written. */
+const CONVENTION_TEXT: Readonly<Record<UnitConvention, Msg>> = {
+  gauge: tx`gauge, relative to the local atmospheric pressure`,
+  'std-60F-14.696psia': tx`${'60 °F'} and ${'14.696 psia'}`,
+  'std-15C-101.325kPa': tx`${'15 °C'} and ${'101.325 kPa'}`,
+  'std-0C-101.325kPa': tx`${'0 °C'} and ${'101.325 kPa'}`,
 };
 
-function refuse(code: Refusal['code'], message: string, fix: string): Refusal {
+function refuse(code: Refusal['code'], message: Msg, fix: Msg): Refusal {
   return { ok: false, code, message, fix };
 }
 
-/** The other units `u` converts to, as a list for a fix text. */
-function alternatives(u: UnitDef): string[] {
+/** The other units `u` converts to, as a list for a fix text; empty when there are none. */
+function alternatives(u: UnitDef): string {
   return compatibleUnits(u.code)
     .map((info) => info.code)
-    .filter((code) => code !== u.code);
-}
-
-/** 'Choose a unit <qualifier>: a, b, c', or a note that `u` has no alternatives. */
-function chooseFrom(u: UnitDef, qualifier: string): string {
-  const others = alternatives(u);
-  return others.length === 0
-    ? `No other unit ${qualifier} is in the registry, so keep ${u.code}`
-    : `Choose a unit ${qualifier}: ${others.join(', ')}`;
+    .filter((code) => code !== u.code)
+    .join(', ');
 }
 
 function unknownUnit(code: string): Refusal {
   return refuse(
     'UNIT_UNKNOWN',
-    `"${code}" is not a unit code in the Tracewell unit registry ${REGISTRY_VERSION}.`,
-    "Choose a unit from the registry's list, or first set the column's unit to a unit from that list.",
+    tx`"${code}" is not a unit code in the Tracewell unit registry ${REGISTRY_VERSION}.`,
+    tx`Choose a unit from the registry's list, or first set the column's unit to a unit from that list.`,
   );
 }
-
-function pressureKind(u: UnitDef): 'gauge' | 'absolute' {
-  return u.quantity === 'pressure_gauge' ? 'gauge' : 'absolute';
-}
-
-const WITH_ARTICLE = { gauge: 'a gauge', absolute: 'an absolute' } as const;
 
 /** True when one unit has quantity x and the other quantity y. */
 function isPair(a: UnitDef, b: UnitDef, x: QuantityKind, y: QuantityKind): boolean {
@@ -74,66 +69,83 @@ function isPair(a: UnitDef, b: UnitDef, x: QuantityKind, y: QuantityKind): boole
 }
 
 function gaugeAbsolute(from: UnitDef, to: UnitDef): Refusal {
-  const fromKind = pressureKind(from);
-  const toKind = pressureKind(to);
+  const others = alternatives(from);
+  if (from.quantity === 'pressure_gauge') {
+    return refuse(
+      'UNIT_GAUGE_ABSOLUTE',
+      tx`${from.code} is a gauge pressure and ${to.code} is an absolute pressure. Converting between them needs the local atmospheric pressure, which Tracewell does not assume.`,
+      others === ''
+        ? tx`No other unit that is also gauge is in the registry, so keep ${from.code}. If the values are really absolute readings, change the column's unit to ${to.code} instead of converting.`
+        : tx`Choose a unit that is also gauge: ${others}. If the values are really absolute readings, change the column's unit to ${to.code} instead of converting.`,
+    );
+  }
   return refuse(
     'UNIT_GAUGE_ABSOLUTE',
-    `${from.code} is ${WITH_ARTICLE[fromKind]} pressure and ${to.code} is ${WITH_ARTICLE[toKind]} pressure. ` +
-      'Converting between them needs the local atmospheric pressure, which Tracewell does not assume.',
-    `${chooseFrom(from, `that is also ${fromKind}`)}. If the values are really ${toKind} readings, change the ` +
-      `column's unit to ${to.code} instead of converting.`,
+    tx`${from.code} is an absolute pressure and ${to.code} is a gauge pressure. Converting between them needs the local atmospheric pressure, which Tracewell does not assume.`,
+    others === ''
+      ? tx`No other unit that is also absolute is in the registry, so keep ${from.code}. If the values are really gauge readings, change the column's unit to ${to.code} instead of converting.`
+      : tx`Choose a unit that is also absolute: ${others}. If the values are really gauge readings, change the column's unit to ${to.code} instead of converting.`,
   );
 }
 
-function conditionsOf(u: UnitDef): string {
-  return u.convention === null ? 'no stated reference conditions' : CONVENTION_TEXT[u.convention];
+function conditionsOf(u: UnitDef): Msg {
+  return u.convention === null ? tx`no stated reference conditions` : CONVENTION_TEXT[u.convention];
 }
 
 function actualStandard(from: UnitDef, to: UnitDef): Refusal {
   const fromActual = from.convention === null;
   const [actual, standard] = fromActual ? [from, to] : [to, from];
-  const really = fromActual ? 'already at standard conditions' : 'really at the measured conditions';
+  const others = alternatives(from);
+  const message = tx`${actual.code} measures volume at the conditions where it was measured and ${standard.code} measures volume at ${conditionsOf(standard)}. Converting needs the measured pressure and temperature, which Tracewell does not assume.`;
+  if (fromActual) {
+    return refuse(
+      'UNIT_CONVENTION',
+      message,
+      others === ''
+        ? tx`No other unit of the same kind is in the registry, so keep ${from.code}. If the values are already at standard conditions, change the column's unit to ${to.code} instead of converting.`
+        : tx`Choose a unit of the same kind: ${others}. If the values are already at standard conditions, change the column's unit to ${to.code} instead of converting.`,
+    );
+  }
   return refuse(
     'UNIT_CONVENTION',
-    `${actual.code} measures volume at the conditions where it was measured and ${standard.code} measures ` +
-      `volume at ${conditionsOf(standard)}. Converting needs the measured pressure and temperature, which ` +
-      'Tracewell does not assume.',
-    `${chooseFrom(from, 'of the same kind')}. If the values are ${really}, change the column's unit to ` +
-      `${to.code} instead of converting.`,
+    message,
+    others === ''
+      ? tx`No other unit of the same kind is in the registry, so keep ${from.code}. If the values are really at the measured conditions, change the column's unit to ${to.code} instead of converting.`
+      : tx`Choose a unit of the same kind: ${others}. If the values are really at the measured conditions, change the column's unit to ${to.code} instead of converting.`,
   );
 }
 
-/** Why two quantities that look alike still differ; empty when nothing needs saying. */
-function differenceNote(a: UnitDef, b: UnitDef): string {
-  const kinds = new Set([a.quantity, b.quantity]);
-  if (kinds.has('temperature') && kinds.has('temperature_diff')) {
-    return ' A temperature difference has no zero offset: 10 °C warmer is 10 K warmer, but 10 °C is 283.15 K.';
-  }
-  // Only against a pressure: next to a length or a temperature the note would explain nothing.
-  if (kinds.has('pressure_diff') && (kinds.has('pressure_abs') || kinds.has('pressure_gauge'))) {
-    return ' A pressure difference is not measured from vacuum or from the atmosphere, so it is not a pressure.';
-  }
-  return '';
-}
-
 function dimension(from: UnitDef, to: UnitDef): Refusal {
-  const fromKind = quantityLabel(from.quantity);
+  const [a, b] = [quantityText(from.quantity), quantityText(to.quantity)];
+  const kinds = new Set([from.quantity, to.quantity]);
+  // Why two quantities that look alike still differ, when something needs saying: a pressure
+  // difference only against a pressure, since next to a length or a temperature the note would
+  // explain nothing.
+  const message =
+    kinds.has('temperature') && kinds.has('temperature_diff')
+      ? tx`${from.code} measures ${a} and ${to.code} measures ${b}, so one cannot be converted to the other. A temperature difference has no zero offset: 10 °C warmer is 10 K warmer, but 10 °C is 283.15 K.`
+      : kinds.has('pressure_diff') && (kinds.has('pressure_abs') || kinds.has('pressure_gauge'))
+        ? tx`${from.code} measures ${a} and ${to.code} measures ${b}, so one cannot be converted to the other. A pressure difference is not measured from vacuum or from the atmosphere, so it is not a pressure.`
+        : tx`${from.code} measures ${a} and ${to.code} measures ${b}, so one cannot be converted to the other.`;
+  const others = alternatives(from);
   return refuse(
     'UNIT_DIMENSION',
-    `${from.code} measures ${fromKind} and ${to.code} measures ${quantityLabel(to.quantity)}, so one cannot be ` +
-      `converted to the other.${differenceNote(from, to)}`,
-    `${chooseFrom(from, `of ${fromKind}`)}.`,
+    message,
+    others === ''
+      ? tx`No other unit of ${a} is in the registry, so keep ${from.code}.`
+      : tx`Choose a unit of ${a}: ${others}.`,
   );
 }
 
 function convention(from: UnitDef, to: UnitDef): Refusal {
+  const conditions = conditionsOf(from);
+  const others = alternatives(from);
   return refuse(
     'UNIT_CONVENTION',
-    `${from.code} is a ${quantityLabel(from.quantity)} at ${conditionsOf(from)} and ${to.code} is at ` +
-      `${conditionsOf(to)}. Changing the reference conditions needs a correction for the fluid, which ` +
-      'Tracewell does not apply silently.',
-    `${chooseFrom(from, `at ${conditionsOf(from)}`)}. Conversions between reference conditions are not ` +
-      'supported in this version.',
+    tx`${from.code} is a ${quantityText(from.quantity)} at ${conditions} and ${to.code} is at ${conditionsOf(to)}. Changing the reference conditions needs a correction for the fluid, which Tracewell does not apply silently.`,
+    others === ''
+      ? tx`No other unit at ${conditions} is in the registry, so keep ${from.code}. Conversions between reference conditions are not supported in this version.`
+      : tx`Choose a unit at ${conditions}: ${others}. Conversions between reference conditions are not supported in this version.`,
   );
 }
 

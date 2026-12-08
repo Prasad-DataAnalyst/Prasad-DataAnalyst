@@ -3,7 +3,7 @@
  * TW-DQ-005 checks, and the default target units of the SI and Oilfield unit systems. The table is
  * one JSON file, quantities-2026.1.json, so both engines check the same bounds.
  */
-import { EngineError, type QuantityKind, type UnitDef, tx } from '@tw/model';
+import { EngineError, type Msg, type QuantityKind, type UnitDef, tx } from '@tw/model';
 import quantitiesText from './quantities-2026.1.json?raw';
 import { getUnit } from './registry';
 
@@ -126,6 +126,16 @@ function specOf(q: QuantityKind): QuantitySpec | undefined {
 
 export function quantityLabel(q: QuantityKind): string {
   return QUANTITIES[q].label;
+}
+
+/**
+ * A quantity's name as a part of a message: its own template, with no values, so a translation
+ * has it (UI-09, SAD decision D-29). The translators' template reads the names from the quantity
+ * table.
+ */
+export function quantityText(q: QuantityKind): Msg {
+  const label = quantityLabel(q);
+  return { text: label, template: label, values: [] };
 }
 
 /** True when values of the two quantities can be converted into each other (same dimension). */

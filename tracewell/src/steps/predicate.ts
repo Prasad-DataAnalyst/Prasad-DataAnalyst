@@ -19,6 +19,7 @@ import {
   type TableSchema,
   chainTexts,
   tx,
+  typeWord,
   type Msg,
 } from '@tw/model';
 
@@ -65,8 +66,8 @@ function comparable(type: LogicalType, v: CellValue | PredicateValue): number | 
 function checkValue(c: ColumnSchema, v: PredicateValue): void {
   if (comparable(c.type.value, v) === null) {
     throw invalid(
-      tx`The value ${JSON.stringify(v)} cannot be compared with ${c.name}, which holds ${c.type.value} values.`,
-      tx`Enter a ${c.type.value} value.`,
+      tx`The value ${JSON.stringify(v)} cannot be compared with ${c.name}, which holds ${typeWord(c.type.value)} values.`,
+      tx`Enter a ${typeWord(c.type.value)} value.`,
       { column: c.id },
     );
   }
@@ -148,7 +149,7 @@ export function compilePredicate(p: Predicate, schema: TableSchema): CompiledPre
     case 'contains': {
       if (type !== 'string') {
         throw invalid(
-          tx`"Contains" works on text columns; ${c.name} holds ${type} values.`,
+          tx`"Contains" works on text columns; ${c.name} holds ${typeWord(type)} values.`,
           tx`Use a comparison instead.`,
           {
             column: c.id,

@@ -1294,7 +1294,7 @@ impl Engine {
                 tx!(
                     "The column {} is of type {}; the x axis needs a date, date-time or number column.",
                     x.name(),
-                    x.typ()
+                    crate::checks::type_text(x.typ())
                 ),
                 tx!("Choose a date, date-time or number column for the x axis."),
             ));
@@ -1322,7 +1322,7 @@ impl Engine {
                     tx!(
                         "The column {} is of type {}; only whole-number and number columns can be plotted.",
                         c.name(),
-                        c.typ()
+                        crate::checks::type_text(c.typ())
                     ),
                     tx!("Choose number columns to plot."),
                 ));
@@ -3312,7 +3312,12 @@ fn edit_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<String, V
             crate::parse::Parsed::Value(cell, _) => cell_json(&cell),
             crate::parse::Parsed::Failed(_) => {
                 return Err(EngineError::invalid(
-                    tx!("\"{}\" is not a valid {} value for {}.", text, typ, name),
+                    tx!(
+                        "\"{}\" is not a valid {} value for {}.",
+                        text,
+                        crate::checks::type_text(typ),
+                        name
+                    ),
                     example(typ),
                 ));
             }
@@ -3338,7 +3343,7 @@ fn edit_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<String, V
                 tx!(
                     "The value does not fit {}, which holds {} values.",
                     name,
-                    typ
+                    crate::checks::type_text(typ)
                 ),
                 example(typ),
             ));

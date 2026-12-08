@@ -42,7 +42,15 @@ export type {
   Position,
   RawField,
 } from './values';
-export { isBelowDetectionLimit, isDateCell, isDateTimeCell, isDateTimeText, isGeometryCell, rawToText } from './values';
+export {
+  isBelowDetectionLimit,
+  isDateCell,
+  isDateTimeCell,
+  isDateTimeText,
+  isGeometryCell,
+  rawToText,
+  typeWord,
+} from './values';
 
 export { canonicalCell, canonicalJson, canonicalNumber, utf8 } from './canonical';
 

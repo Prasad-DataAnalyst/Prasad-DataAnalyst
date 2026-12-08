@@ -8,12 +8,13 @@
 //! even under `not`.
 
 use crate::canonical::canonical_number;
+use crate::checks::type_text;
 use crate::error::{EngineError, Result, Text, chain_texts};
 use crate::geodesy::{Transformer, crs_definition};
 use crate::import::{quote_ident, quote_text};
 use crate::parse::Kind;
 use crate::tx;
-use crate::units::{Unit, all_units, get_unit, quantity_label, registry_version, same_family};
+use crate::units::{Unit, all_units, get_unit, quantity_text, registry_version, same_family};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
@@ -98,17 +99,23 @@ impl Method {
     }
 }
 
-fn convention_text(c: &str) -> &'static str {
+// A conversion's refusals are one template each, whole sentences for each case, as convert.ts
+// writes them (UI-09, SAD decision D-29); a quantity's name and a unit's reference conditions are
+// parts, translated in their turn.
+
+/// A convention's reference conditions; the temperatures and pressures read as written.
+fn convention_text(c: &str) -> Text {
     match c {
-        "gauge" => "gauge, relative to the local atmospheric pressure",
-        "std-60F-14.696psia" => "60 °F and 14.696 psia",
-        "std-15C-101.325kPa" => "15 °C and 101.325 kPa",
-        "std-0C-101.325kPa" => "0 °C and 101.325 kPa",
-        _ => "unstated conditions",
+        "gauge" => tx!("gauge, relative to the local atmospheric pressure"),
+        "std-60F-14.696psia" => tx!("{} and {}", "60 °F", "14.696 psia"),
+        "std-15C-101.325kPa" => tx!("{} and {}", "15 °C", "101.325 kPa"),
+        "std-0C-101.325kPa" => tx!("{} and {}", "0 °C", "101.325 kPa"),
+        _ => tx!("unstated conditions"),
     }
 }
 
-fn alternatives(u: &Unit) -> Vec<String> {
+/// The other units `u` converts to, as a list for a fix text; empty when there are none.
+fn alternatives(u: &Unit) -> String {
     all_units()
         .filter(|v| {
             same_family(&u.quantity, &v.quantity)
@@ -116,19 +123,8 @@ fn alternatives(u: &Unit) -> Vec<String> {
                 && v.code != u.code
         })
         .map(|v| v.code.clone())
-        .collect()
-}
-
-fn choose_from(u: &Unit, qualifier: &str) -> String {
-    let others = alternatives(u);
-    if others.is_empty() {
-        format!(
-            "No other unit {qualifier} is in the registry, so keep {}",
-            u.code
-        )
-    } else {
-        format!("Choose a unit {qualifier}: {}", others.join(", "))
-    }
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn unknown_unit(code: &str) -> EngineError {
@@ -145,61 +141,91 @@ fn unknown_unit(code: &str) -> EngineError {
     )
 }
 
-fn pressure_kind(u: &Unit) -> &'static str {
-    if u.quantity == "pressure_gauge" {
-        "gauge"
-    } else {
-        "absolute"
-    }
-}
-
-fn with_article(kind: &str) -> &'static str {
-    if kind == "gauge" {
-        "a gauge"
-    } else {
-        "an absolute"
-    }
-}
-
 fn is_pair(a: &Unit, b: &Unit, x: &str, y: &str) -> bool {
     (a.quantity == x && b.quantity == y) || (a.quantity == y && b.quantity == x)
 }
 
-fn conditions_of(u: &Unit) -> &'static str {
+fn conditions_of(u: &Unit) -> Text {
     u.convention
         .as_deref()
-        .map_or("no stated reference conditions", convention_text)
+        .map_or_else(|| tx!("no stated reference conditions"), convention_text)
 }
 
 fn refusal_for(from: &Unit, to: &Unit) -> Option<EngineError> {
     if is_pair(from, to, "pressure_abs", "pressure_gauge") {
-        let (fk, tk) = (pressure_kind(from), pressure_kind(to));
-        return Some(EngineError::new(
-            "UNIT_GAUGE_ABSOLUTE",
-            tx!(
-                "{} is {} pressure and {} is {} pressure. Converting between them needs the local atmospheric pressure, which Tracewell does not assume.",
-                from.code,
-                with_article(fk),
-                to.code,
-                with_article(tk)
-            ),
-            tx!(
-                "{}. If the values are really {} readings, change the column's unit to {} instead of converting.",
-                choose_from(from, &format!("that is also {fk}")),
-                tk,
-                to.code
-            ),
-        ));
+        let others = alternatives(from);
+        let (message, fix) = if from.quantity == "pressure_gauge" {
+            (
+                tx!(
+                    "{} is a gauge pressure and {} is an absolute pressure. Converting between them needs the local atmospheric pressure, which Tracewell does not assume.",
+                    from.code,
+                    to.code
+                ),
+                if others.is_empty() {
+                    tx!(
+                        "No other unit that is also gauge is in the registry, so keep {}. If the values are really absolute readings, change the column's unit to {} instead of converting.",
+                        from.code,
+                        to.code
+                    )
+                } else {
+                    tx!(
+                        "Choose a unit that is also gauge: {}. If the values are really absolute readings, change the column's unit to {} instead of converting.",
+                        others,
+                        to.code
+                    )
+                },
+            )
+        } else {
+            (
+                tx!(
+                    "{} is an absolute pressure and {} is a gauge pressure. Converting between them needs the local atmospheric pressure, which Tracewell does not assume.",
+                    from.code,
+                    to.code
+                ),
+                if others.is_empty() {
+                    tx!(
+                        "No other unit that is also absolute is in the registry, so keep {}. If the values are really gauge readings, change the column's unit to {} instead of converting.",
+                        from.code,
+                        to.code
+                    )
+                } else {
+                    tx!(
+                        "Choose a unit that is also absolute: {}. If the values are really gauge readings, change the column's unit to {} instead of converting.",
+                        others,
+                        to.code
+                    )
+                },
+            )
+        };
+        return Some(EngineError::new("UNIT_GAUGE_ABSOLUTE", message, fix));
     }
     if is_pair(from, to, "volume", "std_volume")
         || is_pair(from, to, "volume_rate", "std_volume_rate")
     {
         let from_actual = from.convention.is_none();
         let (actual, standard) = if from_actual { (from, to) } else { (to, from) };
-        let really = if from_actual {
-            "already at standard conditions"
-        } else {
-            "really at the measured conditions"
+        let others = alternatives(from);
+        let fix = match (from_actual, others.is_empty()) {
+            (true, true) => tx!(
+                "No other unit of the same kind is in the registry, so keep {}. If the values are already at standard conditions, change the column's unit to {} instead of converting.",
+                from.code,
+                to.code
+            ),
+            (true, false) => tx!(
+                "Choose a unit of the same kind: {}. If the values are already at standard conditions, change the column's unit to {} instead of converting.",
+                others,
+                to.code
+            ),
+            (false, true) => tx!(
+                "No other unit of the same kind is in the registry, so keep {}. If the values are really at the measured conditions, change the column's unit to {} instead of converting.",
+                from.code,
+                to.code
+            ),
+            (false, false) => tx!(
+                "Choose a unit of the same kind: {}. If the values are really at the measured conditions, change the column's unit to {} instead of converting.",
+                others,
+                to.code
+            ),
         };
         return Some(EngineError::new(
             "UNIT_CONVENTION",
@@ -209,54 +235,81 @@ fn refusal_for(from: &Unit, to: &Unit) -> Option<EngineError> {
                 standard.code,
                 conditions_of(standard)
             ),
-            tx!(
-                "{}. If the values are {}, change the column's unit to {} instead of converting.",
-                choose_from(from, "of the same kind"),
-                really,
-                to.code
-            ),
+            fix,
         ));
     }
     if !same_family(&from.quantity, &to.quantity) {
         let kinds: HashSet<&str> = [from.quantity.as_str(), to.quantity.as_str()].into();
-        let note = if kinds.contains("temperature") && kinds.contains("temperature_diff") {
-            " A temperature difference has no zero offset: 10 °C warmer is 10 K warmer, but 10 °C is 283.15 K."
+        let (a, b) = (quantity_text(&from.quantity), quantity_text(&to.quantity));
+        // Why two quantities that look alike still differ, when something needs saying: a pressure
+        // difference only against a pressure, since next to a length or a temperature the note
+        // would explain nothing.
+        let message = if kinds.contains("temperature") && kinds.contains("temperature_diff") {
+            tx!(
+                "{} measures {} and {} measures {}, so one cannot be converted to the other. A temperature difference has no zero offset: 10 °C warmer is 10 K warmer, but 10 °C is 283.15 K.",
+                from.code,
+                a,
+                to.code,
+                b
+            )
         } else if kinds.contains("pressure_diff")
             && (kinds.contains("pressure_abs") || kinds.contains("pressure_gauge"))
         {
-            " A pressure difference is not measured from vacuum or from the atmosphere, so it is not a pressure."
-        } else {
-            ""
-        };
-        let from_kind = quantity_label(&from.quantity);
-        return Some(EngineError::new(
-            "UNIT_DIMENSION",
             tx!(
-                "{} measures {} and {} measures {}, so one cannot be converted to the other.{}",
+                "{} measures {} and {} measures {}, so one cannot be converted to the other. A pressure difference is not measured from vacuum or from the atmosphere, so it is not a pressure.",
                 from.code,
-                from_kind,
+                a,
                 to.code,
-                quantity_label(&to.quantity),
-                note
-            ),
-            tx!("{}.", choose_from(from, &format!("of {from_kind}"))),
-        ));
+                b
+            )
+        } else {
+            tx!(
+                "{} measures {} and {} measures {}, so one cannot be converted to the other.",
+                from.code,
+                a,
+                to.code,
+                b
+            )
+        };
+        let others = alternatives(from);
+        let fix = if others.is_empty() {
+            tx!(
+                "No other unit of {} is in the registry, so keep {}.",
+                a,
+                from.code
+            )
+        } else {
+            tx!("Choose a unit of {}: {}.", a, others)
+        };
+        return Some(EngineError::new("UNIT_DIMENSION", message, fix));
     }
     if from.convention != to.convention {
+        let conditions = conditions_of(from);
+        let others = alternatives(from);
+        let fix = if others.is_empty() {
+            tx!(
+                "No other unit at {} is in the registry, so keep {}. Conversions between reference conditions are not supported in this version.",
+                conditions,
+                from.code
+            )
+        } else {
+            tx!(
+                "Choose a unit at {}: {}. Conversions between reference conditions are not supported in this version.",
+                conditions,
+                others
+            )
+        };
         return Some(EngineError::new(
             "UNIT_CONVENTION",
             tx!(
                 "{} is a {} at {} and {} is at {}. Changing the reference conditions needs a correction for the fluid, which Tracewell does not apply silently.",
                 from.code,
-                quantity_label(&from.quantity),
-                conditions_of(from),
+                quantity_text(&from.quantity),
+                conditions,
                 to.code,
                 conditions_of(to)
             ),
-            tx!(
-                "{}. Conversions between reference conditions are not supported in this version.",
-                choose_from(from, &format!("at {}", conditions_of(from)))
-            ),
+            fix,
         ));
     }
     None
@@ -364,9 +417,9 @@ fn check_value(c: &StageColumn, v: &Value) -> Result<()> {
             "The value {} cannot be compared with {}, which holds {} values.",
             serde_json::to_string(v).unwrap_or_default(),
             c.name(),
-            c.typ()
+            type_text(c.typ())
         ),
-        tx!("Enter a {} value.", c.typ()),
+        tx!("Enter a {} value.", type_text(c.typ())),
     ))
 }
 
@@ -530,7 +583,7 @@ pub fn predicate_sql(p: &Value, cols: &[StageColumn]) -> Result<String> {
                     tx!(
                         "\"Contains\" works on text columns; {} holds {} values.",
                         c.name(),
-                        c.typ()
+                        type_text(c.typ())
                     ),
                     tx!("Use a comparison instead."),
                 ));
@@ -675,7 +728,7 @@ pub fn conversion_for(step: &Value, cols: &[StageColumn]) -> Result<Method> {
             tx!(
                 "{} holds {} values; only number columns can be converted.",
                 c.name(),
-                c.typ()
+                type_text(c.typ())
             ),
             tx!("Choose a numeric column, or change the column type first."),
         ));
@@ -1461,6 +1514,54 @@ mod tests {
         assert_eq!(
             conversion_method("m", "furlong").err().map(|e| e.code),
             Some("UNIT_UNKNOWN")
+        );
+    }
+
+    #[test]
+    fn refusals_are_whole_sentences_with_quantities_and_conditions_as_parts() {
+        let template = |from: &str, to: &str| {
+            let e = conversion_method(from, to).expect_err("refused");
+            (
+                e.message_text.as_deref().and_then(Text::json),
+                e.fix_text.as_deref().and_then(Text::json),
+            )
+        };
+        // The same templates as convert.ts writes, the units as values.
+        let (message, fix) = template("kPa", "m");
+        assert_eq!(
+            message,
+            Some(json!({
+                "template": "{0} measures {1} and {2} measures {3}, so one cannot be converted to the other.",
+                "values": ["kPa", { "template": "absolute pressure", "values": [] }, "m", { "template": "length", "values": [] }]
+            }))
+        );
+        assert_eq!(
+            fix,
+            Some(json!({
+                "template": "Choose a unit of {0}: {1}.",
+                "values": [{ "template": "absolute pressure", "values": [] }, "Pa, MPa, bar, psia, psi"]
+            }))
+        );
+        let (message, fix) = template("Nm3", "Sm3");
+        let conditions = |t: &str, p: &str| json!({ "template": "{0} and {1}", "values": [t, p] });
+        assert_eq!(
+            message,
+            Some(json!({
+                "template": "{0} is a {1} at {2} and {3} is at {4}. Changing the reference conditions needs a correction for the fluid, which Tracewell does not apply silently.",
+                "values": ["Nm3", { "template": "standard volume", "values": [] }, conditions("0 °C", "101.325 kPa"), "Sm3", conditions("15 °C", "101.325 kPa")]
+            }))
+        );
+        assert_eq!(
+            fix,
+            Some(json!({
+                "template": "No other unit at {0} is in the registry, so keep {1}. Conversions between reference conditions are not supported in this version.",
+                "values": [conditions("0 °C", "101.325 kPa"), "Nm3"]
+            }))
+        );
+        let e = conversion_method("psia", "psig").expect_err("refused");
+        assert_eq!(
+            e.fix,
+            "Choose a unit that is also absolute: Pa, kPa, MPa, bar, psi. If the values are really gauge readings, change the column's unit to psig instead of converting."
         );
     }
 

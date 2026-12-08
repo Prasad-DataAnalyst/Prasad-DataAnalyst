@@ -1,5 +1,5 @@
 import fc from 'fast-check';
-import { EngineError, type ConversionMethod } from '@tw/model';
+import { EngineError, textOf, type ConversionMethod } from '@tw/model';
 import { describe, expect, it } from 'vitest';
 import { allUnits, applyConversion, checkConvertible, compatibleUnits, conversionMethod, getUnit } from './index';
 
@@ -11,10 +11,11 @@ function relativeError(actual: number, expected: number): number {
   return Math.abs(actual - expected) / Math.abs(expected);
 }
 
+/** A refusal's code and its English message and fix. */
 function refusal(from: string, to: string): { code: string; message: string; fix: string } {
   const check = checkConvertible(from, to);
   if (check.ok) throw new Error(`${from} → ${to} was expected to be refused`);
-  return check;
+  return { code: check.code, message: check.message.text, fix: check.fix.text };
 }
 
 /** Every ordered pair of units that convert into each other, including a unit with itself. */
@@ -170,16 +171,62 @@ describe('refusals', () => {
     expect(refusal('m', 'PSIA')).toMatchObject({ code: 'UNIT_UNKNOWN', message: expect.stringContaining('"PSIA"') });
   });
 
-  it('every refusal explains itself without placeholders', () => {
+  it('every refusal explains itself without placeholders, in whole sentences', () => {
     for (const u of allUnits()) {
       for (const v of allUnits()) {
         const check = checkConvertible(u.code, v.code);
         if (check.ok) continue;
-        expect(check.message.length).toBeGreaterThan(20);
-        expect(check.fix.length).toBeGreaterThan(20);
-        expect(`${check.message} ${check.fix}`).not.toMatch(/undefined|null|NaN/);
+        expect(check.message.text.length).toBeGreaterThan(20);
+        expect(check.fix.text.length).toBeGreaterThan(20);
+        expect(`${check.message.text} ${check.fix.text}`).not.toMatch(/undefined|null|NaN/);
+        // One template each, ending its last sentence: a translation orders the whole of it.
+        for (const m of [check.message, check.fix]) expect(m.template, m.text).toMatch(/^("?\{0\}|[A-Z]).*\.$/);
       }
     }
+  });
+
+  it('keeps the units as values and a quantity and reference conditions as parts, for translation', () => {
+    const gauge = checkConvertible('psia', 'psig');
+    if (gauge.ok) throw new Error('psia → psig was expected to be refused');
+    expect(textOf(gauge.message)).toEqual({
+      template:
+        '{0} is an absolute pressure and {1} is a gauge pressure. Converting between them needs the local atmospheric pressure, which Tracewell does not assume.',
+      values: ['psia', 'psig'],
+    });
+    expect(textOf(gauge.fix)).toEqual({
+      template:
+        "Choose a unit that is also absolute: {0}. If the values are really gauge readings, change the column's unit to {1} instead of converting.",
+      values: ['Pa, kPa, MPa, bar, psi', 'psig'],
+    });
+    const dimension = checkConvertible('kPa', 'm');
+    if (dimension.ok) throw new Error('kPa → m was expected to be refused');
+    expect(textOf(dimension.message)).toEqual({
+      template: '{0} measures {1} and {2} measures {3}, so one cannot be converted to the other.',
+      values: ['kPa', { template: 'absolute pressure', values: [] }, 'm', { template: 'length', values: [] }],
+    });
+    expect(textOf(dimension.fix)).toEqual({
+      template: 'Choose a unit of {0}: {1}.',
+      values: [{ template: 'absolute pressure', values: [] }, 'Pa, MPa, bar, psia, psi'],
+    });
+    const convention = checkConvertible('Nm3', 'Sm3');
+    if (convention.ok) throw new Error('Nm3 → Sm3 was expected to be refused');
+    const conditions = (t: string, p: string) => ({ template: '{0} and {1}', values: [t, p] });
+    expect(textOf(convention.message)).toEqual({
+      template:
+        '{0} is a {1} at {2} and {3} is at {4}. Changing the reference conditions needs a correction for the fluid, which Tracewell does not apply silently.',
+      values: [
+        'Nm3',
+        { template: 'standard volume', values: [] },
+        conditions('0 °C', '101.325 kPa'),
+        'Sm3',
+        conditions('15 °C', '101.325 kPa'),
+      ],
+    });
+    expect(textOf(convention.fix)).toEqual({
+      template:
+        'No other unit at {0} is in the registry, so keep {1}. Conversions between reference conditions are not supported in this version.',
+      values: [conditions('0 °C', '101.325 kPa'), 'Nm3'],
+    });
   });
 });
 

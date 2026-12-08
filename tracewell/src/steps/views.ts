@@ -18,6 +18,7 @@ import {
   type TableSchema,
   textOf,
   tx,
+  typeWord,
   verbatim,
   type Msg,
 } from '@tw/model';
@@ -111,7 +112,7 @@ export function conversionFor(s: ConvertStep, schema: TableSchema): ConversionMe
   if (c.type.value !== 'number' && c.type.value !== 'integer') {
     throw new EngineError(
       'INVALID_INPUT',
-      tx`${c.name} holds ${c.type.value} values; only number columns can be converted.`,
+      tx`${c.name} holds ${typeWord(c.type.value)} values; only number columns can be converted.`,
       tx`Choose a numeric column, or change the column type first.`,
       { column: c.id },
     );

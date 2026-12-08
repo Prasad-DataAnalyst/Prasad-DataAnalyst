@@ -26,6 +26,7 @@ import {
   type Msg,
   type Position,
   tx,
+  typeWord,
 } from '@tw/model';
 import { crsDefinition, ogcWkt } from '@tw/geo';
 import type { View } from '@tw/table';
@@ -239,7 +240,7 @@ export function gpkgForm(g: Geometry, hasZ: boolean): Geometry {
 function mismatch(column: ColumnSchema, v: CellValue): EngineError {
   return new EngineError(
     'INTERNAL',
-    tx`The value ${JSON.stringify(v)} in column "${column.name}" is not a ${column.type.value} value, so it cannot be written to a GeoPackage.`,
+    tx`The value ${JSON.stringify(v)} in column "${column.name}" is not a ${typeWord(column.type.value)} value, so it cannot be written to a GeoPackage.`,
     tx`Report this problem; the export was not written.`,
   );
 }

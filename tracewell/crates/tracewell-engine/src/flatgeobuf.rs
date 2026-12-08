@@ -437,7 +437,7 @@ fn mismatch(column: &OutColumn, cell: &Cell) -> EngineError {
             "The value {} in column \"{}\" is not a {} value, so it cannot be written to FlatGeobuf.",
             json!(cell.text()),
             column.name,
-            column.typ
+            crate::checks::type_text(&column.typ)
         ),
         tx!("Report this problem; the export was not written."),
     )

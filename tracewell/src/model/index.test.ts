@@ -365,6 +365,7 @@ describe('model public API', () => {
         'signOffsOf',
         'textOf',
         'tx',
+        'typeWord',
         'userDetection',
         'utf8',
         'verbatim',

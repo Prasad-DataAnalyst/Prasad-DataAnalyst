@@ -11,6 +11,7 @@ import {
   SERIES_BUCKETS_MAX,
   SERIES_MAX,
   tx,
+  typeWord,
   type CellValue,
   type ColumnSchema,
   type SeriesLine,
@@ -40,7 +41,7 @@ function xColumn(view: View, id: unknown): ColumnSchema & { type: { value: XType
   const type = c.type.value;
   if (type !== 'date' && type !== 'datetime' && type !== 'integer' && type !== 'number') {
     throw invalid(
-      tx`The column ${c.name} is of type ${type}; the x axis needs a date, date-time or number column.`,
+      tx`The column ${c.name} is of type ${typeWord(type)}; the x axis needs a date, date-time or number column.`,
       tx`Choose a date, date-time or number column for the x axis.`,
     );
   }
@@ -64,7 +65,7 @@ function yColumns(view: View, ids: unknown): ColumnSchema[] {
     const c = requireVisibleColumn(view, id);
     if (c.type.value !== 'integer' && c.type.value !== 'number') {
       throw invalid(
-        tx`The column ${c.name} is of type ${c.type.value}; only whole-number and number columns can be plotted.`,
+        tx`The column ${c.name} is of type ${typeWord(c.type.value)}; only whole-number and number columns can be plotted.`,
         tx`Choose number columns to plot.`,
       );
     }

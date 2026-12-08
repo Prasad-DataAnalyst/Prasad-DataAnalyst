@@ -5,6 +5,7 @@
 //! order with the same messages, and the values are the same: sums are added in row order.
 
 use crate::canonical::{canonical_cell, canonical_json, canonical_number, stringify};
+use crate::checks::type_text;
 use crate::error::{EngineError, Result, Text, chain_texts};
 use crate::parse::Kind;
 use crate::steps::{StageColumn, user_detection_of};
@@ -180,7 +181,11 @@ pub fn validate(s: &Value, cols: &[StageColumn]) -> Result<()> {
         )?;
         if (m == "sum" || m == "mean") && !numeric(c.typ()) {
             return Err(invalid(
-                tx!("{} is not a number column, so it has no {}.", c.name(), m),
+                tx!(
+                    "{} is not a number column, so it has no {}.",
+                    c.name(),
+                    method_word(m)
+                ),
                 tx!("Choose min, max, first, last or count for it."),
             ));
         }
@@ -189,8 +194,8 @@ pub fn validate(s: &Value, cols: &[StageColumn]) -> Result<()> {
                 tx!(
                     "{} holds {} values, which have no {}.",
                     c.name(),
-                    c.typ(),
-                    m
+                    type_text(c.typ()),
+                    method_word(m)
                 ),
                 tx!("Choose first, last or count for it."),
             ));

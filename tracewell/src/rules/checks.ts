@@ -18,6 +18,7 @@ import {
   type RulePack,
   textOf,
   tx,
+  typeWord,
 } from '@tw/model';
 import {
   bboxContains,
@@ -31,7 +32,7 @@ import { physicalBounds, splitValueUnit } from '@tw/units';
 import type { ColumnData, View } from '@tw/table';
 import type { RuleContext } from './context';
 import { flatlineRuns, hampelOutliers } from './hampel';
-import { ruleText, THE_DATASET, typeWord, type MessageVar } from './message';
+import { ruleText, THE_DATASET, type MessageVar } from './message';
 import {
   columnValues,
   groupsInFileOrder,

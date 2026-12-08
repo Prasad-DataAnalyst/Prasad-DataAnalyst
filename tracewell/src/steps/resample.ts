@@ -23,6 +23,7 @@ import {
   type TableSchema,
   chainTexts,
   tx,
+  typeWord,
   type Msg,
 } from '@tw/model';
 import { Overlay, RowSet, TableBuilder, View } from '@tw/table';
@@ -112,13 +113,13 @@ export function validateResample(s: ResampleStep, schema: TableSchema): void {
     const c = findColumn(schema, typeof column === 'string' ? column : '');
     if ((m === 'sum' || m === 'mean') && !numeric(c.type.value)) {
       throw invalid(
-        tx`${c.name} is not a number column, so it has no ${m}.`,
+        tx`${c.name} is not a number column, so it has no ${METHOD_WORDS[m]}.`,
         tx`Choose min, max, first, last or count for it.`,
       );
     }
     if ((m === 'min' || m === 'max') && !orderable(c.type.value)) {
       throw invalid(
-        tx`${c.name} holds ${c.type.value} values, which have no ${m}.`,
+        tx`${c.name} holds ${typeWord(c.type.value)} values, which have no ${METHOD_WORDS[m]}.`,
         tx`Choose first, last or count for it.`,
       );
     }

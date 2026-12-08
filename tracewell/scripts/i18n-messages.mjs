@@ -2,8 +2,9 @@
 /**
  * The interface's messages for translators (UI-09, SAD decision D-29): every message written as a
  * literal in a call to t() or msg() in the interface's code, every message the engines write with
- * tx (the TypeScript engine's tx`…` and the native engine's tx!(…)), and the texts of the built-in
- * rule packs' rules, which the engines give with every issue. `node scripts/i18n-messages.mjs --write`
+ * tx (the TypeScript engine's tx`…` and the native engine's tx!(…)), the texts of the built-in
+ * rule packs' rules, which the engines give with every issue, and the quantities' names, which the
+ * engines' unit messages hold as parts. `node scripts/i18n-messages.mjs --write`
  * (npm run i18n:template) writes them, sorted, to src/ui-shell/locales/template.json, from which a
  * translation starts; a unit test fails when the template is not current.
  */
@@ -19,6 +20,8 @@ export const ENGINE_ROOT = 'src';
 export const RUST_ROOT = 'crates/tracewell-engine/src';
 /** The built-in rule packs, which both engines read. */
 export const PACK_ROOT = 'src/rules/packs';
+/** The unit registry's folder, whose quantity table (quantities-<version>.json) both engines read. */
+export const UNITS_ROOT = 'src/units';
 export const TEMPLATE = 'src/ui-shell/locales/template.json';
 
 const SKIP = /\.test\.tsx?$|[/\\]i18n\.ts$/;
@@ -138,6 +141,18 @@ export function numberedRuleMessage(message) {
 }
 
 /**
+ * The quantities' names in the quantity table, as the engines' unit messages hold them as parts
+ * (quantityText, quantity_text).
+ * @param {string} file
+ * @returns {string[]}
+ */
+function quantityTexts(file) {
+  /** @type {{ quantities: Record<string, { label: string }> }} */
+  const table = JSON.parse(readFileSync(file, 'utf8'));
+  return Object.values(table.quantities).map((q) => q.label);
+}
+
+/**
  * The texts of a built-in rule pack's rules, as the engines give them with an issue: each rule's
  * title, message, explanation and source.
  * @param {string} file
@@ -150,8 +165,8 @@ function packTexts(file) {
 }
 
 /**
- * The engines' messages, written with tx or held in a built-in rule pack, and the files that hold
- * them.
+ * The engines' messages, written with tx or held in a built-in rule pack or the quantity table,
+ * and the files that hold them.
  * @param {string} root
  * @returns {Map<string, string[]>}
  */
@@ -184,6 +199,14 @@ export function extractEngineMessages(root) {
   if (existsSync(packs)) {
     for (const entry of readdirSync(packs).sort()) {
       if (entry.endsWith('.json')) for (const m of packTexts(join(packs, entry))) add(m, join(packs, entry));
+    }
+  }
+  const units = join(root, UNITS_ROOT);
+  if (existsSync(units)) {
+    for (const entry of readdirSync(units).sort()) {
+      if (/^quantities-.*\.json$/.test(entry)) {
+        for (const m of quantityTexts(join(units, entry))) add(m, join(units, entry));
+      }
     }
   }
   return found;

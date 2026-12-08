@@ -108,10 +108,11 @@ test('an engine’s refusal shows in the language chosen, with the values as the
   await editor.press('Enter');
   await page.getByTestId('tw-reason-input').fill('Typed over the gauge reading');
   await page.locator('dialog[open] button[type="submit"]').click();
-  // The engine sent its message and fix as templates with values: the text is translated, and the
-  // value typed, the column's type and its name stay as the engine wrote them.
+  // The engine sent its message and fix as templates with values: the text is translated, the
+  // column's type is a part translated on its own, and the value typed and the column's name stay
+  // as the engine wrote them.
   const banner = page.locator('.tw-error-banner');
-  await expect(banner.locator('strong')).toHaveText('["abc" îîš ñööţ áá ṽááļîîð number ṽááļûûéé ƒööŕ Pressure.]');
+  await expect(banner.locator('strong')).toHaveText('["abc" îîš ñööţ áá ṽááļîîð [ñûûɱƀééŕ] ṽááļûûéé ƒööŕ Pressure.]');
   await expect(banner.locator('strong + div')).toHaveText('[ÉÉñţééŕ áá ñûûɱƀééŕ šûûçĥ ááš 1205.3.]');
   await expect(cell).not.toHaveClass(/tw-cell-edited/);
   // A row's place in the file is the engine's text too: translated, with its line number as written.
@@ -181,6 +182,28 @@ test('a step’s description shows in the language chosen, with its parts transl
   await step.click();
   const properties = page.getByTestId('tw-properties');
   await expect(properties.locator('dt', { hasText: '[Ķîîñð]' }).locator('+ dd')).toHaveText('[ŕééšááɱþļéé]');
+});
+
+test('a unit conversion’s refusal shows in the language chosen, whole sentences with the units as written', async ({
+  app,
+  page,
+}) => {
+  await app.open();
+  await app.importFixture('csv_well_daily_golden.csv');
+  const id = await app.columnId('Pressure');
+  await chooseLanguage(page, 'en-XA');
+  await page.getByTestId(`tw-header-menu-${id}`).click();
+  await page.getByTestId('tw-header-action-convert').click();
+  await page.getByTestId('tw-convert-unit').fill('psig');
+  // One template for the reason and one for the fix, so a translation orders each sentence; the
+  // units, and the list of units to choose from, are values as the engine wrote them.
+  const refusal = page.getByTestId('tw-convert-preview').locator('.tw-error-note');
+  await expect(refusal.locator('strong')).toHaveText(
+    '[psia îîš ááñ ááƀšööļûûţéé þŕééššûûŕéé ááñð psig îîš áá ĝááûûĝéé þŕééššûûŕéé. Çööñṽééŕţîîñĝ ƀééţŵééééñ ţĥééɱ ñééééðš ţĥéé ļööçááļ ááţɱööšþĥééŕîîç þŕééššûûŕéé, ŵĥîîçĥ Ţŕááçééŵééļļ ðööééš ñööţ ááššûûɱéé.]',
+  );
+  await expect(refusal.locator('strong + div')).toHaveText(
+    "[Çĥööööšéé áá ûûñîîţ ţĥááţ îîš ááļšöö ááƀšööļûûţéé: Pa, kPa, MPa, bar, psi. ÎÎƒ ţĥéé ṽááļûûééš ááŕéé ŕééááļļý ĝááûûĝéé ŕééááðîîñĝš, çĥááñĝéé ţĥéé çööļûûɱñ'š ûûñîîţ ţöö psig îîñšţééááð ööƒ çööñṽééŕţîîñĝ.]",
+  );
 });
 
 test('a right-to-left language mirrors the frame, its keys follow the eye, and numbers stay left to right', async ({

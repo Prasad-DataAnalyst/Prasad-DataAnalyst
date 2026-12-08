@@ -959,8 +959,12 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
     const kpa = `${pressure}~kPa`;
     const degC = `${temperature}~degC`;
     const preview = async (s: StepInput) => {
-      const shape = (x: StepPreview) =>
-        x.ok ? x : { ok: false, error: { code: x.error?.code, message: x.error?.message }, description: x.description };
+      // A refusal's message and fix, and their templates, are the same in both engines.
+      const shape = (x: StepPreview) => {
+        if (x.ok) return x;
+        const { code, message, messageText, fix, fixText } = x.error ?? {};
+        return { ok: false, error: { code, message, messageText, fix, fixText }, description: x.description };
+      };
       const [a, b] = [await native.client.previewStep(nat, s), await reference.previewStep(ref, s)];
       expect(shape(a), JSON.stringify(s)).toEqual(shape(b));
       return a;

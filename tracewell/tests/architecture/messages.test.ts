@@ -1,10 +1,11 @@
 /**
  * The interface's messages (UI-09, SAD decision D-29): every message the code passes to t() or
- * msg(), every message the engines write with tx, and every text of a built-in rule pack, is in the
- * message format and in the translators' template, every menu and command name is marked for
- * translation, and every translation keeps the placeholders of its English.
+ * msg(), every message the engines write with tx, every text of a built-in rule pack and every
+ * quantity's name, is in the message format and in the translators' template, every menu and
+ * command name is marked for translation, and every translation keeps the placeholders of its
+ * English.
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { TEMPLATE, extractEngineMessages, extractMessages, templateText } from '../../scripts/i18n-messages.mjs';
@@ -53,6 +54,17 @@ describe('the interface messages', () => {
       .filter((m) => !messages.has(m));
     expect(missing).toEqual([]);
     expect(messages.get('{0} rows have no value in {1}.')).toEqual(['src/rules/packs/generic-dq-0.1.0.json']);
+  });
+
+  it('include the quantities’ names, which the engines’ unit messages hold as parts', () => {
+    const tables = readdirSync(`${ROOT}src/units`).filter((f) => /^quantities-.*\.json$/.test(f));
+    expect(tables).toHaveLength(1);
+    const table = JSON.parse(readFileSync(`${ROOT}src/units/${tables[0] ?? ''}`, 'utf8')) as {
+      quantities: Record<string, { label: string }>;
+    };
+    const labels = Object.values(table.quantities).map((q) => q.label);
+    expect(labels.filter((l) => !messages.has(l))).toEqual([]);
+    expect(messages.get('standard volume flow rate')).toEqual([`src/units/${tables[0] ?? ''}`]);
   });
 
   it('include every menu and command name, translated where the menus and the palette show them', () => {

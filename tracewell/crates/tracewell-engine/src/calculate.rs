@@ -6,12 +6,13 @@
 //! zero, exactly as the TypeScript engine computes each operation.
 
 use crate::canonical::{canonical_number, stringify};
+use crate::checks::type_text;
 use crate::error::{EngineError, Result, Text};
 use crate::import::quote_ident;
 use crate::parse::Kind;
 use crate::steps::{StageColumn, derived_id, user_detection_of};
 use crate::tx;
-use crate::units::{get_unit, quantity_label, same_family};
+use crate::units::{get_unit, quantity_text, same_family};
 use duckdb::Connection;
 use duckdb::arrow::array::{Array, ArrayRef, AsArray, Float64Array, RecordBatch};
 use duckdb::arrow::datatypes::{DataType, Float64Type};
@@ -205,7 +206,7 @@ fn check_shape(e: &Value, cols: &[StageColumn], ops: &mut usize) -> Result<()> {
                 tx!(
                     "{} holds {} values, and a calculation reads numbers.",
                     c.name(),
-                    c.typ()
+                    type_text(c.typ())
                 ),
                 tx!("Choose a number column."),
             ));
@@ -291,7 +292,7 @@ fn added_unit(
             return Err(invalid(
                 tx!(
                     "A difference of two {} values in {} has no unit in the registry.",
-                    quantity_label(&q),
+                    quantity_text(&q),
                     u
                 ),
                 if q == "pressure_gauge" {
@@ -327,7 +328,7 @@ fn added_unit(
                 u,
                 tb,
                 v,
-                quantity_label(&qu)
+                quantity_text(&qu)
             ),
             scale_fix(&u, &qu),
         ));
@@ -338,9 +339,9 @@ fn added_unit(
                 tx!(
                     "{} measures {} and {} measures {}: a reading cannot be subtracted from a difference.",
                     ta,
-                    quantity_label(&qu),
+                    quantity_text(&qu),
                     tb,
-                    quantity_label(&qv)
+                    quantity_text(&qv)
                 ),
                 tx!("Subtract the difference from the reading instead."),
             ));
@@ -355,7 +356,7 @@ fn added_unit(
                 u,
                 tb,
                 v,
-                quantity_label(&qv)
+                quantity_text(&qv)
             ),
             scale_fix(&v, &qv),
         ));
@@ -390,9 +391,9 @@ fn added_unit(
         tx!(
             "{} measures {} and {} measures {}: they cannot be {}.",
             ta,
-            quantity_label(&qu),
+            quantity_text(&qu),
             tb,
-            quantity_label(&qv),
+            quantity_text(&qv),
             verbed
         ),
         tx!("Calculate with values of one quantity."),

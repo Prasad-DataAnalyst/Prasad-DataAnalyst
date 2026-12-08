@@ -2,9 +2,33 @@
  * Cell values as they cross the engine API (SAD section 7.2), and the raw fields that format
  * readers emit before detection gives them a type.
  */
+import { tx, type Msg } from './errors';
 import type { IsoUtc } from './ids';
 
 export type LogicalType = 'string' | 'integer' | 'number' | 'boolean' | 'date' | 'datetime' | 'geometry';
+
+/**
+ * A logical type's name as a part of a message, translated in its turn (UI-09, SAD decision D-29):
+ * "Pressure holds {0} values" reads "number" in the language chosen.
+ */
+export function typeWord(type: LogicalType): Msg {
+  switch (type) {
+    case 'string':
+      return tx`string`;
+    case 'integer':
+      return tx`integer`;
+    case 'number':
+      return tx`number`;
+    case 'boolean':
+      return tx`boolean`;
+    case 'date':
+      return tx`date`;
+    case 'datetime':
+      return tx`datetime`;
+    case 'geometry':
+      return tx`geometry`;
+  }
+}
 
 /** RFC 7946 position: longitude, latitude and optional further ordinates. */
 export type Position = number[];

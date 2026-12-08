@@ -28,6 +28,7 @@ import {
   type Msg,
   type OverridableProperty,
   tx,
+  typeWord,
 } from '@tw/model';
 import { buildOutputView } from '@tw/steps';
 import { locator } from '@tw/table';
@@ -178,7 +179,7 @@ function editDraft(state: ProjectState, d: Extract<Decision, { kind: 'edit_cell'
     if (!parsed.ok) {
       throw new EngineError(
         'INVALID_INPUT',
-        tx`"${d.value.text}" is not a valid ${type} value for ${plan.name}.`,
+        tx`"${d.value.text}" is not a valid ${typeWord(type)} value for ${plan.name}.`,
         EXAMPLES[type],
         {
           columnId: plan.id,
@@ -191,7 +192,7 @@ function editDraft(state: ProjectState, d: Extract<Decision, { kind: 'edit_cell'
     if (!fits(value, type)) {
       throw new EngineError(
         'INVALID_INPUT',
-        tx`The value does not fit ${plan.name}, which holds ${type} values.`,
+        tx`The value does not fit ${plan.name}, which holds ${typeWord(type)} values.`,
         EXAMPLES[type],
         { columnId: plan.id },
       );
