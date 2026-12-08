@@ -9,11 +9,12 @@ import {
   type IssueDraft,
   type JsonValue,
   type RulePack,
+  textOf,
   tx,
 } from '@tw/model';
 import { CHECKS } from './checks';
 import type { RuleContext } from './context';
-import { renderMessage } from './message';
+import { ruleText, THE_DATASET } from './message';
 import { findRule, SYSTEM_RULES } from './packs';
 import { selectColumns } from './select';
 
@@ -69,6 +70,8 @@ export function systemIssue(
     );
   }
   const { rule, pack } = found;
+  // The detail is the engine's English; the rule's sentence around it is translated (D-29).
+  const text = ruleText(rule.message, { detail: message, count: 1, column: THE_DATASET, unit: '' });
   return {
     ruleId: rule.id,
     ruleVersion: rule.version,
@@ -79,7 +82,8 @@ export function systemIssue(
     columns: [],
     scope: 'dataset',
     rows: [],
-    message: renderMessage(rule.message, { detail: message, count: 1, column: 'the dataset', unit: '' }),
+    message: text.text,
+    messageText: textOf(text),
     ...(detail === undefined ? {} : { detail }),
   };
 }

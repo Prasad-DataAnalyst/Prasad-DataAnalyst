@@ -261,8 +261,8 @@ function IssuesRegister(p: {
                     </td>
                     <td className="tw-mono">{i.ruleId}</td>
                     <td>
-                      <div className="tw-issue-title">{i.title}</div>
-                      <div className="tw-muted tw-issue-message">{i.message}</div>
+                      <div className="tw-issue-title">{engineText(i.title, i.titleText, t)}</div>
+                      <div className="tw-muted tw-issue-message">{engineText(i.message, i.messageText, t)}</div>
                     </td>
                     {p.datasetId === null && <td>{datasetName(i.datasetId)}</td>}
                     <td className="tw-num">{formatCount(i.counts.open)}</td>
@@ -376,15 +376,15 @@ function IssueDetail(p: { engine: EngineClient; issue: Issue; onClose(): void })
     <section className="tw-issue-detail" aria-label={t('Issue {rule} details', { rule: issue.ruleId })}>
       <header className="tw-detail-head">
         <SeverityBadge severity={issue.severity} />
-        <strong>{issue.title}</strong>
+        <strong>{engineText(issue.title, issue.titleText, t)}</strong>
         <span className="tw-mono tw-muted">{issue.ruleId}</span>
         <span className="tw-toolbar-spacer" />
         <button type="button" aria-label={t('Close issue details')} onClick={p.onClose}>
           ×
         </button>
       </header>
-      <p className="tw-detail-text">{issue.message}</p>
-      <p className="tw-muted tw-detail-text">{issue.explanation}</p>
+      <p className="tw-detail-text">{engineText(issue.message, issue.messageText, t)}</p>
+      <p className="tw-muted tw-detail-text">{engineText(issue.explanation, issue.explanationText, t)}</p>
       <p className="tw-detail-text" data-testid={TID.issueAssignee}>
         {t('Assigned to {who}', { who: issue.assignee ?? t('no one') })}
       </p>

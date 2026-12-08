@@ -122,7 +122,8 @@ View › Language… chooses the interface's language. English is the only trans
 pseudo-languages check that every message is translated (accented, in brackets) and that the
 window mirrors for a right-to-left language (SAD decision D-29). An engine's error message and fix
 are translated too, with their values (a file name, a value typed, a column) as the engine wrote
-them, and so are a job's phase, a cell's source location, and why a map or an export is refused.
+them, and so are a job's phase, a cell's source location, why a map or an export is refused, and an
+issue's title, message, explanation and source from the built-in rule packs.
 
 The Project, Properties, Issues, Log and Jobs panels can be docked left, right or below the views, or
 hidden, with View › Panels… or the button at the end of a dock; View › Layouts… saves the arrangement
@@ -205,7 +206,8 @@ them with `msg()` where they are defined), and the engines write their errors wi
 template, with its values numbered `{0}`, `{1}`, as well as its English text. A value can itself be
 a message written with `tx`, translated before it fills its place. To translate:
 
-1. Run `npm run i18n:template`, which writes every message to `src/ui-shell/locales/template.json`.
+1. Run `npm run i18n:template`, which writes every message to `src/ui-shell/locales/template.json`,
+   the built-in rule packs' titles, messages, explanations and sources included.
 2. Copy it to a file for the language, such as `src/ui-shell/locales/fr.json`, and fill in each
    translation. Keep the placeholders (`{name}`, `{0}`, `{count, plural, one {…} other {…}}`) and the
    marks of a sentence's parts (`<b>…</b>`) as they are; leave a message empty to show it in English.
@@ -215,8 +217,8 @@ a message written with `tx`, translated before it fills its place. To translate:
 
 `npm test` checks that every translation keeps its English's placeholders and that no message is
 left over from an older version. The interface, the engines' error messages, job phases, cell
-locations, and the reasons a map or an export is refused are translated; the engines' other texts
-(a step's description, a rule's issue text, the reason a unit conversion is refused) follow.
+locations, the reasons a map or an export is refused, and issues' texts are translated; the
+engines' other texts (a step's description, the reason a unit conversion is refused) follow.
 
 ## Measured performance (slice 1)
 

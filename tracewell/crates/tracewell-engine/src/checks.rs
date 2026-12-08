@@ -10,7 +10,7 @@ use crate::error::{EngineError, Result};
 use crate::import::quote_ident;
 use crate::import::quote_text;
 use crate::parse::Kind;
-use crate::rules::{Draft, Pack, PackSet, RowSet, Rule, Var, render_message};
+use crate::rules::{Draft, Pack, PackSet, RowSet, Rule, Var, rule_text};
 use crate::stream::each_batch;
 use crate::tx;
 use crate::units::{is_js_space, js_trim, physical_bounds, split_value_unit};
@@ -172,9 +172,35 @@ impl Series<'_> {
             .collect()
     }
 
-    fn detail(&self) -> String {
-        self.id
-            .map_or(String::new(), |c| format!("for the same {}", c.name))
+    fn detail(&self) -> Var {
+        self.id.map_or(Var::Text(String::new()), |c| {
+            Var::Part(tx!("for the same {}", c.name))
+        })
+    }
+}
+
+/// A column type's name, as the views name it, kept for translation (typeWord).
+fn type_word(typ: &str) -> Var {
+    Var::Part(match typ {
+        "string" => tx!("string"),
+        "integer" => tx!("integer"),
+        "number" => tx!("number"),
+        "boolean" => tx!("boolean"),
+        "date" => tx!("date"),
+        "datetime" => tx!("datetime"),
+        "geometry" => tx!("geometry"),
+        other => return Var::Text(other.to_string()),
+    })
+}
+
+/// The physical limits a value broke, as a whole phrase for each case (limitsText).
+fn limits_text(min: Option<f64>, max: Option<f64>) -> Var {
+    let n = crate::canonical::canonical_number;
+    match (min, max) {
+        (Some(lo), Some(hi)) => Var::Part(tx!("minimum {}, maximum {}", n(lo), n(hi))),
+        (Some(lo), None) => Var::Part(tx!("minimum {}", n(lo))),
+        (None, Some(hi)) => Var::Part(tx!("maximum {}", n(hi))),
+        (None, None) => Var::Text(String::new()),
     }
 }
 
@@ -481,7 +507,7 @@ impl CheckCtx<'_> {
         let mut all = vec![
             (
                 "column",
-                Var::Text(first.map_or("the dataset".into(), |c| c.name.clone())),
+                first.map_or(Var::Part(tx!("the dataset")), |c| Var::Text(c.name.clone())),
             ),
             ("count", Var::Num(rows.count() as f64)),
             (
@@ -491,6 +517,7 @@ impl CheckCtx<'_> {
             ("detail", Var::Text(String::new())),
         ];
         all.extend(vars);
+        let message = rule_text(&rule.message, &all);
         Draft {
             rule_id: rule.id.clone(),
             rule_version: rule.version.clone(),
@@ -501,12 +528,13 @@ impl CheckCtx<'_> {
             columns: columns.iter().map(|c| c.id.clone()).collect(),
             scope,
             rows,
-            message: render_message(&rule.message, &all),
+            message_text: message.json(),
+            message: message.text,
             detail,
         }
     }
 
-    fn column_scope(&self, rule: &Rule, pack: &Pack, c: &Col, detail: String) -> Draft {
+    fn column_scope(&self, rule: &Rule, pack: &Pack, c: &Col, detail: Var) -> Draft {
         let rows = RowSet::new(self.row_count);
         self.draft(
             rule,
@@ -514,7 +542,7 @@ impl CheckCtx<'_> {
             &[c],
             "column",
             rows,
-            vec![("detail", Var::Text(detail))],
+            vec![("detail", detail)],
             None,
         )
     }
@@ -606,7 +634,7 @@ impl CheckCtx<'_> {
                     &[c],
                     "rows",
                     rows,
-                    vec![("detail", Var::Text(c.typ.clone()))],
+                    vec![("detail", type_word(&c.typ))],
                     Some(detail),
                 )
             });
@@ -700,14 +728,14 @@ impl CheckCtx<'_> {
         if rows.count() == 0 {
             return Ok(vec![]);
         }
-        let detail = format!("{} and {}", id.name, s.time.name);
+        let detail = tx!("{} and {}", id.name, s.time.name);
         Ok(vec![self.draft(
             rule,
             pack,
             &[id, s.time],
             "rows",
             rows,
-            vec![("detail", Var::Text(detail))],
+            vec![("detail", Var::Part(detail))],
             None,
         )])
     }
@@ -742,18 +770,9 @@ impl CheckCtx<'_> {
             if rows.count() == 0 {
                 continue;
             }
-            let limits: Vec<String> = [
-                b.min
-                    .map(|m| format!("minimum {}", crate::canonical::canonical_number(m))),
-                b.max
-                    .map(|m| format!("maximum {}", crate::canonical::canonical_number(m))),
-            ]
-            .into_iter()
-            .flatten()
-            .collect();
             let mut vars = vec![
                 ("unit", Var::Text(unit.clone())),
-                ("detail", Var::Text(limits.join(", "))),
+                ("detail", limits_text(b.min, b.max)),
             ];
             if let Some(min) = b.min {
                 vars.push(("min", Var::Num(min)));
@@ -777,7 +796,7 @@ impl CheckCtx<'_> {
     fn unit_known(&self, rule: &Rule, pack: &Pack, cols: &[&Col]) -> Vec<Draft> {
         cols.iter()
             .filter(|c| c.unit.is_none())
-            .map(|c| self.column_scope(rule, pack, c, String::new()))
+            .map(|c| self.column_scope(rule, pack, c, Var::Text(String::new())))
             .collect()
     }
 
@@ -843,14 +862,14 @@ impl CheckCtx<'_> {
                 .map(|(c, _, _)| c.as_str())
                 .filter(|c| *c != main)
                 .collect();
-            let detail = format!("mostly {main}; also {}", others.join(", "));
+            let detail = tx!("mostly {}; also {}", main, others.join(", "));
             out.push(self.draft(
                 rule,
                 pack,
                 &[c],
                 "rows",
                 rows,
-                vec![("detail", Var::Text(detail))],
+                vec![("detail", Var::Part(detail))],
                 None,
             ));
         }
@@ -870,7 +889,7 @@ impl CheckCtx<'_> {
             &s.columns(),
             "rows",
             rows,
-            vec![("detail", Var::Text(s.detail()))],
+            vec![("detail", s.detail())],
             None,
         )]
     }
@@ -922,7 +941,9 @@ impl CheckCtx<'_> {
         cols.iter()
             .filter(|c| c.typ == "datetime")
             .filter_map(|c| match &c.timezone {
-                Some((value, true)) => Some(self.column_scope(rule, pack, c, value.clone())),
+                Some((value, true)) => {
+                    Some(self.column_scope(rule, pack, c, Var::Text(value.clone())))
+                }
                 _ => None,
             })
             .collect()
@@ -932,8 +953,12 @@ impl CheckCtx<'_> {
         cols.iter()
             .filter_map(|c| match &c.date_format {
                 Some((f, true)) if f == "dmy" || f == "mdy" => {
-                    let detail = if f == "dmy" { "day/month" } else { "month/day" };
-                    Some(self.column_scope(rule, pack, c, detail.into()))
+                    let detail = if f == "dmy" {
+                        tx!("day/month")
+                    } else {
+                        tx!("month/day")
+                    };
+                    Some(self.column_scope(rule, pack, c, Var::Part(detail)))
                 }
                 _ => None,
             })
@@ -1265,9 +1290,9 @@ impl CheckCtx<'_> {
             return vec![];
         }
         let label = if code == "unknown" {
-            "an undeclared coordinate system".to_string()
+            Var::Part(tx!("an undeclared coordinate system"))
         } else {
-            code.clone()
+            Var::Text(code.clone())
         };
         let cols: Vec<&Col> = self
             .spatial_columns()
@@ -1281,7 +1306,7 @@ impl CheckCtx<'_> {
             &cols,
             "dataset",
             rows,
-            vec![("detail", Var::Text(label))],
+            vec![("detail", label)],
             Some(json!({ "crs": code })),
         )]
     }

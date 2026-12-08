@@ -21,6 +21,8 @@ export interface IssueDraft {
   /** Sorted and unique. */
   rows: RowId[];
   message: string;
+  /** The message's template and values, for the interface to translate (protocol 0.22). */
+  messageText?: EngineText;
   detail?: Record<string, JsonValue>;
 }
 
@@ -48,10 +50,19 @@ export interface Issue {
   datasetId: DatasetId;
   columns: ColumnId[];
   scope: 'rows' | 'column' | 'dataset';
+  /**
+   * The rule's title, the message, and the rule's explanation and source, each followed by its
+   * template and values for the interface to translate (protocol 0.22); the rule's own text is its
+   * template. Absent when the rule is not one the project has.
+   */
   title: string;
+  titleText?: EngineText;
   message: string;
+  messageText?: EngineText;
   explanation: string;
+  explanationText?: EngineText;
   source: string;
+  sourceText?: EngineText;
   /** 'resolved' when nothing is open; 'open' when nothing is decided or fixed; otherwise 'partly_resolved'. */
   status: 'open' | 'partly_resolved' | 'resolved';
   counts: { flagged: number; open: number; accepted: number; excluded: number; fixed: number };

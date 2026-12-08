@@ -118,6 +118,37 @@ test('an engine’s refusal shows in the language chosen, with the values as the
   await expect(page.locator('.tw-grid-rowhead').first()).toHaveAttribute('title', '[ļîîñéé 2]');
 });
 
+test('an issue’s texts show in the language chosen, with their parts translated and their values as written', async ({
+  app,
+  page,
+}) => {
+  await app.open();
+  await app.importFixture('csv_well_daily_golden.csv');
+  await app.runChecks();
+  await chooseLanguage(page, 'en-XA');
+  const panel = page.getByTestId('tw-issues-panel');
+  await expect(panel.locator('tr[data-rule]')).toHaveCount(4);
+  expect(await untranslated(panel.locator('.tw-issue-title, .tw-issue-message'))).toEqual([]);
+  // The rule's message is a template: the count and the columns' names are values as the engine
+  // wrote them, and "well_id and date" is a part, translated in its turn.
+  const duplicates = panel.locator('tr[data-rule="TW-DQ-003"]');
+  await expect(duplicates.locator('.tw-issue-title')).toHaveText('[Ðûûþļîîçááţéé ķééý (îîð ááñð ţîîɱéé)]');
+  await expect(duplicates.locator('.tw-issue-message')).toHaveText(
+    '[2 ŕööŵš šĥááŕéé ţĥéé šááɱéé [well_id ááñð date] ŵîîţĥ ááñööţĥééŕ ŕööŵ.]',
+  );
+  await expect(panel.locator('tr[data-rule="TW-TIME-001"] .tw-issue-message')).toHaveText(
+    '[2 ŕööŵš ŕééþééááţ áá ţîîɱééšţááɱþ [ƒööŕ ţĥéé šááɱéé well_id].]',
+  );
+  // The rule's explanation and source are translated where the issue's details and properties show.
+  await duplicates.click();
+  const detail = panel.locator('.tw-issue-detail');
+  expect(await untranslated(detail.locator('header strong, .tw-detail-text'))).toEqual([]);
+  const properties = page.getByTestId('tw-properties');
+  await expect(properties.locator('p > strong')).toHaveText('[Ðûûþļîîçááţéé ķééý (îîð ááñð ţîîɱéé)]');
+  await expect(properties.locator('h4 + p')).toHaveCount(2);
+  expect(await untranslated(properties.locator('h4 + p'))).toEqual([]);
+});
+
 test('a right-to-left language mirrors the frame, its keys follow the eye, and numbers stay left to right', async ({
   app,
   page,

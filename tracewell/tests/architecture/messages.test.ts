@@ -1,13 +1,14 @@
 /**
  * The interface's messages (UI-09, SAD decision D-29): every message the code passes to t() or
- * msg(), and every message the engines write with tx, is in the message format and in the
- * translators' template, every menu and command name is marked for translation, and every
- * translation keeps the placeholders of its English.
+ * msg(), every message the engines write with tx, and every text of a built-in rule pack, is in the
+ * message format and in the translators' template, every menu and command name is marked for
+ * translation, and every translation keeps the placeholders of its English.
  */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { TEMPLATE, extractEngineMessages, extractMessages, templateText } from '../../scripts/i18n-messages.mjs';
+import { GENERIC_DQ, SYSTEM_RULES, ruleText } from '../../src/rules';
 import { LOCALES, messageProblem, placeholdersOf } from '../../src/ui-shell/i18n';
 import { MENUS } from '../../src/ui-shell/MenuBar';
 import { defaultCommands } from '../../src/ui-views/commands';
@@ -42,6 +43,16 @@ describe('the interface messages', () => {
     );
     expect([...engines.keys()].filter((m) => m === '' || m.startsWith('Write {a}'))).toEqual([]);
     for (const m of engines.keys()) expect(messages.has(m), m).toBe(true);
+  });
+
+  it('include the built-in rules’ texts, each message numbered as the engines number it', () => {
+    const vars = { column: 'c', count: 2, unit: 'm', detail: 'd', min: 0, max: 1 };
+    const missing = [GENERIC_DQ, SYSTEM_RULES]
+      .flatMap((p) => p.rules)
+      .flatMap((r) => [r.title, ruleText(r.message, vars).template, r.explanation, r.source])
+      .filter((m) => !messages.has(m));
+    expect(missing).toEqual([]);
+    expect(messages.get('{0} rows have no value in {1}.')).toEqual(['src/rules/packs/generic-dq-0.1.0.json']);
   });
 
   it('include every menu and command name, translated where the menus and the palette show them', () => {

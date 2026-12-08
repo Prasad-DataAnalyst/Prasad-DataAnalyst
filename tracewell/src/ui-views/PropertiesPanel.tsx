@@ -489,7 +489,7 @@ function IssueProps(p: { engine: EngineClient; issueId: IssueId }): React.JSX.El
   return (
     <Section title={t('Issue')}>
       <p>
-        <SeverityBadge severity={issue.severity} /> <strong>{issue.title}</strong>
+        <SeverityBadge severity={issue.severity} /> <strong>{engineText(issue.title, issue.titleText, t)}</strong>
       </p>
       <dl className="tw-kv">
         <dt>{t('Rule')}</dt>
@@ -499,7 +499,7 @@ function IssueProps(p: { engine: EngineClient; issueId: IssueId }): React.JSX.El
         <dt>{t('Pack')}</dt>
         <dd>{issue.packId}</dd>
         <dt>{t('Message')}</dt>
-        <dd>{issue.message}</dd>
+        <dd>{engineText(issue.message, issue.messageText, t)}</dd>
         <dt>{t('Counts')}</dt>
         <dd>
           {t('{open} open · {accepted} accepted · {excluded} excluded · {fixed} fixed', {
@@ -511,9 +511,9 @@ function IssueProps(p: { engine: EngineClient; issueId: IssueId }): React.JSX.El
         </dd>
       </dl>
       <h4 className="tw-prop-subtitle">{t('Why it matters')}</h4>
-      <p>{issue.explanation}</p>
+      <p>{engineText(issue.explanation, issue.explanationText, t)}</p>
       <h4 className="tw-prop-subtitle">{t('Source')}</h4>
-      <p className="tw-muted">{issue.source}</p>
+      <p className="tw-muted">{engineText(issue.source, issue.sourceText, t)}</p>
       {issue.comments.length > 0 && (
         <>
           <h4 className="tw-prop-subtitle">{t('Comments')}</h4>

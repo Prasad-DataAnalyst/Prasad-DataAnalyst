@@ -1,8 +1,9 @@
 // @ts-check
 /**
  * The interface's messages for translators (UI-09, SAD decision D-29): every message written as a
- * literal in a call to t() or msg() in the interface's code, and every message the engines write
- * with tx (the TypeScript engine's tx`…` and the native engine's tx!(…)). `node scripts/i18n-messages.mjs --write`
+ * literal in a call to t() or msg() in the interface's code, every message the engines write with
+ * tx (the TypeScript engine's tx`…` and the native engine's tx!(…)), and the texts of the built-in
+ * rule packs' rules, which the engines give with every issue. `node scripts/i18n-messages.mjs --write`
  * (npm run i18n:template) writes them, sorted, to src/ui-shell/locales/template.json, from which a
  * translation starts; a unit test fails when the template is not current.
  */
@@ -16,6 +17,8 @@ export const SOURCE_ROOTS = ['src/ui-shell', 'src/ui-views', 'src/app'];
 /** The engines' code: the TypeScript engine and its modules, and the native engine (D-29). */
 export const ENGINE_ROOT = 'src';
 export const RUST_ROOT = 'crates/tracewell-engine/src';
+/** The built-in rule packs, which both engines read. */
+export const PACK_ROOT = 'src/rules/packs';
 export const TEMPLATE = 'src/ui-shell/locales/template.json';
 
 const SKIP = /\.test\.tsx?$|[/\\]i18n\.ts$/;
@@ -119,7 +122,36 @@ function engineTemplatesRust(file) {
 }
 
 /**
- * The engines' messages, written with tx, and the files that write them.
+ * A rule's message as the engines give its template (ruleText): each placeholder numbered in the
+ * order it first appears, so "{count} rows have no value in {column}." gives "{0} rows have no
+ * value in {1}."
+ * @param {string} message
+ */
+export function numberedRuleMessage(message) {
+  /** @type {string[]} */
+  const order = [];
+  return message.replace(/\{(\w+)\}/g, (_, /** @type {string} */ name) => {
+    let i = order.indexOf(name);
+    if (i < 0) i = order.push(name) - 1;
+    return `{${i}}`;
+  });
+}
+
+/**
+ * The texts of a built-in rule pack's rules, as the engines give them with an issue: each rule's
+ * title, message, explanation and source.
+ * @param {string} file
+ * @returns {string[]}
+ */
+function packTexts(file) {
+  /** @type {{ rules: { title: string; message: string; explanation: string; source: string }[] }} */
+  const pack = JSON.parse(readFileSync(file, 'utf8'));
+  return pack.rules.flatMap((r) => [r.title, numberedRuleMessage(r.message), r.explanation, r.source]);
+}
+
+/**
+ * The engines' messages, written with tx or held in a built-in rule pack, and the files that hold
+ * them.
  * @param {string} root
  * @returns {Map<string, string[]>}
  */
@@ -146,6 +178,12 @@ export function extractEngineMessages(root) {
   if (existsSync(rust)) {
     for (const entry of readdirSync(rust).sort()) {
       if (entry.endsWith('.rs')) for (const m of engineTemplatesRust(join(rust, entry))) add(m, join(rust, entry));
+    }
+  }
+  const packs = join(root, PACK_ROOT);
+  if (existsSync(packs)) {
+    for (const entry of readdirSync(packs).sort()) {
+      if (entry.endsWith('.json')) for (const m of packTexts(join(packs, entry))) add(m, join(packs, entry));
     }
   }
   return found;

@@ -3,6 +3,7 @@
 //! the same rules whichever engine ran them.
 
 use crate::canonical::{canonical_number, sha256_hex};
+use crate::error::{Text, TextArg, TextValue};
 use serde_json::{Value, json};
 use std::sync::{Arc, OnceLock};
 
@@ -365,11 +366,13 @@ pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// A message variable: text, or a number written as JavaScript writes it.
+/// A message variable: text, a number written as JavaScript writes it, or a part written with
+/// `tx!`, which the interface translates before it fills its place (MessageVar).
 #[derive(Clone)]
 pub enum Var {
     Text(String),
     Num(f64),
+    Part(Text),
 }
 
 impl Var {
@@ -377,16 +380,36 @@ impl Var {
         match self {
             Var::Text(s) => s.clone(),
             Var::Num(n) => canonical_number(*n),
+            Var::Part(t) => t.text.clone(),
+        }
+    }
+
+    fn value(&self) -> TextValue {
+        match self {
+            Var::Part(t) => t.text_value(),
+            v => TextValue::Plain(v.render()),
         }
     }
 }
 
 /// Fills `{name}` placeholders; unknown placeholders stay visible (message.ts).
+#[cfg(test)]
 pub fn render_message(template: &str, vars: &[(&str, Var)]) -> String {
-    let mut out = String::with_capacity(template.len());
+    rule_text(template, vars).text
+}
+
+/// A rule's message for the interface to translate (ruleText, UI-09, SAD decision D-29): the
+/// English, its `{name}` placeholders filled and unknown ones left visible, and the template with
+/// the placeholders it fills numbered in the order they first appear.
+pub fn rule_text(template: &str, vars: &[(&str, Var)]) -> Text {
+    let mut text = String::with_capacity(template.len());
+    let mut numbered = String::with_capacity(template.len());
+    let mut order: Vec<&str> = Vec::new();
+    let mut values = Vec::new();
     let mut rest = template;
     while let Some(open) = rest.find('{') {
-        out.push_str(&rest[..open]);
+        text.push_str(&rest[..open]);
+        numbered.push_str(&rest[..open]);
         let after = &rest[open + 1..];
         let name_len = after
             .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
@@ -395,17 +418,35 @@ pub fn render_message(template: &str, vars: &[(&str, Var)]) -> String {
             let name = &after[..name_len];
             // The last value given for a name wins, as later keys win in a JavaScript object spread.
             match vars.iter().rev().find(|(k, _)| *k == name) {
-                Some((_, v)) => out.push_str(&v.render()),
-                None => out.push_str(&rest[open..open + name_len + 2]),
+                Some((_, v)) => {
+                    text.push_str(&v.render());
+                    let i = order.iter().position(|n| *n == name).unwrap_or_else(|| {
+                        order.push(name);
+                        values.push(v.value());
+                        order.len() - 1
+                    });
+                    numbered.push_str(&format!("{{{i}}}"));
+                }
+                None => {
+                    let whole = &rest[open..open + name_len + 2];
+                    text.push_str(whole);
+                    numbered.push_str(whole);
+                }
             }
             rest = &after[name_len + 1..];
         } else {
-            out.push('{');
+            text.push('{');
+            numbered.push('{');
             rest = after;
         }
     }
-    out.push_str(rest);
-    out
+    text.push_str(rest);
+    numbered.push_str(rest);
+    Text {
+        text,
+        template: Some(numbered),
+        values,
+    }
 }
 
 /// What a check found, before it becomes or updates an issue (IssueDraft).
@@ -421,6 +462,8 @@ pub struct Draft {
     pub scope: &'static str,
     pub rows: RowSet,
     pub message: String,
+    /// The message's template and values as the protocol carries them (`messageText`).
+    pub message_text: Option<Value>,
     /// Kept as the TypeScript IssueDraft keeps it; no protocol answer carries it yet.
     #[allow(dead_code)]
     pub detail: Option<Value>,
@@ -545,6 +588,32 @@ mod tests {
         assert_eq!(
             render_message("{count} in {column} below {min}; {other} {", &vars),
             "3 in Pressure below -459.67; {other} {"
+        );
+    }
+
+    #[test]
+    fn numbers_a_rules_placeholders_in_the_order_they_first_appear() {
+        let vars = [
+            ("column", Var::Part(crate::tx!("the dataset"))),
+            ("count", Var::Num(3.0)),
+            ("detail", Var::Text(String::new())),
+            ("column", Var::Text("Pressure".into())),
+            ("detail", Var::Part(crate::tx!("for the same {}", "Well"))),
+        ];
+        let t = rule_text(
+            "{count} in {column} ({detail}); {count} again, {other} {",
+            &vars,
+        );
+        assert_eq!(
+            t.text,
+            "3 in Pressure (for the same Well); 3 again, {other} {"
+        );
+        assert_eq!(
+            t.json(),
+            Some(json!({
+                "template": "{0} in {1} ({2}); {0} again, {other} {",
+                "values": ["3", "Pressure", { "template": "for the same {0}", "values": ["Well"] }],
+            }))
         );
     }
 }

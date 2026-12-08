@@ -3,7 +3,18 @@
  * current, accepted and excluded rows, from which the counts and the status follow.
  */
 import { findRule, GENERIC_DQ, issueId, SYSTEM_RULES } from '@tw/rules';
-import type { AuditSeq, Issue, IssueDraft, IssueId, IssueOccurrence, RowId, RulePack, Severity } from '@tw/model';
+import type {
+  AuditSeq,
+  EngineText,
+  Issue,
+  IssueDraft,
+  IssueId,
+  IssueOccurrence,
+  RowId,
+  RuleDef,
+  RulePack,
+  Severity,
+} from '@tw/model';
 import { RowSet } from '@tw/table';
 import type { DatasetState, IssueState } from './state';
 
@@ -76,6 +87,35 @@ export function issueStatus(c: Issue['counts']): Issue['status'] {
   return 'partly_resolved';
 }
 
+type IssueTexts = Pick<
+  Issue,
+  'title' | 'titleText' | 'message' | 'messageText' | 'explanation' | 'explanationText' | 'source' | 'sourceText'
+>;
+
+/** A rule's own text as its template, with no values. */
+function ruleOwn(text: string): EngineText {
+  return { template: text, values: [] };
+}
+
+/**
+ * The rule's title, the draft's message, and the rule's explanation and source, each followed by
+ * its template for the interface to translate (UI-09, D-29). Without its rule, an issue is titled by
+ * its rule ID, which is not translated.
+ */
+export function issueTexts(rule: RuleDef | undefined, d: IssueDraft): IssueTexts {
+  const message = { message: d.message, ...(d.messageText === undefined ? {} : { messageText: d.messageText }) };
+  if (rule === undefined) return { title: d.ruleId, ...message, explanation: '', source: '' };
+  return {
+    title: rule.title,
+    titleText: ruleOwn(rule.title),
+    ...message,
+    explanation: rule.explanation,
+    explanationText: ruleOwn(rule.explanation),
+    source: rule.source,
+    sourceText: ruleOwn(rule.source),
+  };
+}
+
 /** An issue as the protocol gives it; `packs` are the project's (built-in and installed) for the rule's text. */
 export function toIssue(id: IssueId, st: IssueState, ds: DatasetState, packs: RulePack[] = PACKS): Issue {
   const rule = findRule(packs, st.draft.ruleId)?.rule;
@@ -92,10 +132,7 @@ export function toIssue(id: IssueId, st: IssueState, ds: DatasetState, packs: Ru
     datasetId: st.draft.datasetId,
     columns: st.draft.columns,
     scope: st.draft.scope,
-    title: rule?.title ?? st.draft.ruleId,
-    message: st.draft.message,
-    explanation: rule?.explanation ?? '',
-    source: rule?.source ?? '',
+    ...issueTexts(rule, st.draft),
     status: issueStatus(counts),
     counts,
     openRows: open.toRanges(),

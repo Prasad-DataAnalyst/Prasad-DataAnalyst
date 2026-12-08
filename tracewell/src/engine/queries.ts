@@ -20,7 +20,7 @@ import {
 import { locatorText, RowSet } from '@tw/table';
 import { allUnits, compatibleUnits, getUnit, unitInfo } from '@tw/units';
 import { datasetOf } from './decisions';
-import { issueCounts, occurrenceState, severityRank, toIssue } from './issues-state';
+import { issueCounts, issueTexts, occurrenceState, severityRank, toIssue } from './issues-state';
 import { CHECK_PACKS, checkPacksOf } from './reducer';
 import { deltaOf } from './recipes';
 import type { DatasetState, IssueState, ProjectState } from './state';
@@ -51,10 +51,7 @@ function systemToIssue(d: IssueDraft, seq: number): Issue {
     datasetId: d.datasetId,
     columns: [...d.columns],
     scope: d.scope,
-    title: rule?.title ?? d.ruleId,
-    message: d.message,
-    explanation: rule?.explanation ?? '',
-    source: rule?.source ?? '',
+    ...issueTexts(rule, d),
     status: 'open',
     counts: { flagged: 1, open: 1, accepted: 0, excluded: 0, fixed: 0 },
     openRows: { count: 0, ranges: [] },

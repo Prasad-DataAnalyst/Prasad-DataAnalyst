@@ -2,8 +2,8 @@
 //! grouped per (rule, dataset, columns), with flagged, current and accepted rows and the dataset's
 //! excluded rows, from which the counts and the status follow.
 
-use crate::error::{EngineError, Result};
-use crate::rules::{Draft, PackSet, RowSet};
+use crate::error::{EngineError, Result, Text};
+use crate::rules::{Draft, PackSet, RowSet, Rule};
 use crate::tx;
 use serde_json::{Value, json};
 use std::cmp::Ordering;
@@ -91,6 +91,7 @@ pub fn to_cache(st: &IssueState) -> Value {
         "columns": d.columns,
         "scope": d.scope,
         "message": d.message,
+        "messageText": d.message_text,
         "detail": d.detail,
         "rows": same(&d.rows),
         "flagged": same(&st.flagged),
@@ -119,6 +120,14 @@ fn decided_groups(st: &IssueState) -> Vec<Value> {
         .into_iter()
         .map(|(seq, rows)| json!({ "seq": seq, "rows": rows.to_cache() }))
         .collect()
+}
+
+/// Whether `v` is a template and its values as the protocol carries them (isEngineText).
+fn is_engine_text(v: &Value) -> bool {
+    v["template"].is_string()
+        && v["values"]
+            .as_array()
+            .is_some_and(|vs| vs.iter().all(|x| x.is_string() || is_engine_text(x)))
 }
 
 /// An issue of a dataset of `n` rows from its cached form, or None when the form is not one, or its
@@ -154,6 +163,8 @@ pub fn from_cache(v: &Value, n: u64) -> Option<IssueState> {
         scope,
         rows: set("rows")?,
         message: text("message")?,
+        // Caches written before issue texts were translated hold none.
+        message_text: Some(v["messageText"].clone()).filter(is_engine_text),
         detail: Some(v["detail"].clone()).filter(|d| !d.is_null()),
     };
     let id = text("id")?;
@@ -229,6 +240,38 @@ fn status(c: &Counts) -> &'static str {
     }
 }
 
+/// Puts the rule's title, the draft's message, and the rule's explanation and source in `issue`,
+/// each followed by its template for the interface to translate (issueTexts, UI-09, SAD decision
+/// D-29); the rule's own text is its template. Without its rule, an issue is titled by its rule
+/// ID, which is not translated.
+pub fn issue_texts(rule: Option<&Rule>, d: &Draft, issue: &mut Value) {
+    match rule {
+        Some(r) => Text::fixed(&r.title).put(issue, "title"),
+        None => issue["title"] = json!(d.rule_id),
+    }
+    issue["message"] = json!(d.message);
+    if let Some(t) = &d.message_text {
+        issue["messageText"] = t.clone();
+    }
+    match rule {
+        Some(r) => {
+            Text::fixed(&r.explanation).put(issue, "explanation");
+            Text::fixed(&r.source).put(issue, "source");
+        }
+        None => {
+            issue["explanation"] = json!("");
+            issue["source"] = json!("");
+        }
+    }
+}
+
+/// Adds `tail`'s members to the object `v`, after its own.
+pub fn extend(v: &mut Value, tail: Value) {
+    if let (Some(o), Value::Object(t)) = (v.as_object_mut(), tail) {
+        o.extend(t);
+    }
+}
+
 /// The issue as the protocol carries it (toIssue), given its dataset's excluded rows and the
 /// project's packs, which hold the rule's title, explanation and source.
 pub fn to_issue(st: &IssueState, excluded: &RowSet, packs: &PackSet) -> Value {
@@ -240,7 +283,7 @@ pub fn to_issue(st: &IssueState, excluded: &RowSet, packs: &PackSet) -> Value {
         json!({ "count": 0, "ranges": [] })
     };
     let d = &st.draft;
-    json!({
+    let mut issue = json!({
         "id": st.id,
         "ruleId": d.rule_id,
         "ruleVersion": d.rule_version,
@@ -250,10 +293,11 @@ pub fn to_issue(st: &IssueState, excluded: &RowSet, packs: &PackSet) -> Value {
         "datasetId": d.dataset_id,
         "columns": d.columns,
         "scope": d.scope,
-        "title": rule.map_or(d.rule_id.clone(), |r| r.title.clone()),
-        "message": d.message,
-        "explanation": rule.map_or(String::new(), |r| r.explanation.clone()),
-        "source": rule.map_or(String::new(), |r| r.source.clone()),
+    });
+    issue_texts(rule, d, &mut issue);
+    extend(
+        &mut issue,
+        json!({
         "status": status(&c),
         "counts": {
             "flagged": c.flagged,
@@ -267,7 +311,9 @@ pub fn to_issue(st: &IssueState, excluded: &RowSet, packs: &PackSet) -> Value {
         "assignee": st.assignee,
         "firstSeenSeq": st.first_seen_seq,
         "lastCheckedSeq": st.last_checked_seq,
-    })
+        }),
+    );
+    issue
 }
 
 /// The state of one flagged row (occurrenceState).
@@ -398,6 +444,7 @@ mod cache_tests {
             scope: "rows",
             rows,
             message: "3 spikes".into(),
+            message_text: Some(json!({ "template": "{0} spikes", "values": ["3"] })),
             detail: Some(json!({ "examples": [1, 2] })),
         }
     }

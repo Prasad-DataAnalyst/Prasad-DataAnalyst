@@ -12,9 +12,13 @@ import {
   type Geometry,
   type IssueDraft,
   type JsonValue,
+  type LogicalType,
+  type Msg,
   type RowId,
   type RuleDef,
   type RulePack,
+  textOf,
+  tx,
 } from '@tw/model';
 import {
   bboxContains,
@@ -28,7 +32,7 @@ import { physicalBounds, splitValueUnit } from '@tw/units';
 import type { ColumnData, View } from '@tw/table';
 import type { RuleContext } from './context';
 import { flatlineRuns, hampelOutliers } from './hampel';
-import { renderMessage } from './message';
+import { ruleText, THE_DATASET, type MessageVar } from './message';
 import {
   columnValues,
   groupsInFileOrder,
@@ -51,7 +55,7 @@ interface DraftOptions {
   columns: ColumnSchema[];
   scope: IssueDraft['scope'];
   rows?: Iterable<RowId>;
-  vars?: Record<string, string | number>;
+  vars?: Record<string, MessageVar>;
   detail?: Record<string, JsonValue>;
 }
 
@@ -59,12 +63,13 @@ function draft(rule: RuleDef, pack: RulePack, view: View, o: DraftOptions): Issu
   const rows = [...new Set(o.rows ?? [])].sort((a, b) => a - b);
   const first = o.columns[0];
   const vars = {
-    column: first?.name ?? 'the dataset',
+    column: first?.name ?? THE_DATASET,
     count: rows.length,
     unit: first?.unit.value ?? '',
     detail: '',
     ...o.vars,
   };
+  const message = ruleText(rule.message, vars);
   return {
     ruleId: rule.id,
     ruleVersion: rule.version,
@@ -75,7 +80,8 @@ function draft(rule: RuleDef, pack: RulePack, view: View, o: DraftOptions): Issu
     columns: o.columns.map((c) => c.id),
     scope: o.scope,
     rows,
-    message: renderMessage(rule.message, vars),
+    message: message.text,
+    messageText: textOf(message),
     ...(o.detail === undefined ? {} : { detail: o.detail }),
   };
 }
@@ -88,7 +94,7 @@ function perColumn(
   ctx: RuleContext,
   scan: (c: ColumnSchema) => {
     rows: RowId[];
-    vars?: Record<string, string | number>;
+    vars?: Record<string, MessageVar>;
     detail?: Record<string, JsonValue>;
   },
 ): IssueDraft[] {
@@ -109,7 +115,13 @@ function perColumn(
   return out;
 }
 
-function columnScope(rule: RuleDef, pack: RulePack, ctx: RuleContext, c: ColumnSchema, detail: string): IssueDraft {
+function columnScope(
+  rule: RuleDef,
+  pack: RulePack,
+  ctx: RuleContext,
+  c: ColumnSchema,
+  detail: string | Msg,
+): IssueDraft {
   return draft(rule, pack, ctx.view, { columns: [c], scope: 'column', vars: { detail } });
 }
 
@@ -135,6 +147,26 @@ function failedText(view: View, base: ColumnData | null, r: RowId, c: ColumnId):
 function markerOf(view: View, base: ColumnData | null, r: RowId, c: ColumnId): string | undefined {
   if (base === null || view.isEdited(r, c)) return undefined;
   return base.nullMarker(r);
+}
+
+/** A column type's name, as the views name it, kept for translation. */
+function typeWord(type: LogicalType): Msg {
+  switch (type) {
+    case 'string':
+      return tx`string`;
+    case 'integer':
+      return tx`integer`;
+    case 'number':
+      return tx`number`;
+    case 'boolean':
+      return tx`boolean`;
+    case 'date':
+      return tx`date`;
+    case 'datetime':
+      return tx`datetime`;
+    case 'geometry':
+      return tx`geometry`;
+  }
 }
 
 function examples(values: Iterable<string>, max = 3): string {
@@ -171,7 +203,7 @@ const typeConformance: CheckFn = (rule, pack, columns, ctx) =>
       texts.push(text);
       return true;
     });
-    return { rows, vars: { detail: c.type.value }, detail: { examples: examples(texts) } };
+    return { rows, vars: { detail: typeWord(c.type.value) }, detail: { examples: examples(texts) } };
   });
 
 const belowDetectionLimit: CheckFn = (rule, pack, columns, ctx) =>
@@ -246,7 +278,7 @@ const duplicateKey: CheckFn = (rule, pack, _columns, ctx) => {
       columns: [s.id, s.time],
       scope: 'rows',
       rows,
-      vars: { detail: `${s.id.name} and ${s.time.name}` },
+      vars: { detail: tx`${s.id.name} and ${s.time.name}` },
     }),
   ];
 };
@@ -265,21 +297,24 @@ const physicalRange: CheckFn = (rule, pack, columns, ctx) =>
       if (typeof v !== 'number') return false;
       return (bounds.min !== undefined && v < bounds.min) || (bounds.max !== undefined && v > bounds.max);
     });
-    const limits = [
-      bounds.min === undefined ? null : `minimum ${bounds.min}`,
-      bounds.max === undefined ? null : `maximum ${bounds.max}`,
-    ].filter((x) => x !== null);
     return {
       rows,
       vars: {
         unit,
-        detail: limits.join(', '),
+        detail: limitsText(bounds.min, bounds.max),
         ...(bounds.min === undefined ? {} : { min: bounds.min }),
         ...(bounds.max === undefined ? {} : { max: bounds.max }),
       },
       detail: { source: bounds.source },
     };
   });
+
+/** The physical limits a value broke, as a whole phrase for each case. */
+function limitsText(min: number | undefined, max: number | undefined): Msg | string {
+  if (min !== undefined && max !== undefined) return tx`minimum ${min}, maximum ${max}`;
+  if (min !== undefined) return tx`minimum ${min}`;
+  return max === undefined ? '' : tx`maximum ${max}`;
+}
 
 const unitKnown: CheckFn = (rule, pack, columns, ctx) =>
   columns.filter((c) => c.unit.value === null).map((c) => columnScope(rule, pack, ctx, c, ''));
@@ -303,7 +338,7 @@ const unitConsistent: CheckFn = (rule, pack, columns, ctx) =>
     for (const [code, n] of counts) if (n > (counts.get(main) ?? 0)) main = code;
     const rows = units.filter((u) => u.code !== main).map((u) => u.row);
     const others = [...counts.keys()].filter((k) => k !== main);
-    return { rows, vars: { detail: `mostly ${main}; also ${others.join(', ')}` } };
+    return { rows, vars: { detail: tx`mostly ${main}; also ${others.join(', ')}` } };
   });
 
 // ---------------------------------------------------------------------------------------------
@@ -319,7 +354,7 @@ const tsDuplicate: CheckFn = (rule, pack, _columns, ctx) => {
       columns: s.id === null ? [s.time] : [s.id, s.time],
       scope: 'rows',
       rows,
-      vars: { detail: s.id === null ? '' : `for the same ${s.id.name}` },
+      vars: { detail: s.id === null ? '' : tx`for the same ${s.id.name}` },
     }),
   ];
 };
@@ -331,7 +366,7 @@ function seriesDraft(rule: RuleDef, pack: RulePack, ctx: RuleContext, s: SeriesC
       columns: s.id === null ? [s.time] : [s.id, s.time],
       scope: 'rows',
       rows,
-      vars: { detail: s.id === null ? '' : `for the same ${s.id.name}` },
+      vars: { detail: s.id === null ? '' : tx`for the same ${s.id.name}` },
     }),
   ];
 }
@@ -376,7 +411,7 @@ const tzSpecified: CheckFn = (rule, pack, columns, ctx) =>
 const dateAmbiguous: CheckFn = (rule, pack, columns, ctx) =>
   columns
     .filter((c) => c.dateFormat?.assumed === true && (c.dateFormat.value === 'dmy' || c.dateFormat.value === 'mdy'))
-    .map((c) => columnScope(rule, pack, ctx, c, c.dateFormat?.value === 'dmy' ? 'day/month' : 'month/day'));
+    .map((c) => columnScope(rule, pack, ctx, c, c.dateFormat?.value === 'dmy' ? tx`day/month` : tx`month/day`));
 
 function perSeriesColumn(
   rule: RuleDef,
@@ -526,7 +561,7 @@ const latlonSwapped: CheckFn = (rule, pack, _columns, ctx) => {
 const crsWgs84: CheckFn = (rule, pack, _columns, ctx) => {
   const crs = ctx.view.schema.crs;
   if (crs === null || WGS84.has(crs.value.code)) return [];
-  const label = crs.value.code === 'unknown' ? 'an undeclared coordinate system' : crs.value.code;
+  const label = crs.value.code === 'unknown' ? tx`an undeclared coordinate system` : crs.value.code;
   return [
     draft(rule, pack, ctx.view, {
       columns: spatialColumns(ctx.view),

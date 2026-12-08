@@ -2543,6 +2543,16 @@ fn edited(d: &Dataset, column: &str) -> Result<Change> {
 fn system_issue(rule_id: &str, dataset_id: &str, message: &str, detail: Value) -> Option<Draft> {
     let pack = check_packs().iter().find(|p| p.id == "tracewell.system")?;
     let rule = pack.rules.iter().find(|r| r.id == rule_id)?;
+    // The detail is the engine's English; the rule's sentence around it is translated (D-29).
+    let text = crate::rules::rule_text(
+        &rule.message,
+        &[
+            ("detail", crate::rules::Var::Text(message.to_string())),
+            ("count", crate::rules::Var::Num(1.0)),
+            ("column", crate::rules::Var::Part(tx!("the dataset"))),
+            ("unit", crate::rules::Var::Text(String::new())),
+        ],
+    );
     Some(Draft {
         rule_id: rule.id.clone(),
         rule_version: rule.version.clone(),
@@ -2553,15 +2563,8 @@ fn system_issue(rule_id: &str, dataset_id: &str, message: &str, detail: Value) -
         columns: Vec::new(),
         scope: "dataset",
         rows: RowSet::new(0),
-        message: crate::rules::render_message(
-            &rule.message,
-            &[
-                ("detail", crate::rules::Var::Text(message.to_string())),
-                ("count", crate::rules::Var::Num(1.0)),
-                ("column", crate::rules::Var::Text("the dataset".into())),
-                ("unit", crate::rules::Var::Text(String::new())),
-            ],
-        ),
+        message_text: text.json(),
+        message: text.text,
         detail: Some(detail),
     })
 }
@@ -2608,7 +2611,7 @@ fn integrity_issues(p: &Project, checks: &[Value]) -> Vec<Draft> {
 /// A system issue as the issue list shows it (systemToIssue): open, with nothing to review row by row.
 fn system_to_issue(d: &Draft, seq: u64) -> Value {
     let rule = find_rule(&d.rule_id).map(|(_, r)| r);
-    json!({
+    let mut issue = json!({
         "id": d.issue_id(),
         "ruleId": d.rule_id,
         "ruleVersion": d.rule_version,
@@ -2618,18 +2621,21 @@ fn system_to_issue(d: &Draft, seq: u64) -> Value {
         "datasetId": d.dataset_id,
         "columns": d.columns,
         "scope": d.scope,
-        "title": rule.map_or(d.rule_id.as_str(), |r| r.title.as_str()),
-        "message": d.message,
-        "explanation": rule.map_or("", |r| r.explanation.as_str()),
-        "source": rule.map_or("", |r| r.source.as_str()),
-        "status": "open",
-        "counts": { "flagged": 1, "open": 1, "accepted": 0, "excluded": 0, "fixed": 0 },
-        "openRows": { "count": 0, "ranges": [] },
-        "comments": [],
-        "assignee": null,
-        "firstSeenSeq": seq,
-        "lastCheckedSeq": seq,
-    })
+    });
+    crate::issues::issue_texts(rule, d, &mut issue);
+    crate::issues::extend(
+        &mut issue,
+        json!({
+            "status": "open",
+            "counts": { "flagged": 1, "open": 1, "accepted": 0, "excluded": 0, "fixed": 0 },
+            "openRows": { "count": 0, "ranges": [] },
+            "comments": [],
+            "assignee": null,
+            "firstSeenSeq": seq,
+            "lastCheckedSeq": seq,
+        }),
+    );
+    issue
 }
 
 fn dataset_mut<'a>(p: &'a mut Project, id: &str) -> Result<&'a mut Dataset> {
