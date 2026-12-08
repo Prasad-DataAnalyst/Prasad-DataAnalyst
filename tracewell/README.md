@@ -20,6 +20,10 @@ Every build ships `sbom.cdx.json`, a CycloneDX software bill of materials naming
 package with its version, licence and checksum, and `third-party-licences.txt` with their licence
 texts in full. Help › About Tracewell links to both (SAD decision D-24).
 
+For IT approval, `docs/tracewell-security.md` in the repository root sets out what Tracewell does
+and does not do with the network, your data, the files it opens and the code it runs, where it keeps
+what, how to check each statement, and what is not built yet, such as signed installers.
+
 ## Accessibility
 
 Tracewell is built to WCAG 2.2 AA, and `docs/tracewell-accessibility.md` in the repository root

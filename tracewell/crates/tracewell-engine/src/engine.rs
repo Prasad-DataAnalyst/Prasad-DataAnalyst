@@ -2038,6 +2038,18 @@ impl Engine {
         Ok(Value::Null)
     }
 
+    /// Asks every job still under way to stop, as when the host closes the engine.
+    pub fn cancel_all(&self) {
+        for (id, flag) in &self.cancels {
+            if self.under_way(id) {
+                flag.store(true, Ordering::Relaxed);
+                if let Some(pause) = self.pauses.get(id) {
+                    pause.wake();
+                }
+            }
+        }
+    }
+
     /// Asks a running job to pause at its next pause point (NFR-05, SAD decision D-33). A job of a
     /// kind that does not pause is refused whatever its state, so the answer does not depend on
     /// whether it has just ended; a job that has ended or is paused is left as it is.

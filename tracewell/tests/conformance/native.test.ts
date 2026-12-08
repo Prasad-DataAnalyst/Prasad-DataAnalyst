@@ -4,11 +4,13 @@
  * audit format and on every value it imports. The suite runs when the engine has been built with
  * `npm run build:native`; without the binary it is skipped and says so.
  */
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { AuditLog } from '@tw/audit';
-import { EngineClient, HELD_WHILE_PAUSED, inProcessTransport, PROTOCOL_VERSION } from '@tw/engine-api';
+import { EngineClient, HELD_WHILE_PAUSED, inProcessTransport, PROTOCOL_VERSION, stdioTransport } from '@tw/engine-api';
 import { LocalEngine, fixedClock, seededIds } from '@tw/engine';
 import { nodeFs } from '@tw/io/node';
 import {
@@ -6491,6 +6493,43 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       rmSync(folder, { recursive: true, force: true });
     }
   }, 180_000);
+  it('removes the working folder it made when its host closes it, and leaves one the host named (SAD section 12)', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'tw-close-'));
+    /** An engine whose temporary folder is `root`, which imports a file and is then closed. */
+    const session = async (args: string[], folder: (pid: number) => string) => {
+      const child = spawn(
+        NATIVE_BINARY,
+        ['serve', '--recovery', join(root, 'recovery'), '--templates', join(root, 'templates.json'), ...args],
+        { env: { ...process.env, TMPDIR: root } },
+      );
+      const client = new EngineClient(
+        stdioTransport({
+          readable: Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>,
+          write: (bytes) =>
+            new Promise<void>((resolve, reject) => child.stdin.write(bytes, (e) => (e ? reject(e) : resolve()))),
+        }),
+      );
+      await client.newProject({ name: 'Closing', profile: { ...PROFILE } });
+      const file = { kind: 'path' as const, path: fixturePath('csv_well_daily_golden.csv') };
+      await client.awaitJob<DatasetSummary>(await client.importFile(file));
+      const workdir = folder(child.pid ?? 0);
+      // The data's working copy is there while the engine runs.
+      expect(existsSync(join(workdir, 'engine.duckdb'))).toBe(true);
+      const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
+      client.close();
+      child.stdin.end();
+      expect(await exited).toBe(0);
+      return workdir;
+    };
+    try {
+      const own = await session([], (pid) => join(root, `tracewell-engine-${pid}`));
+      expect(existsSync(own)).toBe(false);
+      const named = await session(['--workdir', join(root, 'named')], () => join(root, 'named'));
+      expect(existsSync(join(named, 'engine.duckdb'))).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 60_000);
 });
 
 if (!nativeBuilt) {

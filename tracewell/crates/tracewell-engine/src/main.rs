@@ -15,6 +15,9 @@
 //! The owner is the registered owner of this copy; every export manifest records it.
 //! The memory limit is the budget of the whole process (default half the machine's RAM); DuckDB
 //! gets a share of it (memory.rs).
+//! The working folder holds the engine's database, the datasets' working files and what DuckDB
+//! spills. By default it is a folder of its own in the system's temporary folder, which the engine
+//! removes when its host closes its input; a folder the host names is the host's to remove.
 
 mod audit;
 mod calculate;
@@ -80,6 +83,8 @@ use time::{FixedClock, RandomIds, SeededIds, SystemClock, millis_from_iso};
 
 struct Args {
     workdir: PathBuf,
+    /// Whether the engine chose the working folder itself, and so removes it when it ends.
+    own_workdir: bool,
     memory_limit: u64,
     threads: Option<u64>,
     fixed_clock: Option<i64>,
@@ -94,6 +99,7 @@ struct Args {
 fn parse_args(argv: &[String]) -> std::result::Result<Args, String> {
     let mut a = Args {
         workdir: std::env::temp_dir().join(format!("tracewell-engine-{}", std::process::id())),
+        own_workdir: true,
         memory_limit: 0,
         threads: None,
         fixed_clock: None,
@@ -110,7 +116,10 @@ fn parse_args(argv: &[String]) -> std::result::Result<Args, String> {
         let mut value = || it.next().cloned().ok_or(format!("{flag} needs a value"));
         match flag.as_str() {
             "serve" => {}
-            "--workdir" => a.workdir = PathBuf::from(value()?),
+            "--workdir" => {
+                a.workdir = PathBuf::from(value()?);
+                a.own_workdir = false;
+            }
             "--memory-limit" => {
                 a.memory_limit = value()?.parse().map_err(|_| "--memory-limit takes bytes")?
             }
@@ -201,19 +210,55 @@ fn open(args: &Args) -> Result<Engine> {
         args.owner.clone(),
     );
     engine.policy = args.policy.clone();
-    engine.templates = args
-        .templates
-        .clone()
-        .unwrap_or_else(|| default_templates(&args.workdir));
-    let recovery = args
-        .recovery
-        .clone()
-        .unwrap_or_else(|| default_recovery(&args.workdir));
+    engine.templates = templates_path(args);
+    let recovery = recovery_path(args);
     // Without a journal the engine still works; it only cannot offer recovery.
     engine.journal = recovery::Journal::open(&recovery)
         .map_err(|e| eprintln!("tracewell-engine: no recovery journal: {}", e.message))
         .ok();
     Ok(engine)
+}
+
+/// Where the user's mapping templates are kept: the host's choice, else the default.
+fn templates_path(args: &Args) -> PathBuf {
+    args.templates
+        .clone()
+        .unwrap_or_else(|| default_templates(&args.workdir))
+}
+
+/// Where the journals of unsaved work are kept: the host's choice, else the default.
+fn recovery_path(args: &Args) -> PathBuf {
+    args.recovery
+        .clone()
+        .unwrap_or_else(|| default_recovery(&args.workdir))
+}
+
+/// Ends the engine once its host has closed its input (SAD section 12): asks the jobs still under
+/// way to stop, waits a little for them to let go of the database, and removes the working folder
+/// if the engine made it, so no copy of the data stays behind in the temporary folder. A folder
+/// that holds the journals of unsaved work or the mapping templates, as it does where there is no
+/// home folder, is kept.
+fn close(shared: Arc<Shared>, args: &Args) {
+    if let Ok(engine) = shared.engine.lock() {
+        engine.cancel_all();
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while Arc::strong_count(&shared) > 1 && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    // The last handle closes the database, which a folder must not hold open to be removed.
+    drop(shared);
+    if removable_workdir(args) {
+        let _ = std::fs::remove_dir_all(&args.workdir);
+    }
+}
+
+/// Whether the working folder goes when the engine ends: only one the engine made, and only when
+/// neither the journals of unsaved work nor the mapping templates are kept inside it.
+fn removable_workdir(args: &Args) -> bool {
+    args.own_workdir
+        && !recovery_path(args).starts_with(&args.workdir)
+        && !templates_path(args).starts_with(&args.workdir)
 }
 
 /// The user's state directory (XDG on Linux, ~/.local/state otherwise; LOCALAPPDATA on
@@ -405,6 +450,7 @@ fn serve(args: Args) -> io::Result<()> {
             _ => shared.send(&reply),
         }
     }
+    close(shared, &args);
     Ok(())
 }
 
@@ -423,5 +469,47 @@ fn main() {
             eprintln!("tracewell-engine: {msg}");
             std::process::exit(2);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(argv: &[&str]) -> Args {
+        let argv: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
+        parse_args(&argv).expect("valid arguments")
+    }
+
+    #[test]
+    fn only_a_working_folder_the_engine_made_is_removed_when_it_ends() {
+        let elsewhere = [
+            "--recovery",
+            "/elsewhere/recovery",
+            "--templates",
+            "/elsewhere/t.json",
+        ];
+        // The engine's own folder goes, when the journals and templates are kept elsewhere.
+        assert!(removable_workdir(&args(
+            &[&["serve"], &elsewhere[..]].concat()
+        )));
+        // A folder the host names stays: the host removes it.
+        assert!(!removable_workdir(&args(
+            &[&["serve", "--workdir", "/work"], &elsewhere[..]].concat()
+        )));
+        // So does the engine's own folder when the journals or the templates are kept in it, as
+        // where there is no home folder.
+        let own = args(&["serve", "--templates", "/elsewhere/t.json"]);
+        let journals = Args {
+            recovery: Some(own.workdir.join("recovery")),
+            ..own
+        };
+        assert!(!removable_workdir(&journals));
+        let own = args(&["serve", "--recovery", "/elsewhere/recovery"]);
+        let templates = Args {
+            templates: Some(own.workdir.join("mapping-templates.json")),
+            ..own
+        };
+        assert!(!removable_workdir(&templates));
     }
 }
