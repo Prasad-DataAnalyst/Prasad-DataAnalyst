@@ -386,6 +386,9 @@ pub struct Project {
     /// The project's methane technology library: the built-in one as project.technology entries
     /// changed it (FR-MET-01, methane.rs).
     pub technologies: Vec<Value>,
+    /// How the methane reconciliation is run, as the last project.reconciliation entry set it, or
+    /// null (FR-MET-04 to FR-MET-07, reconcile.rs).
+    pub reconciliation: Value,
     /// The packs check runs use: the built-in ones, then those rulepack.install entries installed.
     pub packs: PackSet,
     /// The canonical JSON of every pack version installed, by SHA-256, so that a project file can
@@ -892,6 +895,7 @@ impl Engine {
             conventions: crate::conventions::none(),
             contracts: Vec::new(),
             technologies: crate::methane::defaults(),
+            reconciliation: Value::Null,
             packs: PackSet::default(),
             pack_texts: HashMap::new(),
             reverted: HashSet::new(),
@@ -946,7 +950,7 @@ impl Engine {
             "conventions": p.conventions,
             "contracts": p.contracts,
             "installedPacks": p.packs.installed().map(|i| i.info.clone()).collect::<Vec<_>>(),
-            "methane": crate::methane::summary(&p.technologies),
+            "methane": crate::methane::summary(&p.technologies, &p.reconciliation),
             "readOnly": p.read_only,
             "dirty": p.log.entries().last().is_some_and(|e| e["action"] != "project.save"),
             "lastSavedAt": p.last_saved_at,
@@ -3110,6 +3114,8 @@ fn apply_decision(
         }
         // The technology library changes no value and no check (FR-MET-01).
         "project.technology" => set_technology(p, &e["old"], &e["new"]),
+        // The settings change no value and no check: a reconciliation reads them when it runs.
+        "project.reconciliation" => p.reconciliation = e["new"].clone(),
         "rulepack.install" => {
             let info = e["new"].clone();
             let pack = e["payload"]["pack"].clone();
@@ -3248,6 +3254,7 @@ fn apply_decision(
                         crate::methane::role_of_entry(&target["old"]);
                 }
                 "project.technology" => set_technology(p, &target["new"], &target["old"]),
+                "project.reconciliation" => p.reconciliation = target["old"].clone(),
                 "detection.override" => {
                     let with = run_with(p);
                     let o = match prepared {
@@ -3336,7 +3343,7 @@ fn row_id(r: f64, n: u64) -> Option<u64> {
     (r.fract() == 0.0 && r >= 0.0 && r < n as f64).then_some(r as u64)
 }
 
-const REVERTIBLE: [&str; 12] = [
+const REVERTIBLE: [&str; 13] = [
     "cell.edit",
     "issue.accept",
     "rows.exclude",
@@ -3349,6 +3356,7 @@ const REVERTIBLE: [&str; 12] = [
     "dataset.place",
     "dataset.methane",
     "project.technology",
+    "project.reconciliation",
 ];
 
 /// The longest name of a site or an asset, in UTF-16 code units (MAX_PLACE_NAME).
@@ -4057,6 +4065,31 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
             e
         }
         "set_methane_role" => methane_role_draft(p, d)?,
+        "set_reconciliation" => {
+            let reason = reason_of(&d["reason"])?;
+            if let Some(problem) = crate::reconcile::settings_problem(&d["settings"]) {
+                return Err(EngineError::invalid(
+                    tx!("The reconciliation settings are not valid: {}.", problem),
+                    tx!(
+                        "Choose the period's first and last days, the inventory's uncertainty, the number of draws and the seed."
+                    ),
+                ));
+            }
+            let next = crate::reconcile::recorded_settings(&d["settings"]);
+            if crate::canonical::canonical_json(&p.reconciliation)
+                == crate::canonical::canonical_json(&next)
+            {
+                return Err(EngineError::invalid(
+                    tx!("The reconciliation is already set as given."),
+                    tx!("Change at least one setting, or close the dialog."),
+                ));
+            }
+            let mut e = draft("project.reconciliation", json!({}));
+            e.insert("old".into(), p.reconciliation.clone());
+            e.insert("new".into(), next);
+            e.insert("reason".into(), json!(reason));
+            e
+        }
         "revert" => {
             let reason = reason_of(&d["reason"])?;
             let seq = d["seq"].as_u64();
@@ -4108,6 +4141,19 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                     ));
                 }
             }
+            if action == "project.reconciliation"
+                && crate::canonical::canonical_json(&p.reconciliation)
+                    != crate::canonical::canonical_json(&target["new"])
+            {
+                // A revert puts back the settings the entry replaced, so a later change would be lost.
+                return Err(EngineError::invalid(
+                    tx!(
+                        "A later change replaced the reconciliation settings entry {} set.",
+                        seq
+                    ),
+                    tx!("Revert the later change first, or set the reconciliation again."),
+                ));
+            }
             if action == "project.technology" {
                 // A revert puts back what the entry replaced, so a later change of the same
                 // technology would be lost.
@@ -4143,6 +4189,7 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                 && action != "project.conventions"
                 && action != "contract.set"
                 && action != "project.technology"
+                && action != "project.reconciliation"
                 && !p.datasets.iter().any(|x| *dataset == x.id.as_str())
             {
                 return Err(EngineError::not_found(
@@ -5586,6 +5633,7 @@ pub fn recover_project(shared: &Arc<Shared>) -> Result<Value> {
                 conventions: crate::conventions::none(),
                 contracts: Vec::new(),
                 technologies: crate::methane::defaults(),
+                reconciliation: Value::Null,
                 packs: PackSet::default(),
                 pack_texts: HashMap::new(),
                 reverted: HashSet::new(),
@@ -8152,6 +8200,7 @@ impl Reopen<'_> {
                 | "dataset.place"
                 | "dataset.methane"
                 | "project.technology"
+                | "project.reconciliation"
                 | "rulepack.install"
                 | "issue.assign"
                 | "dataset.signoff"
@@ -8565,6 +8614,7 @@ pub fn open_project(shared: &Arc<Shared>, msg: &Incoming, file: &Value) -> Resul
                 conventions: crate::conventions::none(),
                 contracts: Vec::new(),
                 technologies: crate::methane::defaults(),
+                reconciliation: Value::Null,
                 packs: PackSet::default(),
                 pack_texts: HashMap::new(),
                 reverted: HashSet::new(),

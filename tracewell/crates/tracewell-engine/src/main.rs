@@ -56,6 +56,7 @@ mod pause;
 mod pdf;
 mod project;
 mod recipes;
+mod reconcile;
 mod recovery;
 mod report;
 mod resample;

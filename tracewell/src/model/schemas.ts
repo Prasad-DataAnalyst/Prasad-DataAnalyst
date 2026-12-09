@@ -38,6 +38,7 @@ import {
   type TemporalCoverage,
 } from './methane';
 import type { ProjectManifest } from './project';
+import type { ReconciliationSettings } from './reconciliation';
 import type { CheckSpec, RuleCategory, RulePack, Severity } from './rules';
 import type { ColumnRole, DateFormat, QuantityKind, SourceFormat, TimezoneMode } from './schema';
 import type { AggregationMethod, Calculation, CalculationOp, Predicate, ResampleInterval, StepInput } from './steps';
@@ -181,6 +182,7 @@ const AUDIT_ACTIONS = members<AuditAction>()([
   'dataset.place',
   'project.technology',
   'dataset.methane',
+  'project.reconciliation',
   'rulepack.install',
   'dataset.signoff',
   'export.create',
@@ -361,6 +363,15 @@ const methaneRole: z.ZodType<MethaneRole> = z.strictObject({
   time: z.string().min(1).nullable(),
   hours: z.string().min(1).nullable(),
   technology: z.string().regex(TECHNOLOGY_ID, 'Expected a technology ID.').nullable(),
+});
+
+/** A reconciliation's settings (the engines check them further: reconciliationProblem). */
+const reconciliationSettings: z.ZodType<ReconciliationSettings> = z.strictObject({
+  from: z.string(),
+  to: z.string(),
+  inventoryUncertainty: z.number().positive(),
+  iterations: z.number().int(),
+  seed: z.number().int().nonnegative(),
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -663,6 +674,7 @@ const decision = z.discriminatedUnion('kind', [
     role: methaneRole.nullable(),
     reason: z.string(),
   }),
+  z.strictObject({ kind: z.literal('set_reconciliation'), settings: reconciliationSettings, reason: z.string() }),
   z.strictObject({ kind: z.literal('revert'), seq: auditSeq, reason: z.string() }),
 ]);
 

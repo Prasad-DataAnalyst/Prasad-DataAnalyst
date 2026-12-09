@@ -885,8 +885,9 @@
   margin: 4px 0 8px;
   padding-inline-start: 20px;
 }
-/* Methane roles, and the sites and sources they name (FR-MET-02) */
-.tw-methane-role-form {
+/* Methane roles, and the sites and sources they name (FR-MET-02); reconciliation settings */
+.tw-methane-role-form,
+.tw-reconciliation-form {
   border: 0;
   padding: 0;
   margin: 10px 0 0;

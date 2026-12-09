@@ -160,6 +160,12 @@ disagree: names left empty, a source under two assets, names that differ only in
 spacing, a site the inventory lacks, an inventory source with no location. Each conflict links to
 its rows in the grid, and a correction there shows at once.
 
+Methane › Reconciliation settings… records how the project's reconciliation is run (SAD decision
+D-36): the period, as whole days in UTC, the uncertainty of an inventory rate whose row states none,
+and the number and seed of the Monte Carlo draws that give each result its range. The settings are
+saved in the project with a reason, so the same project gives the same ranges in either edition. A
+new project is offered the last whole calendar year.
+
 Data › Recipes… saves a dataset's checks, steps and export profile as a `.twr` recipe, which holds no
 data and can be shared. Run it on next month's file and the issues register shows only what is new
 or changed since the recipe was saved.

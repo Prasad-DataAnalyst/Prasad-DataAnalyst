@@ -40,6 +40,7 @@ import {
   type MethaneTechnology,
   type OverridableProperty,
   type Recipe,
+  type ReconciliationSettings,
   type RulePackRef,
   type StepInput,
   type UserProfile,
@@ -462,6 +463,10 @@ export async function applyEntry(state: ProjectState, e: AuditEntry, env: Reduce
       // The technology library changes no value and no check (FR-MET-01).
       setTechnology(state, e.old, e.new);
       return;
+    case 'project.reconciliation':
+      // The settings change no value and no check: a reconciliation reads them when it runs.
+      state.reconciliation = structuredClone(e.new) as unknown as ReconciliationSettings | null;
+      return;
     case 'rulepack.install': {
       const info = structuredClone(e.new) as unknown as InstalledRulePack;
       const parsed = schemas.rulePack.safeParse(payload<{ pack: unknown }>(e).pack);
@@ -580,6 +585,9 @@ async function applyRevert(state: ProjectState, e: AuditEntry, env: ReduceEnv): 
       return;
     case 'project.technology':
       setTechnology(state, target.new, target.old);
+      return;
+    case 'project.reconciliation':
+      state.reconciliation = structuredClone(target.old) as unknown as ReconciliationSettings | null;
       return;
     default:
       return;

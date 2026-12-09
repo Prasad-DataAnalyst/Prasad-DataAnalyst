@@ -266,6 +266,7 @@ const DECISION_OPERATIONS: Readonly<Record<Decision['kind'], Operation>> = {
   place_dataset: 'place_dataset',
   set_technology: 'set_technology',
   set_methane_role: 'set_methane_role',
+  set_reconciliation: 'set_reconciliation',
   revert: 'revert',
 };
 
@@ -1521,6 +1522,7 @@ export class LocalEngine implements EngineImpl {
       methane: {
         library: structuredClone(TECHNOLOGY_LIBRARY) as ProjectSummary['methane']['library'],
         technologies: structuredClone(state.technologies),
+        reconciliation: state.reconciliation === null ? null : { ...state.reconciliation },
       },
       readOnly: state.readOnly,
       dirty: head.seq > 0 && state.lastSavedSeq !== head.seq,

@@ -185,7 +185,7 @@ export function defaultCommands(): Command[] {
       },
     },
 
-    // Methane (R1, FR-MET-01)
+    // Methane (R1, FR-MET-01, FR-MET-02, FR-MET-04)
     {
       id: 'methane.technologies',
       label: msg('Technology library…'),
@@ -209,6 +209,13 @@ export function defaultCommands(): Command[] {
       menu: 'methane',
       enabled: hasProject,
       run: (ctx) => ctx.store.openTab({ id: 'hierarchy', kind: 'hierarchy', title: t('Sites and sources') }),
+    },
+    {
+      id: 'methane.reconciliation',
+      label: msg('Reconciliation settings…'),
+      menu: 'methane',
+      enabled: hasProject,
+      run: () => openDialog({ kind: 'reconciliation' }),
     },
 
     // Edit

@@ -3828,6 +3828,94 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       lite.close();
     }
   }, 120_000);
+  it('records, refuses, reverts and reopens the reconciliation settings as the TypeScript engine does', async () => {
+    const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
+    const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+    const both = async <T>(what: string, run: (e: EngineClient) => Promise<T>): Promise<[T, T]> => {
+      const [x, y] = [await settled(() => run(nat.client)), await settled(() => run(lite))];
+      expect(x, what).toEqual(y);
+      return [x as T, y as T];
+    };
+    const set = (settings: unknown, reason = 'The 2026 reporting year') =>
+      ({ kind: 'set_reconciliation', settings, reason }) as Decision;
+    const settings = { from: '2026-01-01', to: '2026-12-31', inventoryUncertainty: 30, iterations: 5000, seed: 1 };
+    const current = async (e: EngineClient) => (await e.getProject()).methane.reconciliation;
+    try {
+      for (const e of [nat.client, lite]) await e.newProject({ name: 'Methane', profile: { ...PROFILE } });
+      await both('no settings', current);
+      const [first] = await both('set', async (e) =>
+        (
+          await e.decide(
+            set({ seed: 1, iterations: 5000, to: '2026-12-31', inventoryUncertainty: 30, from: '2026-01-01' }),
+          )
+        ).map(content),
+      );
+      expect(first?.[0]?.action).toBe('project.reconciliation');
+      const [second] = await both('change', async (e) =>
+        (
+          await e.decide(set({ ...settings, inventoryUncertainty: 47.5, seed: 4_294_967_295 }, 'Register states 47.5%'))
+        ).map(content),
+      );
+      await both('settings', current);
+      for (const [what, d] of [
+        ['not an object', set('2026')],
+        ['null', set(null)],
+        ['missing settings', { kind: 'set_reconciliation', reason: 'The 2026 reporting year' }],
+        ['missing members', set({ from: '2026-01-01' })],
+        ['unknown members', set({ ...settings, zeta: 1, Alpha: 2 })],
+        ['first day not a day', set({ ...settings, from: '2026-02-29' })],
+        ['first day not text', set({ ...settings, from: 20260101 })],
+        ['last day format', set({ ...settings, to: '31/12/2026' })],
+        ['ends before it starts', set({ ...settings, to: '2025-12-31' })],
+        ['too long', set({ ...settings, to: '2036-01-09' })],
+        ['uncertainty zero', set({ ...settings, inventoryUncertainty: 0 })],
+        ['uncertainty high', set({ ...settings, inventoryUncertainty: 1000.5 })],
+        ['uncertainty text', set({ ...settings, inventoryUncertainty: '30' })],
+        ['too few draws', set({ ...settings, iterations: 99 })],
+        ['too many draws', set({ ...settings, iterations: 100_001 })],
+        ['draws not whole', set({ ...settings, iterations: 5000.5 })],
+        ['seed negative', set({ ...settings, seed: -1 })],
+        ['seed too big', set({ ...settings, seed: 4_294_967_296 })],
+        ['unchanged', set({ ...settings, inventoryUncertainty: 47.5, seed: 4_294_967_295 })],
+        ['no reason', set({ ...settings, seed: 2 }, ' ')],
+        ['a revert under a later change', { kind: 'revert', seq: first?.[0]?.seq ?? 0, reason: 'Wrong year' }],
+      ] as const) {
+        await both(`refuses: ${what}`, (e) => e.decide(d as Decision));
+      }
+      await both('a reviewer', async (e) => {
+        await e.setProfile({ id: 'r1', name: 'Rhea', role: 'Reviewer' });
+        const refused = await settled(() => e.decide(set({ ...settings, seed: 2 })));
+        await e.setProfile({ ...PROFILE });
+        return refused;
+      });
+      await both('revert', async (e) =>
+        (await e.decide({ kind: 'revert', seq: second?.[0]?.seq ?? 0, reason: 'Back to 30%' })).map(content),
+      );
+      const [reverted] = await both('reverted', current);
+      expect(reverted).toEqual(settings);
+      // Each engine opens the other's project file to the same settings.
+      const saved = await nat.client.awaitJob<SaveResult>(await nat.client.saveProject());
+      const bytes = saved.bytes as Uint8Array;
+      const opener = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+      const liteSaved = await lite.awaitJob<SaveResult>(await lite.saveProject());
+      const { opened } = await openNatively(bytes);
+      const { opened: openedLite } = await openNatively(liteSaved.bytes as Uint8Array);
+      try {
+        await opener.awaitJob<ProjectOpenReport>(
+          await opener.openProject({ kind: 'bytes', bytes, name: saved.fileName }),
+        );
+        for (const e of [opened.client, openedLite.client, opener]) expect(await current(e)).toEqual(settings);
+      } finally {
+        stopNative(opened);
+        stopNative(openedLite);
+        opener.close();
+      }
+    } finally {
+      stopNative(nat);
+      lite.close();
+    }
+  }, 120_000);
+
   it('gives datasets methane roles, refuses, reverts and reopens them, and builds the same hierarchy as the TypeScript engine', async () => {
     const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
     const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();

@@ -17,6 +17,8 @@ import {
   conventionsProblem,
   METHANE_ROLE_COLUMNS,
   methaneRoleProblem,
+  reconciliationProblem,
+  recordedReconciliation,
   recordedRole,
   roleOfEntry,
   recordedTechnology,
@@ -62,6 +64,7 @@ const REVERTIBLE = new Set([
   'dataset.place',
   'dataset.methane',
   'project.technology',
+  'project.reconciliation',
 ]);
 const LOGICAL_TYPES = new Set<LogicalType>(['string', 'integer', 'number', 'boolean', 'date', 'datetime', 'geometry']);
 const ROLES = new Set([
@@ -728,6 +731,17 @@ function requireRevertible(state: ProjectState, target: AuditEntry): void {
     if (target.old === null) requireTechnologyUnused(state, id);
     return;
   }
+  if (target.action === 'project.reconciliation') {
+    // A revert puts back the settings the entry replaced, so a later change would be lost.
+    if (canonicalJson(state.reconciliation as unknown as JsonValue) !== canonicalJson(target.new ?? null)) {
+      throw new EngineError(
+        'INVALID_INPUT',
+        tx`A later change replaced the reconciliation settings entry ${target.seq} set.`,
+        tx`Revert the later change first, or set the reconciliation again.`,
+      );
+    }
+    return;
+  }
   if (target.action === 'contract.set') {
     // Reverting the entry that added a contract removes it, which no dataset may still be under.
     const added = target.old === null ? (target.new as unknown as { name: string }).name : null;
@@ -1164,6 +1178,29 @@ function methaneRoleDraft(state: ProjectState, d: Extract<Decision, { kind: 'set
   return draft(role);
 }
 
+/** Sets how the project's methane reconciliation is run (FR-MET-04 to FR-MET-07, SAD decision D-36). */
+function reconciliationDraft(state: ProjectState, d: Extract<Decision, { kind: 'set_reconciliation' }>): AuditDraft {
+  const reason = requireReason(d.reason);
+  const problem = reconciliationProblem(d.settings);
+  if (problem !== null) {
+    throw new EngineError(
+      'INVALID_INPUT',
+      tx`The reconciliation settings are not valid: ${problem}.`,
+      tx`Choose the period's first and last days, the inventory's uncertainty, the number of draws and the seed.`,
+    );
+  }
+  const next = recordedReconciliation(d.settings);
+  const old = state.reconciliation as unknown as JsonValue;
+  if (canonicalJson(old) === canonicalJson(next as unknown as JsonValue)) {
+    throw new EngineError(
+      'INVALID_INPUT',
+      tx`The reconciliation is already set as given.`,
+      tx`Change at least one setting, or close the dialog.`,
+    );
+  }
+  return { action: 'project.reconciliation', target: {}, old, new: next as unknown as JsonValue, reason };
+}
+
 export function decisionDraft(state: ProjectState, d: Decision): AuditDraft {
   switch (d.kind) {
     case 'edit_cell':
@@ -1194,6 +1231,8 @@ export function decisionDraft(state: ProjectState, d: Decision): AuditDraft {
       return technologyDraft(state, d);
     case 'set_methane_role':
       return methaneRoleDraft(state, d);
+    case 'set_reconciliation':
+      return reconciliationDraft(state, d);
     case 'revert':
       return revertDraft(state, d);
   }

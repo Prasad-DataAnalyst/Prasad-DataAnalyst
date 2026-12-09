@@ -19,6 +19,7 @@ export type * from './templates';
 export type * from './recipes';
 export type * from './compare';
 export type * from './methane';
+export type * from './reconciliation';
 export { MAX_COMPARE_ROWS, MAX_DIFFERENCES, ROW_COUNT_COLUMN } from './compare';
 export { MAX_CALCULATION_OPS, MAX_JOIN_ROWS, MAX_RESAMPLE_ROWS } from './steps';
 export type { Operation, SignOff, SignOffStatus } from './review';
@@ -115,6 +116,17 @@ export {
   roleOfEntry,
   technologyProblem,
 } from './methane';
+export {
+  MAX_ITERATIONS,
+  MAX_RECONCILIATION_DAYS,
+  MAX_RECONCILIATION_UNCERTAINTY,
+  MAX_SEED,
+  MIN_ITERATIONS,
+  dayNumber,
+  periodHours,
+  reconciliationProblem,
+  recordedReconciliation,
+} from './reconciliation';
 
 export { schemas } from './schemas';
 

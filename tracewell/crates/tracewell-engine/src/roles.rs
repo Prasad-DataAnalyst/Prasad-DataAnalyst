@@ -14,7 +14,7 @@ pub const ROLES: [&str; 3] = ["Analyst", "Reviewer", "Viewer"];
 pub const ASSIGNEE_MAX_LENGTH: usize = 100;
 
 /// Every operation a role can be refused: what it is, and the roles that may do it (OPERATIONS).
-const OPERATIONS: [(&str, &str, &[&str]); 27] = [
+const OPERATIONS: [(&str, &str, &[&str]); 28] = [
     ("create_project", "create projects", &["Analyst"]),
     ("import", "import files", &["Analyst"]),
     ("check", "run checks", &["Analyst"]),
@@ -61,11 +61,12 @@ const OPERATIONS: [(&str, &str, &[&str]); 27] = [
         "give datasets a methane role",
         &["Analyst"],
     ),
+    ("set_reconciliation", "set the reconciliation", &["Analyst"]),
     ("revert", "revert changes", &["Analyst"]),
 ];
 
 /// The decisions, each the operation of its own name (DECISION_OPERATIONS).
-const DECISION_KINDS: [&str; 15] = [
+const DECISION_KINDS: [&str; 16] = [
     "edit_cell",
     "accept_issue",
     "exclude_rows",
@@ -80,6 +81,7 @@ const DECISION_KINDS: [&str; 15] = [
     "place_dataset",
     "set_technology",
     "set_methane_role",
+    "set_reconciliation",
     "revert",
 ];
 

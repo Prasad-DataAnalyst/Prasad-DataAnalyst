@@ -126,6 +126,11 @@ export function decide(project: StubProject, input: unknown): Applied {
         tx`The stub engine does not keep methane roles.`,
         tx`Use the Lite or the desktop engine to give datasets a methane role.`,
       );
+    case 'set_reconciliation':
+      throw invalid(
+        tx`The stub engine does not reconcile methane emissions.`,
+        tx`Use the Lite or the desktop engine to set up a reconciliation.`,
+      );
     case 'revert':
       return revert(project, d);
   }

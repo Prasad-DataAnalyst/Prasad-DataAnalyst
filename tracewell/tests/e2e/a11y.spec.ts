@@ -158,6 +158,7 @@ const DIALOGS: [string, string][] = [
   ['File', 'New project…'],
   ['Methane', 'Technology library…'],
   ['Methane', 'Dataset role…'],
+  ['Methane', 'Reconciliation settings…'],
   ['View', 'Panels…'],
   ['View', 'Panel sizes…'],
   ['View', 'Layouts…'],

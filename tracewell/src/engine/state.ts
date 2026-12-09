@@ -23,6 +23,7 @@ import {
   type OriginalFileInfo,
   type ProjectId,
   type Recipe,
+  type ReconciliationSettings,
   type RulePack,
   type RulePackRef,
   type Step,
@@ -90,6 +91,8 @@ export interface ProjectState {
   contracts: Contract[];
   /** The project's methane technology library: the built-in one as project.technology entries changed it (FR-MET-01). */
   technologies: MethaneTechnology[];
+  /** How the methane reconciliation is run, as the last project.reconciliation entry set it (FR-MET-04 to FR-MET-07). */
+  reconciliation: ReconciliationSettings | null;
   /** Rule-packs installed from signed files, in install order (a newer version replaces its pack). */
   installedPacks: { info: InstalledRulePack; pack: RulePack }[];
   /** Every pack version installed in the project, by SHA-256, so a project file can store what check runs used. */
@@ -121,6 +124,7 @@ export function emptyProject(id: ProjectId, log: AuditLog = new AuditLog(id)): P
     conventions: { ...NO_CONVENTIONS },
     contracts: [],
     technologies: defaultTechnologies(),
+    reconciliation: null,
     installedPacks: [],
     packsBySha: new Map(),
     readOnly: false,

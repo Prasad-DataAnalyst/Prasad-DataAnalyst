@@ -88,11 +88,12 @@ pub fn defaults() -> Vec<Value> {
 }
 
 /// The library as a project summary states it, beside the project's technologies.
-pub fn summary(technologies: &[Value]) -> Value {
+pub fn summary(technologies: &[Value], reconciliation: &Value) -> Value {
     let lib = library();
     json!({
         "library": { "version": lib.version, "sha256": lib.sha256, "technologies": lib.technologies },
         "technologies": technologies,
+        "reconciliation": reconciliation,
     })
 }
 

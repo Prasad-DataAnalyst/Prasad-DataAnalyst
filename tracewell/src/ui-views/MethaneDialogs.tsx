@@ -4,15 +4,19 @@
  * its detection threshold, quantification uncertainty and references, and whether it counts as a
  * site-level measurement (FR-MET-13). A project starts with the built-in library's cited values.
  * Methane › Dataset role… (FR-MET-02): what a dataset is to the reconciliation, an inventory,
- * locations, measurements or operating data, and the columns each part of the role reads. Every
- * change asks for a reason and is recorded in the audit log.
+ * locations, measurements or operating data, and the columns each part of the role reads.
+ * Methane › Reconciliation settings… (FR-MET-04 to FR-MET-07, D-36): the period a reconciliation
+ * covers, the uncertainty of an inventory rate whose row states none, and the Monte Carlo draws.
+ * Every change asks for a reason and is recorded in the audit log.
  */
 import { useMemo, useState } from 'react';
 import type { EngineClient } from '@tw/engine-api';
 import {
+  MAX_ITERATIONS,
   MAX_TECHNOLOGY_NAME,
   MAX_TECHNOLOGY_NOTE,
   METHANE_ROLE_KINDS,
+  MIN_ITERATIONS,
   SPATIAL_SCALES,
   TECHNOLOGY_PLATFORMS,
   TEMPORAL_COVERAGES,
@@ -30,6 +34,12 @@ import { msg, roleOf, toErrorData, useT, useWorkbench, type Translate } from '@t
 import { ErrorNote, Modal, useReasonPrompt } from './common';
 import { useEngineQuery } from './hooks';
 import { ROLE_PARTS, partColumns, roleFields, roleFromFields, sameRole, type RoleFields } from './methane-role-form';
+import {
+  reconciliationFields,
+  sameSettings,
+  settingsFromFields,
+  type ReconciliationFields,
+} from './reconciliation-form';
 import { TID } from './testids';
 import {
   technologyFields,
@@ -483,6 +493,118 @@ export function MethaneRoleDialog(p: {
         )}
       </fieldset>
       <ErrorNote error={error ?? schema.error} />
+      {reason.element}
+    </Modal>
+  );
+}
+
+/**
+ * Methane › Reconciliation settings… (FR-MET-04 to FR-MET-07, D-36): the period the reconciliation
+ * covers, from its first day to its last, the uncertainty of an inventory rate whose row states
+ * none, and the number and seed of the Monte Carlo draws that give every result its range. A
+ * project without settings is offered the last whole calendar year.
+ */
+export function ReconciliationSettingsDialog(p: { engine: EngineClient; onClose(): void }): React.JSX.Element {
+  const t = useT();
+  const current = useWorkbench((s) => s.project?.methane.reconciliation ?? null);
+  const canChange = useWorkbench((s) => s.project !== null && !s.project.readOnly && roleOf(s) === 'Analyst');
+  const [today] = useState(() => new Date().toISOString().slice(0, 10));
+  const [edits, setEdits] = useState<Partial<ReconciliationFields>>({});
+  const fields: ReconciliationFields = { ...reconciliationFields(current, today), ...edits };
+  const [error, setError] = useState<EngineErrorData | null>(null);
+  const reason = useReasonPrompt();
+  const set = (k: keyof ReconciliationFields) => (v: string) => {
+    setEdits({ ...edits, [k]: v });
+    setError(null);
+  };
+  const next = settingsFromFields(fields);
+  const unchanged = sameSettings(next, current);
+  const submit = async () => {
+    const why = await reason.ask(t('Set the reconciliation for {from} to {to}', { from: next.from, to: next.to }));
+    if (why === null) return;
+    try {
+      await p.engine.decide({ kind: 'set_reconciliation', settings: next, reason: why });
+      p.onClose();
+    } catch (e) {
+      setError(toErrorData(e));
+    }
+  };
+  const field = (
+    k: keyof ReconciliationFields,
+    label: string,
+    testId: string,
+    kind: 'date' | 'decimal' | 'numeric',
+  ) => (
+    <label className="tw-field">
+      <span>{label}</span>
+      <input
+        data-testid={testId}
+        {...(kind === 'date' ? { type: 'date' } : { inputMode: kind })}
+        value={fields[k]}
+        onChange={(e) => set(k)(e.target.value)}
+      />
+    </label>
+  );
+  return (
+    <Modal
+      title={t('Reconciliation settings')}
+      testId={TID.reconciliationDialog}
+      onClose={p.onClose}
+      actions={
+        <>
+          <button type="button" data-testid={TID.dialogCancel} onClick={p.onClose}>
+            {canChange ? t('Cancel') : t('Close')}
+          </button>
+          {canChange && (
+            <button
+              type="button"
+              className="tw-primary"
+              data-testid={TID.dialogApply}
+              disabled={unchanged}
+              onClick={() => void submit()}
+            >
+              {t('Apply…')}
+            </button>
+          )}
+        </>
+      }
+    >
+      <p className="tw-hint">
+        {t(
+          "A reconciliation compares each site's inventory with its measurements over a period of whole days, in UTC. Every result has a range from the Monte Carlo draws: the same settings and data always give the same ranges. No value changes.",
+        )}
+      </p>
+      {current === null && (
+        <p className="tw-hint" data-testid={TID.reconciliationUnset}>
+          {t(
+            'The project has no reconciliation settings yet. These are the usual ones, for the last whole calendar year.',
+          )}
+        </p>
+      )}
+      <fieldset className="tw-reconciliation-form" disabled={!canChange}>
+        <legend className="tw-visually-hidden">{t('Reconciliation settings')}</legend>
+        <div className="tw-form-grid">
+          {field('from', t('First day of the period'), TID.reconciliationFrom, 'date')}
+          {field('to', t('Last day of the period (included)'), TID.reconciliationTo, 'date')}
+        </div>
+        {field(
+          'inventoryUncertainty',
+          t('Uncertainty of an inventory rate whose row states none (± % at 95% confidence)'),
+          TID.reconciliationUncertainty,
+          'decimal',
+        )}
+        <div className="tw-form-grid">
+          {field('iterations', t('Number of Monte Carlo draws'), TID.reconciliationIterations, 'numeric')}
+          {field('seed', t('Seed of the draws'), TID.reconciliationSeed, 'numeric')}
+        </div>
+        <p className="tw-hint">
+          {t(
+            'From {min} to {max} draws. More draws give steadier ranges and take longer. Another seed gives other draws.',
+            { min: MIN_ITERATIONS, max: MAX_ITERATIONS },
+          )}
+        </p>
+      </fieldset>
+      <ErrorNote error={error} />
       {reason.element}
     </Modal>
   );

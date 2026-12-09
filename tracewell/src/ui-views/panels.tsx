@@ -38,6 +38,7 @@ const ACTION_TEXT: Record<AuditAction, string> = {
   'dataset.place': msg('Dataset placed at a site'),
   'dataset.methane': msg('Dataset methane role changed'),
   'project.technology': msg('Technology library changed'),
+  'project.reconciliation': msg('Reconciliation settings changed'),
   'rulepack.install': msg('Rule-pack installed'),
   'dataset.signoff': msg('Signed off'),
   'export.create': msg('Exported'),
@@ -93,6 +94,25 @@ function technologyChange(e: AuditEntry, t: Translate): string {
     (k) => JSON.stringify(before[k] ?? null) !== JSON.stringify(after[k] ?? null),
   );
   return formatList(changed.map((k) => t(TECHNOLOGY_MEMBER_TEXT[k] ?? k)));
+}
+
+/** The reconciliation settings the log names when a change alters them (FR-MET-04 to FR-MET-07). */
+const RECONCILIATION_MEMBER_TEXT: Readonly<Record<string, string>> = {
+  from: msg('first day'),
+  to: msg('last day'),
+  inventoryUncertainty: msg("inventory's uncertainty"),
+  iterations: msg('number of draws'),
+  seed: msg('seed'),
+};
+
+/** A reconciliation settings change: the period first set, or the settings it changed. */
+function reconciliationChange(e: AuditEntry, t: Translate): string {
+  const before = recordOf(e.old);
+  const after = recordOf(e.new);
+  if (after === null) return t('not set');
+  if (before === null) return t('{from} to {to}', { from: String(after['from']), to: String(after['to']) });
+  const changed = Object.keys(RECONCILIATION_MEMBER_TEXT).filter((k) => before[k] !== after[k]);
+  return formatList(changed.map((k) => t(RECONCILIATION_MEMBER_TEXT[k] ?? k)));
 }
 
 /** The members of a methane role the log names when a change keeps the role's kind (FR-MET-02). */
@@ -161,6 +181,7 @@ function change(e: AuditEntry, t: Translate): string {
   }
   if (e.action === 'project.technology') return technologyChange(e, t);
   if (e.action === 'dataset.methane') return methaneChange(e, t);
+  if (e.action === 'project.reconciliation') return reconciliationChange(e, t);
   if (e.old === undefined && e.new === undefined) return '';
   return e.old === undefined ? short(e.new, t) : `${short(e.old, t)} → ${short(e.new, t)}`;
 }

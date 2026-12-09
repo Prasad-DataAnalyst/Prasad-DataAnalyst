@@ -4,6 +4,7 @@
  */
 import type { Conventions } from './conventions';
 import type { MethaneRole, MethaneTechnology } from './methane';
+import type { ReconciliationSettings } from './reconciliation';
 import type { AuditSeq, BBox, ColumnId, DatasetId, IssueId, JsonValue, RowId } from './ids';
 import type { SignOffStatus } from './review';
 import type { CellValue } from './values';
@@ -81,8 +82,13 @@ export type Decision =
    */
   | { kind: 'set_methane_role'; datasetId: DatasetId; role: MethaneRole | null; reason: string }
   /**
+   * Sets how the project's methane reconciliation is run: its period, the inventory's uncertainty
+   * where a row states none, and the Monte Carlo draws (FR-MET-04 to FR-MET-07, protocol 0.28).
+   */
+  | { kind: 'set_reconciliation'; settings: ReconciliationSettings; reason: string }
+  /**
    * Allowed targets: cell.edit, issue.accept, rows.exclude, step.apply, detection.override,
    * project.area, project.conventions, contract.set, dataset.contract, dataset.place,
-   * project.technology, dataset.methane.
+   * project.technology, dataset.methane, project.reconciliation.
    */
   | { kind: 'revert'; seq: AuditSeq; reason: string };

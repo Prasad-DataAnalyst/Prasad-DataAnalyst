@@ -39,6 +39,8 @@ export type AuditAction =
   /** A technology of the project's methane library added, set or removed (FR-MET-01). */
   | 'project.technology'
   | 'dataset.methane'
+  /** How the project's methane reconciliation is run, set (FR-MET-04 to FR-MET-07). */
+  | 'project.reconciliation'
   | 'rulepack.install'
   | 'dataset.signoff'
   | 'export.create'
