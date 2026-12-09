@@ -59,10 +59,11 @@ import type {
   DensityRequest,
   SeriesRequest,
   SeriesWindow,
+  MethaneHierarchy,
 } from '@tw/model';
 
 /** Semantic version of this protocol; a major mismatch between UI and engine is refused (SAD section 4.2). */
-export const PROTOCOL_VERSION = '0.25.0';
+export const PROTOCOL_VERSION = '0.26.0';
 
 /** What an engine is and can do; the UI adapts to the capabilities rather than assuming them. */
 export interface EngineInfo {
@@ -121,7 +122,15 @@ export interface EngineApi {
   listOccurrences(issueId: IssueId, p: PageRequest): Promise<Page<IssueOccurrence>>;
   /** The data health score of a dataset (FR-VAL-05). Protocol 0.3. */
   getHealth(datasetId: DatasetId): Promise<DatasetHealth>;
-  /** The `set_technology` decision and `ProjectSummary.methane`, the methane technology library, are protocol 0.25. */
+  /**
+   * The project's sites, assets and sources, as its datasets with a methane role name them, and the
+   * conflicts between them (FR-MET-02, SAD decision D-35). Protocol 0.26.
+   */
+  getMethaneHierarchy(): Promise<MethaneHierarchy>;
+  /**
+   * The `set_technology` decision and `ProjectSummary.methane`, the methane technology library, are
+   * protocol 0.25; the `set_methane_role` decision and `DatasetSummary.methaneRole` 0.26.
+   */
   decide(d: Decision): Promise<AuditEntry[]>;
   /**
    * Installs a signed rule-pack file (.twrules) into the project, as the policy allows (FR-RUL-02).
@@ -260,6 +269,7 @@ export const ENGINE_METHODS = [
   'listIssues',
   'listOccurrences',
   'getHealth',
+  'getMethaneHierarchy',
   'decide',
   'installRulePack',
   'listAudit',

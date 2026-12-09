@@ -29,6 +29,7 @@ export type DialogRequest =
   | { kind: 'area' }
   | { kind: 'conventions' }
   | { kind: 'technologies' }
+  | { kind: 'methaneRole'; datasetId: DatasetId }
   | { kind: 'contract'; datasetId: DatasetId }
   | { kind: 'place'; datasetId: DatasetId }
   | { kind: 'openReport'; report: ProjectOpenReport }

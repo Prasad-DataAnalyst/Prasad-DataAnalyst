@@ -186,6 +186,15 @@ const SHAPES: Record<keyof EngineApi, (c: EngineClient) => Promise<void>> = {
       [7, 'line 9', 'open', 'NA', null],
     ]);
   },
+  getMethaneHierarchy: async (c) => {
+    expect(await c.getMethaneHierarchy()).toEqual({
+      datasets: [],
+      sites: [],
+      truncated: false,
+      conflicts: [],
+      conflictCount: 0,
+    });
+  },
   getHealth: async (c) => {
     const ds = (await c.getProject()).datasets[0]?.id as string;
     const health = await c.getHealth(ds);

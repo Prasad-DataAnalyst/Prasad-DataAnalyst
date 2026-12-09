@@ -38,6 +38,7 @@ export type AuditAction =
   | 'dataset.place'
   /** A technology of the project's methane library added, set or removed (FR-MET-01). */
   | 'project.technology'
+  | 'dataset.methane'
   | 'rulepack.install'
   | 'dataset.signoff'
   | 'export.create'

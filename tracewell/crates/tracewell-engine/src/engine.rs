@@ -88,6 +88,9 @@ pub struct Dataset {
     /// The site and asset the project tree shows the dataset under (FR-PRJ-05), `{ site, asset }`
     /// with a null asset for one at the site itself; None for no site.
     pub place: Option<Value>,
+    /// What the dataset is to a methane reconciliation (FR-MET-02), `{ kind, site, asset, source,
+    /// technology }`; None for no methane role.
+    pub methane_role: Option<Value>,
 }
 
 impl Dataset {
@@ -924,6 +927,7 @@ impl Engine {
             "signOffs": sign_offs,
             "contract": d.contract,
             "place": d.place,
+            "methaneRole": d.methane_role,
         })
     }
 
@@ -1905,6 +1909,61 @@ impl Engine {
             }
         }
         Ok(json!({ "items": items, "total": st.flagged.count(), "offset": offset }))
+    }
+
+    /// The project's sites, assets and sources and the conflicts between its datasets with a
+    /// methane role (getMethaneHierarchy, FR-MET-02), read from each one's working view: edits
+    /// applied, excluded rows left out. A role names columns read from the file, which the
+    /// working view keeps, hidden or not.
+    pub fn methane_hierarchy(&self) -> Result<Value> {
+        let p = self.project()?;
+        let mut h = crate::methane::Hierarchy::default();
+        for ds in &p.datasets {
+            let Some(role) = &ds.methane_role else {
+                continue;
+            };
+            let d = h.dataset(&ds.id, &ds.name, role, ds.visible_rows());
+            let picked: Vec<Option<Kind>> = ["site", "asset", "source"]
+                .iter()
+                .map(|k| {
+                    role[*k]
+                        .as_str()
+                        .and_then(|c| ds.columns.iter().find(|(id, _)| id == c))
+                        .map(|(_, kind)| *kind)
+                })
+                .collect();
+            if picked.iter().all(Option::is_none) {
+                // Rows that name nothing add nothing to measurements, the one role that may.
+                continue;
+            }
+            let select: Vec<String> = ["site", "asset", "source"]
+                .iter()
+                .zip(&picked)
+                .filter(|(_, k)| k.is_some())
+                .map(|(c, _)| quote_ident(role[*c].as_str().unwrap_or_default()))
+                .collect();
+            let sql = format!(
+                "SELECT __rid, {} FROM {} ORDER BY __rid",
+                select.join(", "),
+                quote_ident(&ds.view)
+            );
+            let mut stmt = self.conn.prepare(&sql)?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                let rid: i64 = row.get(0)?;
+                let mut names: [Option<String>; 3] = [None, None, None];
+                let mut j = 1;
+                for (k, kind) in picked.iter().enumerate() {
+                    if let Some(kind) = kind {
+                        names[k] = crate::methane::name_of(&Engine::cell(row, j, *kind)?);
+                        j += 1;
+                    }
+                }
+                let [site, asset, source] = names;
+                h.row(d, rid as u64, site, asset, source);
+            }
+        }
+        Ok(h.finish())
     }
 
     /// The data health score (FR-VAL-05), as queries.ts datasetHealth.
@@ -3044,6 +3103,8 @@ fn apply_decision(
         }
         // Where a dataset sits changes no value and no check (FR-PRJ-05).
         "dataset.place" => dataset_mut(p, &id)?.place = place_of(&e["new"]),
+        // A methane role changes no value and no check; the hierarchy is read when asked for (FR-MET-02).
+        "dataset.methane" => dataset_mut(p, &id)?.methane_role = place_of(&e["new"]),
         // The technology library changes no value and no check (FR-MET-01).
         "project.technology" => set_technology(p, &e["old"], &e["new"]),
         "rulepack.install" => {
@@ -3179,6 +3240,9 @@ fn apply_decision(
                     recheck_where_changed(conn, p, &before, seq, skip)?;
                 }
                 "dataset.place" => dataset_mut(p, &tid)?.place = place_of(&target["old"]),
+                "dataset.methane" => {
+                    dataset_mut(p, &tid)?.methane_role = place_of(&target["old"]);
+                }
                 "project.technology" => set_technology(p, &target["new"], &target["old"]),
                 "detection.override" => {
                     let with = run_with(p);
@@ -3268,7 +3332,7 @@ fn row_id(r: f64, n: u64) -> Option<u64> {
     (r.fract() == 0.0 && r >= 0.0 && r < n as f64).then_some(r as u64)
 }
 
-const REVERTIBLE: [&str; 11] = [
+const REVERTIBLE: [&str; 12] = [
     "cell.edit",
     "issue.accept",
     "rows.exclude",
@@ -3279,6 +3343,7 @@ const REVERTIBLE: [&str; 11] = [
     "contract.set",
     "dataset.contract",
     "dataset.place",
+    "dataset.methane",
     "project.technology",
 ];
 
@@ -3323,7 +3388,7 @@ fn place_name(value: Option<&Value>, asset: bool) -> Result<String> {
     Ok(name.to_string())
 }
 
-/// A dataset's place as an entry records it: `{ site, asset }`, or None for null.
+/// A dataset's place or methane role as an entry records it: an object, or None for null.
 fn place_of(v: &Value) -> Option<Value> {
     (!v.is_null()).then(|| v.clone())
 }
@@ -3938,6 +4003,7 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                         tx!("Choose a listed technology."),
                     ));
                 };
+                require_technology_unused(p, id)?;
                 e.insert("old".into(), existing);
                 e.insert("new".into(), Value::Null);
                 e.insert("reason".into(), json!(reason));
@@ -3986,6 +4052,7 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
             e.insert("reason".into(), json!(reason));
             e
         }
+        "set_methane_role" => methane_role_draft(p, d)?,
         "revert" => {
             let reason = reason_of(&d["reason"])?;
             let seq = d["seq"].as_u64();
@@ -4063,6 +4130,10 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                         tx!("Revert the later change first, or set the technology again."),
                     ));
                 }
+                // Reverting the entry that added a technology removes it.
+                if target["old"].is_null() {
+                    require_technology_unused(p, id.as_str().unwrap_or_default())?;
+                }
             }
             if action != "project.area"
                 && action != "project.conventions"
@@ -4111,6 +4182,51 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                     ),
                     tx!("Choose another entry."),
                 ));
+            }
+            if action == "dataset.methane"
+                && let Some(ds) = p.datasets.iter().find(|x| *dataset == x.id.as_str())
+            {
+                let current = json!(ds.methane_role);
+                if crate::canonical::canonical_json(&current)
+                    != crate::canonical::canonical_json(&target["new"])
+                {
+                    return Err(EngineError::invalid(
+                        tx!(
+                            "A later change replaced the methane role entry {} gave dataset {}.",
+                            seq,
+                            ds.id
+                        ),
+                        tx!("Revert the later change first, or set the role again."),
+                    ));
+                }
+                let old = &target["old"];
+                if let Some(t) = old["technology"].as_str()
+                    && !p.technologies.iter().any(|x| x["id"] == t)
+                {
+                    return Err(EngineError::invalid(
+                        tx!(
+                            "Technology {} is no longer in the project's library, so dataset {} cannot have its measurements from it again.",
+                            t,
+                            ds.id
+                        ),
+                        tx!("Add the technology again first, or choose another entry."),
+                    ));
+                }
+                for column in ["site", "asset", "source"] {
+                    if let Some(c) = old[column].as_str()
+                        && !own_column(ds, c)
+                    {
+                        return Err(EngineError::invalid(
+                            tx!(
+                                "Dataset {} no longer has column {}, which its methane role named before entry {}.",
+                                ds.id,
+                                c,
+                                seq
+                            ),
+                            tx!("Choose another entry."),
+                        ));
+                    }
+                }
             }
             if action == "detection.override" {
                 let property = target["payload"]["property"].as_str().unwrap_or("");
@@ -4185,6 +4301,197 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
         }
     };
     Ok(entry)
+}
+
+/// Whether a column is one the dataset read from its file, as a methane role names.
+fn own_column(ds: &Dataset, column: &str) -> bool {
+    ds.spec["columns"]
+        .as_array()
+        .is_some_and(|cs| cs.iter().any(|c| c["id"] == column))
+}
+
+/// Refuses to remove a technology that a dataset's measurements come from (requireTechnologyUnused).
+fn require_technology_unused(p: &Project, id: &str) -> Result<()> {
+    if let Some(user) = p.datasets.iter().find(|x| {
+        x.methane_role
+            .as_ref()
+            .is_some_and(|r| r["technology"] == id)
+    }) {
+        return Err(EngineError::invalid(
+            tx!(
+                "Dataset {} has measurements from technology {}.",
+                user.id,
+                id
+            ),
+            tx!("Give the dataset another technology, or no methane role, first."),
+        ));
+    }
+    Ok(())
+}
+
+/// A set_methane_role decision as its dataset.methane draft (methaneRoleDraft, FR-MET-02).
+fn methane_role_draft(p: &Project, d: &Value) -> Result<Map<String, Value>> {
+    let reason = reason_of(&d["reason"])?;
+    let ds = p
+        .datasets
+        .iter()
+        .find(|x| d["datasetId"] == x.id.as_str())
+        .ok_or_else(|| {
+            EngineError::not_found(
+                tx!(
+                    "There is no dataset {} in this project.",
+                    crate::join::js_text(d.get("datasetId"))
+                ),
+                tx!("Choose a listed dataset."),
+            )
+        })?;
+    let mut e = draft("dataset.methane", json!({ "datasetId": ds.id }));
+    e.insert("old".into(), json!(ds.methane_role));
+    let invalid = |message, fix| Err(EngineError::invalid(message, fix));
+    if d.get("role") == Some(&Value::Null) {
+        if ds.methane_role.is_none() {
+            return invalid(
+                tx!("Dataset {} has no methane role.", ds.id),
+                tx!("Choose a role, or close the dialog."),
+            );
+        }
+        e.insert("new".into(), Value::Null);
+        e.insert("reason".into(), json!(reason));
+        return Ok(e);
+    }
+    if let Some(problem) = crate::methane::role_problem(&d["role"]) {
+        return invalid(
+            tx!("The methane role is not valid: {}.", problem),
+            tx!(
+                "Choose a role, the columns that name sites, assets and sources, and for measurements their technology."
+            ),
+        );
+    }
+    let role = crate::methane::recorded_role(&d["role"]);
+    let kind = role["kind"].as_str().unwrap_or("");
+    let (site, asset, source) = (&role["site"], &role["asset"], &role["source"]);
+    let technology = role["technology"].as_str();
+    if kind == "inventory" && site.is_null() {
+        return invalid(
+            tx!("An inventory needs the column that names each row's site."),
+            tx!("Choose the site column."),
+        );
+    }
+    if kind == "inventory" && source.is_null() {
+        return invalid(
+            tx!("An inventory needs the column that names each row's source."),
+            tx!("Choose the source column."),
+        );
+    }
+    if kind == "locations" && site.is_null() {
+        return invalid(
+            tx!("Locations need the column that names each row's site."),
+            tx!("Choose the site column."),
+        );
+    }
+    if site.is_null() && !asset.is_null() {
+        return invalid(
+            tx!("An asset column is chosen, but no site column: an asset is always at a site."),
+            tx!("Choose the site column, or no asset column."),
+        );
+    }
+    if site.is_null() && !source.is_null() {
+        return invalid(
+            tx!(
+                "A source column is chosen, but no site column: a source is known by its site and its name."
+            ),
+            tx!("Choose the site column, or no source column."),
+        );
+    }
+    if kind == "measurements" && technology.is_none() {
+        return invalid(
+            tx!("Measurements need the technology they come from."),
+            tx!("Choose a technology of the project's library."),
+        );
+    }
+    if kind == "inventory" && technology.is_some() {
+        return invalid(
+            tx!("An inventory has no technology: only measurements come from one."),
+            tx!("Leave the technology unset."),
+        );
+    }
+    if kind == "locations" && technology.is_some() {
+        return invalid(
+            tx!("Locations have no technology: only measurements come from one."),
+            tx!("Leave the technology unset."),
+        );
+    }
+    if let Some(t) = technology
+        && !p.technologies.iter().any(|x| x["id"] == t)
+    {
+        return Err(EngineError::not_found(
+            tx!("There is no technology {} in the project's library.", t),
+            tx!("Choose a listed technology."),
+        ));
+    }
+    let mut chosen: Vec<&str> = Vec::new();
+    for column in [site, asset, source] {
+        let Some(col) = column.as_str() else {
+            continue;
+        };
+        let Some(plan) = ds.spec["columns"]
+            .as_array()
+            .and_then(|cs| cs.iter().find(|c| c["id"] == col))
+        else {
+            let made = ds.stages().ok().and_then(|s| {
+                s.working
+                    .iter()
+                    .find(|c| c.id() == col)
+                    .map(|c| c.schema["name"].as_str().unwrap_or(col).to_string())
+            });
+            if let Some(name) = made {
+                return invalid(
+                    tx!(
+                        "Column {} is made by a step, and a methane role names columns read from the file.",
+                        name
+                    ),
+                    tx!("Choose a column read from the file."),
+                );
+            }
+            return Err(EngineError::not_found(
+                tx!("Dataset {} has no column {}.", ds.id, col),
+                tx!("Choose a listed column."),
+            ));
+        };
+        let typ = plan["type"]["value"].as_str().unwrap_or("string");
+        let name = plan["name"].as_str().unwrap_or(col);
+        if typ != "string" && typ != "integer" {
+            return invalid(
+                tx!(
+                    "Column {} holds {} values; sites, assets and sources are named by text or whole numbers.",
+                    name,
+                    crate::checks::type_text(typ)
+                ),
+                tx!("Choose a column of text or whole numbers."),
+            );
+        }
+        if chosen.contains(&col) {
+            return invalid(
+                tx!(
+                    "Column {} is chosen for two of the site, the asset and the source.",
+                    name
+                ),
+                tx!("Choose a different column for each."),
+            );
+        }
+        chosen.push(col);
+    }
+    if crate::canonical::canonical_json(&json!(ds.methane_role))
+        == crate::canonical::canonical_json(&role)
+    {
+        return invalid(
+            tx!("Dataset {} already has this methane role.", ds.id),
+            tx!("Change the role, a column or the technology, or close the dialog."),
+        );
+    }
+    e.insert("new".into(), role);
+    e.insert("reason".into(), json!(reason));
+    Ok(e)
 }
 
 /// Refuses a step list that no longer builds, such as a filter on a column a removed conversion
@@ -7434,6 +7741,7 @@ fn commit_import(
         joins: Default::default(),
         contract: None,
         place: None,
+        methane_role: None,
     };
     install_views(&engine.conn, &mut dataset)?;
     let summary = Engine::dataset_summary(&dataset, &[]);
@@ -7633,6 +7941,7 @@ impl Reopen<'_> {
                 | "contract.set"
                 | "dataset.contract"
                 | "dataset.place"
+                | "dataset.methane"
                 | "project.technology"
                 | "rulepack.install"
                 | "issue.assign"
@@ -7863,6 +8172,7 @@ impl Reopen<'_> {
             joins: Default::default(),
             contract: None,
             place: None,
+            methane_role: None,
         });
         if let Some(d) = p.datasets.last_mut() {
             install_views(self.conn, d)?;

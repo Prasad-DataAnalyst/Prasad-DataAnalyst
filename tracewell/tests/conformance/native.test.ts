@@ -3828,6 +3828,242 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       lite.close();
     }
   }, 120_000);
+  it('gives datasets methane roles, refuses, reverts and reopens them, and builds the same hierarchy as the TypeScript engine', async () => {
+    const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
+    const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+    const both = async <T>(what: string, run: (e: EngineClient) => Promise<T>): Promise<[T, T]> => {
+      const [x, y] = [await settled(() => run(nat.client)), await settled(() => run(lite))];
+      expect(x, what).toEqual(y);
+      return [x as T, y as T];
+    };
+    const order = new Map<string, string>();
+    const hierarchy = async (what: string) => {
+      const [h] = await both(what, (e) => e.getMethaneHierarchy());
+      orderDifferences(h, await lite.getMethaneHierarchy(), 'hierarchy', order);
+      return h;
+    };
+    const csv = (lines: string[]) => new TextEncoder().encode(`${lines.join('\n')}\n`);
+    const files: [string, Uint8Array][] = [
+      [
+        'inventory.csv',
+        csv([
+          'Site,Asset,Source,Emission rate (kg/h)',
+          'North,Compressor 1,K-101 seal,0.8',
+          'North,Compressor 1,K-101 vent,1.2',
+          'North,Separator,V-201 PRV,0.3',
+          'North,,Tank T-1,2.5',
+          ' South ,Wellpad 7,W7 pneumatic,0.4',
+          ',Wellpad 9,W9 pneumatic,0.4',
+          'South,Wellpad 7,,0.1',
+          'south,Wellpad 8,W8 tank,1.9',
+          'North,Separator,K-101 vent,0.2',
+          'Ünïcode  Pad,Ärea 1,Ölé tank,0.5',
+          'ünïcode pad,Ärea 1,Ölé tank,0.5',
+        ]),
+      ],
+      [
+        'locations.csv',
+        csv([
+          'Site,Asset,Source,Latitude,Longitude',
+          'North,Compressor 1,K-101 seal,57.1001,-2.1001',
+          'North,Compressor 1,K-101 vent,57.1002,-2.1002',
+          'North,Separator,,57.1003,-2.1003',
+          'East,,,57.2001,-2.2001',
+          'South,Wellpad 7,W7 pneumatic,57.3001,-2.3001',
+        ]),
+      ],
+      [
+        'survey.csv',
+        csv([
+          'Site,Source,Tag,Rate (kg/h),Detected at',
+          'North,K-101 seal,101,1.1,2026-03-02T10:00:00Z',
+          'North,Flare stack,102,4.0,2026-03-02T10:05:00Z',
+          ',,103,0.9,2026-03-02T10:10:00Z',
+          ',Tank T-1,104,2.2,2026-03-02T10:15:00Z',
+          'West,,105,3.3,2026-03-02T10:20:00Z',
+        ]),
+      ],
+    ];
+    const role = (datasetId: string, r: unknown, reason = 'Per the operator inventory') =>
+      ({ kind: 'set_methane_role', datasetId, role: r, reason }) as Decision;
+    try {
+      for (const e of [nat.client, lite]) await e.newProject({ name: 'Methane', profile: { ...PROFILE } });
+      const ids: string[] = [];
+      for (const [name, bytes] of files) {
+        const [id] = await both(`import ${name}`, async (e) => {
+          const ds = await e.awaitJob<DatasetSummary>(await e.importFile({ kind: 'bytes', bytes, name }));
+          return ds.id;
+        });
+        ids.push(id);
+      }
+      const [inv, loc, sur] = ids as [string, string, string];
+      await hierarchy('no roles');
+      await both('refuses: no role to remove', (e) => e.decide(role(loc, null)));
+      const inventory = { kind: 'inventory', site: 'c0', asset: 'c1', source: 'c2', technology: null };
+      const locations = { kind: 'locations', site: 'c0', asset: 'c1', source: 'c2', technology: null };
+      const survey = { kind: 'measurements', site: 'c0', asset: null, source: 'c1', technology: 'aerial-lidar' };
+      await both('inventory', async (e) => (await e.decide(role(inv, inventory))).map(content));
+      await both('locations', async (e) => (await e.decide(role(loc, locations, 'From the GIS team'))).map(content));
+      const [first] = await both('survey', async (e) =>
+        (await e.decide(role(sur, survey, 'Aerial survey of March 2026'))).map(content),
+      );
+      await both('summaries', async (e) => (await e.getProject()).datasets.map((d) => d.methaneRole));
+      const h = await hierarchy('three roles');
+      expect(h.conflictCount).toBeGreaterThan(8);
+      expect(h.conflicts.map((c) => c.kind)).toContain('similar-names');
+      // Edits and exclusions change what the working stage names.
+      await both('edit', async (e) =>
+        (
+          await e.decide({
+            kind: 'edit_cell',
+            datasetId: inv,
+            rowId: 5,
+            columnId: 'c0',
+            value: { text: 'South' },
+            reason: 'The field sheet names the site',
+          })
+        ).map(content),
+      );
+      await both('exclude', async (e) =>
+        (await e.decide({ kind: 'exclude_rows', datasetId: inv, rows: [7], reason: 'Decommissioned in 2025' })).map(
+          content,
+        ),
+      );
+      await hierarchy('edited and excluded');
+      // Whole numbers name sources as their canonical text.
+      const [second] = await both('survey by tag', async (e) =>
+        (await e.decide(role(sur, { ...survey, source: 'c2' }, 'Sources by tag'))).map(content),
+      );
+      await hierarchy('tags');
+      await both('a step', async (e) => {
+        const handle = await e.applyStep(
+          inv,
+          {
+            kind: 'calculate',
+            name: 'Doubled',
+            expression: { op: 'multiply', left: { column: 'c3' }, right: { value: 2 } },
+          },
+          'Twice the rate',
+        );
+        await e.awaitJob<unknown>(handle);
+        return (await e.getSchema(inv)).columns.map((c) => c.name);
+      });
+      const doubled = (await nat.client.getSchema(inv)).columns.find((c) => c.name === 'Doubled')?.id ?? '';
+      for (const [what, d] of [
+        ['not an object', role(inv, 'inventory')],
+        ['missing role', { kind: 'set_methane_role', datasetId: inv, reason: 'Per the inventory' }],
+        ['missing members', role(inv, { kind: 'inventory' })],
+        ['unknown members', role(inv, { ...inventory, zeta: 1, alpha: 2 })],
+        ['bad kind', role(inv, { ...inventory, kind: 'emissions' })],
+        ['empty site', role(inv, { ...inventory, site: '' })],
+        ['asset not text', role(inv, { ...inventory, asset: 3 })],
+        ['source not text', role(inv, { ...inventory, source: true })],
+        ['bad technology', role(sur, { ...survey, technology: 'Aerial' })],
+        ['inventory without site', role(inv, { ...inventory, site: null })],
+        ['inventory without source', role(inv, { ...inventory, source: null })],
+        ['locations without site', role(loc, { ...locations, site: null })],
+        ['asset without site', role(sur, { ...survey, site: null, asset: 'c1', source: null })],
+        ['source without site', role(sur, { ...survey, site: null })],
+        ['measurements without technology', role(sur, { ...survey, technology: null })],
+        ['inventory with technology', role(inv, { ...inventory, technology: 'aerial-lidar' })],
+        ['locations with technology', role(loc, { ...locations, technology: 'aerial-lidar' })],
+        ['unknown technology', role(sur, { ...survey, technology: 'drone-x' })],
+        ['unknown column', role(inv, { ...inventory, asset: 'c99' })],
+        ['a column a step made', role(inv, { ...inventory, asset: doubled })],
+        ['number column', role(inv, { ...inventory, asset: 'c3' })],
+        ['date-time column', role(sur, { ...survey, source: 'c4' })],
+        ['column twice', role(inv, { ...inventory, source: 'c0' })],
+        ['unchanged', role(inv, inventory)],
+        ['no reason', role(inv, { ...inventory, asset: null }, ' ')],
+        ['unknown dataset', role('ds99', inventory)],
+        ['dataset not text', role(7 as unknown as string, inventory)],
+        [
+          're-read',
+          {
+            kind: 'override_detection',
+            datasetId: inv,
+            property: 'delimiter',
+            value: ';',
+            reason: 'The file is semicolon separated',
+          },
+        ],
+        ['revert under a later change', { kind: 'revert', seq: first?.[0]?.seq ?? 0, reason: 'Wrong role' }],
+      ] as const) {
+        await both(`refuses: ${what}`, (e) => e.decide(d as Decision));
+      }
+      // A technology stays in the library while measurements come from it.
+      const lidar: Record<string, unknown> = { ...(await lite.getProject()).methane.technologies[1] };
+      const drone = { ...lidar, id: 'drone-tdlas', name: 'Drone, laser absorption', platform: 'drone' };
+      const [added] = await both('add drone', async (e) =>
+        (
+          await e.decide({
+            kind: 'set_technology',
+            id: 'drone-tdlas',
+            technology: drone,
+            reason: 'New provider',
+          } as Decision)
+        ).map(content),
+      );
+      await both('survey by drone', async (e) =>
+        (await e.decide(role(sur, { ...survey, technology: 'drone-tdlas' }, 'Drone survey'))).map(content),
+      );
+      await both('refuses: removal in use', (e) =>
+        e.decide({ kind: 'set_technology', id: 'drone-tdlas', technology: null, reason: 'Contract ended' }),
+      );
+      await both('refuses: revert of the addition in use', (e) =>
+        e.decide({ kind: 'revert', seq: added?.[0]?.seq ?? 0, reason: 'Contract not signed' }),
+      );
+      // With no role, the first role's technology can go; reverting the removal of the role gives
+      // back the one before it, and reverting that one would need the technology removed.
+      const [paused] = await both('no role', async (e) =>
+        (await e.decide(role(sur, null, 'Pause the survey'))).map(content),
+      );
+      await both('remove lidar', async (e) =>
+        (
+          await e.decide({ kind: 'set_technology', id: 'aerial-lidar', technology: null, reason: 'Provider dropped' })
+        ).map(content),
+      );
+      await both('revert the pause', async (e) =>
+        (await e.decide({ kind: 'revert', seq: paused?.[0]?.seq ?? 0, reason: 'Survey resumed' })).map(content),
+      );
+      await both('refuses: technology gone', (e) =>
+        e.decide({ kind: 'revert', seq: second?.[0]?.seq ?? 0, reason: 'Back to aerial' }),
+      );
+      await both('a reviewer', async (e) => {
+        await e.setProfile({ id: 'r1', name: 'Rhea', role: 'Reviewer' });
+        const refused = await settled(() => e.decide(role(loc, null, 'No locations')));
+        await e.setProfile({ ...PROFILE });
+        return refused;
+      });
+      const final = await hierarchy('after the reverts');
+      expect([...order.values()]).toEqual([]);
+      // Each engine opens the other's project file to the same roles and hierarchy.
+      const saved = await nat.client.awaitJob<SaveResult>(await nat.client.saveProject());
+      const bytes = saved.bytes as Uint8Array;
+      const opener = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+      const liteSaved = await lite.awaitJob<SaveResult>(await lite.saveProject());
+      const { opened } = await openNatively(bytes);
+      const { opened: openedLite } = await openNatively(liteSaved.bytes as Uint8Array);
+      try {
+        await opener.awaitJob<ProjectOpenReport>(
+          await opener.openProject({ kind: 'bytes', bytes, name: saved.fileName }),
+        );
+        const roles = async (e: EngineClient) => (await e.getProject()).datasets.map((d) => d.methaneRole);
+        const expected = await roles(lite);
+        for (const e of [opened.client, openedLite.client, opener]) {
+          expect(await roles(e)).toEqual(expected);
+          expect(await e.getMethaneHierarchy()).toEqual(final);
+        }
+      } finally {
+        stopNative(opened);
+        stopNative(openedLite);
+        opener.close();
+      }
+    } finally {
+      stopNative(nat);
+      lite.close();
+    }
+  }, 120_000);
 
   it('records, refuses, reverts, exports and reopens project conventions as the TypeScript engine does', async () => {
     const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);

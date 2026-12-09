@@ -3,7 +3,7 @@
  * applied by the same reducer that replays the log (SAD section 8.1).
  */
 import type { Conventions } from './conventions';
-import type { MethaneTechnology } from './methane';
+import type { MethaneRole, MethaneTechnology } from './methane';
 import type { AuditSeq, BBox, ColumnId, DatasetId, IssueId, JsonValue, RowId } from './ids';
 import type { SignOffStatus } from './review';
 import type { CellValue } from './values';
@@ -75,8 +75,13 @@ export type Decision =
    */
   | { kind: 'set_technology'; id: string; technology: MethaneTechnology | null; reason: string }
   /**
+   * Gives a dataset a methane role, with its columns that name sites, assets and sources and, for
+   * measurements, their technology; null takes the role away (FR-MET-02, protocol 0.26).
+   */
+  | { kind: 'set_methane_role'; datasetId: DatasetId; role: MethaneRole | null; reason: string }
+  /**
    * Allowed targets: cell.edit, issue.accept, rows.exclude, step.apply, detection.override,
    * project.area, project.conventions, contract.set, dataset.contract, dataset.place,
-   * project.technology.
+   * project.technology, dataset.methane.
    */
   | { kind: 'revert'; seq: AuditSeq; reason: string };

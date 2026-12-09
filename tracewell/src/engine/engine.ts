@@ -42,6 +42,7 @@ import {
   type ColumnStats,
   type ConversionMethod,
   type DatasetHealth,
+  type MethaneHierarchy,
   type DatasetId,
   type DatasetSummary,
   type CompareRequest,
@@ -150,6 +151,7 @@ import {
 import { compareDatasets } from './compare';
 import { seriesWindow } from './series';
 import { emptyProject, type DatasetState, type ProjectState } from './state';
+import { methaneHierarchyOf } from './methane';
 import { joinSource, outputView, viewFor, workingView } from './views';
 import { columnStats, invalid, requireBox, requireCount, requireStage, rowWindow } from './windows';
 
@@ -263,6 +265,7 @@ const DECISION_OPERATIONS: Readonly<Record<Decision['kind'], Operation>> = {
   assign_contract: 'assign_contract',
   place_dataset: 'place_dataset',
   set_technology: 'set_technology',
+  set_methane_role: 'set_methane_role',
   revert: 'revert',
 };
 
@@ -1020,6 +1023,11 @@ export class LocalEngine implements EngineImpl {
     return datasetHealth(this.project(), datasetId);
   }
 
+  /** The project's sites, assets and sources and the conflicts between its datasets (FR-MET-02). */
+  async getMethaneHierarchy(): Promise<MethaneHierarchy> {
+    return methaneHierarchyOf(this.project());
+  }
+
   async decide(d: Decision): Promise<AuditEntry[]> {
     this.notWhilePaused();
     const kind = d?.kind;
@@ -1492,6 +1500,7 @@ export class LocalEngine implements EngineImpl {
       signOffs: structuredClone(signOffs),
       contract: ds.contract,
       place: ds.place === null ? null : { ...ds.place },
+      methaneRole: ds.methaneRole === null ? null : { ...ds.methaneRole },
     };
   }
 

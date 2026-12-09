@@ -6,9 +6,14 @@
  * a library of them: the built-in library's, as the project edits them, and any it adds. Every
  * stated value names its reference. The native engine (methane.rs) validates technologies with the
  * same rules and the same messages.
+ *
+ * A dataset can also have a methane role (FR-MET-02, SAD decision D-35): an inventory of emission
+ * sources, the locations of sites, assets and sources, or measurements from one technology, with
+ * the columns that name each row's site, asset and source. The datasets with a role make up the
+ * project's hierarchy of sites, assets and sources, in which conflicts between them are flagged.
  */
 import { tx, type Msg } from './errors';
-import type { Sha256Hex } from './ids';
+import type { ColumnId, DatasetId, RowId, Sha256Hex } from './ids';
 
 export type TechnologyPlatform = 'fixed' | 'aircraft' | 'drone' | 'vehicle' | 'satellite' | 'handheld';
 /** Whether a technology measures all the time or at moments: a snapshot needs operating data to be annualised. */
@@ -97,17 +102,21 @@ function sortedByCodeUnits(names: string[]): string[] {
   return [...names].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
-function keysProblem(v: Record<string, unknown>, keys: string[], what: 'technology' | 'threshold'): Msg | null {
+function keysProblem(
+  v: Record<string, unknown>,
+  keys: string[],
+  what: 'technology' | 'threshold' | 'role',
+): Msg | null {
   const missing = keys.filter((k) => !(k in v));
   if (missing.length > 0) {
     const names = missing.join(', ');
-    return what === 'technology'
-      ? tx`the technology has no ${names}`
-      : tx`the detection threshold has no ${names}`;
+    if (what === 'role') return tx`the role has no ${names}`;
+    return what === 'technology' ? tx`the technology has no ${names}` : tx`the detection threshold has no ${names}`;
   }
   const extra = sortedByCodeUnits(Object.keys(v).filter((k) => !keys.includes(k)));
   if (extra.length > 0) {
     const names = extra.join(', ');
+    if (what === 'role') return tx`the role has the unknown member ${names}`;
     return what === 'technology'
       ? tx`the technology has the unknown member ${names}`
       : tx`the detection threshold has the unknown member ${names}`;
@@ -228,3 +237,162 @@ export function putTechnology(
   });
   return before < 0 ? [...current, next] : [...current.slice(0, before), next, ...current.slice(before)];
 }
+
+// ---------------------------------------------------------------------------------------------
+// Dataset roles and the hierarchy of sites, assets and sources (FR-MET-02, SAD decision D-35)
+
+/**
+ * What a dataset is to a methane reconciliation: a source-level inventory, the locations of sites,
+ * assets and sources, or measurements (a campaign's results, a monitor's readings, satellite
+ * detections).
+ */
+export type MethaneRoleKind = 'inventory' | 'locations' | 'measurements';
+
+export const METHANE_ROLE_KINDS: readonly MethaneRoleKind[] = Object.freeze(['inventory', 'locations', 'measurements']);
+
+/**
+ * A dataset's methane role and the columns, of its own, that name each row's site, asset and
+ * source. An inventory names a site and a source on every row and locations a site; measurements
+ * come from one technology of the project's library and may name any of the three. An asset is
+ * always at a site, and a source is known by its site and its name.
+ */
+export interface MethaneRole {
+  kind: MethaneRoleKind;
+  site: ColumnId | null;
+  asset: ColumnId | null;
+  source: ColumnId | null;
+  /** The technology the measurements come from; null for an inventory and for locations. */
+  technology: string | null;
+}
+
+const ROLE_KEYS = ['kind', 'site', 'asset', 'source', 'technology'];
+
+/**
+ * Why a value is not a methane role in its shape, or null when it is one. Whether the dataset has
+ * the columns, and the library the technology, is for the engines to check.
+ */
+export function methaneRoleProblem(v: unknown): Msg | null {
+  if (!isRecord(v)) return tx`the role is not an object`;
+  const keys = keysProblem(v, ROLE_KEYS, 'role');
+  if (keys !== null) return keys;
+  if (!METHANE_ROLE_KINDS.includes(v['kind'] as MethaneRoleKind)) {
+    return tx`the kind is not inventory, locations or measurements`;
+  }
+  const isColumn = (c: unknown) => c === null || (typeof c === 'string' && c !== '');
+  if (!isColumn(v['site'])) return tx`the site column is not a column ID or null`;
+  if (!isColumn(v['asset'])) return tx`the asset column is not a column ID or null`;
+  if (!isColumn(v['source'])) return tx`the source column is not a column ID or null`;
+  const t = v['technology'];
+  if (t !== null && (typeof t !== 'string' || !TECHNOLOGY_ID.test(t))) {
+    return tx`the technology is not a technology ID or null`;
+  }
+  return null;
+}
+
+/** A valid role as a project records it, its members in their order. */
+export function recordedRole(r: MethaneRole): MethaneRole {
+  return { kind: r.kind, site: r.site, asset: r.asset, source: r.source, technology: r.technology };
+}
+
+/** A level of the hierarchy. */
+export type HierarchyLevel = 'site' | 'asset' | 'source';
+
+/** The rows of one dataset, in its working stage, that name a site, an asset or a source. */
+export interface HierarchyUse {
+  datasetId: DatasetId;
+  rows: number;
+}
+
+export interface HierarchySource {
+  name: string;
+  in: HierarchyUse[];
+}
+
+export interface HierarchyAsset {
+  name: string;
+  in: HierarchyUse[];
+  /** The sources whose rows put them under this asset, and under no other. */
+  sources: HierarchySource[];
+}
+
+export interface HierarchySite {
+  name: string;
+  in: HierarchyUse[];
+  assets: HierarchyAsset[];
+  /** The sources at the site itself: those under no asset, and those whose rows give two or more. */
+  sources: HierarchySource[];
+}
+
+/**
+ * How datasets disagree about the hierarchy, in the order they are listed:
+ * - `missing-name`: rows that leave empty a name their role needs (an inventory's site and source,
+ *   a location's site), or that name an asset or a source without its site;
+ * - `two-assets`: a source whose rows put it under two or more assets of its site;
+ * - `similar-names`: names at one level, and at one site, that differ only in letter case or spacing;
+ * - `not-in-inventory`: a site, or an asset or a source of an inventory's site, that locations or
+ *   measurements name and no inventory does (when the project has an inventory);
+ * - `not-located`: a site, asset or source of an inventory that no locations dataset names (when
+ *   the project has locations that name that level).
+ */
+export type HierarchyConflictKind =
+  'missing-name' | 'two-assets' | 'similar-names' | 'not-in-inventory' | 'not-located';
+
+export const HIERARCHY_CONFLICT_KINDS: readonly HierarchyConflictKind[] = Object.freeze([
+  'missing-name',
+  'two-assets',
+  'similar-names',
+  'not-in-inventory',
+  'not-located',
+]);
+
+/** The rows of one dataset behind a conflict: how many, and the first of them in row order. */
+export interface HierarchyRows {
+  datasetId: DatasetId;
+  count: number;
+  rowIds: RowId[];
+}
+
+export interface HierarchyConflict {
+  kind: HierarchyConflictKind;
+  level: HierarchyLevel;
+  /** The site of the assets or sources in conflict; null for sites, and for rows that leave names empty. */
+  site: string | null;
+  /** The name in conflict, or the similar names; none for rows that leave names empty. */
+  names: string[];
+  /** The assets a source's rows give it (`two-assets`); empty for the other kinds. */
+  assets: string[];
+  /** The rows behind the conflict, by dataset in the project's order. */
+  rows: HierarchyRows[];
+}
+
+/** A dataset with a methane role, as the hierarchy read it. */
+export interface HierarchyDataset {
+  datasetId: DatasetId;
+  name: string;
+  role: MethaneRole;
+  /** The rows of its working stage, which the hierarchy reads. */
+  rows: number;
+}
+
+/**
+ * The project's sites, assets and sources, as its datasets with a methane role name them, and the
+ * conflicts between them (protocol 0.26). Names are compared exactly, after trimming; lists are in
+ * UTF-16 code unit order and datasets in the project's.
+ */
+export interface MethaneHierarchy {
+  datasets: HierarchyDataset[];
+  sites: HierarchySite[];
+  /** More names than MAX_HIERARCHY_NAMES: the lists stop there, in their order. */
+  truncated: boolean;
+  /** At most MAX_HIERARCHY_CONFLICTS of them, in the order of their kinds. */
+  conflicts: HierarchyConflict[];
+  /** Every conflict found. */
+  conflictCount: number;
+}
+
+/** The most sites, assets and sources a hierarchy lists, together. */
+export const MAX_HIERARCHY_NAMES = 20_000;
+/** The most conflicts a hierarchy lists; it counts them all. */
+export const MAX_HIERARCHY_CONFLICTS = 500;
+/** The most row IDs a conflict gives for each dataset; it counts them all. */
+export const MAX_CONFLICT_ROWS = 10;

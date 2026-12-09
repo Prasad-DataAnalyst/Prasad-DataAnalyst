@@ -192,6 +192,19 @@ pub fn has_work(d: &Dataset) -> bool {
 }
 
 pub fn require_no_work(d: &Dataset, property: &str) -> Result<()> {
+    if d.methane_role.is_some() {
+        // A methane role names columns by ID, and a file read another way can have other columns.
+        return Err(EngineError::invalid(
+            tx!(
+                "Changing the {} reads the file into different columns, and dataset {} has a methane role that names its columns.",
+                property,
+                d.id
+            ),
+            tx!(
+                "Give the dataset no methane role first, or import the file again as a new dataset with this setting."
+            ),
+        ));
+    }
     if !has_work(d) {
         return Ok(());
     }

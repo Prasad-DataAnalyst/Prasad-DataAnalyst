@@ -15,6 +15,8 @@ import {
   signOffsOf,
   canonicalJson,
   conventionsProblem,
+  methaneRoleProblem,
+  recordedRole,
   recordedTechnology,
   technologyProblem,
   isDateCell,
@@ -29,6 +31,7 @@ import {
   type Decision,
   type JsonValue,
   type LogicalType,
+  type MethaneRole,
   type MethaneTechnology,
   type Msg,
   type OverridableProperty,
@@ -53,6 +56,7 @@ const REVERTIBLE = new Set([
   'contract.set',
   'dataset.contract',
   'dataset.place',
+  'dataset.methane',
   'project.technology',
 ]);
 const LOGICAL_TYPES = new Set<LogicalType>(['string', 'integer', 'number', 'boolean', 'date', 'datetime', 'geometry']);
@@ -392,6 +396,15 @@ export function hasWork(ds: DatasetState): boolean {
 }
 
 function requireNoWork(ds: DatasetState, property: OverridableProperty): void {
+  if (ds.methaneRole !== null) {
+    // A methane role names columns by ID, and a file read another way can have other columns.
+    throw new EngineError(
+      'INVALID_INPUT',
+      tx`Changing the ${property} reads the file into different columns, and dataset ${ds.id} has a methane role that names its columns.`,
+      tx`Give the dataset no methane role first, or import the file again as a new dataset with this setting.`,
+      { property },
+    );
+  }
   if (!hasWork(ds)) return;
   throw new EngineError(
     'INVALID_INPUT',
@@ -707,6 +720,8 @@ function requireRevertible(state: ProjectState, target: AuditEntry): void {
         tx`Revert the later change first, or set the technology again.`,
       );
     }
+    // Reverting the entry that added a technology removes it.
+    if (target.old === null) requireTechnologyUnused(state, id);
     return;
   }
   if (target.action === 'contract.set') {
@@ -761,6 +776,34 @@ function requireRevertible(state: ProjectState, target: AuditEntry): void {
       if (changesRows(property)) requireNoWork(ds, property);
       return;
     }
+    case 'dataset.methane': {
+      if (canonicalJson(ds.methaneRole as unknown as JsonValue) !== canonicalJson(target.new ?? null)) {
+        throw new EngineError(
+          'INVALID_INPUT',
+          tx`A later change replaced the methane role entry ${target.seq} gave dataset ${ds.id}.`,
+          tx`Revert the later change first, or set the role again.`,
+        );
+      }
+      const old = target.old as unknown as MethaneRole | null;
+      if (old === null) return;
+      if (old.technology !== null && !state.technologies.some((t) => t.id === old.technology)) {
+        throw new EngineError(
+          'INVALID_INPUT',
+          tx`Technology ${old.technology} is no longer in the project's library, so dataset ${ds.id} cannot have its measurements from it again.`,
+          tx`Add the technology again first, or choose another entry.`,
+        );
+      }
+      for (const column of [old.site, old.asset, old.source]) {
+        if (column !== null && !ds.spec.columns.some((c) => c.id === column)) {
+          throw new EngineError(
+            'INVALID_INPUT',
+            tx`Dataset ${ds.id} no longer has column ${column}, which its methane role named before entry ${target.seq}.`,
+            tx`Choose another entry.`,
+          );
+        }
+      }
+      return;
+    }
     case 'dataset.contract': {
       const old = target.old as string | null;
       if (old !== null && !state.contracts.some((c) => c.name === old)) {
@@ -799,6 +842,7 @@ function technologyDraft(state: ProjectState, d: Extract<Decision, { kind: 'set_
         tx`Choose a listed technology.`,
       );
     }
+    requireTechnologyUnused(state, id);
     return { action: 'project.technology', target: {}, old: existing as unknown as JsonValue, new: null, reason };
   }
   const problem = technologyProblem(d.technology);
@@ -820,7 +864,10 @@ function technologyDraft(state: ProjectState, d: Extract<Decision, { kind: 'set_
       tx`Remove a technology the project does not use first.`,
     );
   }
-  if (existing !== null && canonicalJson(existing as unknown as JsonValue) === canonicalJson(next as unknown as JsonValue)) {
+  if (
+    existing !== null &&
+    canonicalJson(existing as unknown as JsonValue) === canonicalJson(next as unknown as JsonValue)
+  ) {
     throw new EngineError(
       'INVALID_INPUT',
       tx`The library already holds technology ${id} as given.`,
@@ -839,6 +886,128 @@ function technologyDraft(state: ProjectState, d: Extract<Decision, { kind: 'set_
 /** The technology an entry of the library changed, by ID. */
 export function technologyIdOf(e: Pick<AuditEntry, 'old' | 'new'>): string {
   return ((e.new ?? e.old) as unknown as MethaneTechnology).id;
+}
+
+/** Refuses to remove a technology that a dataset's measurements come from. */
+function requireTechnologyUnused(state: ProjectState, id: string): void {
+  const user = [...state.datasets.values()].find((x) => x.methaneRole?.technology === id);
+  if (user !== undefined) {
+    throw new EngineError(
+      'INVALID_INPUT',
+      tx`Dataset ${user.id} has measurements from technology ${id}.`,
+      tx`Give the dataset another technology, or no methane role, first.`,
+    );
+  }
+}
+
+const ROLE_FIX = tx`Choose a role, the columns that name sites, assets and sources, and for measurements their technology.`;
+
+/** Gives a dataset a methane role, with the columns that name its sites, assets and sources (FR-MET-02). */
+function methaneRoleDraft(state: ProjectState, d: Extract<Decision, { kind: 'set_methane_role' }>): AuditDraft {
+  const reason = requireReason(d.reason);
+  const ds = datasetOf(state, d.datasetId);
+  const draft = (role: MethaneRole | null): AuditDraft => ({
+    action: 'dataset.methane',
+    target: { datasetId: ds.id },
+    old: ds.methaneRole as unknown as JsonValue,
+    new: role as unknown as JsonValue,
+    reason,
+  });
+  if (d.role === null) {
+    if (ds.methaneRole === null) {
+      throw new EngineError(
+        'INVALID_INPUT',
+        tx`Dataset ${ds.id} has no methane role.`,
+        tx`Choose a role, or close the dialog.`,
+      );
+    }
+    return draft(null);
+  }
+  const problem = methaneRoleProblem(d.role);
+  if (problem !== null) {
+    throw new EngineError('INVALID_INPUT', tx`The methane role is not valid: ${problem}.`, ROLE_FIX);
+  }
+  const role = recordedRole(d.role);
+  const invalid = (message: Msg, fix: Msg) => new EngineError('INVALID_INPUT', message, fix);
+  if (role.kind === 'inventory' && role.site === null) {
+    throw invalid(tx`An inventory needs the column that names each row's site.`, tx`Choose the site column.`);
+  }
+  if (role.kind === 'inventory' && role.source === null) {
+    throw invalid(tx`An inventory needs the column that names each row's source.`, tx`Choose the source column.`);
+  }
+  if (role.kind === 'locations' && role.site === null) {
+    throw invalid(tx`Locations need the column that names each row's site.`, tx`Choose the site column.`);
+  }
+  if (role.site === null && role.asset !== null) {
+    throw invalid(
+      tx`An asset column is chosen, but no site column: an asset is always at a site.`,
+      tx`Choose the site column, or no asset column.`,
+    );
+  }
+  if (role.site === null && role.source !== null) {
+    throw invalid(
+      tx`A source column is chosen, but no site column: a source is known by its site and its name.`,
+      tx`Choose the site column, or no source column.`,
+    );
+  }
+  if (role.kind === 'measurements' && role.technology === null) {
+    throw invalid(
+      tx`Measurements need the technology they come from.`,
+      tx`Choose a technology of the project's library.`,
+    );
+  }
+  if (role.kind === 'inventory' && role.technology !== null) {
+    throw invalid(
+      tx`An inventory has no technology: only measurements come from one.`,
+      tx`Leave the technology unset.`,
+    );
+  }
+  if (role.kind === 'locations' && role.technology !== null) {
+    throw invalid(tx`Locations have no technology: only measurements come from one.`, tx`Leave the technology unset.`);
+  }
+  if (role.technology !== null && !state.technologies.some((t) => t.id === role.technology)) {
+    throw new EngineError(
+      'NOT_FOUND',
+      tx`There is no technology ${role.technology} in the project's library.`,
+      tx`Choose a listed technology.`,
+    );
+  }
+  const names: string[] = [];
+  for (const column of [role.site, role.asset, role.source]) {
+    if (column === null) continue;
+    const plan = ds.spec.columns.find((c) => c.id === column);
+    if (plan === undefined) {
+      const derived = workingView(ds).schema.columns.find((c) => c.id === column);
+      if (derived !== undefined) {
+        throw invalid(
+          tx`Column ${derived.name} is made by a step, and a methane role names columns read from the file.`,
+          tx`Choose a column read from the file.`,
+        );
+      }
+      throw new EngineError('NOT_FOUND', tx`Dataset ${ds.id} has no column ${column}.`, tx`Choose a listed column.`);
+    }
+    const type = plan.type.value;
+    if (type !== 'string' && type !== 'integer') {
+      throw invalid(
+        tx`Column ${plan.name} holds ${typeWord(type)} values; sites, assets and sources are named by text or whole numbers.`,
+        tx`Choose a column of text or whole numbers.`,
+      );
+    }
+    if (names.includes(column)) {
+      throw invalid(
+        tx`Column ${plan.name} is chosen for two of the site, the asset and the source.`,
+        tx`Choose a different column for each.`,
+      );
+    }
+    names.push(column);
+  }
+  if (canonicalJson(ds.methaneRole as unknown as JsonValue) === canonicalJson(role as unknown as JsonValue)) {
+    throw invalid(
+      tx`Dataset ${ds.id} already has this methane role.`,
+      tx`Change the role, a column or the technology, or close the dialog.`,
+    );
+  }
+  return draft(role);
 }
 
 export function decisionDraft(state: ProjectState, d: Decision): AuditDraft {
@@ -869,6 +1038,8 @@ export function decisionDraft(state: ProjectState, d: Decision): AuditDraft {
       return placeDraft(state, d);
     case 'set_technology':
       return technologyDraft(state, d);
+    case 'set_methane_role':
+      return methaneRoleDraft(state, d);
     case 'revert':
       return revertDraft(state, d);
   }

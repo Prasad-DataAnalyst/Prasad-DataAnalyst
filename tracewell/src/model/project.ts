@@ -1,7 +1,7 @@
 /** Project vocabulary: the `.twp` manifest (SAD section 11) and the summaries the UI shows. */
 import type { Contract, Conventions } from './conventions';
 import type { ExportRecord, OriginalFileInfo } from './export';
-import type { MethaneSummary } from './methane';
+import type { MethaneRole, MethaneSummary } from './methane';
 import type { SignOff } from './review';
 import type { AuditSeq, BBox, DatasetId, IsoUtc, ProjectId, Sha256Hex, UserProfile } from './ids';
 import type { InstalledRulePack, RulePackRef } from './rules';
@@ -102,6 +102,8 @@ export interface DatasetSummary {
   contract: string | null;
   /** Where the dataset sits in the project tree (FR-PRJ-05); null when at no site (protocol 0.19). */
   place: DatasetPlace | null;
+  /** What the dataset is to a methane reconciliation, and its columns that name sites, assets and sources (FR-MET-02, protocol 0.26). */
+  methaneRole: MethaneRole | null;
 }
 
 export interface ProjectSummary {

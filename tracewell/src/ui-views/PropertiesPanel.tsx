@@ -28,6 +28,8 @@ import {
 } from '@tw/ui-shell';
 import { DetectionValue, ErrorNote, SeverityBadge, TYPE_TEXT, formatBytes, useReasonPrompt } from './common';
 import { attempt, useEngineQuery, useProject } from './hooks';
+import { ROLE_KIND_TEXT } from './MethaneDialogs';
+import { openDialog } from './store';
 import { TID } from './testids';
 
 export function PropertiesPanel(p: { engine: EngineClient }): React.JSX.Element {
@@ -229,6 +231,18 @@ function DatasetProps(p: { engine: EngineClient; project: ProjectSummary; datase
             : d.place.asset === null
               ? d.place.site
               : t('{asset} at {site}', { asset: d.place.asset, site: d.place.site })}
+        </dd>
+        <dt>{t('Methane role')}</dt>
+        <dd>
+          {d.methaneRole === null ? t('No methane role') : t(ROLE_KIND_TEXT[d.methaneRole.kind])}{' '}
+          <button
+            type="button"
+            className="tw-link"
+            aria-label={t('Methane role of {dataset}', { dataset: d.name })}
+            onClick={() => openDialog({ kind: 'methaneRole', datasetId: d.id })}
+          >
+            {t('Role…')}
+          </button>
         </dd>
         <dt>{t('Rows')}</dt>
         <dd>

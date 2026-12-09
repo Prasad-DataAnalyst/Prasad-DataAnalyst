@@ -885,6 +885,50 @@
   margin: 4px 0 8px;
   padding-inline-start: 20px;
 }
+/* Methane roles, and the sites and sources they name (FR-MET-02) */
+.tw-methane-role-form {
+  border: 0;
+  padding: 0;
+  margin: 10px 0 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.tw-hierarchy-view > section,
+.tw-hierarchy-view > [data-testid] {
+  padding: 0 var(--tw-pad);
+}
+.tw-hierarchy-conflicts {
+  margin: 4px 0 12px;
+  padding-inline-start: 22px;
+}
+.tw-hierarchy-conflicts > li {
+  margin-bottom: 6px;
+}
+.tw-hierarchy-rows {
+  margin: 2px 0 0;
+  padding-inline-start: 16px;
+  list-style: none;
+}
+.tw-hierarchy-rows .tw-link {
+  margin-inline-end: 6px;
+}
+.tw-hierarchy-tree,
+.tw-hierarchy-tree ul {
+  margin: 4px 0;
+  padding-inline-start: 18px;
+}
+.tw-hierarchy-tree summary {
+  cursor: pointer;
+  min-height: 24px;
+}
+.tw-hierarchy-kind {
+  font-size: 0.85em;
+  color: var(--tw-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
 .tw-field fieldset,
 fieldset.tw-field {
   border: 1px solid var(--tw-border);

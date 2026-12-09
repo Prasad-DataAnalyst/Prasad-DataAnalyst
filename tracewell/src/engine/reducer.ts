@@ -28,6 +28,7 @@ import {
   type Contract,
   type Conventions,
   type DatasetPlace,
+  type MethaneRole,
   type InstalledRulePack,
   type RulePack,
   type CrsRef,
@@ -452,6 +453,10 @@ export async function applyEntry(state: ProjectState, e: AuditEntry, env: Reduce
       // Where a dataset sits changes no value and no check (FR-PRJ-05).
       dataset(state, e.target.datasetId).place = structuredClone(e.new) as unknown as DatasetPlace | null;
       return;
+    case 'dataset.methane':
+      // A methane role changes no value and no check; the hierarchy is read when asked for (FR-MET-02).
+      dataset(state, e.target.datasetId).methaneRole = structuredClone(e.new) as unknown as MethaneRole | null;
+      return;
     case 'project.technology':
       // The technology library changes no value and no check (FR-MET-01).
       setTechnology(state, e.old, e.new);
@@ -568,6 +573,11 @@ async function applyRevert(state: ProjectState, e: AuditEntry, env: ReduceEnv): 
     }
     case 'dataset.place':
       dataset(state, target.target.datasetId).place = structuredClone(target.old) as unknown as DatasetPlace | null;
+      return;
+    case 'dataset.methane':
+      dataset(state, target.target.datasetId).methaneRole = structuredClone(
+        target.old,
+      ) as unknown as MethaneRole | null;
       return;
     case 'project.technology':
       setTechnology(state, target.new, target.old);

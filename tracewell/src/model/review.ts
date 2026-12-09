@@ -58,6 +58,7 @@ export type Operation =
   | 'assign_contract'
   | 'place_dataset'
   | 'set_technology'
+  | 'set_methane_role'
   | 'revert';
 
 export const OPERATIONS: Readonly<Record<Operation, { what: string; roles: readonly Role[] }>> = {
@@ -86,6 +87,7 @@ export const OPERATIONS: Readonly<Record<Operation, { what: string; roles: reado
   assign_contract: { what: 'place datasets under contracts', roles: ['Analyst'] },
   place_dataset: { what: 'place datasets at sites and assets', roles: ['Analyst'] },
   set_technology: { what: 'edit the technology library', roles: ['Analyst'] },
+  set_methane_role: { what: 'give datasets a methane role', roles: ['Analyst'] },
   revert: { what: 'revert changes', roles: ['Analyst'] },
 };
 

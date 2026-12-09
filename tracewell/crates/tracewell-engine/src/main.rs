@@ -384,6 +384,7 @@ fn call(shared: &Arc<Shared>, msg: &Incoming, method: &str, params: &[Value]) ->
         "listOccurrences" => e.list_occurrences(param(params, 0), param(params, 1)),
         "listExportProfiles" => e.list_export_profiles(param(params, 0)),
         "getHealth" => e.health(param(params, 0)),
+        "getMethaneHierarchy" => e.methane_hierarchy(),
         "jobOutcome" => e.job_outcome(param(params, 0)),
         "cancelJob" => e.cancel_job(param(params, 0)),
         "pauseJob" => e.pause_job(param(params, 0)),

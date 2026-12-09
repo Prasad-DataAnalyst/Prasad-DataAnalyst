@@ -18,6 +18,7 @@ import {
   type IssueDraft,
   type InstalledRulePack,
   type IssueId,
+  type MethaneRole,
   type MethaneTechnology,
   type OriginalFileInfo,
   type ProjectId,
@@ -73,6 +74,8 @@ export interface DatasetState {
   contract: string | null;
   /** Where the dataset sits in the project tree (FR-PRJ-05), or null when at no site. */
   place: DatasetPlace | null;
+  /** What the dataset is to a methane reconciliation (FR-MET-02), or null for no methane role. */
+  methaneRole: MethaneRole | null;
 }
 
 export interface ProjectState {
@@ -160,5 +163,6 @@ export function newDatasetState(
     joins: new Map(),
     contract: null,
     place: null,
+    methaneRole: null,
   };
 }

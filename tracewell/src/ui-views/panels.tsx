@@ -1,10 +1,18 @@
 /** The bottom panels: the audit log, read-only with its chain status, and the jobs list. */
 import { useState } from 'react';
 import type { EngineClient } from '@tw/engine-api';
-import { isPausable, type AuditAction, type AuditEntry, type JobId, type JsonValue } from '@tw/model';
+import {
+  isPausable,
+  type AuditAction,
+  type AuditEntry,
+  type JobId,
+  type JsonValue,
+  type MethaneRoleKind,
+} from '@tw/model';
 import { engineText, formatList, msg, useT, useWorkbench, type TrackedJob, type Translate } from '@tw/ui-shell';
 import { ErrorNote, Progress } from './common';
 import { attempt, useEngineQuery, useProject } from './hooks';
+import { ROLE_KIND_TEXT } from './MethaneDialogs';
 import { TID } from './testids';
 
 const PAGE = 100;
@@ -28,6 +36,7 @@ const ACTION_TEXT: Record<AuditAction, string> = {
   'contract.set': msg('Contract set'),
   'dataset.contract': msg('Dataset placed under a contract'),
   'dataset.place': msg('Dataset placed at a site'),
+  'dataset.methane': msg('Dataset methane role changed'),
   'project.technology': msg('Technology library changed'),
   'rulepack.install': msg('Rule-pack installed'),
   'dataset.signoff': msg('Signed off'),
@@ -70,14 +79,14 @@ const TECHNOLOGY_MEMBER_TEXT: Readonly<Record<string, string>> = {
   note: msg('note'),
 };
 
-function technologyOf(v: JsonValue | undefined): Readonly<Record<string, JsonValue>> | null {
+function recordOf(v: JsonValue | undefined): Readonly<Record<string, JsonValue>> | null {
   return typeof v === 'object' && v !== null && !Array.isArray(v) ? v : null;
 }
 
 /** A technology library change: the technology added or removed, or the members it changed. */
 function technologyChange(e: AuditEntry, t: Translate): string {
-  const before = technologyOf(e.old);
-  const after = technologyOf(e.new);
+  const before = recordOf(e.old);
+  const after = recordOf(e.new);
   if (before === null) return t('added');
   if (after === null) return t('removed');
   const changed = Object.keys(TECHNOLOGY_MEMBER_TEXT).filter(
@@ -86,9 +95,36 @@ function technologyChange(e: AuditEntry, t: Translate): string {
   return formatList(changed.map((k) => t(TECHNOLOGY_MEMBER_TEXT[k] ?? k)));
 }
 
+/** The members of a methane role the log names when a change keeps the role's kind (FR-MET-02). */
+const ROLE_MEMBER_TEXT: Readonly<Record<string, string>> = {
+  site: msg('site column'),
+  asset: msg('asset column'),
+  source: msg('source column'),
+  technology: msg('technology'),
+};
+
+/** A methane role change: the role before and after, or the members it changed. */
+function methaneChange(e: AuditEntry, t: Translate): string {
+  const before = recordOf(e.old);
+  const after = recordOf(e.new);
+  const kind = (r: Readonly<Record<string, JsonValue>> | null) => {
+    if (r === null) return t('no methane role');
+    const text = ROLE_KIND_TEXT[r['kind'] as MethaneRoleKind] as string | undefined;
+    return text === undefined ? String(r['kind']) : t(text);
+  };
+  if (before !== null && after !== null && before['kind'] === after['kind']) {
+    const changed = Object.keys(ROLE_MEMBER_TEXT).filter((k) => before[k] !== after[k]);
+    return t('{role}: {members}', {
+      role: kind(after),
+      members: formatList(changed.map((k) => t(ROLE_MEMBER_TEXT[k] ?? k))),
+    });
+  }
+  return `${kind(before)} → ${kind(after)}`;
+}
+
 function target(e: AuditEntry, t: Translate): string {
   if (e.action === 'project.technology') {
-    const id = (technologyOf(e.new) ?? technologyOf(e.old))?.['id'];
+    const id = (recordOf(e.new) ?? recordOf(e.old))?.['id'];
     return typeof id === 'string' ? id : '';
   }
   const at = e.target;
@@ -119,6 +155,7 @@ function change(e: AuditEntry, t: Translate): string {
     return t('{count, plural, one {# assumption} other {# assumptions}}', { count });
   }
   if (e.action === 'project.technology') return technologyChange(e, t);
+  if (e.action === 'dataset.methane') return methaneChange(e, t);
   if (e.old === undefined && e.new === undefined) return '';
   return e.old === undefined ? short(e.new, t) : `${short(e.old, t)} → ${short(e.new, t)}`;
 }

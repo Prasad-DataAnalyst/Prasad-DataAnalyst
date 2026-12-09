@@ -25,10 +25,13 @@ import type { BBox, JsonValue } from './ids';
 import { isJsonValue, MAX_JSON_DEPTH, withinDepth } from './json';
 import { members } from './literals';
 import {
+  METHANE_ROLE_KINDS,
   SPATIAL_SCALES,
   TECHNOLOGY_ID,
   TECHNOLOGY_PLATFORMS,
   TEMPORAL_COVERAGES,
+  type MethaneRole,
+  type MethaneRoleKind,
   type MethaneTechnology,
   type SpatialScale,
   type TechnologyPlatform,
@@ -177,6 +180,7 @@ const AUDIT_ACTIONS = members<AuditAction>()([
   'dataset.contract',
   'dataset.place',
   'project.technology',
+  'dataset.methane',
   'rulepack.install',
   'dataset.signoff',
   'export.create',
@@ -344,6 +348,15 @@ const methaneTechnology: z.ZodType<MethaneTechnology> = z.strictObject({
   siteLevel: z.boolean(),
   references: z.array(z.string()),
   note: z.string(),
+});
+
+/** A dataset's methane role (the engines check it against the dataset and the library). */
+const methaneRole: z.ZodType<MethaneRole> = z.strictObject({
+  kind: z.enum(METHANE_ROLE_KINDS as [MethaneRoleKind, ...MethaneRoleKind[]]),
+  site: z.string().min(1).nullable(),
+  asset: z.string().min(1).nullable(),
+  source: z.string().min(1).nullable(),
+  technology: z.string().regex(TECHNOLOGY_ID, 'Expected a technology ID.').nullable(),
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -638,6 +651,12 @@ const decision = z.discriminatedUnion('kind', [
     kind: z.literal('set_technology'),
     id: z.string(),
     technology: methaneTechnology.nullable(),
+    reason: z.string(),
+  }),
+  z.strictObject({
+    kind: z.literal('set_methane_role'),
+    datasetId,
+    role: methaneRole.nullable(),
     reason: z.string(),
   }),
   z.strictObject({ kind: z.literal('revert'), seq: auditSeq, reason: z.string() }),

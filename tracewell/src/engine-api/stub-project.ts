@@ -309,6 +309,7 @@ export class StubProject {
       signOffs: [],
       contract: null,
       place: null,
+      methaneRole: null,
     };
   }
 

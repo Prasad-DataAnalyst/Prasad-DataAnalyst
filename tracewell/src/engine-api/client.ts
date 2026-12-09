@@ -16,6 +16,7 @@ import {
   type ColumnId,
   type ColumnStats,
   type DatasetHealth,
+  type MethaneHierarchy,
   type DatasetId,
   type Decision,
   type ExportProfileId,
@@ -160,6 +161,10 @@ export class EngineClient implements EngineApi {
 
   getHealth(datasetId: DatasetId): Promise<DatasetHealth> {
     return this.invoke('getHealth', datasetId);
+  }
+
+  getMethaneHierarchy(): Promise<MethaneHierarchy> {
+    return this.invoke('getMethaneHierarchy');
   }
 
   decide(d: Decision): Promise<AuditEntry[]> {

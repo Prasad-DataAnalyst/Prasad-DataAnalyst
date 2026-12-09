@@ -157,6 +157,7 @@ const DIALOGS: [string, string][] = [
   ['File', 'Switch profile…'],
   ['File', 'New project…'],
   ['Methane', 'Technology library…'],
+  ['Methane', 'Dataset role…'],
   ['View', 'Panels…'],
   ['View', 'Panel sizes…'],
   ['View', 'Layouts…'],
@@ -203,6 +204,14 @@ test('WCAG 2.2 AA: every view, dialog and menu, in the light theme', async ({ ap
     await expectConformant(page, `${tab} panel`);
   }
   for (const [name, item] of DIALOGS) await dialogConformant(page, name, item, 'light');
+  // The wells as the sites of a locations dataset, for Methane › Sites and sources below.
+  await menu(page, 'Methane', 'Dataset role…');
+  const role = page.getByTestId('tw-methane-role-dialog');
+  await role.getByTestId('tw-methane-role-kind').selectOption('locations');
+  await role.getByTestId('tw-methane-role-site').selectOption({ label: 'well_id' });
+  await role.getByTestId('tw-dialog-apply').click();
+  await app.giveReason('Each well is a site');
+  await expect(role).toBeHidden();
   await page.keyboard.press('Control+Shift+P');
   await page.keyboard.type('con');
   await expectConformant(page, 'command palette');
@@ -215,6 +224,9 @@ test('WCAG 2.2 AA: every view, dialog and menu, in the light theme', async ({ ap
   await dialogConformant(page, 'Data', 'Join columns…', 'light');
   await menu(page, 'Review', 'Compare…');
   await expectConformant(page, 'compare');
+  await menu(page, 'Methane', 'Sites and sources');
+  await page.getByTestId('tw-hierarchy-tree').locator('summary').first().click();
+  await expectConformant(page, 'sites and sources, a site open');
   await app.exportProfile('csv');
   await expectConformant(page, 'export centre after an export');
   await menu(page, 'View', 'Map');

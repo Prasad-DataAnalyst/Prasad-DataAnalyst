@@ -121,6 +121,11 @@ export function decide(project: StubProject, input: unknown): Applied {
         tx`The stub engine does not keep a technology library.`,
         tx`Use the Lite or the desktop engine to edit the technology library.`,
       );
+    case 'set_methane_role':
+      throw invalid(
+        tx`The stub engine does not keep methane roles.`,
+        tx`Use the Lite or the desktop engine to give datasets a methane role.`,
+      );
     case 'revert':
       return revert(project, d);
   }

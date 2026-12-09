@@ -25,6 +25,7 @@ import {
   type ColumnStats,
   type CompareRequest,
   type DatasetHealth,
+  type MethaneHierarchy,
   type DatasetId,
   type DatasetSummary,
   type Decision,
@@ -406,6 +407,11 @@ class StubEngine implements EngineImpl {
 
   async getHealth(datasetId: DatasetId): Promise<DatasetHealth> {
     return datasetHealth(this.project, datasetId);
+  }
+
+  /** The stub keeps no methane roles, so its hierarchy is empty. */
+  async getMethaneHierarchy(): Promise<MethaneHierarchy> {
+    return { datasets: [], sites: [], truncated: false, conflicts: [], conflictCount: 0 };
   }
 
   async decide(d: Decision): Promise<AuditEntry[]> {

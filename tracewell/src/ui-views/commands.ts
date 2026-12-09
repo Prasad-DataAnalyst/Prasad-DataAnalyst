@@ -193,6 +193,23 @@ export function defaultCommands(): Command[] {
       enabled: hasProject,
       run: () => openDialog({ kind: 'technologies' }),
     },
+    {
+      id: 'methane.role',
+      label: msg('Dataset role…'),
+      menu: 'methane',
+      enabled: anyData,
+      run: (ctx) => {
+        const id = activeDataset(ctx.store);
+        if (id !== null) openDialog({ kind: 'methaneRole', datasetId: id });
+      },
+    },
+    {
+      id: 'methane.hierarchy',
+      label: msg('Sites and sources'),
+      menu: 'methane',
+      enabled: hasProject,
+      run: (ctx) => ctx.store.openTab({ id: 'hierarchy', kind: 'hierarchy', title: t('Sites and sources') }),
+    },
 
     // Edit
     {

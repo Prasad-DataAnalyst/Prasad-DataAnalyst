@@ -16,6 +16,7 @@ function dataset(over: Partial<DatasetSummary> = {}): DatasetSummary {
     signOffs: [],
     contract: null,
     place: null,
+    methaneRole: null,
     ...over,
   };
 }

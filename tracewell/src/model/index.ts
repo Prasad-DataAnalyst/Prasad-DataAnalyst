@@ -91,7 +91,11 @@ export {
 } from './conventions';
 
 export {
+  HIERARCHY_CONFLICT_KINDS,
+  MAX_CONFLICT_ROWS,
   MAX_DETECTION_THRESHOLD,
+  MAX_HIERARCHY_CONFLICTS,
+  MAX_HIERARCHY_NAMES,
   MAX_QUANTIFICATION_UNCERTAINTY,
   MAX_TECHNOLOGIES,
   MAX_TECHNOLOGY_NAME,
@@ -102,7 +106,10 @@ export {
   TECHNOLOGY_ID,
   TECHNOLOGY_PLATFORMS,
   TEMPORAL_COVERAGES,
+  METHANE_ROLE_KINDS,
+  methaneRoleProblem,
   putTechnology,
+  recordedRole,
   recordedTechnology,
   technologyProblem,
 } from './methane';

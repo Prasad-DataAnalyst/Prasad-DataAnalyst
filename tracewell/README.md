@@ -149,6 +149,14 @@ from. Satellites are not site-level measurements unless you set them so. An Anal
 value, add a technology with its reference, or remove one, each with a reason; the library's file
 is kept as released, and its version and SHA-256 are shown.
 
+Methane › Dataset role… says what a dataset is to a methane reconciliation (SAD decision D-35): an
+inventory of emission sources, the locations of sites, assets and sources, or measurements from a
+technology of the library, and which of its columns name each row's site, asset and source.
+Methane › Sites and sources then shows the hierarchy those rows make and flags where the datasets
+disagree: names left empty, a source under two assets, names that differ only in letter case or
+spacing, a site the inventory lacks, an inventory source with no location. Each conflict links to
+its rows in the grid, and a correction there shows at once.
+
 Data › Recipes… saves a dataset's checks, steps and export profile as a `.twr` recipe, which holds no
 data and can be shared. Run it on next month's file and the issues register shows only what is new
 or changed since the recipe was saved.

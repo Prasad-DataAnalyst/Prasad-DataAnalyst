@@ -1,12 +1,17 @@
 //! The methane module (R1, SAD decision D-34), as model/methane.ts and src/methane define it: the
 //! built-in technology library, read from the same file, and the same validation, messages and
-//! order of a project's technologies (FR-MET-01, FR-MET-13).
+//! order of a project's technologies (FR-MET-01, FR-MET-13); the shape of a dataset's methane role
+//! and the hierarchy of sites, assets and sources the roles make, with the conflicts between
+//! datasets (FR-MET-02, SAD decision D-35), worked out by the same rules in the same order as
+//! src/methane/hierarchy.ts.
 
-use crate::canonical::sha256_hex;
+use crate::canonical::{canonical_number, sha256_hex};
 use crate::error::Text;
 use crate::tx;
 use crate::units::is_js_space;
 use serde_json::{Map, Value, json};
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::OnceLock;
 
 /// The built-in library, byte for byte; never edited once released (a change is a new version).
@@ -111,7 +116,15 @@ fn units(s: &str) -> usize {
     s.encode_utf16().count()
 }
 
-fn keys_problem(v: &Map<String, Value>, keys: &[&str], technology: bool) -> Option<Text> {
+/// The object whose members keys_problem checks.
+#[derive(Clone, Copy, PartialEq)]
+enum Of {
+    Technology,
+    Threshold,
+    Role,
+}
+
+fn keys_problem(v: &Map<String, Value>, keys: &[&str], of: Of) -> Option<Text> {
     let missing: Vec<&str> = keys
         .iter()
         .filter(|k| !v.contains_key(**k))
@@ -119,10 +132,10 @@ fn keys_problem(v: &Map<String, Value>, keys: &[&str], technology: bool) -> Opti
         .collect();
     if !missing.is_empty() {
         let names = missing.join(", ");
-        return Some(if technology {
-            tx!("the technology has no {}", names)
-        } else {
-            tx!("the detection threshold has no {}", names)
+        return Some(match of {
+            Of::Role => tx!("the role has no {}", names),
+            Of::Technology => tx!("the technology has no {}", names),
+            Of::Threshold => tx!("the detection threshold has no {}", names),
         });
     }
     let mut extra: Vec<&str> = v
@@ -134,10 +147,10 @@ fn keys_problem(v: &Map<String, Value>, keys: &[&str], technology: bool) -> Opti
     extra.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
     if !extra.is_empty() {
         let names = extra.join(", ");
-        return Some(if technology {
-            tx!("the technology has the unknown member {}", names)
-        } else {
-            tx!("the detection threshold has the unknown member {}", names)
+        return Some(match of {
+            Of::Role => tx!("the role has the unknown member {}", names),
+            Of::Technology => tx!("the technology has the unknown member {}", names),
+            Of::Threshold => tx!("the detection threshold has the unknown member {}", names),
         });
     }
     None
@@ -154,7 +167,7 @@ fn threshold_problem(v: &Value) -> Option<Text> {
     let Some(t) = v.as_object() else {
         return Some(tx!("the detection threshold is not a low and a high value"));
     };
-    if let Some(problem) = keys_problem(t, &THRESHOLD_KEYS, false) {
+    if let Some(problem) = keys_problem(t, &THRESHOLD_KEYS, Of::Threshold) {
         return Some(problem);
     }
     let (Some(low), Some(high)) = (number(&t["low"]), number(&t["high"])) else {
@@ -204,7 +217,7 @@ pub fn technology_problem(v: &Value) -> Option<Text> {
     let Some(t) = v.as_object() else {
         return Some(tx!("the technology is not an object"));
     };
-    if let Some(problem) = keys_problem(t, &KEYS, true) {
+    if let Some(problem) = keys_problem(t, &KEYS, Of::Technology) {
         return Some(problem);
     }
     let Some(id) = t["id"].as_str() else {
@@ -319,6 +332,573 @@ pub fn put_technology(current: &mut Vec<Value>, id: &str, next: Value) {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Dataset roles and the hierarchy of sites, assets and sources (FR-MET-02, SAD decision D-35)
+
+const ROLE_KEYS: [&str; 5] = ["kind", "site", "asset", "source", "technology"];
+const ROLE_KINDS: [&str; 3] = ["inventory", "locations", "measurements"];
+
+/// Why a value is not a methane role in its shape, or None when it is one (methaneRoleProblem).
+pub fn role_problem(v: &Value) -> Option<Text> {
+    let Some(o) = v.as_object() else {
+        return Some(tx!("the role is not an object"));
+    };
+    if let Some(problem) = keys_problem(o, &ROLE_KEYS, Of::Role) {
+        return Some(problem);
+    }
+    if !o["kind"].as_str().is_some_and(|k| ROLE_KINDS.contains(&k)) {
+        return Some(tx!("the kind is not inventory, locations or measurements"));
+    }
+    let is_column = |c: &Value| c.is_null() || c.as_str().is_some_and(|s| !s.is_empty());
+    if !is_column(&o["site"]) {
+        return Some(tx!("the site column is not a column ID or null"));
+    }
+    if !is_column(&o["asset"]) {
+        return Some(tx!("the asset column is not a column ID or null"));
+    }
+    if !is_column(&o["source"]) {
+        return Some(tx!("the source column is not a column ID or null"));
+    }
+    let t = &o["technology"];
+    if !t.is_null() && !t.as_str().is_some_and(valid_id) {
+        return Some(tx!("the technology is not a technology ID or null"));
+    }
+    None
+}
+
+/// A valid role as a project records it, its members in their order (recordedRole).
+pub fn recorded_role(r: &Value) -> Value {
+    json!({
+        "kind": r["kind"],
+        "site": r["site"],
+        "asset": r["asset"],
+        "source": r["source"],
+        "technology": r["technology"],
+    })
+}
+
+/// The name a cell gives (nameOf): text trimmed, a number as canonical text, a date or a
+/// date-time as its text; None for an empty cell, text of spaces, and a geometry.
+pub fn name_of(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => Some(s.trim_matches(is_js_space))
+            .filter(|n| !n.is_empty())
+            .map(String::from),
+        Value::Number(n) => n.as_f64().map(canonical_number),
+        Value::Bool(b) => Some(b.to_string()),
+        Value::Object(o) => o
+            .get("date")
+            .or_else(|| o.get("datetime"))
+            .and_then(Value::as_str)
+            .map(String::from),
+        _ => None,
+    }
+}
+
+/// Names compared for `similar-names` (foldedName): letter case and runs of spaces set aside.
+pub fn folded_name(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    let mut space = false;
+    for c in name.to_lowercase().chars() {
+        if is_js_space(c) {
+            space = true;
+            continue;
+        }
+        if space {
+            out.push(' ');
+            space = false;
+        }
+        out.push(c);
+    }
+    if space {
+        out.push(' ');
+    }
+    out
+}
+
+/// The most sites, assets and sources a hierarchy lists, together (MAX_HIERARCHY_NAMES).
+pub const MAX_HIERARCHY_NAMES: usize = 20_000;
+/// The most conflicts a hierarchy lists; it counts them all (MAX_HIERARCHY_CONFLICTS).
+pub const MAX_HIERARCHY_CONFLICTS: usize = 500;
+/// The most row IDs a conflict gives for each dataset (MAX_CONFLICT_ROWS).
+pub const MAX_CONFLICT_ROWS: usize = 10;
+
+const CONFLICT_KINDS: [&str; 5] = [
+    "missing-name",
+    "two-assets",
+    "similar-names",
+    "not-in-inventory",
+    "not-located",
+];
+const LEVELS: [&str; 3] = ["site", "asset", "source"];
+
+fn by_units(a: &str, b: &str) -> Ordering {
+    a.encode_utf16().cmp(b.encode_utf16())
+}
+
+fn sorted_keys<V>(m: &HashMap<String, V>) -> Vec<&String> {
+    let mut keys: Vec<&String> = m.keys().collect();
+    keys.sort_by(|a, b| by_units(a, b));
+    keys
+}
+
+/// Rows of one dataset: how many, and the first of them.
+#[derive(Default)]
+struct RowsAcc {
+    count: u64,
+    row_ids: Vec<u64>,
+}
+
+/// Rows by dataset, the dataset by its place in the list, so in the list's order.
+type Uses = BTreeMap<usize, RowsAcc>;
+
+fn add(uses: &mut Uses, d: usize, row: u64) {
+    let acc = uses.entry(d).or_default();
+    acc.count += 1;
+    if acc.row_ids.len() < MAX_CONFLICT_ROWS {
+        acc.row_ids.push(row);
+    }
+}
+
+#[derive(Default)]
+struct Entity {
+    uses: Uses,
+    /// Named by a row of an inventory, or of locations.
+    inventory: bool,
+    locations: bool,
+}
+
+impl Entity {
+    fn named(&mut self, kind: &str, d: usize, row: u64) {
+        self.inventory |= kind == "inventory";
+        self.locations |= kind == "locations";
+        add(&mut self.uses, d, row);
+    }
+}
+
+#[derive(Default)]
+struct SourceAcc {
+    entity: Entity,
+    /// The rows that give the source each asset.
+    assets: HashMap<String, Uses>,
+}
+
+#[derive(Default)]
+struct SiteAcc {
+    entity: Entity,
+    assets: HashMap<String, Entity>,
+    sources: HashMap<String, SourceAcc>,
+}
+
+/// One dataset with a role, as the hierarchy reads it.
+struct RoleDataset {
+    id: String,
+    name: String,
+    role: Value,
+    rows: u64,
+}
+
+struct Conflict {
+    kind: usize,
+    level: usize,
+    site: Option<String>,
+    names: Vec<String>,
+    assets: Vec<String>,
+    rows: Value,
+}
+
+/// The project's hierarchy (methaneHierarchy), built from the datasets with a methane role, in
+/// the project's order, and the names each row of their working stages gives, in row order.
+#[derive(Default)]
+pub struct Hierarchy {
+    datasets: Vec<RoleDataset>,
+    sites: HashMap<String, SiteAcc>,
+    missing_site: Uses,
+    missing_source: Uses,
+}
+
+impl Hierarchy {
+    /// Adds a dataset with a methane role, whose rows `row` then reads; returns its place.
+    pub fn dataset(&mut self, id: &str, name: &str, role: &Value, rows: u64) -> usize {
+        self.datasets.push(RoleDataset {
+            id: id.to_string(),
+            name: name.to_string(),
+            role: role.clone(),
+            rows,
+        });
+        self.datasets.len() - 1
+    }
+
+    /// The site, asset and source one row of dataset `d` names, None when empty or not mapped.
+    pub fn row(
+        &mut self,
+        d: usize,
+        row: u64,
+        site: Option<String>,
+        asset: Option<String>,
+        source: Option<String>,
+    ) {
+        let kind = self.datasets[d].role["kind"].as_str().unwrap_or("");
+        let Some(site) = site else {
+            // A row that names nothing is only missing a name when its role needs one.
+            if kind != "measurements" || asset.is_some() || source.is_some() {
+                add(&mut self.missing_site, d, row);
+            }
+            return;
+        };
+        if kind == "inventory" && source.is_none() {
+            add(&mut self.missing_source, d, row);
+        }
+        let s = self.sites.entry(site).or_default();
+        s.entity.named(kind, d, row);
+        if let Some(asset) = &asset {
+            s.assets
+                .entry(asset.clone())
+                .or_default()
+                .named(kind, d, row);
+        }
+        if let Some(source) = source {
+            let src = s.sources.entry(source).or_default();
+            src.entity.named(kind, d, row);
+            if let Some(asset) = asset {
+                add(src.assets.entry(asset).or_default(), d, row);
+            }
+        }
+    }
+
+    fn use_list(&self, uses: &Uses) -> Value {
+        uses.iter()
+            .map(|(d, acc)| json!({ "datasetId": self.datasets[*d].id, "rows": acc.count }))
+            .collect()
+    }
+
+    fn rows_of(&self, list: &[&Uses]) -> Value {
+        let mut merged: BTreeMap<usize, RowsAcc> = BTreeMap::new();
+        for uses in list {
+            for (d, acc) in uses.iter() {
+                let m = merged.entry(*d).or_default();
+                m.count += acc.count;
+                m.row_ids.extend(&acc.row_ids);
+            }
+        }
+        merged
+            .into_iter()
+            .map(|(d, mut m)| {
+                m.row_ids.sort_unstable();
+                m.row_ids.truncate(MAX_CONFLICT_ROWS);
+                json!({ "datasetId": self.datasets[d].id, "count": m.count, "rowIds": m.row_ids })
+            })
+            .collect()
+    }
+
+    fn has(&self, kind: &str, column: Option<&str>) -> bool {
+        self.datasets
+            .iter()
+            .any(|ds| ds.role["kind"] == kind && column.is_none_or(|c| !ds.role[c].is_null()))
+    }
+
+    /// The sites, the lists stopping after MAX_HIERARCHY_NAMES names in the tree's order, and
+    /// whether any were left out.
+    fn tree(&self) -> (Vec<Value>, bool) {
+        let mut budget = MAX_HIERARCHY_NAMES;
+        let mut truncated = false;
+        let mut take = || {
+            if budget == 0 {
+                truncated = true;
+                return false;
+            }
+            budget -= 1;
+            true
+        };
+        let mut listed = Vec::new();
+        for site_name in sorted_keys(&self.sites) {
+            let s = &self.sites[site_name];
+            // A source goes under the one asset its rows give it, else at the site itself.
+            let mut under: HashMap<&String, Vec<Value>> = HashMap::new();
+            let mut at_site = Vec::new();
+            for name in sorted_keys(&s.sources) {
+                let src = &s.sources[name];
+                let node = json!({ "name": name, "in": self.use_list(&src.entity.uses) });
+                match src.assets.keys().next() {
+                    Some(asset) if src.assets.len() == 1 => {
+                        under.entry(asset).or_default().push(node);
+                    }
+                    _ => at_site.push(node),
+                }
+            }
+            if !take() {
+                break;
+            }
+            let mut assets = Vec::new();
+            for name in sorted_keys(&s.assets) {
+                if !take() {
+                    break;
+                }
+                let mut sources = Vec::new();
+                for source in under.remove(name).unwrap_or_default() {
+                    if !take() {
+                        break;
+                    }
+                    sources.push(source);
+                }
+                assets.push(json!({
+                    "name": name,
+                    "in": self.use_list(&s.assets[name].uses),
+                    "sources": sources,
+                }));
+            }
+            let mut sources = Vec::new();
+            for source in at_site {
+                if !take() {
+                    break;
+                }
+                sources.push(source);
+            }
+            listed.push(json!({
+                "name": site_name,
+                "in": self.use_list(&s.entity.uses),
+                "assets": assets,
+                "sources": sources,
+            }));
+        }
+        (listed, truncated)
+    }
+
+    fn conflicts(&self) -> Vec<Conflict> {
+        let mut out = Vec::new();
+        let mut conflict =
+            |kind: &str, level: &str, site: Option<&String>, names: Vec<String>, rows: Value| {
+                out.push(Conflict {
+                    kind: CONFLICT_KINDS.iter().position(|k| *k == kind).unwrap_or(0),
+                    level: LEVELS.iter().position(|l| *l == level).unwrap_or(0),
+                    site: site.cloned(),
+                    names,
+                    assets: Vec::new(),
+                    rows,
+                });
+            };
+        for (level, uses) in [
+            ("site", &self.missing_site),
+            ("source", &self.missing_source),
+        ] {
+            if !uses.is_empty() {
+                conflict(
+                    "missing-name",
+                    level,
+                    None,
+                    Vec::new(),
+                    self.rows_of(&[uses]),
+                );
+            }
+        }
+        let mut two_assets = Vec::new();
+        for site_name in sorted_keys(&self.sites) {
+            let s = &self.sites[site_name];
+            for name in sorted_keys(&s.sources) {
+                let src = &s.sources[name];
+                if src.assets.len() < 2 {
+                    continue;
+                }
+                let given: Vec<&Uses> = src.assets.values().collect();
+                two_assets.push(Conflict {
+                    kind: 1,
+                    level: 2,
+                    site: Some(site_name.clone()),
+                    names: vec![name.clone()],
+                    assets: sorted_keys(&src.assets).into_iter().cloned().collect(),
+                    rows: self.rows_of(&given),
+                });
+            }
+        }
+        let mut similar =
+            |level: &str, site: Option<&String>, entities: Vec<(&String, &Entity)>| {
+                let mut groups: HashMap<String, Vec<&String>> = HashMap::new();
+                for (name, _) in &entities {
+                    groups.entry(folded_name(name)).or_default().push(name);
+                }
+                let by_name: HashMap<&String, &Entity> = entities.into_iter().collect();
+                for mut names in groups.into_values() {
+                    if names.len() < 2 {
+                        continue;
+                    }
+                    names.sort_by(|a, b| by_units(a, b));
+                    let uses: Vec<&Uses> = names.iter().map(|n| &by_name[n].uses).collect();
+                    let rows = self.rows_of(&uses);
+                    conflict(
+                        "similar-names",
+                        level,
+                        site,
+                        names.into_iter().cloned().collect(),
+                        rows,
+                    );
+                }
+            };
+        similar(
+            "site",
+            None,
+            self.sites.iter().map(|(n, s)| (n, &s.entity)).collect(),
+        );
+        for site_name in sorted_keys(&self.sites) {
+            let s = &self.sites[site_name];
+            similar("asset", Some(site_name), s.assets.iter().collect());
+            similar(
+                "source",
+                Some(site_name),
+                s.sources.iter().map(|(n, x)| (n, &x.entity)).collect(),
+            );
+        }
+        if self.has("inventory", None) {
+            let inventory_assets = self.has("inventory", Some("asset"));
+            for site_name in sorted_keys(&self.sites) {
+                let s = &self.sites[site_name];
+                if !s.entity.inventory {
+                    let rows = self.rows_of(&[&s.entity.uses]);
+                    conflict(
+                        "not-in-inventory",
+                        "site",
+                        None,
+                        vec![site_name.clone()],
+                        rows,
+                    );
+                    continue;
+                }
+                if inventory_assets {
+                    for name in sorted_keys(&s.assets) {
+                        let a = &s.assets[name];
+                        if !a.inventory {
+                            let rows = self.rows_of(&[&a.uses]);
+                            conflict(
+                                "not-in-inventory",
+                                "asset",
+                                Some(site_name),
+                                vec![name.clone()],
+                                rows,
+                            );
+                        }
+                    }
+                }
+                for name in sorted_keys(&s.sources) {
+                    let src = &s.sources[name].entity;
+                    if !src.inventory {
+                        let rows = self.rows_of(&[&src.uses]);
+                        conflict(
+                            "not-in-inventory",
+                            "source",
+                            Some(site_name),
+                            vec![name.clone()],
+                            rows,
+                        );
+                    }
+                }
+            }
+        }
+        if self.has("locations", None) {
+            let located_assets = self.has("locations", Some("asset"));
+            let located_sources = self.has("locations", Some("source"));
+            for site_name in sorted_keys(&self.sites) {
+                let s = &self.sites[site_name];
+                if !s.entity.inventory {
+                    continue;
+                }
+                if !s.entity.locations {
+                    let rows = self.rows_of(&[&s.entity.uses]);
+                    conflict("not-located", "site", None, vec![site_name.clone()], rows);
+                    continue;
+                }
+                if located_assets {
+                    for name in sorted_keys(&s.assets) {
+                        let a = &s.assets[name];
+                        if a.inventory && !a.locations {
+                            let rows = self.rows_of(&[&a.uses]);
+                            conflict(
+                                "not-located",
+                                "asset",
+                                Some(site_name),
+                                vec![name.clone()],
+                                rows,
+                            );
+                        }
+                    }
+                }
+                if located_sources {
+                    for name in sorted_keys(&s.sources) {
+                        let src = &s.sources[name].entity;
+                        if src.inventory && !src.locations {
+                            let rows = self.rows_of(&[&src.uses]);
+                            conflict(
+                                "not-located",
+                                "source",
+                                Some(site_name),
+                                vec![name.clone()],
+                                rows,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        out.extend(two_assets);
+        out.sort_by(|a, b| {
+            a.kind
+                .cmp(&b.kind)
+                .then(a.level.cmp(&b.level))
+                .then_with(|| {
+                    by_units(
+                        a.site.as_deref().unwrap_or(""),
+                        b.site.as_deref().unwrap_or(""),
+                    )
+                })
+                .then_with(|| {
+                    by_units(
+                        a.names.first().map_or("", String::as_str),
+                        b.names.first().map_or("", String::as_str),
+                    )
+                })
+        });
+        out
+    }
+
+    /// The hierarchy as the protocol gives it (MethaneHierarchy).
+    pub fn finish(self) -> Value {
+        let (sites, truncated) = self.tree();
+        let conflicts = self.conflicts();
+        let count = conflicts.len();
+        let listed: Vec<Value> = conflicts
+            .into_iter()
+            .take(MAX_HIERARCHY_CONFLICTS)
+            .map(|c| {
+                json!({
+                    "kind": CONFLICT_KINDS[c.kind],
+                    "level": LEVELS[c.level],
+                    "site": c.site,
+                    "names": c.names,
+                    "assets": c.assets,
+                    "rows": c.rows,
+                })
+            })
+            .collect();
+        let datasets: Vec<Value> = self
+            .datasets
+            .iter()
+            .map(|ds| {
+                json!({
+                    "datasetId": ds.id,
+                    "name": ds.name,
+                    "role": recorded_role(&ds.role),
+                    "rows": ds.rows,
+                })
+            })
+            .collect();
+        json!({
+            "datasets": datasets,
+            "sites": sites,
+            "truncated": truncated,
+            "conflicts": listed,
+            "conflictCount": count,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -410,6 +990,240 @@ mod tests {
                 "satellite-multispectral",
                 "drone-tdlas"
             ]
+        );
+    }
+
+    fn project() -> Hierarchy {
+        let inventory = json!({ "kind": "inventory", "site": "c0", "asset": "c1", "source": "c2", "technology": null });
+        let locations = json!({ "kind": "locations", "site": "c0", "asset": "c1", "source": "c2", "technology": null });
+        let survey = json!({ "kind": "measurements", "site": "c0", "asset": null, "source": "c1", "technology": "aerial-lidar" });
+        let mut h = Hierarchy::default();
+        let name = |s: &str| (!s.is_empty()).then(|| s.to_string());
+        let mut add = |h: &mut Hierarchy, id: &str, role: &Value, rows: &[[&str; 3]]| {
+            let d = h.dataset(id, id, role, rows.len() as u64);
+            for (i, [s, a, src]) in rows.iter().enumerate() {
+                h.row(d, i as u64, name(s), name(a), name(src));
+            }
+        };
+        add(
+            &mut h,
+            "ds1",
+            &inventory,
+            &[
+                ["North", "Compressor 1", "K-101 seal"],
+                ["North", "Compressor 1", "K-101 vent"],
+                ["North", "Separator", "V-201 PRV"],
+                ["North", "", "Tank T-1"],
+                ["South", "Wellpad 7", "W7 pneumatic"],
+                ["", "Wellpad 9", "W9 pneumatic"],
+                ["South", "Wellpad 7", ""],
+                ["south", "Wellpad 8", "W8 tank"],
+                ["North", "Separator", "K-101 vent"],
+            ],
+        );
+        add(
+            &mut h,
+            "ds2",
+            &locations,
+            &[
+                ["North", "Compressor 1", "K-101 seal"],
+                ["North", "Compressor 1", "K-101 vent"],
+                ["North", "Separator", ""],
+                ["East", "", ""],
+                ["South", "Wellpad 7", "W7 pneumatic"],
+            ],
+        );
+        add(
+            &mut h,
+            "ds3",
+            &survey,
+            &[
+                ["North", "", "K-101 seal"],
+                ["North", "", "Flare stack"],
+                ["", "", ""],
+                ["", "", "Tank T-1"],
+                ["West", "", ""],
+            ],
+        );
+        h
+    }
+
+    #[test]
+    fn names_are_trimmed_text_canonical_numbers_and_dates_and_fold_case_and_spaces() {
+        assert_eq!(
+            name_of(&json!("  K-101 seal \t")).as_deref(),
+            Some("K-101 seal")
+        );
+        assert_eq!(name_of(&json!(" \u{a0} ")), None);
+        assert_eq!(name_of(&json!(101.0)).as_deref(), Some("101"));
+        assert_eq!(name_of(&json!(-0.0)).as_deref(), Some("0"));
+        assert_eq!(name_of(&json!(true)).as_deref(), Some("true"));
+        assert_eq!(
+            name_of(&json!({ "date": "2026-03-02" })).as_deref(),
+            Some("2026-03-02")
+        );
+        assert_eq!(
+            name_of(&json!({ "geometry": { "type": "Point", "coordinates": [1, 2] } })),
+            None
+        );
+        assert_eq!(folded_name("Well  Pad\u{a0}\tA"), "well pad a");
+        assert_eq!(folded_name("ΟΔΟΣ"), "οδος");
+    }
+
+    #[test]
+    fn the_hierarchy_sorts_by_code_units_and_flags_every_kind_of_conflict() {
+        let h = project().finish();
+        let sites: Vec<&str> = h["sites"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(sites, ["East", "North", "South", "West", "south"]);
+        let north = &h["sites"][1];
+        assert_eq!(north["assets"][0]["sources"][0]["name"], "K-101 seal");
+        assert_eq!(north["assets"][1]["sources"][0]["name"], "V-201 PRV");
+        let at_site: Vec<&str> = north["sources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(at_site, ["Flare stack", "K-101 vent", "Tank T-1"]);
+        assert_eq!(
+            north["in"],
+            json!([{ "datasetId": "ds1", "rows": 5 }, { "datasetId": "ds2", "rows": 3 }, { "datasetId": "ds3", "rows": 2 }])
+        );
+        assert_eq!(h["conflictCount"], 10);
+        let kinds: Vec<String> = h["conflicts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                format!(
+                    "{} {} {} {}",
+                    c["kind"].as_str().unwrap(),
+                    c["level"].as_str().unwrap(),
+                    c["site"].as_str().unwrap_or("-"),
+                    c["names"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|n| n.as_str().unwrap())
+                        .collect::<Vec<_>>()
+                        .join("|")
+                )
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "missing-name site - ",
+                "missing-name source - ",
+                "two-assets source North K-101 vent",
+                "similar-names site - South|south",
+                "not-in-inventory site - East",
+                "not-in-inventory site - West",
+                "not-in-inventory source North Flare stack",
+                "not-located site - south",
+                "not-located source North Tank T-1",
+                "not-located source North V-201 PRV",
+            ]
+        );
+        assert_eq!(
+            h["conflicts"][0]["rows"],
+            json!([{ "datasetId": "ds1", "count": 1, "rowIds": [5] }, { "datasetId": "ds3", "count": 1, "rowIds": [3] }])
+        );
+        assert_eq!(
+            h["conflicts"][2]["assets"],
+            json!(["Compressor 1", "Separator"])
+        );
+        assert_eq!(
+            h["conflicts"][2]["rows"],
+            json!([{ "datasetId": "ds1", "count": 2, "rowIds": [1, 8] }, { "datasetId": "ds2", "count": 1, "rowIds": [1] }])
+        );
+        assert_eq!(
+            h["conflicts"][3]["rows"],
+            json!([{ "datasetId": "ds1", "count": 3, "rowIds": [4, 6, 7] }, { "datasetId": "ds2", "count": 1, "rowIds": [4] }])
+        );
+    }
+
+    #[test]
+    fn the_hierarchy_stops_at_its_limits() {
+        let role = json!({ "kind": "locations", "site": "c0", "asset": null, "source": null, "technology": null });
+        let mut h = Hierarchy::default();
+        let d = h.dataset("ds1", "Sites", &role, 0);
+        for i in 0..=MAX_HIERARCHY_NAMES {
+            h.row(d, i as u64, Some(format!("S{i:06}")), None, None);
+        }
+        let out = h.finish();
+        assert_eq!(out["truncated"], true);
+        assert_eq!(out["sites"].as_array().unwrap().len(), MAX_HIERARCHY_NAMES);
+        let inventory = json!({ "kind": "inventory", "site": "c0", "asset": null, "source": "c1", "technology": null });
+        let survey = json!({ "kind": "measurements", "site": "c0", "asset": null, "source": null, "technology": "aerial-lidar" });
+        let mut h = Hierarchy::default();
+        let d = h.dataset("ds1", "Inventory", &inventory, 1);
+        h.row(d, 0, Some("Home".into()), None, Some("S".into()));
+        let d = h.dataset("ds2", "Survey", &survey, 0);
+        for i in 0..=MAX_HIERARCHY_CONFLICTS {
+            h.row(d, i as u64, Some(format!("X{i:04}")), None, None);
+        }
+        let out = h.finish();
+        assert_eq!(out["conflictCount"], MAX_HIERARCHY_CONFLICTS + 1);
+        assert_eq!(
+            out["conflicts"].as_array().unwrap().len(),
+            MAX_HIERARCHY_CONFLICTS
+        );
+    }
+
+    #[test]
+    fn a_role_is_checked_in_the_order_and_words_of_the_typescript_engine() {
+        let ok = json!({ "kind": "inventory", "site": "c0", "asset": null, "source": "c2", "technology": null });
+        assert!(role_problem(&ok).is_none());
+        let text = |v: Value| role_problem(&v).map(|t| t.text);
+        assert_eq!(
+            text(json!("x")).as_deref(),
+            Some("the role is not an object")
+        );
+        assert_eq!(
+            text(json!({ "kind": "inventory" })).as_deref(),
+            Some("the role has no site, asset, source, technology")
+        );
+        let mut extra = ok.clone();
+        extra["zeta"] = json!(1);
+        extra["alpha"] = json!(2);
+        assert_eq!(
+            text(extra).as_deref(),
+            Some("the role has the unknown member alpha, zeta")
+        );
+        let with = |k: &str, v: Value| {
+            let mut r = ok.clone();
+            r[k] = v;
+            text(r)
+        };
+        assert_eq!(
+            with("kind", json!("emissions")).as_deref(),
+            Some("the kind is not inventory, locations or measurements")
+        );
+        assert_eq!(
+            with("asset", json!("")).as_deref(),
+            Some("the asset column is not a column ID or null")
+        );
+        assert_eq!(
+            with("source", json!(3)).as_deref(),
+            Some("the source column is not a column ID or null")
+        );
+        assert_eq!(
+            with("technology", json!("Aerial")).as_deref(),
+            Some("the technology is not a technology ID or null")
+        );
+        assert_eq!(
+            recorded_role(&ok)
+                .as_object()
+                .unwrap()
+                .keys()
+                .collect::<Vec<_>>(),
+            ["kind", "site", "asset", "source", "technology"]
         );
     }
 }
