@@ -1,6 +1,7 @@
 /** Project state: everything rebuilt by replaying the audit log over the originals (SAD section 8.1). */
 import { AuditLog } from '@tw/audit';
 import type { ImportSpec, IngestNote } from '@tw/ingest';
+import { defaultTechnologies } from '@tw/methane';
 import {
   NO_CONVENTIONS,
   type Assumption,
@@ -17,6 +18,7 @@ import {
   type IssueDraft,
   type InstalledRulePack,
   type IssueId,
+  type MethaneTechnology,
   type OriginalFileInfo,
   type ProjectId,
   type Recipe,
@@ -83,6 +85,8 @@ export interface ProjectState {
   conventions: Conventions;
   /** The project's contracts, in the order they were added (FR-CNV-02). */
   contracts: Contract[];
+  /** The project's methane technology library: the built-in one as project.technology entries changed it (FR-MET-01). */
+  technologies: MethaneTechnology[];
   /** Rule-packs installed from signed files, in install order (a newer version replaces its pack). */
   installedPacks: { info: InstalledRulePack; pack: RulePack }[];
   /** Every pack version installed in the project, by SHA-256, so a project file can store what check runs used. */
@@ -113,6 +117,7 @@ export function emptyProject(id: ProjectId, log: AuditLog = new AuditLog(id)): P
     projectArea: null,
     conventions: { ...NO_CONVENTIONS },
     contracts: [],
+    technologies: defaultTechnologies(),
     installedPacks: [],
     packsBySha: new Map(),
     readOnly: false,

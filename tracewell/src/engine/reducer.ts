@@ -9,10 +9,13 @@
  */
 import { applyOverrides, importSource, previewSource, type ImportOutcome, type ImportSpec } from '@tw/ingest';
 import { bytesSource } from '@tw/io';
+import { TECHNOLOGY_LIBRARY } from '@tw/methane';
 import {
   EngineError,
   conventionsAgree,
   effectiveConventions,
+  putTechnology,
+  recordedTechnology,
   schemas,
   userDetection,
   type Assumption,
@@ -33,6 +36,7 @@ import {
   type FormatOptions,
   type IssueDraft,
   type JsonValue,
+  type MethaneTechnology,
   type OverridableProperty,
   type Recipe,
   type RulePackRef,
@@ -115,6 +119,13 @@ function putContract(state: ProjectState, name: string, next: Contract | null): 
   if (next === null) state.contracts = state.contracts.filter((c) => c.name !== name);
   else if (at < 0) state.contracts = [...state.contracts, next];
   else state.contracts = state.contracts.map((c, i) => (i === at ? next : c));
+}
+
+/** The library with the technology `from` named set to `to`, or removed when `to` is null. */
+function setTechnology(state: ProjectState, from: JsonValue | undefined, to: JsonValue | undefined): void {
+  const next = to === undefined || to === null ? null : recordedTechnology(to as unknown as MethaneTechnology);
+  const id = next?.id ?? (from as unknown as MethaneTechnology).id;
+  state.technologies = putTechnology(state.technologies, TECHNOLOGY_LIBRARY.technologies, id, next);
 }
 
 const NEVER = new AbortController().signal;
@@ -441,6 +452,10 @@ export async function applyEntry(state: ProjectState, e: AuditEntry, env: Reduce
       // Where a dataset sits changes no value and no check (FR-PRJ-05).
       dataset(state, e.target.datasetId).place = structuredClone(e.new) as unknown as DatasetPlace | null;
       return;
+    case 'project.technology':
+      // The technology library changes no value and no check (FR-MET-01).
+      setTechnology(state, e.old, e.new);
+      return;
     case 'rulepack.install': {
       const info = structuredClone(e.new) as unknown as InstalledRulePack;
       const parsed = schemas.rulePack.safeParse(payload<{ pack: unknown }>(e).pack);
@@ -553,6 +568,9 @@ async function applyRevert(state: ProjectState, e: AuditEntry, env: ReduceEnv): 
     }
     case 'dataset.place':
       dataset(state, target.target.datasetId).place = structuredClone(target.old) as unknown as DatasetPlace | null;
+      return;
+    case 'project.technology':
+      setTechnology(state, target.new, target.old);
       return;
     default:
       return;

@@ -861,6 +861,30 @@
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
   gap: 10px;
 }
+/* Methane technology library (FR-MET-01) */
+.tw-technology-pick {
+  margin-top: 12px;
+}
+.tw-technology-form {
+  border: 0;
+  padding: 0;
+  margin: 10px 0 0;
+  min-width: 0;
+}
+.tw-technology-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.tw-check-field {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.tw-removed-technologies ul {
+  margin: 4px 0 8px;
+  padding-inline-start: 20px;
+}
 .tw-field fieldset,
 fieldset.tw-field {
   border: 1px solid var(--tw-border);

@@ -156,6 +156,7 @@ const DIALOGS: [string, string][] = [
   ['File', 'Conventions…'],
   ['File', 'Switch profile…'],
   ['File', 'New project…'],
+  ['Methane', 'Technology library…'],
   ['View', 'Panels…'],
   ['View', 'Panel sizes…'],
   ['View', 'Layouts…'],
@@ -175,7 +176,7 @@ test('WCAG 2.2 AA: every view, dialog and menu, in the light theme', async ({ ap
   await page.waitForFunction(() => window.__tracewellReady === true);
   await expectConformant(page, 'empty workbench');
   await expect(page).toHaveTitle('Untitled project – Tracewell');
-  for (const name of ['File', 'Edit', 'View', 'Data', 'Review', 'Help']) {
+  for (const name of ['File', 'Edit', 'View', 'Data', 'Review', 'Methane', 'Help']) {
     await page.getByRole('menubar').getByRole('menuitem', { name, exact: true }).click();
     await expectConformant(page, `menu ${name}`);
     await page.keyboard.press('Escape');

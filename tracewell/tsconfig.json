@@ -50,6 +50,7 @@
       "@tw/steps": ["./src/steps/index.ts"],
       "@tw/export": ["./src/export/index.ts"],
       "@tw/project": ["./src/project/index.ts"],
+      "@tw/methane": ["./src/methane/index.ts"],
       "@tw/engine": ["./src/engine/index.ts"],
       "@tw/ui-shell": ["./src/ui-shell/index.ts"],
       "@tw/ui-views": ["./src/ui-views/index.ts"],

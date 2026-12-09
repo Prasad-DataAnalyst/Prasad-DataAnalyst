@@ -3707,6 +3707,128 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
     }
   }, 300_000);
 
+  it('keeps, edits, refuses, reverts and reopens the methane technology library as the TypeScript engine does', async () => {
+    const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
+    const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+    const both = async <T>(what: string, run: (e: EngineClient) => Promise<T>): Promise<[T, T]> => {
+      const [x, y] = [await settled(() => run(nat.client)), await settled(() => run(lite))];
+      expect(x, what).toEqual(y);
+      return [x as T, y as T];
+    };
+    const set = (id: unknown, technology: unknown, reason = 'Per the provider test report') =>
+      ({ kind: 'set_technology', id, technology, reason }) as Decision;
+    const library = async (e: EngineClient) => (await e.getProject()).methane;
+    try {
+      for (const e of [nat.client, lite]) await e.newProject({ name: 'Methane', profile: { ...PROFILE } });
+      const [start] = await both('the built-in library', library);
+      const order = new Map<string, string>();
+      orderDifferences(start, await library(lite), 'methane', order);
+      expect([...order.values()]).toEqual([]);
+      const lidar: Record<string, unknown> = { ...start.technologies[1] };
+      const drone = {
+        ...lidar,
+        id: 'drone-tdlas',
+        name: '  Drone, laser absorption ',
+        platform: 'drone',
+        detectionThreshold: { low: 0.1, high: 0.5 },
+        quantificationUncertainty: 40,
+        references: [' Provider test report TR-12 '],
+        note: ' ',
+      };
+      const [edit] = await both('edit', async (e) =>
+        (await e.decide(set('aerial-lidar', { ...lidar, detectionThreshold: { low: 0.6, high: 2 } }))).map(content),
+      );
+      expect(edit?.[0]?.action).toBe('project.technology');
+      await both('add', async (e) => (await e.decide(set('drone-tdlas', drone, 'New provider'))).map(content));
+      await both('remove', async (e) =>
+        (await e.decide(set('satellite-multispectral', null, 'Not used here'))).map(content),
+      );
+      await both('put back', async (e) =>
+        (await e.decide(set('satellite-multispectral', start.technologies[3], 'Needed after all'))).map(content),
+      );
+      await both('edited library', library);
+      for (const [what, d] of [
+        ['bad ID', set('Aerial', lidar)],
+        ['ID not text', set(7, lidar)],
+        ['not an object', set('aerial-lidar', 'LiDAR')],
+        ['missing technology', { kind: 'set_technology', id: 'aerial-lidar', reason: 'Per the report' }],
+        [
+          'missing member',
+          set('aerial-lidar', Object.fromEntries(Object.entries(lidar).filter(([k]) => k !== 'note'))),
+        ],
+        ['unknown members', set('aerial-lidar', { ...lidar, zeta: 1, alpha: 2 })],
+        ['bad member ID', set('aerial-lidar', { ...lidar, id: 'a-' })],
+        ['no name', set('aerial-lidar', { ...lidar, name: ' ' })],
+        ['long name', set('aerial-lidar', { ...lidar, name: 'n'.repeat(81) })],
+        ['platform', set('aerial-lidar', { ...lidar, platform: 'boat' })],
+        ['coverage', set('aerial-lidar', { ...lidar, temporalCoverage: 7 })],
+        ['scale', set('aerial-lidar', { ...lidar, scale: null })],
+        ['threshold list', set('aerial-lidar', { ...lidar, detectionThreshold: [1, 3] })],
+        ['threshold member', set('aerial-lidar', { ...lidar, detectionThreshold: { low: 1, high: 3, unit: 'kg/h' } })],
+        ['threshold missing', set('aerial-lidar', { ...lidar, detectionThreshold: { low: 1 } })],
+        ['threshold zero', set('aerial-lidar', { ...lidar, detectionThreshold: { low: 0, high: 3 } })],
+        ['threshold text', set('aerial-lidar', { ...lidar, detectionThreshold: { low: '1', high: 3 } })],
+        ['threshold order', set('aerial-lidar', { ...lidar, detectionThreshold: { low: 3, high: 1 } })],
+        ['threshold high', set('aerial-lidar', { ...lidar, detectionThreshold: { low: 1, high: 2e6 } })],
+        ['uncertainty', set('aerial-lidar', { ...lidar, quantificationUncertainty: -5 })],
+        ['uncertainty high', set('aerial-lidar', { ...lidar, quantificationUncertainty: 1000.5 })],
+        ['site level', set('aerial-lidar', { ...lidar, siteLevel: 1 })],
+        ['references text', set('aerial-lidar', { ...lidar, references: 'Bell' })],
+        ['too many references', set('aerial-lidar', { ...lidar, references: Array.from({ length: 9 }, () => 'r') })],
+        ['empty reference', set('aerial-lidar', { ...lidar, references: ['ok', ' '] })],
+        ['long reference', set('aerial-lidar', { ...lidar, references: ['r'.repeat(401)] })],
+        ['no reference', set('aerial-lidar', { ...lidar, references: [] })],
+        ['note', set('aerial-lidar', { ...lidar, note: null })],
+        ['long note', set('aerial-lidar', { ...lidar, note: 'n'.repeat(1001) })],
+        ['other ID', set('drone-tdlas', lidar)],
+        ['unchanged', set('drone-tdlas', drone)],
+        ['unknown removal', set('drone-x', null)],
+        ['no reason', set('drone-tdlas', { ...drone, note: 'Changed' }, ' ')],
+      ] as const) {
+        await both(`refuses: ${what}`, (e) => e.decide(d as Decision));
+      }
+      const [later] = await both('a later change', async (e) =>
+        (await e.decide(set('aerial-lidar', { ...lidar, quantificationUncertainty: 60 }, 'Later report'))).map(content),
+      );
+      await both('a revert under a later change', (e) =>
+        e.decide({ kind: 'revert', seq: edit?.[0]?.seq ?? 0, reason: 'Wrong report' }),
+      );
+      await both('revert', async (e) =>
+        (await e.decide({ kind: 'revert', seq: later?.[0]?.seq ?? 0, reason: 'Report withdrawn' })).map(content),
+      );
+      await both('reverted library', library);
+      await both('a reviewer', async (e) => {
+        await e.setProfile({ id: 'r1', name: 'Rhea', role: 'Reviewer' });
+        const refused = await settled(() => e.decide(set('drone-tdlas', { ...drone, note: 'Changed' })));
+        await e.setProfile({ ...PROFILE });
+        return refused;
+      });
+      // Each engine opens the other's project file to the same library.
+      const saved = await nat.client.awaitJob<SaveResult>(await nat.client.saveProject());
+      const bytes = saved.bytes as Uint8Array;
+      const opener = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+      const liteSaved = await lite.awaitJob<SaveResult>(await lite.saveProject());
+      const { opened } = await openNatively(bytes);
+      const { opened: openedLite } = await openNatively(liteSaved.bytes as Uint8Array);
+      try {
+        await opener.awaitJob<ProjectOpenReport>(
+          await opener.openProject({ kind: 'bytes', bytes, name: saved.fileName }),
+        );
+        const expected = await library(lite);
+        expect(await library(opened.client)).toEqual(expected);
+        expect(await library(openedLite.client)).toEqual(expected);
+        expect(await library(opener)).toEqual(expected);
+      } finally {
+        stopNative(opened);
+        stopNative(openedLite);
+        opener.close();
+      }
+    } finally {
+      stopNative(nat);
+      lite.close();
+    }
+  }, 120_000);
+
   it('records, refuses, reverts, exports and reopens project conventions as the TypeScript engine does', async () => {
     const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
     const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();

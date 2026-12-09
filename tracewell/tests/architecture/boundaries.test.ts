@@ -50,6 +50,7 @@ export type ModuleName =
   | 'steps'
   | 'export'
   | 'project'
+  | 'methane'
   | 'ui-views'
   | 'engine'
   | 'app'
@@ -113,6 +114,7 @@ export const ALLOWED: Record<ModuleName, ModuleName[]> = {
     'formats-pdf',
   ],
   project: ['model', 'io'],
+  methane: ['model', 'io', 'units', 'geo'],
   'ui-views': ['model', 'engine-api', 'ui-shell'],
   engine: [
     'model',
@@ -127,6 +129,7 @@ export const ALLOWED: Record<ModuleName, ModuleName[]> = {
     'steps',
     'export',
     'project',
+    'methane',
   ],
   app: ['model', 'engine-api', 'ui-shell', 'ui-views', 'engine'],
   conformance: ['model', 'io', 'engine-api', 'engine', 'export', 'fixtures'],
@@ -173,6 +176,7 @@ export const ALLOWED_NPM: Record<ModuleName, string[]> = {
   steps: [],
   export: [],
   project: [],
+  methane: [],
   'ui-views': ['react', '@tanstack/react-virtual', 'maplibre-gl', 'pmtiles'],
   engine: [],
   app: ['react', 'react-dom'],
@@ -210,6 +214,7 @@ const ENGINE_SIDE: ModuleName[] = [
   'steps',
   'export',
   'project',
+  'methane',
   'audit',
 ];
 

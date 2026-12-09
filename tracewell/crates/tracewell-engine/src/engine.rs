@@ -380,6 +380,9 @@ pub struct Project {
     pub conventions: Value,
     /// The project's contracts, `{ name, conventions }`, in the order they were added (FR-CNV-02).
     pub contracts: Vec<Value>,
+    /// The project's methane technology library: the built-in one as project.technology entries
+    /// changed it (FR-MET-01, methane.rs).
+    pub technologies: Vec<Value>,
     /// The packs check runs use: the built-in ones, then those rulepack.install entries installed.
     pub packs: PackSet,
     /// The canonical JSON of every pack version installed, by SHA-256, so that a project file can
@@ -885,6 +888,7 @@ impl Engine {
             project_area: Value::Null,
             conventions: crate::conventions::none(),
             contracts: Vec::new(),
+            technologies: crate::methane::defaults(),
             packs: PackSet::default(),
             pack_texts: HashMap::new(),
             reverted: HashSet::new(),
@@ -938,6 +942,7 @@ impl Engine {
             "conventions": p.conventions,
             "contracts": p.contracts,
             "installedPacks": p.packs.installed().map(|i| i.info.clone()).collect::<Vec<_>>(),
+            "methane": crate::methane::summary(&p.technologies),
             "readOnly": p.read_only,
             "dirty": p.log.entries().last().is_some_and(|e| e["action"] != "project.save"),
             "lastSavedAt": p.last_saved_at,
@@ -2517,6 +2522,24 @@ fn contract_of(c: &Value) -> Value {
     json!({ "name": c["name"], "conventions": crate::conventions::recorded(&c["conventions"]) })
 }
 
+/// The library with the technology `from` named set to `to`, or removed when `to` is null.
+fn set_technology(p: &mut Project, from: &Value, to: &Value) {
+    let next = if to.is_null() {
+        Value::Null
+    } else {
+        crate::methane::recorded(to)
+    };
+    let id = if next.is_null() {
+        &from["id"]
+    } else {
+        &next["id"]
+    }
+    .as_str()
+    .unwrap_or_default()
+    .to_string();
+    crate::methane::put_technology(&mut p.technologies, &id, next);
+}
+
 /// A contract set to `next`, or removed when `next` is null; a new one comes last.
 fn put_contract(p: &mut Project, name: &str, next: Value) {
     match p.contracts.iter().position(|c| c["name"] == name) {
@@ -3021,6 +3044,8 @@ fn apply_decision(
         }
         // Where a dataset sits changes no value and no check (FR-PRJ-05).
         "dataset.place" => dataset_mut(p, &id)?.place = place_of(&e["new"]),
+        // The technology library changes no value and no check (FR-MET-01).
+        "project.technology" => set_technology(p, &e["old"], &e["new"]),
         "rulepack.install" => {
             let info = e["new"].clone();
             let pack = e["payload"]["pack"].clone();
@@ -3154,6 +3179,7 @@ fn apply_decision(
                     recheck_where_changed(conn, p, &before, seq, skip)?;
                 }
                 "dataset.place" => dataset_mut(p, &tid)?.place = place_of(&target["old"]),
+                "project.technology" => set_technology(p, &target["new"], &target["old"]),
                 "detection.override" => {
                     let with = run_with(p);
                     let o = match prepared {
@@ -3242,7 +3268,7 @@ fn row_id(r: f64, n: u64) -> Option<u64> {
     (r.fract() == 0.0 && r >= 0.0 && r < n as f64).then_some(r as u64)
 }
 
-const REVERTIBLE: [&str; 10] = [
+const REVERTIBLE: [&str; 11] = [
     "cell.edit",
     "issue.accept",
     "rows.exclude",
@@ -3253,6 +3279,7 @@ const REVERTIBLE: [&str; 10] = [
     "contract.set",
     "dataset.contract",
     "dataset.place",
+    "project.technology",
 ];
 
 /// The longest name of a site or an asset, in UTF-16 code units (MAX_PLACE_NAME).
@@ -3892,6 +3919,73 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
             e.insert("reason".into(), json!(reason));
             e
         }
+        "set_technology" => {
+            let reason = reason_of(&d["reason"])?;
+            let Some(id) = d["id"].as_str().filter(|i| crate::methane::valid_id(i)) else {
+                return Err(EngineError::invalid(
+                    tx!(
+                        "A technology's ID is 1 to 40 lowercase letters, digits and hyphens that start and end with a letter or a digit."
+                    ),
+                    tx!("Choose a listed technology, or give the new one such an ID."),
+                ));
+            };
+            let existing = p.technologies.iter().find(|t| t["id"] == id).cloned();
+            let mut e = draft("project.technology", json!({}));
+            if d.get("technology") == Some(&Value::Null) {
+                let Some(existing) = existing else {
+                    return Err(EngineError::not_found(
+                        tx!("There is no technology {} in the project's library.", id),
+                        tx!("Choose a listed technology."),
+                    ));
+                };
+                e.insert("old".into(), existing);
+                e.insert("new".into(), Value::Null);
+                e.insert("reason".into(), json!(reason));
+                return Ok(e);
+            }
+            if let Some(problem) = crate::methane::technology_problem(&d["technology"]) {
+                return Err(EngineError::invalid(
+                    tx!("The technology is not valid: {}.", problem),
+                    tx!(
+                        "Give the technology a name, choose its platform, coverage and scale, state its detection threshold and quantification uncertainty or leave them unset, and name a reference for each value you state."
+                    ),
+                ));
+            }
+            let next = crate::methane::recorded(&d["technology"]);
+            if next["id"] != id {
+                return Err(EngineError::invalid(
+                    tx!(
+                        "The technology's ID is {}, not {}, the technology being set.",
+                        next["id"].as_str().unwrap_or_default(),
+                        id
+                    ),
+                    tx!(
+                        "Set a technology under its own ID. To rename one, add it under the new ID and remove the old one."
+                    ),
+                ));
+            }
+            if existing.is_none() && p.technologies.len() >= crate::methane::MAX_TECHNOLOGIES {
+                return Err(EngineError::invalid(
+                    tx!(
+                        "The library holds {} technologies, the most it can.",
+                        crate::methane::MAX_TECHNOLOGIES
+                    ),
+                    tx!("Remove a technology the project does not use first."),
+                ));
+            }
+            if existing.as_ref().is_some_and(|x| {
+                crate::canonical::canonical_json(x) == crate::canonical::canonical_json(&next)
+            }) {
+                return Err(EngineError::invalid(
+                    tx!("The library already holds technology {} as given.", id),
+                    tx!("Change at least one value, or close the dialog."),
+                ));
+            }
+            e.insert("old".into(), existing.unwrap_or(Value::Null));
+            e.insert("new".into(), next);
+            e.insert("reason".into(), json!(reason));
+            e
+        }
         "revert" => {
             let reason = reason_of(&d["reason"])?;
             let seq = d["seq"].as_u64();
@@ -3943,9 +4037,37 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                     ));
                 }
             }
+            if action == "project.technology" {
+                // A revert puts back what the entry replaced, so a later change of the same
+                // technology would be lost.
+                let id = if target["new"].is_null() {
+                    &target["old"]["id"]
+                } else {
+                    &target["new"]["id"]
+                };
+                let current = p
+                    .technologies
+                    .iter()
+                    .find(|t| t["id"] == *id)
+                    .cloned()
+                    .unwrap_or(Value::Null);
+                if crate::canonical::canonical_json(&current)
+                    != crate::canonical::canonical_json(&target["new"])
+                {
+                    return Err(EngineError::invalid(
+                        tx!(
+                            "A later change replaced technology {} as entry {} set it.",
+                            id.as_str().unwrap_or_default(),
+                            seq
+                        ),
+                        tx!("Revert the later change first, or set the technology again."),
+                    ));
+                }
+            }
             if action != "project.area"
                 && action != "project.conventions"
                 && action != "contract.set"
+                && action != "project.technology"
                 && !p.datasets.iter().any(|x| *dataset == x.id.as_str())
             {
                 return Err(EngineError::not_found(
@@ -4947,6 +5069,7 @@ pub fn recover_project(shared: &Arc<Shared>) -> Result<Value> {
                 project_area: Value::Null,
                 conventions: crate::conventions::none(),
                 contracts: Vec::new(),
+                technologies: crate::methane::defaults(),
                 packs: PackSet::default(),
                 pack_texts: HashMap::new(),
                 reverted: HashSet::new(),
@@ -7510,6 +7633,7 @@ impl Reopen<'_> {
                 | "contract.set"
                 | "dataset.contract"
                 | "dataset.place"
+                | "project.technology"
                 | "rulepack.install"
                 | "issue.assign"
                 | "dataset.signoff"
@@ -7921,6 +8045,7 @@ pub fn open_project(shared: &Arc<Shared>, msg: &Incoming, file: &Value) -> Resul
                 project_area: Value::Null,
                 conventions: crate::conventions::none(),
                 contracts: Vec::new(),
+                technologies: crate::methane::defaults(),
                 packs: PackSet::default(),
                 pack_texts: HashMap::new(),
                 reverted: HashSet::new(),

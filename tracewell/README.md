@@ -141,6 +141,14 @@ resumed: it stops at the next place it reports progress, before it changes anyth
 from there. While a job is paused nothing else can change the project, so resume or cancel it first
 (SAD decision D-33).
 
+Methane › Technology library… lists the methane measurement technologies a project works with
+(SAD decision D-34): continuous point sensors, aerial LiDAR and two kinds of satellite imager to
+start with, each with a detection threshold in kg/h, a quantification uncertainty where one was
+published, whether it counts as a site-level measurement, and the blinded tests the values come
+from. Satellites are not site-level measurements unless you set them so. An Analyst can change a
+value, add a technology with its reference, or remove one, each with a reason; the library's file
+is kept as released, and its version and SHA-256 are shown.
+
 Data › Recipes… saves a dataset's checks, steps and export profile as a `.twr` recipe, which holds no
 data and can be shared. Run it on next month's file and the issues register shows only what is new
 or changed since the recipe was saved.

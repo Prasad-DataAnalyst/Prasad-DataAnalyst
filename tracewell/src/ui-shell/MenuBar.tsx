@@ -15,6 +15,7 @@ export const MENUS: readonly { id: NonNullable<Command['menu']>; label: string }
   { id: 'view', label: msg('View') },
   { id: 'data', label: msg('Data') },
   { id: 'review', label: msg('Review') },
+  { id: 'methane', label: msg('Methane') },
   { id: 'help', label: msg('Help') },
 ];
 

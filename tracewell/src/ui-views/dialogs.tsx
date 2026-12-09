@@ -78,6 +78,7 @@ import {
   type OperandForm,
 } from './calculate-form';
 import { attempt, useEngineQuery, useProject, useRedoWatch } from './hooks';
+import { TechnologyLibraryDialog } from './MethaneDialogs';
 import { initialJoin, joinStep, type JoinForm } from './join-form';
 import {
   INTERVAL_LABELS,
@@ -135,6 +136,8 @@ export function DialogHost(p: { engine: EngineClient }): React.JSX.Element | nul
       return <ProjectAreaDialog engine={p.engine} onClose={closeDialog} />;
     case 'conventions':
       return <ConventionsDialog engine={p.engine} onClose={closeDialog} />;
+    case 'technologies':
+      return <TechnologyLibraryDialog engine={p.engine} onClose={closeDialog} />;
     case 'contract':
       return <ContractDialog engine={p.engine} datasetId={d.datasetId} onClose={closeDialog} />;
     case 'place':

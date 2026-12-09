@@ -8,11 +8,15 @@ import {
   EngineError,
   MAX_CONTRACT_NAME,
   MAX_PLACE_NAME,
+  MAX_TECHNOLOGIES,
+  TECHNOLOGY_ID,
   MIN_REASON_LENGTH,
   SIGN_OFF_STATUSES,
   signOffsOf,
   canonicalJson,
   conventionsProblem,
+  recordedTechnology,
+  technologyProblem,
   isDateCell,
   isDateTimeCell,
   isGeometryCell,
@@ -25,6 +29,7 @@ import {
   type Decision,
   type JsonValue,
   type LogicalType,
+  type MethaneTechnology,
   type Msg,
   type OverridableProperty,
   tx,
@@ -48,6 +53,7 @@ const REVERTIBLE = new Set([
   'contract.set',
   'dataset.contract',
   'dataset.place',
+  'project.technology',
 ]);
 const LOGICAL_TYPES = new Set<LogicalType>(['string', 'integer', 'number', 'boolean', 'date', 'datetime', 'geometry']);
 const ROLES = new Set([
@@ -690,6 +696,19 @@ function revertDraft(state: ProjectState, d: Extract<Decision, { kind: 'revert' 
 function requireRevertible(state: ProjectState, target: AuditEntry): void {
   const ds = target.target.datasetId === undefined ? undefined : state.datasets.get(target.target.datasetId);
   if (target.action === 'project.area' || target.action === 'project.conventions') return;
+  if (target.action === 'project.technology') {
+    // A revert puts back what the entry replaced, so a later change of the same technology would be lost.
+    const id = technologyIdOf(target);
+    const current = state.technologies.find((t) => t.id === id) ?? null;
+    if (canonicalJson((current ?? null) as unknown as JsonValue) !== canonicalJson(target.new ?? null)) {
+      throw new EngineError(
+        'INVALID_INPUT',
+        tx`A later change replaced technology ${id} as entry ${target.seq} set it.`,
+        tx`Revert the later change first, or set the technology again.`,
+      );
+    }
+    return;
+  }
   if (target.action === 'contract.set') {
     // Reverting the entry that added a contract removes it, which no dataset may still be under.
     const added = target.old === null ? (target.new as unknown as { name: string }).name : null;
@@ -758,6 +777,70 @@ function requireRevertible(state: ProjectState, target: AuditEntry): void {
   }
 }
 
+const TECHNOLOGY_FIX = tx`Give the technology a name, choose its platform, coverage and scale, state its detection threshold and quantification uncertainty or leave them unset, and name a reference for each value you state.`;
+
+/** Adds, sets or removes a technology of the project's methane library (FR-MET-01). */
+function technologyDraft(state: ProjectState, d: Extract<Decision, { kind: 'set_technology' }>): AuditDraft {
+  const reason = requireReason(d.reason);
+  const id = d.id;
+  if (typeof id !== 'string' || !TECHNOLOGY_ID.test(id)) {
+    throw new EngineError(
+      'INVALID_INPUT',
+      tx`A technology's ID is 1 to 40 lowercase letters, digits and hyphens that start and end with a letter or a digit.`,
+      tx`Choose a listed technology, or give the new one such an ID.`,
+    );
+  }
+  const existing = state.technologies.find((t) => t.id === id) ?? null;
+  if (d.technology === null) {
+    if (existing === null) {
+      throw new EngineError(
+        'NOT_FOUND',
+        tx`There is no technology ${id} in the project's library.`,
+        tx`Choose a listed technology.`,
+      );
+    }
+    return { action: 'project.technology', target: {}, old: existing as unknown as JsonValue, new: null, reason };
+  }
+  const problem = technologyProblem(d.technology);
+  if (problem !== null) {
+    throw new EngineError('INVALID_INPUT', tx`The technology is not valid: ${problem}.`, TECHNOLOGY_FIX);
+  }
+  const next = recordedTechnology(d.technology);
+  if (next.id !== id) {
+    throw new EngineError(
+      'INVALID_INPUT',
+      tx`The technology's ID is ${next.id}, not ${id}, the technology being set.`,
+      tx`Set a technology under its own ID. To rename one, add it under the new ID and remove the old one.`,
+    );
+  }
+  if (existing === null && state.technologies.length >= MAX_TECHNOLOGIES) {
+    throw new EngineError(
+      'INVALID_INPUT',
+      tx`The library holds ${MAX_TECHNOLOGIES} technologies, the most it can.`,
+      tx`Remove a technology the project does not use first.`,
+    );
+  }
+  if (existing !== null && canonicalJson(existing as unknown as JsonValue) === canonicalJson(next as unknown as JsonValue)) {
+    throw new EngineError(
+      'INVALID_INPUT',
+      tx`The library already holds technology ${id} as given.`,
+      tx`Change at least one value, or close the dialog.`,
+    );
+  }
+  return {
+    action: 'project.technology',
+    target: {},
+    old: (existing ?? null) as unknown as JsonValue,
+    new: next as unknown as JsonValue,
+    reason,
+  };
+}
+
+/** The technology an entry of the library changed, by ID. */
+export function technologyIdOf(e: Pick<AuditEntry, 'old' | 'new'>): string {
+  return ((e.new ?? e.old) as unknown as MethaneTechnology).id;
+}
+
 export function decisionDraft(state: ProjectState, d: Decision): AuditDraft {
   switch (d.kind) {
     case 'edit_cell':
@@ -784,6 +867,8 @@ export function decisionDraft(state: ProjectState, d: Decision): AuditDraft {
       return assignContractDraft(state, d);
     case 'place_dataset':
       return placeDraft(state, d);
+    case 'set_technology':
+      return technologyDraft(state, d);
     case 'revert':
       return revertDraft(state, d);
   }

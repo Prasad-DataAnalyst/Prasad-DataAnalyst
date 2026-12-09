@@ -40,7 +40,7 @@ test('every message of the frame and the views goes through the translation, the
 
   // The menu bar, every menu, the toolbar, the dock headings and the status bar.
   expect(await untranslated(page.locator('[data-menu]'))).toEqual([]);
-  for (const menu of ['file', 'edit', 'view', 'data', 'review', 'help']) {
+  for (const menu of ['file', 'edit', 'view', 'data', 'review', 'methane', 'help']) {
     await page.locator(`[data-menu="${menu}"]`).click();
     expect(await untranslated(page.locator('[role="menu"] [data-command] > span')), menu).toEqual([]);
     await page.keyboard.press('Escape');

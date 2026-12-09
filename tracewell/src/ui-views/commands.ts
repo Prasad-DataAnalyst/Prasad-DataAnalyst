@@ -7,7 +7,8 @@ import { activeDataset, msg, roleOf, t, type Command, type CommandContext, type 
 import { canRedo, heldRedo, newestSeq, redoAction } from './redo';
 import { addPendingImport, openDialog, views } from './store';
 
-const ACCEPT = '.csv,.tsv,.txt,.xlsx,.xls,.geojson,.json,.jsonl,.ndjson,.parquet,.fgb,.kml,.kmz,.zip,.shp,.gpkg,.tif,.tiff';
+const ACCEPT =
+  '.csv,.tsv,.txt,.xlsx,.xls,.geojson,.json,.jsonl,.ndjson,.parquet,.fgb,.kml,.kmz,.zip,.shp,.gpkg,.tif,.tiff';
 const TWP_TYPE = 'application/vnd.tracewell.project+zip';
 const REVERTIBLE = new Set([
   'cell.edit',
@@ -182,6 +183,15 @@ export function defaultCommands(): Command[] {
         const id = activeDataset(ctx.store);
         if (id !== null) openDialog({ kind: 'signoff', datasetId: id });
       },
+    },
+
+    // Methane (R1, FR-MET-01)
+    {
+      id: 'methane.technologies',
+      label: msg('Technology library…'),
+      menu: 'methane',
+      enabled: hasProject,
+      run: () => openDialog({ kind: 'technologies' }),
     },
 
     // Edit

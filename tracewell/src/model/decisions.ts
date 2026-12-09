@@ -3,6 +3,7 @@
  * applied by the same reducer that replays the log (SAD section 8.1).
  */
 import type { Conventions } from './conventions';
+import type { MethaneTechnology } from './methane';
 import type { AuditSeq, BBox, ColumnId, DatasetId, IssueId, JsonValue, RowId } from './ids';
 import type { SignOffStatus } from './review';
 import type { CellValue } from './values';
@@ -69,7 +70,13 @@ export type Decision =
    */
   | { kind: 'place_dataset'; datasetId: DatasetId; site: string | null; asset: string | null; reason: string }
   /**
+   * Adds technology `id` to the project's methane technology library, or sets it, as `technology`
+   * (whose ID must be `id`); null removes it (FR-MET-01, protocol 0.25).
+   */
+  | { kind: 'set_technology'; id: string; technology: MethaneTechnology | null; reason: string }
+  /**
    * Allowed targets: cell.edit, issue.accept, rows.exclude, step.apply, detection.override,
-   * project.area, project.conventions, contract.set, dataset.contract, dataset.place.
+   * project.area, project.conventions, contract.set, dataset.contract, dataset.place,
+   * project.technology.
    */
   | { kind: 'revert'; seq: AuditSeq; reason: string };

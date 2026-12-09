@@ -48,6 +48,7 @@ mod json;
 mod kml;
 mod kml_import;
 mod memory;
+mod methane;
 mod overrides;
 mod parquet;
 mod parse;

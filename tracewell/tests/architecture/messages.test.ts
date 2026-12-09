@@ -1,9 +1,9 @@
 /**
  * The interface's messages (UI-09, SAD decision D-29): every message the code passes to t() or
- * msg(), every message the engines write with tx, every text of a built-in rule pack and every
- * quantity's name, is in the message format and in the translators' template, every menu and
- * command name is marked for translation, and every translation keeps the placeholders of its
- * English.
+ * msg(), every message the engines write with tx, every text of a built-in rule pack, every
+ * quantity's name and every name and note of the methane technology library, is in the message
+ * format and in the translators' template, every menu and command name is marked for
+ * translation, and every translation keeps the placeholders of its English.
  */
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -65,6 +65,19 @@ describe('the interface messages', () => {
     const labels = Object.values(table.quantities).map((q) => q.label);
     expect(labels.filter((l) => !messages.has(l))).toEqual([]);
     expect(messages.get('standard volume flow rate')).toEqual([`src/units/${tables[0] ?? ''}`]);
+  });
+
+  it('include the names and notes of the built-in methane technology library, which the dialog shows', () => {
+    const files = readdirSync(`${ROOT}src/methane`).filter((f) => /^technologies-.*\.json$/.test(f));
+    expect(files).toHaveLength(1);
+    const library = JSON.parse(readFileSync(`${ROOT}src/methane/${files[0] ?? ''}`, 'utf8')) as {
+      technologies: { name: string; note: string; references: string[] }[];
+    };
+    const texts = library.technologies.flatMap((t) => [t.name, t.note]);
+    expect(texts.filter((m) => !messages.has(m))).toEqual([]);
+    expect(messages.get('Aerial gas-mapping LiDAR')).toEqual([`src/methane/${files[0] ?? ''}`]);
+    // References are citations, kept as published.
+    expect(library.technologies.flatMap((t) => t.references).filter((r) => messages.has(r))).toEqual([]);
   });
 
   it('include every menu and command name, translated where the menus and the palette show them', () => {

@@ -24,6 +24,16 @@ import type { ImportNoteCode } from './formats';
 import type { BBox, JsonValue } from './ids';
 import { isJsonValue, MAX_JSON_DEPTH, withinDepth } from './json';
 import { members } from './literals';
+import {
+  SPATIAL_SCALES,
+  TECHNOLOGY_ID,
+  TECHNOLOGY_PLATFORMS,
+  TEMPORAL_COVERAGES,
+  type MethaneTechnology,
+  type SpatialScale,
+  type TechnologyPlatform,
+  type TemporalCoverage,
+} from './methane';
 import type { ProjectManifest } from './project';
 import type { CheckSpec, RuleCategory, RulePack, Severity } from './rules';
 import type { ColumnRole, DateFormat, QuantityKind, SourceFormat, TimezoneMode } from './schema';
@@ -166,6 +176,7 @@ const AUDIT_ACTIONS = members<AuditAction>()([
   'contract.set',
   'dataset.contract',
   'dataset.place',
+  'project.technology',
   'rulepack.install',
   'dataset.signoff',
   'export.create',
@@ -317,6 +328,22 @@ const conventions: z.ZodType<Conventions> = z.strictObject({
         .refine((s) => s.trim() !== '', 'Expected the source of the factor.'),
     })
     .nullable(),
+});
+
+// ---------------------------------------------------------------------------------------------
+// Methane technologies (the engines check them further: technologyProblem)
+
+const methaneTechnology: z.ZodType<MethaneTechnology> = z.strictObject({
+  id: z.string().regex(TECHNOLOGY_ID, 'Expected 1 to 40 lowercase letters, digits and hyphens.'),
+  name: z.string().min(1),
+  platform: z.enum(TECHNOLOGY_PLATFORMS as [TechnologyPlatform, ...TechnologyPlatform[]]),
+  temporalCoverage: z.enum(TEMPORAL_COVERAGES as [TemporalCoverage, ...TemporalCoverage[]]),
+  scale: z.enum(SPATIAL_SCALES as [SpatialScale, ...SpatialScale[]]),
+  detectionThreshold: z.strictObject({ low: z.number().positive(), high: z.number().positive() }).nullable(),
+  quantificationUncertainty: z.number().positive().nullable(),
+  siteLevel: z.boolean(),
+  references: z.array(z.string()),
+  note: z.string(),
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -605,6 +632,12 @@ const decision = z.discriminatedUnion('kind', [
     datasetId,
     site: z.string().nullable(),
     asset: z.string().nullable(),
+    reason: z.string(),
+  }),
+  z.strictObject({
+    kind: z.literal('set_technology'),
+    id: z.string(),
+    technology: methaneTechnology.nullable(),
     reason: z.string(),
   }),
   z.strictObject({ kind: z.literal('revert'), seq: auditSeq, reason: z.string() }),

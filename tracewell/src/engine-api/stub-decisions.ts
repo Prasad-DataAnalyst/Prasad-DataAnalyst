@@ -116,6 +116,11 @@ export function decide(project: StubProject, input: unknown): Applied {
         tx`The stub engine does not keep sites and assets.`,
         tx`Use the Lite or the desktop engine to place datasets at sites and assets.`,
       );
+    case 'set_technology':
+      throw invalid(
+        tx`The stub engine does not keep a technology library.`,
+        tx`Use the Lite or the desktop engine to edit the technology library.`,
+      );
     case 'revert':
       return revert(project, d);
   }

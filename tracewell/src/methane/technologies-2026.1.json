@@ -1,0 +1,66 @@
+{
+  "format": "tracewell-methane-technologies",
+  "version": "2026.1",
+  "basis": "Detection thresholds are methane rates in kg/h at 90% probability of detection, as the references state them; quantification uncertainty is the relative uncertainty of one quantified rate, plus or minus percent at 95% confidence. Check each value against your provider's tested performance before you rely on it.",
+  "technologies": [
+    {
+      "id": "continuous-point-sensors",
+      "name": "Continuous monitoring, fixed point sensors",
+      "platform": "fixed",
+      "temporalCoverage": "continuous",
+      "scale": "site",
+      "detectionThreshold": { "low": 0.5, "high": 6.8 },
+      "quantificationUncertainty": null,
+      "siteLevel": true,
+      "references": [
+        "Ilonze et al. (2024), Environmental Science & Technology, single-blind controlled testing of continuous monitoring solutions: four of nine solutions reached a 90% detection limit within the tested range, from 3.9 to 6.2 kg/h.",
+        "Cheptonui, Emerson and Ilonze (2024), ChemRxiv preprint, the same protocol repeated: six of thirteen solutions reached a 90% detection limit, from 0.5 to 6.8 kg/h."
+      ],
+      "note": "Detection limits depend on the solution, where its sensors stand and the wind. No quantification uncertainty is set: in Ilonze et al. (2024) three solutions had more than 80% of their estimates within a factor of 3 of the release rate, which is not a 95% range. Enter your solution's tested 95% uncertainty."
+    },
+    {
+      "id": "aerial-lidar",
+      "name": "Aerial gas-mapping LiDAR",
+      "platform": "aircraft",
+      "temporalCoverage": "snapshot",
+      "scale": "source",
+      "detectionThreshold": { "low": 1, "high": 3 },
+      "quantificationUncertainty": 87,
+      "siteLevel": true,
+      "references": [
+        "Bell et al. (2022), Elementa: Science of the Anthropocene, single-blind test of 650 aircraft passes: the provider states a production-sector sensitivity of 3 kg/h at 90% probability of detection; for 95% of the releases above it, single estimates were within -64% to +87% of the metered rate.",
+        "US Environmental Protection Agency (January 2025), approval of the provider's alternative test method: a 90% probability of detecting 1 to 2 kg/h, depending on flight altitude."
+      ],
+      "note": "The quantification uncertainty is the larger side of the published 95% range. Snapshot surveys need operating data to be annualised."
+    },
+    {
+      "id": "satellite-point-source",
+      "name": "Satellite, targeted point-source imager",
+      "platform": "satellite",
+      "temporalCoverage": "snapshot",
+      "scale": "site",
+      "detectionThreshold": { "low": 100, "high": 200 },
+      "quantificationUncertainty": null,
+      "siteLevel": false,
+      "references": [
+        "Sherwin et al. (2023), Scientific Reports, single-blind validation of space-based detection and quantification: targeted instruments claim detection as low as 0.1 t/h, one quantified a 0.20 t/h release to within 13%, and about three quarters of all estimates were within 50% of the metered rate.",
+        "Sherwin et al. (2024), Atmospheric Measurement Techniques, single-blind test of nine satellite systems with releases of 0.03 to 1.6 t/h."
+      ],
+      "note": "The range runs from the claimed minimum to the smallest release a targeted instrument quantified in the 2023 test. Not a site-level method unless you set it: the OGMP 2.0 reconciliation guidance accepts satellite data as site-level measurement only where its resolution and detection limit are sufficient. Its detections can still start an investigation."
+    },
+    {
+      "id": "satellite-multispectral",
+      "name": "Satellite, wide-area multispectral imager",
+      "platform": "satellite",
+      "temporalCoverage": "snapshot",
+      "scale": "site",
+      "detectionThreshold": { "low": 1000, "high": 3000 },
+      "quantificationUncertainty": null,
+      "siteLevel": false,
+      "references": [
+        "Sherwin et al. (2023), Scientific Reports, single-blind validation of space-based detection and quantification: these imagers advertise minimum detection limits of about 1 to 3 t/h, and Sentinel-2 and Landsat 8 detected releases as small as 1.4 t/h."
+      ],
+      "note": "Not a site-level method unless you set it, for the reason given for targeted imagers. Its detections can still start an investigation."
+    }
+  ]
+}

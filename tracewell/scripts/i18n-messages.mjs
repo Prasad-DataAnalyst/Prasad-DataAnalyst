@@ -3,8 +3,10 @@
  * The interface's messages for translators (UI-09, SAD decision D-29): every message written as a
  * literal in a call to t() or msg() in the interface's code, every message the engines write with
  * tx (the TypeScript engine's tx`…` and the native engine's tx!(…)), the texts of the built-in
- * rule packs' rules, which the engines give with every issue, and the quantities' names, which the
- * engines' unit messages hold as parts. `node scripts/i18n-messages.mjs --write`
+ * rule packs' rules, which the engines give with every issue, the quantities' names, which the
+ * engines' unit messages hold as parts, and the names and notes of the built-in methane
+ * technology library, which the interface shows until a project changes them.
+ * `node scripts/i18n-messages.mjs --write`
  * (npm run i18n:template) writes them, sorted, to src/ui-shell/locales/template.json, from which a
  * translation starts; a unit test fails when the template is not current.
  */
@@ -22,6 +24,8 @@ export const RUST_ROOT = 'crates/tracewell-engine/src';
 export const PACK_ROOT = 'src/rules/packs';
 /** The unit registry's folder, whose quantity table (quantities-<version>.json) both engines read. */
 export const UNITS_ROOT = 'src/units';
+/** The methane module's folder, whose technology library (technologies-<version>.json) both engines read. */
+export const METHANE_ROOT = 'src/methane';
 export const TEMPLATE = 'src/ui-shell/locales/template.json';
 
 const SKIP = /\.test\.tsx?$|[/\\]i18n\.ts$/;
@@ -153,6 +157,17 @@ function quantityTexts(file) {
 }
 
 /**
+ * The names and notes of the built-in methane technology library's technologies.
+ * @param {string} file
+ * @returns {string[]}
+ */
+function technologyTexts(file) {
+  /** @type {{ technologies: { name: string; note: string }[] }} */
+  const library = JSON.parse(readFileSync(file, 'utf8'));
+  return library.technologies.flatMap((t) => [t.name, t.note]);
+}
+
+/**
  * The texts of a built-in rule pack's rules, as the engines give them with an issue: each rule's
  * title, message, explanation and source.
  * @param {string} file
@@ -165,8 +180,8 @@ function packTexts(file) {
 }
 
 /**
- * The engines' messages, written with tx or held in a built-in rule pack or the quantity table,
- * and the files that hold them.
+ * The engines' messages, written with tx or held in a built-in rule pack, the quantity table or
+ * the methane technology library, and the files that hold them.
  * @param {string} root
  * @returns {Map<string, string[]>}
  */
@@ -199,6 +214,14 @@ export function extractEngineMessages(root) {
   if (existsSync(packs)) {
     for (const entry of readdirSync(packs).sort()) {
       if (entry.endsWith('.json')) for (const m of packTexts(join(packs, entry))) add(m, join(packs, entry));
+    }
+  }
+  const methane = join(root, METHANE_ROOT);
+  if (existsSync(methane)) {
+    for (const entry of readdirSync(methane).sort()) {
+      if (/^technologies-.*\.json$/.test(entry)) {
+        for (const m of technologyTexts(join(methane, entry))) add(m, join(methane, entry));
+      }
     }
   }
   const units = join(root, UNITS_ROOT);

@@ -18,6 +18,7 @@ export type * from './dto';
 export type * from './templates';
 export type * from './recipes';
 export type * from './compare';
+export type * from './methane';
 export { MAX_COMPARE_ROWS, MAX_DIFFERENCES, ROW_COUNT_COLUMN } from './compare';
 export { MAX_CALCULATION_OPS, MAX_JOIN_ROWS, MAX_RESAMPLE_ROWS } from './steps';
 export type { Operation, SignOff, SignOffStatus } from './review';
@@ -88,6 +89,23 @@ export {
   referenceTemperatureText,
   standardConditionsText,
 } from './conventions';
+
+export {
+  MAX_DETECTION_THRESHOLD,
+  MAX_QUANTIFICATION_UNCERTAINTY,
+  MAX_TECHNOLOGIES,
+  MAX_TECHNOLOGY_NAME,
+  MAX_TECHNOLOGY_NOTE,
+  MAX_TECHNOLOGY_REFERENCE,
+  MAX_TECHNOLOGY_REFERENCES,
+  SPATIAL_SCALES,
+  TECHNOLOGY_ID,
+  TECHNOLOGY_PLATFORMS,
+  TEMPORAL_COVERAGES,
+  putTechnology,
+  recordedTechnology,
+  technologyProblem,
+} from './methane';
 
 export { schemas } from './schemas';
 

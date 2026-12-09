@@ -1,6 +1,7 @@
 /** Project vocabulary: the `.twp` manifest (SAD section 11) and the summaries the UI shows. */
 import type { Contract, Conventions } from './conventions';
 import type { ExportRecord, OriginalFileInfo } from './export';
+import type { MethaneSummary } from './methane';
 import type { SignOff } from './review';
 import type { AuditSeq, BBox, DatasetId, IsoUtc, ProjectId, Sha256Hex, UserProfile } from './ids';
 import type { InstalledRulePack, RulePackRef } from './rules';
@@ -119,6 +120,8 @@ export interface ProjectSummary {
   contracts: Contract[];
   /** Rule-packs installed from signed files, in the order they were installed; checks run them after the built-in packs. */
   installedPacks: InstalledRulePack[];
+  /** The methane technology library: the built-in one and the project's, as edited (FR-MET-01, protocol 0.25). */
+  methane: MethaneSummary;
   readOnly: boolean;
   dirty: boolean;
   lastSavedAt: IsoUtc | null;

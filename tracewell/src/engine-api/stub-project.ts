@@ -338,6 +338,8 @@ export class StubProject {
       conventions: structuredClone(this.conventions),
       contracts: [],
       installedPacks: [],
+      // The stub keeps no technology library (it refuses set_technology).
+      methane: { library: { version: '', sha256: '', technologies: [] }, technologies: [] },
       readOnly: this.readOnly,
       dirty: this.dirty,
       lastSavedAt: this.lastSavedAt,

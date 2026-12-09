@@ -62,7 +62,7 @@ import type {
 } from '@tw/model';
 
 /** Semantic version of this protocol; a major mismatch between UI and engine is refused (SAD section 4.2). */
-export const PROTOCOL_VERSION = '0.24.0';
+export const PROTOCOL_VERSION = '0.25.0';
 
 /** What an engine is and can do; the UI adapts to the capabilities rather than assuming them. */
 export interface EngineInfo {
@@ -121,6 +121,7 @@ export interface EngineApi {
   listOccurrences(issueId: IssueId, p: PageRequest): Promise<Page<IssueOccurrence>>;
   /** The data health score of a dataset (FR-VAL-05). Protocol 0.3. */
   getHealth(datasetId: DatasetId): Promise<DatasetHealth>;
+  /** The `set_technology` decision and `ProjectSummary.methane`, the methane technology library, are protocol 0.25. */
   decide(d: Decision): Promise<AuditEntry[]>;
   /**
    * Installs a signed rule-pack file (.twrules) into the project, as the policy allows (FR-RUL-02).

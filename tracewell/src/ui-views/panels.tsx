@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import type { EngineClient } from '@tw/engine-api';
 import { isPausable, type AuditAction, type AuditEntry, type JobId, type JsonValue } from '@tw/model';
-import { engineText, msg, useT, useWorkbench, type TrackedJob, type Translate } from '@tw/ui-shell';
+import { engineText, formatList, msg, useT, useWorkbench, type TrackedJob, type Translate } from '@tw/ui-shell';
 import { ErrorNote, Progress } from './common';
 import { attempt, useEngineQuery, useProject } from './hooks';
 import { TID } from './testids';
@@ -28,6 +28,7 @@ const ACTION_TEXT: Record<AuditAction, string> = {
   'contract.set': msg('Contract set'),
   'dataset.contract': msg('Dataset placed under a contract'),
   'dataset.place': msg('Dataset placed at a site'),
+  'project.technology': msg('Technology library changed'),
   'rulepack.install': msg('Rule-pack installed'),
   'dataset.signoff': msg('Signed off'),
   'export.create': msg('Exported'),
@@ -56,7 +57,40 @@ function short(v: JsonValue | undefined, t: Translate): string {
   return text.length > 60 ? `${text.slice(0, 57)}…` : text;
 }
 
+/** The members of a technology the log names when a library change alters them (FR-MET-01). */
+const TECHNOLOGY_MEMBER_TEXT: Readonly<Record<string, string>> = {
+  name: msg('name'),
+  platform: msg('platform'),
+  temporalCoverage: msg('coverage in time'),
+  scale: msg('what it sees'),
+  detectionThreshold: msg('detection threshold'),
+  quantificationUncertainty: msg('quantification uncertainty'),
+  siteLevel: msg('site-level setting'),
+  references: msg('references'),
+  note: msg('note'),
+};
+
+function technologyOf(v: JsonValue | undefined): Readonly<Record<string, JsonValue>> | null {
+  return typeof v === 'object' && v !== null && !Array.isArray(v) ? v : null;
+}
+
+/** A technology library change: the technology added or removed, or the members it changed. */
+function technologyChange(e: AuditEntry, t: Translate): string {
+  const before = technologyOf(e.old);
+  const after = technologyOf(e.new);
+  if (before === null) return t('added');
+  if (after === null) return t('removed');
+  const changed = Object.keys(TECHNOLOGY_MEMBER_TEXT).filter(
+    (k) => JSON.stringify(before[k] ?? null) !== JSON.stringify(after[k] ?? null),
+  );
+  return formatList(changed.map((k) => t(TECHNOLOGY_MEMBER_TEXT[k] ?? k)));
+}
+
 function target(e: AuditEntry, t: Translate): string {
+  if (e.action === 'project.technology') {
+    const id = (technologyOf(e.new) ?? technologyOf(e.old))?.['id'];
+    return typeof id === 'string' ? id : '';
+  }
   const at = e.target;
   const parts = [
     at.datasetId,
@@ -84,6 +118,7 @@ function change(e: AuditEntry, t: Translate): string {
     const count = (e.payload as { assumptions?: unknown[] } | undefined)?.assumptions?.length ?? 0;
     return t('{count, plural, one {# assumption} other {# assumptions}}', { count });
   }
+  if (e.action === 'project.technology') return technologyChange(e, t);
   if (e.old === undefined && e.new === undefined) return '';
   return e.old === undefined ? short(e.new, t) : `${short(e.old, t)} → ${short(e.new, t)}`;
 }

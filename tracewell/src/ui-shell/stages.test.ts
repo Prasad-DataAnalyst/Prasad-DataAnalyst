@@ -32,6 +32,7 @@ function project(over: Partial<ProjectSummary> = {}): ProjectSummary {
     conventions: NO_CONVENTIONS,
     contracts: [],
     installedPacks: [],
+    methane: { library: { version: '2026.1', sha256: 'c'.repeat(64), technologies: [] }, technologies: [] },
     readOnly: false,
     dirty: false,
     lastSavedAt: null,

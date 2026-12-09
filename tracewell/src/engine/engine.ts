@@ -103,6 +103,7 @@ import {
   type Msg,
 } from '@tw/model';
 import { supportedCrs } from '@tw/geo';
+import { TECHNOLOGY_LIBRARY } from '@tw/methane';
 import { suggestedFileName } from '@tw/project';
 import { BUILTIN_PACK_JSON, GENERIC_DQ, SYSTEM_RULES, rulePackRef, verifyRulePackFile } from '@tw/rules';
 import {
@@ -261,6 +262,7 @@ const DECISION_OPERATIONS: Readonly<Record<Decision['kind'], Operation>> = {
   set_contract: 'set_contract',
   assign_contract: 'assign_contract',
   place_dataset: 'place_dataset',
+  set_technology: 'set_technology',
   revert: 'revert',
 };
 
@@ -1507,6 +1509,10 @@ export class LocalEngine implements EngineImpl {
       conventions: structuredClone(state.conventions),
       contracts: structuredClone(state.contracts),
       installedPacks: state.installedPacks.map((i) => ({ ...i.info })),
+      methane: {
+        library: structuredClone(TECHNOLOGY_LIBRARY) as ProjectSummary['methane']['library'],
+        technologies: structuredClone(state.technologies),
+      },
       readOnly: state.readOnly,
       dirty: head.seq > 0 && state.lastSavedSeq !== head.seq,
       lastSavedAt: state.lastSavedAt,
