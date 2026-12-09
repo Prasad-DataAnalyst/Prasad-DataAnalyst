@@ -76,6 +76,16 @@ test('roles given with a reason, the sites and sources they name, conflicts open
     'Asset',
     'Source',
   ]);
+  // The rate is the column in a mass rate unit; an uncertainty needs a rate; an inventory has no time.
+  const rate = await app.columnId('Emission rate');
+  await expect(dialog.getByTestId('tw-methane-role-rate')).toHaveValue(rate);
+  await expect(dialog.getByTestId('tw-methane-role-rate').locator('option')).toHaveText(['None', 'Emission rate']);
+  await expect(dialog.getByTestId('tw-methane-role-uncertainty')).toBeEnabled();
+  await expect(dialog.getByTestId('tw-methane-role-time')).toHaveCount(0);
+  await expect(dialog.getByTestId('tw-methane-role-hours')).toHaveCount(0);
+  await dialog.getByTestId('tw-methane-role-rate').selectOption('');
+  await expect(dialog.getByTestId('tw-methane-role-uncertainty')).toBeDisabled();
+  await dialog.getByTestId('tw-methane-role-rate').selectOption(rate);
   await dialog.getByTestId('tw-dialog-apply').click();
   await app.giveReason('Per the operator inventory');
   await expect(dialog).toBeHidden();
@@ -92,6 +102,8 @@ test('roles given with a reason, the sites and sources they name, conflicts open
   await app.menu('Methane', 'Dataset role…');
   await dialog.getByTestId('tw-methane-role-kind').selectOption('measurements');
   await expect(dialog.getByTestId('tw-methane-role-asset')).toHaveValue('');
+  await expect(dialog.getByTestId('tw-methane-role-rate')).toHaveValue(await app.columnId('Rate'));
+  await expect(dialog.getByTestId('tw-methane-role-time')).toHaveValue(await app.columnId('Detected at'));
   await dialog.getByTestId('tw-dialog-apply').click();
   await app.giveReason('Aerial survey of March 2026');
   await expect(dialog.getByRole('alert')).toContainText('Measurements need the technology they come from.');

@@ -243,29 +243,60 @@ export function putTechnology(
 
 /**
  * What a dataset is to a methane reconciliation: a source-level inventory, the locations of sites,
- * assets and sources, or measurements (a campaign's results, a monitor's readings, satellite
- * detections).
+ * assets and sources, measurements (a campaign's results, a monitor's readings, satellite
+ * detections), or operating data (the hours each site operated).
  */
-export type MethaneRoleKind = 'inventory' | 'locations' | 'measurements';
+export type MethaneRoleKind = 'inventory' | 'locations' | 'measurements' | 'operations';
 
-export const METHANE_ROLE_KINDS: readonly MethaneRoleKind[] = Object.freeze(['inventory', 'locations', 'measurements']);
+export const METHANE_ROLE_KINDS: readonly MethaneRoleKind[] = Object.freeze([
+  'inventory',
+  'locations',
+  'measurements',
+  'operations',
+]);
 
 /**
- * A dataset's methane role and the columns, of its own, that name each row's site, asset and
- * source. An inventory names a site and a source on every row and locations a site; measurements
- * come from one technology of the project's library and may name any of the three. An asset is
- * always at a site, and a source is known by its site and its name.
+ * A dataset's methane role and the columns, of its own, that each part of it reads. An inventory
+ * names a site and a source on every row, and may give each source's emission rate and its
+ * uncertainty; locations name a site; measurements come from one technology of the project's
+ * library, may name any of the three levels, and may give each measurement's rate, uncertainty and
+ * time; operating data name a site and give its operating hours, and may say the day they are for.
+ * An asset is always at a site, and a source is known by its site and its name.
  */
 export interface MethaneRole {
   kind: MethaneRoleKind;
   site: ColumnId | null;
   asset: ColumnId | null;
   source: ColumnId | null;
-  /** The technology the measurements come from; null for an inventory and for locations. */
+  /**
+   * The emission rate: a mass per unit of time (kg/h, t/d…), or for an inventory also a mass, the
+   * emission over the reconciliation's period. Inventories and measurements only.
+   */
+  rate: ColumnId | null;
+  /** The uncertainty of each rate, plus or minus percent at 95% confidence; only with a rate. */
+  uncertainty: ColumnId | null;
+  /** When each measurement was made, or the day operating hours are for: dates or date-times. */
+  time: ColumnId | null;
+  /** Operating data: the hours each row says a site operated (in hours when the column has no unit). */
+  hours: ColumnId | null;
+  /** The technology the measurements come from; null for every other role. */
   technology: string | null;
 }
 
-const ROLE_KEYS = ['kind', 'site', 'asset', 'source', 'technology'];
+/** A role's columns, in the order the engines check them. */
+export const METHANE_ROLE_COLUMNS = Object.freeze([
+  'site',
+  'asset',
+  'source',
+  'rate',
+  'uncertainty',
+  'time',
+  'hours',
+] as const);
+
+export type MethaneRoleColumn = (typeof METHANE_ROLE_COLUMNS)[number];
+
+const ROLE_KEYS = ['kind', ...METHANE_ROLE_COLUMNS, 'technology'];
 
 /**
  * Why a value is not a methane role in its shape, or null when it is one. Whether the dataset has
@@ -276,12 +307,16 @@ export function methaneRoleProblem(v: unknown): Msg | null {
   const keys = keysProblem(v, ROLE_KEYS, 'role');
   if (keys !== null) return keys;
   if (!METHANE_ROLE_KINDS.includes(v['kind'] as MethaneRoleKind)) {
-    return tx`the kind is not inventory, locations or measurements`;
+    return tx`the kind is not inventory, locations, measurements or operations`;
   }
   const isColumn = (c: unknown) => c === null || (typeof c === 'string' && c !== '');
   if (!isColumn(v['site'])) return tx`the site column is not a column ID or null`;
   if (!isColumn(v['asset'])) return tx`the asset column is not a column ID or null`;
   if (!isColumn(v['source'])) return tx`the source column is not a column ID or null`;
+  if (!isColumn(v['rate'])) return tx`the rate column is not a column ID or null`;
+  if (!isColumn(v['uncertainty'])) return tx`the uncertainty column is not a column ID or null`;
+  if (!isColumn(v['time'])) return tx`the time column is not a column ID or null`;
+  if (!isColumn(v['hours'])) return tx`the hours column is not a column ID or null`;
   const t = v['technology'];
   if (t !== null && (typeof t !== 'string' || !TECHNOLOGY_ID.test(t))) {
     return tx`the technology is not a technology ID or null`;
@@ -291,7 +326,41 @@ export function methaneRoleProblem(v: unknown): Msg | null {
 
 /** A valid role as a project records it, its members in their order. */
 export function recordedRole(r: MethaneRole): MethaneRole {
-  return { kind: r.kind, site: r.site, asset: r.asset, source: r.source, technology: r.technology };
+  return {
+    kind: r.kind,
+    site: r.site,
+    asset: r.asset,
+    source: r.source,
+    rate: r.rate,
+    uncertainty: r.uncertainty,
+    time: r.time,
+    hours: r.hours,
+    technology: r.technology,
+  };
+}
+
+/**
+ * The role a `dataset.methane` entry recorded, or null for none. Entries of protocol 0.26 have no
+ * rate, uncertainty, time or hours columns, so those read as null.
+ */
+export function roleOfEntry(v: unknown): MethaneRole | null {
+  if (!isRecord(v)) return null;
+  const column = (k: string): ColumnId | null => {
+    const c = v[k];
+    return typeof c === 'string' ? c : null;
+  };
+  const technology = v['technology'];
+  return {
+    kind: v['kind'] as MethaneRoleKind,
+    site: column('site'),
+    asset: column('asset'),
+    source: column('source'),
+    rate: column('rate'),
+    uncertainty: column('uncertainty'),
+    time: column('time'),
+    hours: column('hours'),
+    technology: typeof technology === 'string' ? technology : null,
+  };
 }
 
 /** A level of the hierarchy. */
@@ -326,11 +395,11 @@ export interface HierarchySite {
 /**
  * How datasets disagree about the hierarchy, in the order they are listed:
  * - `missing-name`: rows that leave empty a name their role needs (an inventory's site and source,
- *   a location's site), or that name an asset or a source without its site;
+ *   the site of locations and of operating data), or that name an asset or a source without its site;
  * - `two-assets`: a source whose rows put it under two or more assets of its site;
  * - `similar-names`: names at one level, and at one site, that differ only in letter case or spacing;
- * - `not-in-inventory`: a site, or an asset or a source of an inventory's site, that locations or
- *   measurements name and no inventory does (when the project has an inventory);
+ * - `not-in-inventory`: a site, or an asset or a source of an inventory's site, that locations,
+ *   measurements or operating data name and no inventory does (when the project has an inventory);
  * - `not-located`: a site, asset or source of an inventory that no locations dataset names (when
  *   the project has locations that name that level).
  */

@@ -102,7 +102,10 @@ export interface DatasetSummary {
   contract: string | null;
   /** Where the dataset sits in the project tree (FR-PRJ-05); null when at no site (protocol 0.19). */
   place: DatasetPlace | null;
-  /** What the dataset is to a methane reconciliation, and its columns that name sites, assets and sources (FR-MET-02, protocol 0.26). */
+  /**
+   * What the dataset is to a methane reconciliation, and the columns each part of its role reads
+   * (FR-MET-02, protocol 0.26; rates, uncertainties, times, operating hours and operating data 0.27).
+   */
   methaneRole: MethaneRole | null;
 }
 

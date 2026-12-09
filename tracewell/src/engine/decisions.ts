@@ -15,8 +15,10 @@ import {
   signOffsOf,
   canonicalJson,
   conventionsProblem,
+  METHANE_ROLE_COLUMNS,
   methaneRoleProblem,
   recordedRole,
+  roleOfEntry,
   recordedTechnology,
   technologyProblem,
   isDateCell,
@@ -26,12 +28,14 @@ import {
   type AuditEntry,
   type BBox,
   type CellValue,
+  type ColumnPlan,
   type Conventions,
   type DatasetPlace,
   type Decision,
   type JsonValue,
   type LogicalType,
   type MethaneRole,
+  type MethaneRoleColumn,
   type MethaneTechnology,
   type Msg,
   type OverridableProperty,
@@ -777,14 +781,15 @@ function requireRevertible(state: ProjectState, target: AuditEntry): void {
       return;
     }
     case 'dataset.methane': {
-      if (canonicalJson(ds.methaneRole as unknown as JsonValue) !== canonicalJson(target.new ?? null)) {
+      const replaced = roleOfEntry(target.new ?? null) as unknown as JsonValue;
+      if (canonicalJson(ds.methaneRole as unknown as JsonValue) !== canonicalJson(replaced)) {
         throw new EngineError(
           'INVALID_INPUT',
           tx`A later change replaced the methane role entry ${target.seq} gave dataset ${ds.id}.`,
           tx`Revert the later change first, or set the role again.`,
         );
       }
-      const old = target.old as unknown as MethaneRole | null;
+      const old = roleOfEntry(target.old ?? null);
       if (old === null) return;
       if (old.technology !== null && !state.technologies.some((t) => t.id === old.technology)) {
         throw new EngineError(
@@ -793,7 +798,8 @@ function requireRevertible(state: ProjectState, target: AuditEntry): void {
           tx`Add the technology again first, or choose another entry.`,
         );
       }
-      for (const column of [old.site, old.asset, old.source]) {
+      for (const part of METHANE_ROLE_COLUMNS) {
+        const column = old[part];
         if (column !== null && !ds.spec.columns.some((c) => c.id === column)) {
           throw new EngineError(
             'INVALID_INPUT',
@@ -900,9 +906,219 @@ function requireTechnologyUnused(state: ProjectState, id: string): void {
   }
 }
 
-const ROLE_FIX = tx`Choose a role, the columns that name sites, assets and sources, and for measurements their technology.`;
+const ROLE_FIX = tx`Choose a role and its columns, and for measurements their technology.`;
 
-/** Gives a dataset a methane role, with the columns that name its sites, assets and sources (FR-MET-02). */
+/** Refuses a role whose kind needs a column it lacks, or names a column or technology the kind has none of. */
+function requireRoleShape(role: MethaneRole): void {
+  const invalid = (message: Msg, fix: Msg) => new EngineError('INVALID_INPUT', message, fix);
+  const { kind } = role;
+  if (kind === 'inventory' && role.site === null) {
+    throw invalid(tx`An inventory needs the column that names each row's site.`, tx`Choose the site column.`);
+  }
+  if (kind === 'inventory' && role.source === null) {
+    throw invalid(tx`An inventory needs the column that names each row's source.`, tx`Choose the source column.`);
+  }
+  if (kind === 'locations' && role.site === null) {
+    throw invalid(tx`Locations need the column that names each row's site.`, tx`Choose the site column.`);
+  }
+  if (kind === 'operations' && role.site === null) {
+    throw invalid(tx`Operating data need the column that names each row's site.`, tx`Choose the site column.`);
+  }
+  if (kind === 'operations' && role.hours === null) {
+    throw invalid(tx`Operating data need the column of operating hours.`, tx`Choose the column of operating hours.`);
+  }
+  if (role.site === null && role.asset !== null) {
+    throw invalid(
+      tx`An asset column is chosen, but no site column: an asset is always at a site.`,
+      tx`Choose the site column, or no asset column.`,
+    );
+  }
+  if (role.site === null && role.source !== null) {
+    throw invalid(
+      tx`A source column is chosen, but no site column: a source is known by its site and its name.`,
+      tx`Choose the site column, or no source column.`,
+    );
+  }
+  if (kind === 'operations' && (role.asset !== null || role.source !== null)) {
+    throw invalid(tx`Operating data name sites only.`, tx`Leave the asset and source columns unset.`);
+  }
+  if (kind === 'measurements' && role.technology === null) {
+    throw invalid(
+      tx`Measurements need the technology they come from.`,
+      tx`Choose a technology of the project's library.`,
+    );
+  }
+  if (kind === 'inventory' && role.technology !== null) {
+    throw invalid(
+      tx`An inventory has no technology: only measurements come from one.`,
+      tx`Leave the technology unset.`,
+    );
+  }
+  if (kind === 'locations' && role.technology !== null) {
+    throw invalid(tx`Locations have no technology: only measurements come from one.`, tx`Leave the technology unset.`);
+  }
+  if (kind === 'operations' && role.technology !== null) {
+    throw invalid(
+      tx`Operating data have no technology: only measurements come from one.`,
+      tx`Leave the technology unset.`,
+    );
+  }
+  const rated = role.rate !== null || role.uncertainty !== null;
+  if (kind === 'locations' && rated) {
+    throw invalid(
+      tx`Locations have no emission rate: only an inventory and measurements give one.`,
+      tx`Leave the rate and uncertainty columns unset.`,
+    );
+  }
+  if (kind === 'operations' && rated) {
+    throw invalid(
+      tx`Operating data have no emission rate: only an inventory and measurements give one.`,
+      tx`Leave the rate and uncertainty columns unset.`,
+    );
+  }
+  if (role.rate === null && role.uncertainty !== null) {
+    throw invalid(
+      tx`An uncertainty column is chosen, but no rate column: the uncertainty is the rate's.`,
+      tx`Choose the rate column, or no uncertainty column.`,
+    );
+  }
+  if (kind === 'inventory' && role.time !== null) {
+    throw invalid(
+      tx`An inventory has no time column: only measurements and operating data are dated.`,
+      tx`Leave the time column unset.`,
+    );
+  }
+  if (kind === 'locations' && role.time !== null) {
+    throw invalid(
+      tx`Locations have no time column: only measurements and operating data are dated.`,
+      tx`Leave the time column unset.`,
+    );
+  }
+  if (kind !== 'operations' && role.hours !== null) {
+    throw invalid(
+      tx`Only operating data have a column of operating hours.`,
+      tx`Leave the operating hours column unset.`,
+    );
+  }
+}
+
+/** Why a column does not fit the part of a role it is chosen for, or null when it does. */
+function rolePartProblem(kind: MethaneRole['kind'], part: MethaneRoleColumn, plan: ColumnPlan): EngineError | null {
+  const invalid = (message: Msg, fix: Msg) => new EngineError('INVALID_INPUT', message, fix);
+  const type = plan.type.value;
+  const unit = plan.unit.value;
+  const quantity = unit === null ? null : (getUnit(unit)?.quantity ?? null);
+  const numeric = type === 'integer' || type === 'number';
+  switch (part) {
+    case 'site':
+    case 'asset':
+    case 'source':
+      if (type === 'string' || type === 'integer') return null;
+      return invalid(
+        tx`Column ${plan.name} holds ${typeWord(type)} values; sites, assets and sources are named by text or whole numbers.`,
+        tx`Choose a column of text or whole numbers.`,
+      );
+    case 'rate':
+      if (!numeric) {
+        return invalid(
+          tx`Column ${plan.name} holds ${typeWord(type)} values; an emission rate is a number.`,
+          tx`Choose a column of numbers.`,
+        );
+      }
+      if (unit === null) {
+        return invalid(
+          tx`Column ${plan.name} has no unit; an emission rate needs one, such as kg/h.`,
+          tx`Set the column's unit, or choose another column.`,
+        );
+      }
+      if (kind === 'inventory' && quantity !== 'mass_rate' && quantity !== 'mass') {
+        return invalid(
+          tx`Column ${plan.name} is in ${unit}, which is neither a mass per unit of time nor a mass.`,
+          tx`Choose a column of emission rates, such as kg/h, or of emissions over the period, such as t.`,
+        );
+      }
+      if (kind !== 'inventory' && quantity !== 'mass_rate') {
+        return invalid(
+          tx`Column ${plan.name} is in ${unit}, which is not a mass per unit of time.`,
+          tx`Choose a column of emission rates, such as kg/h.`,
+        );
+      }
+      return null;
+    case 'uncertainty':
+      if (!numeric) {
+        return invalid(
+          tx`Column ${plan.name} holds ${typeWord(type)} values; an uncertainty is a number.`,
+          tx`Choose a column of numbers.`,
+        );
+      }
+      if (unit !== null && unit !== '%') {
+        return invalid(
+          tx`Column ${plan.name} is in ${unit}; an uncertainty is in percent.`,
+          tx`Choose a column in percent, or one with no unit.`,
+        );
+      }
+      return null;
+    case 'time':
+      if (type === 'date' || type === 'datetime') return null;
+      return invalid(
+        tx`Column ${plan.name} holds ${typeWord(type)} values; a time column holds dates or date-times.`,
+        tx`Choose a column of dates or date-times.`,
+      );
+    case 'hours':
+      if (!numeric) {
+        return invalid(
+          tx`Column ${plan.name} holds ${typeWord(type)} values; operating hours are a number.`,
+          tx`Choose a column of numbers.`,
+        );
+      }
+      if (unit !== null && quantity !== 'time') {
+        return invalid(
+          tx`Column ${plan.name} is in ${unit}, which is not a unit of time.`,
+          tx`Choose a column of hours, or one with no unit.`,
+        );
+      }
+      return null;
+  }
+}
+
+/**
+ * Why a role's columns do not fit the dataset, or null when they do: each must be a column read
+ * from the file, of the type (and for a rate, an uncertainty or operating hours, the unit) its part
+ * reads, and no column may be chosen twice. A reconciliation asks again, since a column's type or
+ * unit can change after the role is set.
+ */
+export function roleColumnsProblem(ds: DatasetState, role: MethaneRole): EngineError | null {
+  const chosen: string[] = [];
+  for (const part of METHANE_ROLE_COLUMNS) {
+    const column = role[part];
+    if (column === null) continue;
+    const plan = ds.spec.columns.find((c) => c.id === column);
+    if (plan === undefined) {
+      const derived = workingView(ds).schema.columns.find((c) => c.id === column);
+      if (derived !== undefined) {
+        return new EngineError(
+          'INVALID_INPUT',
+          tx`Column ${derived.name} is made by a step, and a methane role names columns read from the file.`,
+          tx`Choose a column read from the file.`,
+        );
+      }
+      return new EngineError('NOT_FOUND', tx`Dataset ${ds.id} has no column ${column}.`, tx`Choose a listed column.`);
+    }
+    const problem = rolePartProblem(role.kind, part, plan);
+    if (problem !== null) return problem;
+    if (chosen.includes(column)) {
+      return new EngineError(
+        'INVALID_INPUT',
+        tx`Column ${plan.name} is chosen twice in the role.`,
+        tx`Choose a different column for each.`,
+      );
+    }
+    chosen.push(column);
+  }
+  return null;
+}
+
+/** Gives a dataset a methane role, with the columns each part of it reads (FR-MET-02). */
 function methaneRoleDraft(state: ProjectState, d: Extract<Decision, { kind: 'set_methane_role' }>): AuditDraft {
   const reason = requireReason(d.reason);
   const ds = datasetOf(state, d.datasetId);
@@ -928,43 +1144,7 @@ function methaneRoleDraft(state: ProjectState, d: Extract<Decision, { kind: 'set
     throw new EngineError('INVALID_INPUT', tx`The methane role is not valid: ${problem}.`, ROLE_FIX);
   }
   const role = recordedRole(d.role);
-  const invalid = (message: Msg, fix: Msg) => new EngineError('INVALID_INPUT', message, fix);
-  if (role.kind === 'inventory' && role.site === null) {
-    throw invalid(tx`An inventory needs the column that names each row's site.`, tx`Choose the site column.`);
-  }
-  if (role.kind === 'inventory' && role.source === null) {
-    throw invalid(tx`An inventory needs the column that names each row's source.`, tx`Choose the source column.`);
-  }
-  if (role.kind === 'locations' && role.site === null) {
-    throw invalid(tx`Locations need the column that names each row's site.`, tx`Choose the site column.`);
-  }
-  if (role.site === null && role.asset !== null) {
-    throw invalid(
-      tx`An asset column is chosen, but no site column: an asset is always at a site.`,
-      tx`Choose the site column, or no asset column.`,
-    );
-  }
-  if (role.site === null && role.source !== null) {
-    throw invalid(
-      tx`A source column is chosen, but no site column: a source is known by its site and its name.`,
-      tx`Choose the site column, or no source column.`,
-    );
-  }
-  if (role.kind === 'measurements' && role.technology === null) {
-    throw invalid(
-      tx`Measurements need the technology they come from.`,
-      tx`Choose a technology of the project's library.`,
-    );
-  }
-  if (role.kind === 'inventory' && role.technology !== null) {
-    throw invalid(
-      tx`An inventory has no technology: only measurements come from one.`,
-      tx`Leave the technology unset.`,
-    );
-  }
-  if (role.kind === 'locations' && role.technology !== null) {
-    throw invalid(tx`Locations have no technology: only measurements come from one.`, tx`Leave the technology unset.`);
-  }
+  requireRoleShape(role);
   if (role.technology !== null && !state.technologies.some((t) => t.id === role.technology)) {
     throw new EngineError(
       'NOT_FOUND',
@@ -972,37 +1152,11 @@ function methaneRoleDraft(state: ProjectState, d: Extract<Decision, { kind: 'set
       tx`Choose a listed technology.`,
     );
   }
-  const names: string[] = [];
-  for (const column of [role.site, role.asset, role.source]) {
-    if (column === null) continue;
-    const plan = ds.spec.columns.find((c) => c.id === column);
-    if (plan === undefined) {
-      const derived = workingView(ds).schema.columns.find((c) => c.id === column);
-      if (derived !== undefined) {
-        throw invalid(
-          tx`Column ${derived.name} is made by a step, and a methane role names columns read from the file.`,
-          tx`Choose a column read from the file.`,
-        );
-      }
-      throw new EngineError('NOT_FOUND', tx`Dataset ${ds.id} has no column ${column}.`, tx`Choose a listed column.`);
-    }
-    const type = plan.type.value;
-    if (type !== 'string' && type !== 'integer') {
-      throw invalid(
-        tx`Column ${plan.name} holds ${typeWord(type)} values; sites, assets and sources are named by text or whole numbers.`,
-        tx`Choose a column of text or whole numbers.`,
-      );
-    }
-    if (names.includes(column)) {
-      throw invalid(
-        tx`Column ${plan.name} is chosen for two of the site, the asset and the source.`,
-        tx`Choose a different column for each.`,
-      );
-    }
-    names.push(column);
-  }
+  const columns = roleColumnsProblem(ds, role);
+  if (columns !== null) throw columns;
   if (canonicalJson(ds.methaneRole as unknown as JsonValue) === canonicalJson(role as unknown as JsonValue)) {
-    throw invalid(
+    throw new EngineError(
+      'INVALID_INPUT',
       tx`Dataset ${ds.id} already has this methane role.`,
       tx`Change the role, a column or the technology, or close the dialog.`,
     );

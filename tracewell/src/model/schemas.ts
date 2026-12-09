@@ -356,6 +356,10 @@ const methaneRole: z.ZodType<MethaneRole> = z.strictObject({
   site: z.string().min(1).nullable(),
   asset: z.string().min(1).nullable(),
   source: z.string().min(1).nullable(),
+  rate: z.string().min(1).nullable(),
+  uncertainty: z.string().min(1).nullable(),
+  time: z.string().min(1).nullable(),
+  hours: z.string().min(1).nullable(),
   technology: z.string().regex(TECHNOLOGY_ID, 'Expected a technology ID.').nullable(),
 });
 

@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { putTechnology, recordedTechnology, technologyProblem, type MethaneTechnology } from './methane';
+import {
+  methaneRoleProblem,
+  putTechnology,
+  recordedRole,
+  recordedTechnology,
+  roleOfEntry,
+  technologyProblem,
+  type MethaneRole,
+  type MethaneTechnology,
+} from './methane';
 
 const T: MethaneTechnology = {
   id: 'aerial-lidar',
@@ -80,5 +89,60 @@ describe('recordedTechnology and putTechnology', () => {
       T.name,
       'Renamed',
     ]);
+  });
+});
+
+const ROLE: MethaneRole = {
+  kind: 'operations',
+  site: 'c0',
+  asset: null,
+  source: null,
+  rate: null,
+  uncertainty: null,
+  time: 'c1',
+  hours: 'c2',
+  technology: null,
+};
+
+describe('methane roles', () => {
+  it('checks the shape of a role: its nine members, its kind and its column IDs', () => {
+    const problem = (v: unknown) => methaneRoleProblem(v)?.text ?? null;
+    expect(problem(ROLE)).toBeNull();
+    expect(problem({ ...ROLE, kind: 'emissions' })).toBe(
+      'the kind is not inventory, locations, measurements or operations',
+    );
+    const { hours: _h, rate: _r, ...partial } = ROLE;
+    expect(problem(partial)).toBe('the role has no rate, hours');
+    expect(problem({ ...ROLE, hours: '' })).toBe('the hours column is not a column ID or null');
+    expect(problem({ ...ROLE, uncertainty: 3 })).toBe('the uncertainty column is not a column ID or null');
+  });
+
+  it('records a role in member order, and reads an entry of protocol 0.26 with the new columns unset', () => {
+    const shuffled = { technology: null, hours: 'c2', kind: 'operations', site: 'c0', time: 'c1' };
+    expect(Object.keys(recordedRole({ ...ROLE, ...shuffled } as MethaneRole))).toEqual([
+      'kind',
+      'site',
+      'asset',
+      'source',
+      'rate',
+      'uncertainty',
+      'time',
+      'hours',
+      'technology',
+    ]);
+    const old = { kind: 'inventory', site: 'c0', asset: null, source: 'c2', technology: null };
+    expect(roleOfEntry(old)).toEqual({
+      kind: 'inventory',
+      site: 'c0',
+      asset: null,
+      source: 'c2',
+      rate: null,
+      uncertainty: null,
+      time: null,
+      hours: null,
+      technology: null,
+    });
+    expect(roleOfEntry(ROLE)).toEqual(ROLE);
+    expect(roleOfEntry(null)).toBeNull();
   });
 });

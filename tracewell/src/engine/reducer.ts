@@ -16,6 +16,7 @@ import {
   effectiveConventions,
   putTechnology,
   recordedTechnology,
+  roleOfEntry,
   schemas,
   userDetection,
   type Assumption,
@@ -28,7 +29,6 @@ import {
   type Contract,
   type Conventions,
   type DatasetPlace,
-  type MethaneRole,
   type InstalledRulePack,
   type RulePack,
   type CrsRef,
@@ -455,7 +455,8 @@ export async function applyEntry(state: ProjectState, e: AuditEntry, env: Reduce
       return;
     case 'dataset.methane':
       // A methane role changes no value and no check; the hierarchy is read when asked for (FR-MET-02).
-      dataset(state, e.target.datasetId).methaneRole = structuredClone(e.new) as unknown as MethaneRole | null;
+      // Entries of protocol 0.26 have no rate, uncertainty, time or hours columns: they read as unset.
+      dataset(state, e.target.datasetId).methaneRole = roleOfEntry(e.new ?? null);
       return;
     case 'project.technology':
       // The technology library changes no value and no check (FR-MET-01).
@@ -575,9 +576,7 @@ async function applyRevert(state: ProjectState, e: AuditEntry, env: ReduceEnv): 
       dataset(state, target.target.datasetId).place = structuredClone(target.old) as unknown as DatasetPlace | null;
       return;
     case 'dataset.methane':
-      dataset(state, target.target.datasetId).methaneRole = structuredClone(
-        target.old,
-      ) as unknown as MethaneRole | null;
+      dataset(state, target.target.datasetId).methaneRole = roleOfEntry(target.old ?? null);
       return;
     case 'project.technology':
       setTechnology(state, target.new, target.old);

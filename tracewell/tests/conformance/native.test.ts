@@ -3883,6 +3883,15 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
           'West,,105,3.3,2026-03-02T10:20:00Z',
         ]),
       ],
+      [
+        'operations.csv',
+        csv([
+          'Site,Day,Hours on (h),Uptime (%),Note,Emitted (t),Flow (bbl/d)',
+          'North,2026-03-01,24,100,running,0.5,1200',
+          'North,2026-03-02,20,83,trip,0.4,1000',
+          'South,2026-03-01,12,50,maintenance,0.2,600',
+        ]),
+      ],
     ];
     const role = (datasetId: string, r: unknown, reason = 'Per the operator inventory') =>
       ({ kind: 'set_methane_role', datasetId, role: r, reason }) as Decision;
@@ -3896,12 +3905,40 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
         });
         ids.push(id);
       }
-      const [inv, loc, sur] = ids as [string, string, string];
+      const [inv, loc, sur, ops] = ids as [string, string, string, string];
       await hierarchy('no roles');
       await both('refuses: no role to remove', (e) => e.decide(role(loc, null)));
-      const inventory = { kind: 'inventory', site: 'c0', asset: 'c1', source: 'c2', technology: null };
-      const locations = { kind: 'locations', site: 'c0', asset: 'c1', source: 'c2', technology: null };
-      const survey = { kind: 'measurements', site: 'c0', asset: null, source: 'c1', technology: 'aerial-lidar' };
+      const unset = { rate: null, uncertainty: null, time: null, hours: null };
+      const inventory = {
+        kind: 'inventory',
+        site: 'c0',
+        asset: 'c1',
+        source: 'c2',
+        ...unset,
+        rate: 'c3',
+        technology: null,
+      };
+      const locations = { kind: 'locations', site: 'c0', asset: 'c1', source: 'c2', ...unset, technology: null };
+      const survey = {
+        kind: 'measurements',
+        site: 'c0',
+        asset: null,
+        source: 'c1',
+        ...unset,
+        rate: 'c3',
+        time: 'c4',
+        technology: 'aerial-lidar',
+      };
+      const operations = {
+        kind: 'operations',
+        site: 'c0',
+        asset: null,
+        source: null,
+        ...unset,
+        time: 'c1',
+        hours: 'c2',
+        technology: null,
+      };
       await both('inventory', async (e) => (await e.decide(role(inv, inventory))).map(content));
       await both('locations', async (e) => (await e.decide(role(loc, locations, 'From the GIS team'))).map(content));
       const [first] = await both('survey', async (e) =>
@@ -3935,6 +3972,10 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
         (await e.decide(role(sur, { ...survey, source: 'c2' }, 'Sources by tag'))).map(content),
       );
       await hierarchy('tags');
+      await both('operations', async (e) =>
+        (await e.decide(role(ops, operations, 'Operating hours from the control room'))).map(content),
+      );
+      await hierarchy('operations');
       await both('a step', async (e) => {
         const handle = await e.applyStep(
           inv,
@@ -3973,6 +4014,46 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
         ['number column', role(inv, { ...inventory, asset: 'c3' })],
         ['date-time column', role(sur, { ...survey, source: 'c4' })],
         ['column twice', role(inv, { ...inventory, source: 'c0' })],
+        ['rate not text', role(inv, { ...inventory, rate: 3 })],
+        ['hours missing', role(inv, { kind: 'inventory', site: 'c0', asset: null, source: 'c2', technology: null })],
+        ['operations without site', role(ops, { ...operations, site: null })],
+        ['operations without hours', role(ops, { ...operations, hours: null })],
+        ['operations with an asset', role(ops, { ...operations, asset: 'c4' })],
+        ['operations with a technology', role(ops, { ...operations, technology: 'aerial-lidar' })],
+        ['operations with a rate', role(ops, { ...operations, rate: 'c5' })],
+        ['locations with an uncertainty', role(loc, { ...locations, uncertainty: 'c3' })],
+        ['uncertainty without rate', role(inv, { ...inventory, rate: null, uncertainty: 'c3' })],
+        ['inventory with a time', role(inv, { ...inventory, time: 'c1' })],
+        ['locations with a time', role(loc, { ...locations, time: 'c1' })],
+        ['measurements with hours', role(sur, { ...survey, hours: 'c2' })],
+        ['rate of text', role(sur, { ...survey, rate: 'c1' })],
+        ['rate with no unit', role(sur, { ...survey, rate: 'c2' })],
+        ['uncertainty of text', role(sur, { ...survey, uncertainty: 'c0' })],
+        ['uncertainty in kg/h', role(sur, { ...survey, uncertainty: 'c3' })],
+        ['time of whole numbers', role(sur, { ...survey, time: 'c2' })],
+        [
+          'inventory rate in bbl/d',
+          role(ops, { ...operations, kind: 'inventory', time: null, hours: null, source: 'c4', rate: 'c6' }),
+        ],
+        [
+          'measured rate in t',
+          role(ops, { ...operations, kind: 'measurements', hours: null, technology: 'aerial-lidar', rate: 'c5' }),
+        ],
+        [
+          'uncertainty in t',
+          role(ops, {
+            ...operations,
+            kind: 'inventory',
+            time: null,
+            hours: null,
+            source: 'c4',
+            rate: 'c5',
+            uncertainty: 'c5',
+          }),
+        ],
+        ['hours of text', role(ops, { ...operations, hours: 'c4' })],
+        ['hours in %', role(ops, { ...operations, hours: 'c3' })],
+        ['time of numbers', role(ops, { ...operations, time: 'c2' })],
         ['unchanged', role(inv, inventory)],
         ['no reason', role(inv, { ...inventory, asset: null }, ' ')],
         ['unknown dataset', role('ds99', inventory)],

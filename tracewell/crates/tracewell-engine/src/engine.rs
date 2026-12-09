@@ -3104,7 +3104,10 @@ fn apply_decision(
         // Where a dataset sits changes no value and no check (FR-PRJ-05).
         "dataset.place" => dataset_mut(p, &id)?.place = place_of(&e["new"]),
         // A methane role changes no value and no check; the hierarchy is read when asked for (FR-MET-02).
-        "dataset.methane" => dataset_mut(p, &id)?.methane_role = place_of(&e["new"]),
+        // Entries of protocol 0.26 have no rate, uncertainty, time or hours columns: they read as unset.
+        "dataset.methane" => {
+            dataset_mut(p, &id)?.methane_role = crate::methane::role_of_entry(&e["new"])
+        }
         // The technology library changes no value and no check (FR-MET-01).
         "project.technology" => set_technology(p, &e["old"], &e["new"]),
         "rulepack.install" => {
@@ -3241,7 +3244,8 @@ fn apply_decision(
                 }
                 "dataset.place" => dataset_mut(p, &tid)?.place = place_of(&target["old"]),
                 "dataset.methane" => {
-                    dataset_mut(p, &tid)?.methane_role = place_of(&target["old"]);
+                    dataset_mut(p, &tid)?.methane_role =
+                        crate::methane::role_of_entry(&target["old"]);
                 }
                 "project.technology" => set_technology(p, &target["new"], &target["old"]),
                 "detection.override" => {
@@ -3388,7 +3392,7 @@ fn place_name(value: Option<&Value>, asset: bool) -> Result<String> {
     Ok(name.to_string())
 }
 
-/// A dataset's place or methane role as an entry records it: an object, or None for null.
+/// A dataset's place as an entry records it: an object, or None for null.
 fn place_of(v: &Value) -> Option<Value> {
     (!v.is_null()).then(|| v.clone())
 }
@@ -4187,8 +4191,9 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                 && let Some(ds) = p.datasets.iter().find(|x| *dataset == x.id.as_str())
             {
                 let current = json!(ds.methane_role);
+                let replaced = json!(crate::methane::role_of_entry(&target["new"]));
                 if crate::canonical::canonical_json(&current)
-                    != crate::canonical::canonical_json(&target["new"])
+                    != crate::canonical::canonical_json(&replaced)
                 {
                     return Err(EngineError::invalid(
                         tx!(
@@ -4199,7 +4204,7 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                         tx!("Revert the later change first, or set the role again."),
                     ));
                 }
-                let old = &target["old"];
+                let old = crate::methane::role_of_entry(&target["old"]).unwrap_or(Value::Null);
                 if let Some(t) = old["technology"].as_str()
                     && !p.technologies.iter().any(|x| x["id"] == t)
                 {
@@ -4212,7 +4217,7 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                         tx!("Add the technology again first, or choose another entry."),
                     ));
                 }
-                for column in ["site", "asset", "source"] {
+                for column in crate::methane::ROLE_COLUMNS {
                     if let Some(c) = old[column].as_str()
                         && !own_column(ds, c)
                     {
@@ -4329,6 +4334,313 @@ fn require_technology_unused(p: &Project, id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Refuses a role whose kind needs a column it lacks, or names a column or technology the kind has
+/// none of (requireRoleShape).
+fn require_role_shape(role: &Value) -> Result<()> {
+    let invalid = |message, fix| Err(EngineError::invalid(message, fix));
+    let kind = role["kind"].as_str().unwrap_or("");
+    let set = |part: &str| !role[part].is_null();
+    if kind == "inventory" && !set("site") {
+        return invalid(
+            tx!("An inventory needs the column that names each row's site."),
+            tx!("Choose the site column."),
+        );
+    }
+    if kind == "inventory" && !set("source") {
+        return invalid(
+            tx!("An inventory needs the column that names each row's source."),
+            tx!("Choose the source column."),
+        );
+    }
+    if kind == "locations" && !set("site") {
+        return invalid(
+            tx!("Locations need the column that names each row's site."),
+            tx!("Choose the site column."),
+        );
+    }
+    if kind == "operations" && !set("site") {
+        return invalid(
+            tx!("Operating data need the column that names each row's site."),
+            tx!("Choose the site column."),
+        );
+    }
+    if kind == "operations" && !set("hours") {
+        return invalid(
+            tx!("Operating data need the column of operating hours."),
+            tx!("Choose the column of operating hours."),
+        );
+    }
+    if !set("site") && set("asset") {
+        return invalid(
+            tx!("An asset column is chosen, but no site column: an asset is always at a site."),
+            tx!("Choose the site column, or no asset column."),
+        );
+    }
+    if !set("site") && set("source") {
+        return invalid(
+            tx!(
+                "A source column is chosen, but no site column: a source is known by its site and its name."
+            ),
+            tx!("Choose the site column, or no source column."),
+        );
+    }
+    if kind == "operations" && (set("asset") || set("source")) {
+        return invalid(
+            tx!("Operating data name sites only."),
+            tx!("Leave the asset and source columns unset."),
+        );
+    }
+    if kind == "measurements" && !set("technology") {
+        return invalid(
+            tx!("Measurements need the technology they come from."),
+            tx!("Choose a technology of the project's library."),
+        );
+    }
+    if kind == "inventory" && set("technology") {
+        return invalid(
+            tx!("An inventory has no technology: only measurements come from one."),
+            tx!("Leave the technology unset."),
+        );
+    }
+    if kind == "locations" && set("technology") {
+        return invalid(
+            tx!("Locations have no technology: only measurements come from one."),
+            tx!("Leave the technology unset."),
+        );
+    }
+    if kind == "operations" && set("technology") {
+        return invalid(
+            tx!("Operating data have no technology: only measurements come from one."),
+            tx!("Leave the technology unset."),
+        );
+    }
+    let rated = set("rate") || set("uncertainty");
+    if kind == "locations" && rated {
+        return invalid(
+            tx!("Locations have no emission rate: only an inventory and measurements give one."),
+            tx!("Leave the rate and uncertainty columns unset."),
+        );
+    }
+    if kind == "operations" && rated {
+        return invalid(
+            tx!(
+                "Operating data have no emission rate: only an inventory and measurements give one."
+            ),
+            tx!("Leave the rate and uncertainty columns unset."),
+        );
+    }
+    if !set("rate") && set("uncertainty") {
+        return invalid(
+            tx!(
+                "An uncertainty column is chosen, but no rate column: the uncertainty is the rate's."
+            ),
+            tx!("Choose the rate column, or no uncertainty column."),
+        );
+    }
+    if kind == "inventory" && set("time") {
+        return invalid(
+            tx!("An inventory has no time column: only measurements and operating data are dated."),
+            tx!("Leave the time column unset."),
+        );
+    }
+    if kind == "locations" && set("time") {
+        return invalid(
+            tx!("Locations have no time column: only measurements and operating data are dated."),
+            tx!("Leave the time column unset."),
+        );
+    }
+    if kind != "operations" && set("hours") {
+        return invalid(
+            tx!("Only operating data have a column of operating hours."),
+            tx!("Leave the operating hours column unset."),
+        );
+    }
+    Ok(())
+}
+
+/// Why a column does not fit the part of a role it is chosen for (rolePartProblem).
+fn role_part_problem(kind: &str, part: &str, plan: &Value, name: &str) -> Option<EngineError> {
+    let invalid = |message, fix| Some(EngineError::invalid(message, fix));
+    let typ = plan["type"]["value"].as_str().unwrap_or("string");
+    let unit = plan["unit"]["value"].as_str();
+    let quantity = unit
+        .and_then(crate::units::get_unit)
+        .map(|u| u.quantity.as_str());
+    let numeric = typ == "integer" || typ == "number";
+    let type_text = crate::checks::type_text(typ);
+    match part {
+        "site" | "asset" | "source" => {
+            if typ == "string" || typ == "integer" {
+                return None;
+            }
+            invalid(
+                tx!(
+                    "Column {} holds {} values; sites, assets and sources are named by text or whole numbers.",
+                    name,
+                    type_text
+                ),
+                tx!("Choose a column of text or whole numbers."),
+            )
+        }
+        "rate" => {
+            if !numeric {
+                return invalid(
+                    tx!(
+                        "Column {} holds {} values; an emission rate is a number.",
+                        name,
+                        type_text
+                    ),
+                    tx!("Choose a column of numbers."),
+                );
+            }
+            let Some(unit) = unit else {
+                return invalid(
+                    tx!(
+                        "Column {} has no unit; an emission rate needs one, such as kg/h.",
+                        name
+                    ),
+                    tx!("Set the column's unit, or choose another column."),
+                );
+            };
+            if kind == "inventory" && quantity != Some("mass_rate") && quantity != Some("mass") {
+                return invalid(
+                    tx!(
+                        "Column {} is in {}, which is neither a mass per unit of time nor a mass.",
+                        name,
+                        unit
+                    ),
+                    tx!(
+                        "Choose a column of emission rates, such as kg/h, or of emissions over the period, such as t."
+                    ),
+                );
+            }
+            if kind != "inventory" && quantity != Some("mass_rate") {
+                return invalid(
+                    tx!(
+                        "Column {} is in {}, which is not a mass per unit of time.",
+                        name,
+                        unit
+                    ),
+                    tx!("Choose a column of emission rates, such as kg/h."),
+                );
+            }
+            None
+        }
+        "uncertainty" => {
+            if !numeric {
+                return invalid(
+                    tx!(
+                        "Column {} holds {} values; an uncertainty is a number.",
+                        name,
+                        type_text
+                    ),
+                    tx!("Choose a column of numbers."),
+                );
+            }
+            if let Some(unit) = unit
+                && unit != "%"
+            {
+                return invalid(
+                    tx!(
+                        "Column {} is in {}; an uncertainty is in percent.",
+                        name,
+                        unit
+                    ),
+                    tx!("Choose a column in percent, or one with no unit."),
+                );
+            }
+            None
+        }
+        "time" => {
+            if typ == "date" || typ == "datetime" {
+                return None;
+            }
+            invalid(
+                tx!(
+                    "Column {} holds {} values; a time column holds dates or date-times.",
+                    name,
+                    type_text
+                ),
+                tx!("Choose a column of dates or date-times."),
+            )
+        }
+        _ => {
+            if !numeric {
+                return invalid(
+                    tx!(
+                        "Column {} holds {} values; operating hours are a number.",
+                        name,
+                        type_text
+                    ),
+                    tx!("Choose a column of numbers."),
+                );
+            }
+            if let Some(unit) = unit
+                && quantity != Some("time")
+            {
+                return invalid(
+                    tx!(
+                        "Column {} is in {}, which is not a unit of time.",
+                        name,
+                        unit
+                    ),
+                    tx!("Choose a column of hours, or one with no unit."),
+                );
+            }
+            None
+        }
+    }
+}
+
+/// Why a role's columns do not fit the dataset, or None when they do (roleColumnsProblem): each
+/// must be a column read from the file, of the type (and for a rate, an uncertainty or operating
+/// hours, the unit) its part reads, and no column may be chosen twice.
+pub(crate) fn role_columns_problem(ds: &Dataset, role: &Value) -> Option<EngineError> {
+    let kind = role["kind"].as_str().unwrap_or("");
+    let mut chosen: Vec<&str> = Vec::new();
+    for part in crate::methane::ROLE_COLUMNS {
+        let Some(col) = role[part].as_str() else {
+            continue;
+        };
+        let Some(plan) = ds.spec["columns"]
+            .as_array()
+            .and_then(|cs| cs.iter().find(|c| c["id"] == col))
+        else {
+            let made = ds.stages().ok().and_then(|s| {
+                s.working
+                    .iter()
+                    .find(|c| c.id() == col)
+                    .map(|c| c.schema["name"].as_str().unwrap_or(col).to_string())
+            });
+            if let Some(name) = made {
+                return Some(EngineError::invalid(
+                    tx!(
+                        "Column {} is made by a step, and a methane role names columns read from the file.",
+                        name
+                    ),
+                    tx!("Choose a column read from the file."),
+                ));
+            }
+            return Some(EngineError::not_found(
+                tx!("Dataset {} has no column {}.", ds.id, col),
+                tx!("Choose a listed column."),
+            ));
+        };
+        let name = plan["name"].as_str().unwrap_or(col);
+        if let Some(problem) = role_part_problem(kind, part, plan, name) {
+            return Some(problem);
+        }
+        if chosen.contains(&col) {
+            return Some(EngineError::invalid(
+                tx!("Column {} is chosen twice in the role.", name),
+                tx!("Choose a different column for each."),
+            ));
+        }
+        chosen.push(col);
+    }
+    None
+}
+
 /// A set_methane_role decision as its dataset.methane draft (methaneRoleDraft, FR-MET-02).
 fn methane_role_draft(p: &Project, d: &Value) -> Result<Map<String, Value>> {
     let reason = reason_of(&d["reason"])?;
@@ -4362,66 +4674,12 @@ fn methane_role_draft(p: &Project, d: &Value) -> Result<Map<String, Value>> {
     if let Some(problem) = crate::methane::role_problem(&d["role"]) {
         return invalid(
             tx!("The methane role is not valid: {}.", problem),
-            tx!(
-                "Choose a role, the columns that name sites, assets and sources, and for measurements their technology."
-            ),
+            tx!("Choose a role and its columns, and for measurements their technology."),
         );
     }
     let role = crate::methane::recorded_role(&d["role"]);
-    let kind = role["kind"].as_str().unwrap_or("");
-    let (site, asset, source) = (&role["site"], &role["asset"], &role["source"]);
-    let technology = role["technology"].as_str();
-    if kind == "inventory" && site.is_null() {
-        return invalid(
-            tx!("An inventory needs the column that names each row's site."),
-            tx!("Choose the site column."),
-        );
-    }
-    if kind == "inventory" && source.is_null() {
-        return invalid(
-            tx!("An inventory needs the column that names each row's source."),
-            tx!("Choose the source column."),
-        );
-    }
-    if kind == "locations" && site.is_null() {
-        return invalid(
-            tx!("Locations need the column that names each row's site."),
-            tx!("Choose the site column."),
-        );
-    }
-    if site.is_null() && !asset.is_null() {
-        return invalid(
-            tx!("An asset column is chosen, but no site column: an asset is always at a site."),
-            tx!("Choose the site column, or no asset column."),
-        );
-    }
-    if site.is_null() && !source.is_null() {
-        return invalid(
-            tx!(
-                "A source column is chosen, but no site column: a source is known by its site and its name."
-            ),
-            tx!("Choose the site column, or no source column."),
-        );
-    }
-    if kind == "measurements" && technology.is_none() {
-        return invalid(
-            tx!("Measurements need the technology they come from."),
-            tx!("Choose a technology of the project's library."),
-        );
-    }
-    if kind == "inventory" && technology.is_some() {
-        return invalid(
-            tx!("An inventory has no technology: only measurements come from one."),
-            tx!("Leave the technology unset."),
-        );
-    }
-    if kind == "locations" && technology.is_some() {
-        return invalid(
-            tx!("Locations have no technology: only measurements come from one."),
-            tx!("Leave the technology unset."),
-        );
-    }
-    if let Some(t) = technology
+    require_role_shape(&role)?;
+    if let Some(t) = role["technology"].as_str()
         && !p.technologies.iter().any(|x| x["id"] == t)
     {
         return Err(EngineError::not_found(
@@ -4429,57 +4687,8 @@ fn methane_role_draft(p: &Project, d: &Value) -> Result<Map<String, Value>> {
             tx!("Choose a listed technology."),
         ));
     }
-    let mut chosen: Vec<&str> = Vec::new();
-    for column in [site, asset, source] {
-        let Some(col) = column.as_str() else {
-            continue;
-        };
-        let Some(plan) = ds.spec["columns"]
-            .as_array()
-            .and_then(|cs| cs.iter().find(|c| c["id"] == col))
-        else {
-            let made = ds.stages().ok().and_then(|s| {
-                s.working
-                    .iter()
-                    .find(|c| c.id() == col)
-                    .map(|c| c.schema["name"].as_str().unwrap_or(col).to_string())
-            });
-            if let Some(name) = made {
-                return invalid(
-                    tx!(
-                        "Column {} is made by a step, and a methane role names columns read from the file.",
-                        name
-                    ),
-                    tx!("Choose a column read from the file."),
-                );
-            }
-            return Err(EngineError::not_found(
-                tx!("Dataset {} has no column {}.", ds.id, col),
-                tx!("Choose a listed column."),
-            ));
-        };
-        let typ = plan["type"]["value"].as_str().unwrap_or("string");
-        let name = plan["name"].as_str().unwrap_or(col);
-        if typ != "string" && typ != "integer" {
-            return invalid(
-                tx!(
-                    "Column {} holds {} values; sites, assets and sources are named by text or whole numbers.",
-                    name,
-                    crate::checks::type_text(typ)
-                ),
-                tx!("Choose a column of text or whole numbers."),
-            );
-        }
-        if chosen.contains(&col) {
-            return invalid(
-                tx!(
-                    "Column {} is chosen for two of the site, the asset and the source.",
-                    name
-                ),
-                tx!("Choose a different column for each."),
-            );
-        }
-        chosen.push(col);
+    if let Some(problem) = role_columns_problem(ds, &role) {
+        return Err(problem);
     }
     if crate::canonical::canonical_json(&json!(ds.methane_role))
         == crate::canonical::canonical_json(&role)

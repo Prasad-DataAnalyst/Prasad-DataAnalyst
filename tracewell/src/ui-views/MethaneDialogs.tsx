@@ -4,7 +4,7 @@
  * its detection threshold, quantification uncertainty and references, and whether it counts as a
  * site-level measurement (FR-MET-13). A project starts with the built-in library's cited values.
  * Methane › Dataset role… (FR-MET-02): what a dataset is to the reconciliation, an inventory,
- * locations or measurements, and the columns that name each row's site, asset and source. Every
+ * locations, measurements or operating data, and the columns each part of the role reads. Every
  * change asks for a reason and is recorded in the audit log.
  */
 import { useMemo, useState } from 'react';
@@ -19,6 +19,7 @@ import {
   recordedTechnology,
   type DatasetId,
   type EngineErrorData,
+  type MethaneRoleColumn,
   type MethaneRoleKind,
   type MethaneTechnology,
   type SpatialScale,
@@ -28,7 +29,7 @@ import {
 import { msg, roleOf, toErrorData, useT, useWorkbench, type Translate } from '@tw/ui-shell';
 import { ErrorNote, Modal, useReasonPrompt } from './common';
 import { useEngineQuery } from './hooks';
-import { roleColumns, roleFields, roleFromFields, sameRole, type RoleFields } from './methane-role-form';
+import { ROLE_PARTS, partColumns, roleFields, roleFromFields, sameRole, type RoleFields } from './methane-role-form';
 import { TID } from './testids';
 import {
   technologyFields,
@@ -69,16 +70,43 @@ export const ROLE_KIND_TEXT: Readonly<Record<MethaneRoleKind, string>> = {
   inventory: msg('Inventory of emission sources'),
   locations: msg('Locations of sites, assets and sources'),
   measurements: msg('Measurements'),
+  operations: msg('Operating data'),
 };
 
 const ROLE_KIND_HINT: Readonly<Record<MethaneRoleKind, string>> = {
-  inventory: msg('Every row of an inventory names its site and its source; the asset is optional.'),
+  inventory: msg(
+    'Every row of an inventory names its site and its source; the asset is optional. Its emission rates can be a mass per unit of time, or a mass emitted over the reconciliation period.',
+  ),
   locations: msg(
     "Every row names a site. Name assets and sources too, to check that each of the inventory's is located.",
   ),
   measurements: msg(
-    'Measurements come from one technology of the library, and may name a site, an asset and a source, or none of them.',
+    'Measurements come from one technology of the library, and may name a site, an asset and a source, or none of them. A reconciliation reads their rates and times.',
   ),
+  operations: msg(
+    'Every row names a site and the hours it operated, and may say the day they are for. A column of hours with no unit is read in hours.',
+  ),
+};
+
+/** The label of each part's column, in English; translated where it is shown. */
+const PART_TEXT: Readonly<Record<MethaneRoleColumn, string>> = {
+  site: msg('Column that names the site'),
+  asset: msg('Column that names the asset'),
+  source: msg('Column that names the source'),
+  rate: msg('Column of emission rates'),
+  uncertainty: msg('Column of rate uncertainties (± %)'),
+  time: msg('Column of dates or times'),
+  hours: msg('Column of operating hours'),
+};
+
+const PART_TEST_ID: Readonly<Record<MethaneRoleColumn, string>> = {
+  site: TID.methaneRoleSite,
+  asset: TID.methaneRoleAsset,
+  source: TID.methaneRoleSource,
+  rate: TID.methaneRoleRate,
+  uncertainty: TID.methaneRoleUncertainty,
+  time: TID.methaneRoleTime,
+  hours: TID.methaneRoleHours,
 };
 
 /** A built-in text in the language in use; a text the project changed shows as written. */
@@ -308,9 +336,10 @@ export function TechnologyLibraryDialog(p: { engine: EngineClient; onClose(): vo
 
 /**
  * Methane › Dataset role… (FR-MET-02, SAD decision D-35): whether a dataset is an inventory of
- * emission sources, the locations of sites, assets and sources, or measurements from a technology
- * of the library, and which of its own columns name each row's site, asset and source. Methane ›
- * Sites and sources shows what the roles make of the project and where datasets disagree.
+ * emission sources, the locations of sites, assets and sources, measurements from a technology of
+ * the library, or operating data, and which of its own columns each part of the role reads: the
+ * site, asset and source, the emission rate and its uncertainty, the time and the operating hours.
+ * Methane › Sites and sources shows what the roles make of the project and where datasets disagree.
  */
 export function MethaneRoleDialog(p: {
   engine: EngineClient;
@@ -326,7 +355,7 @@ export function MethaneRoleDialog(p: {
     'schema',
     'datasets',
   ]);
-  const columns = useMemo(() => roleColumns(schema.data?.columns ?? [], current), [schema.data, current]);
+  const columns = useMemo(() => schema.data?.columns ?? [], [schema.data]);
   // The fields changed here; the others are the dataset's role, or the columns named for a role
   // once they are known, even when a field is changed before they are.
   const [edits, setEdits] = useState<Partial<RoleFields>>({});
@@ -339,7 +368,8 @@ export function MethaneRoleDialog(p: {
   const set =
     <K extends keyof RoleFields>(k: K) =>
     (v: RoleFields[K]) => {
-      setEdits({ ...edits, [k]: v });
+      // An uncertainty is the rate's: no rate, no uncertainty.
+      setEdits(k === 'rate' && v === '' ? { ...edits, rate: '', uncertainty: '' } : { ...edits, [k]: v });
       setError(null);
     };
   const next = roleFromFields(fields);
@@ -359,17 +389,19 @@ export function MethaneRoleDialog(p: {
       setError(toErrorData(e));
     }
   };
-  const columnSelect = (level: 'site' | 'asset' | 'source', label: string, testId: string) => (
-    <label className="tw-field">
-      <span>{label}</span>
+  // Before a kind is chosen, the parts every kind but operating data has, to be chosen after it.
+  const parts = fields.kind === '' ? ROLE_PARTS.locations : ROLE_PARTS[fields.kind];
+  const columnSelect = (part: MethaneRoleColumn) => (
+    <label className="tw-field" key={part}>
+      <span>{t(PART_TEXT[part])}</span>
       <select
-        data-testid={testId}
-        value={fields[level]}
-        disabled={fields.kind === ''}
-        onChange={(e) => set(level)(e.target.value)}
+        data-testid={PART_TEST_ID[part]}
+        value={fields[part]}
+        disabled={fields.kind === '' || (part === 'uncertainty' && fields.rate === '')}
+        onChange={(e) => set(part)(e.target.value)}
       >
         <option value="">{t('None')}</option>
-        {columns.map((c) => (
+        {partColumns(columns, part, fields.kind === '' ? 'measurements' : fields.kind, current).map((c) => (
           <option key={c.id} value={c.id}>
             {c.name}
           </option>
@@ -377,6 +409,7 @@ export function MethaneRoleDialog(p: {
       </select>
     </label>
   );
+  const siteColumns = partColumns(columns, 'site', 'locations', current);
   return (
     <Modal
       title={t('Methane role')}
@@ -403,7 +436,7 @@ export function MethaneRoleDialog(p: {
     >
       <p className="tw-hint">
         {t(
-          "What {dataset} is to the methane reconciliation, and which of its columns name each row's site, asset and source. A source is known by its site and its name. No value changes.",
+          'What {dataset} is to the methane reconciliation, and which of its columns each part of the role reads. A source is known by its site and its name. No value changes.',
           { dataset: name },
         )}
       </p>
@@ -426,9 +459,7 @@ export function MethaneRoleDialog(p: {
         </label>
         {fields.kind !== '' && <p className="tw-hint">{t(ROLE_KIND_HINT[fields.kind])}</p>}
         <div className="tw-form-grid">
-          {columnSelect('site', t('Column that names the site'), TID.methaneRoleSite)}
-          {columnSelect('asset', t('Column that names the asset'), TID.methaneRoleAsset)}
-          {columnSelect('source', t('Column that names the source'), TID.methaneRoleSource)}
+          {parts.map(columnSelect)}
           {fields.kind === 'measurements' && (
             <label className="tw-field">
               <span>{t('Technology')}</span>
@@ -447,7 +478,7 @@ export function MethaneRoleDialog(p: {
             </label>
           )}
         </div>
-        {columns.length === 0 && schema.data !== null && (
+        {siteColumns.length === 0 && schema.data !== null && (
           <p className="tw-hint">{t('The dataset has no column of text or whole numbers to name sites with.')}</p>
         )}
       </fieldset>

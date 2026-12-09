@@ -335,8 +335,28 @@ pub fn put_technology(current: &mut Vec<Value>, id: &str, next: Value) {
 // ---------------------------------------------------------------------------------------------
 // Dataset roles and the hierarchy of sites, assets and sources (FR-MET-02, SAD decision D-35)
 
-const ROLE_KEYS: [&str; 5] = ["kind", "site", "asset", "source", "technology"];
-const ROLE_KINDS: [&str; 3] = ["inventory", "locations", "measurements"];
+const ROLE_KINDS: [&str; 4] = ["inventory", "locations", "measurements", "operations"];
+/// A role's columns, in the order the engines check them (METHANE_ROLE_COLUMNS).
+pub const ROLE_COLUMNS: [&str; 7] = [
+    "site",
+    "asset",
+    "source",
+    "rate",
+    "uncertainty",
+    "time",
+    "hours",
+];
+const ROLE_KEYS: [&str; 9] = [
+    "kind",
+    "site",
+    "asset",
+    "source",
+    "rate",
+    "uncertainty",
+    "time",
+    "hours",
+    "technology",
+];
 
 /// Why a value is not a methane role in its shape, or None when it is one (methaneRoleProblem).
 pub fn role_problem(v: &Value) -> Option<Text> {
@@ -347,7 +367,9 @@ pub fn role_problem(v: &Value) -> Option<Text> {
         return Some(problem);
     }
     if !o["kind"].as_str().is_some_and(|k| ROLE_KINDS.contains(&k)) {
-        return Some(tx!("the kind is not inventory, locations or measurements"));
+        return Some(tx!(
+            "the kind is not inventory, locations, measurements or operations"
+        ));
     }
     let is_column = |c: &Value| c.is_null() || c.as_str().is_some_and(|s| !s.is_empty());
     if !is_column(&o["site"]) {
@@ -358,6 +380,18 @@ pub fn role_problem(v: &Value) -> Option<Text> {
     }
     if !is_column(&o["source"]) {
         return Some(tx!("the source column is not a column ID or null"));
+    }
+    if !is_column(&o["rate"]) {
+        return Some(tx!("the rate column is not a column ID or null"));
+    }
+    if !is_column(&o["uncertainty"]) {
+        return Some(tx!("the uncertainty column is not a column ID or null"));
+    }
+    if !is_column(&o["time"]) {
+        return Some(tx!("the time column is not a column ID or null"));
+    }
+    if !is_column(&o["hours"]) {
+        return Some(tx!("the hours column is not a column ID or null"));
     }
     let t = &o["technology"];
     if !t.is_null() && !t.as_str().is_some_and(valid_id) {
@@ -373,8 +407,34 @@ pub fn recorded_role(r: &Value) -> Value {
         "site": r["site"],
         "asset": r["asset"],
         "source": r["source"],
+        "rate": r["rate"],
+        "uncertainty": r["uncertainty"],
+        "time": r["time"],
+        "hours": r["hours"],
         "technology": r["technology"],
     })
+}
+
+/// The role a `dataset.methane` entry recorded, or None for none (roleOfEntry). Entries of
+/// protocol 0.26 have no rate, uncertainty, time or hours columns, so those read as null.
+pub fn role_of_entry(v: &Value) -> Option<Value> {
+    let o = v.as_object()?;
+    let text = |k: &str| {
+        o.get(k)
+            .and_then(Value::as_str)
+            .map_or(Value::Null, |s| json!(s))
+    };
+    Some(json!({
+        "kind": o.get("kind").cloned().unwrap_or(Value::Null),
+        "site": text("site"),
+        "asset": text("asset"),
+        "source": text("source"),
+        "rate": text("rate"),
+        "uncertainty": text("uncertainty"),
+        "time": text("time"),
+        "hours": text("hours"),
+        "technology": text("technology"),
+    }))
 }
 
 /// The name a cell gives (nameOf): text trimmed, a number as canonical text, a date or a
@@ -1178,7 +1238,10 @@ mod tests {
 
     #[test]
     fn a_role_is_checked_in_the_order_and_words_of_the_typescript_engine() {
-        let ok = json!({ "kind": "inventory", "site": "c0", "asset": null, "source": "c2", "technology": null });
+        let ok = json!({
+            "kind": "inventory", "site": "c0", "asset": null, "source": "c2", "rate": "c3",
+            "uncertainty": null, "time": null, "hours": null, "technology": null,
+        });
         assert!(role_problem(&ok).is_none());
         let text = |v: Value| role_problem(&v).map(|t| t.text);
         assert_eq!(
@@ -1187,7 +1250,7 @@ mod tests {
         );
         assert_eq!(
             text(json!({ "kind": "inventory" })).as_deref(),
-            Some("the role has no site, asset, source, technology")
+            Some("the role has no site, asset, source, rate, uncertainty, time, hours, technology")
         );
         let mut extra = ok.clone();
         extra["zeta"] = json!(1);
@@ -1203,7 +1266,23 @@ mod tests {
         };
         assert_eq!(
             with("kind", json!("emissions")).as_deref(),
-            Some("the kind is not inventory, locations or measurements")
+            Some("the kind is not inventory, locations, measurements or operations")
+        );
+        assert_eq!(
+            with("rate", json!(3)).as_deref(),
+            Some("the rate column is not a column ID or null")
+        );
+        assert_eq!(
+            with("uncertainty", json!("")).as_deref(),
+            Some("the uncertainty column is not a column ID or null")
+        );
+        assert_eq!(
+            with("time", json!(true)).as_deref(),
+            Some("the time column is not a column ID or null")
+        );
+        assert_eq!(
+            with("hours", json!([])).as_deref(),
+            Some("the hours column is not a column ID or null")
         );
         assert_eq!(
             with("asset", json!("")).as_deref(),
@@ -1223,7 +1302,30 @@ mod tests {
                 .unwrap()
                 .keys()
                 .collect::<Vec<_>>(),
-            ["kind", "site", "asset", "source", "technology"]
+            [
+                "kind",
+                "site",
+                "asset",
+                "source",
+                "rate",
+                "uncertainty",
+                "time",
+                "hours",
+                "technology"
+            ]
         );
+    }
+
+    #[test]
+    fn an_entry_of_protocol_0_26_reads_with_the_new_columns_unset() {
+        let old = json!({ "kind": "inventory", "site": "c0", "asset": null, "source": "c2", "technology": null });
+        assert_eq!(
+            role_of_entry(&old),
+            Some(json!({
+                "kind": "inventory", "site": "c0", "asset": null, "source": "c2", "rate": null,
+                "uncertainty": null, "time": null, "hours": null, "technology": null,
+            }))
+        );
+        assert_eq!(role_of_entry(&Value::Null), None);
     }
 }

@@ -38,6 +38,13 @@ export const SURVEY_CSV = [
   'West,,105,3.3,2026-03-02T10:20:00Z',
 ].join('\n');
 
+export const OPERATIONS_CSV = [
+  'Site,Day,Hours on (h),Uptime (%),Note,Emitted (t),Flow (bbl/d)',
+  'North,2026-03-01,24,100,running,0.5,1200',
+  'North,2026-03-02,20,83,trip,0.4,1000',
+  'South,2026-03-01,12,50,maintenance,0.2,600',
+].join('\n');
+
 async function importText(engine: LocalEngine, name: string, text: string): Promise<DatasetSummary> {
   const bytes = new TextEncoder().encode(`${text}\n`);
   return awaitJob<DatasetSummary>(engine, await engine.importFile({ kind: 'bytes', bytes, name }));
@@ -61,11 +68,14 @@ async function methaneProject(): Promise<{
 
 async function roles(engine: LocalEngine, ids: { inventory: string; locations: string; survey: string }) {
   const c = (d: string, n: string) => columnId(engine, d, n);
+  const unset = { rate: null, uncertainty: null, time: null, hours: null };
   const inventory: MethaneRole = {
     kind: 'inventory',
     site: await c(ids.inventory, 'Site'),
     asset: await c(ids.inventory, 'Asset'),
     source: await c(ids.inventory, 'Source'),
+    ...unset,
+    rate: await c(ids.inventory, 'Emission rate'),
     technology: null,
   };
   const locations: MethaneRole = {
@@ -73,6 +83,7 @@ async function roles(engine: LocalEngine, ids: { inventory: string; locations: s
     site: await c(ids.locations, 'Site'),
     asset: await c(ids.locations, 'Asset'),
     source: await c(ids.locations, 'Source'),
+    ...unset,
     technology: null,
   };
   const survey: MethaneRole = {
@@ -80,6 +91,9 @@ async function roles(engine: LocalEngine, ids: { inventory: string; locations: s
     site: await c(ids.survey, 'Site'),
     asset: null,
     source: await c(ids.survey, 'Source'),
+    ...unset,
+    rate: await c(ids.survey, 'Rate'),
+    time: await c(ids.survey, 'Detected at'),
     technology: 'aerial-lidar',
   };
   return { inventory, locations, survey };
@@ -189,11 +203,11 @@ describe('methane dataset roles', () => {
       `INVALID_INPUT: Dataset ${ids.inventory} has no methane role. Choose a role, or close the dialog.`,
     );
     expect(await message(role(ids.inventory, { ...r.inventory, kind: 'emissions' } as never))).toBe(
-      'INVALID_INPUT: The methane role is not valid: the kind is not inventory, locations or measurements. Choose a role, the columns that name sites, assets and sources, and for measurements their technology.',
+      'INVALID_INPUT: The methane role is not valid: the kind is not inventory, locations, measurements or operations. Choose a role and its columns, and for measurements their technology.',
     );
     const { technology: _t, ...noTechnology } = r.inventory;
     expect(await message(role(ids.inventory, noTechnology as never))).toBe(
-      'INVALID_INPUT: The methane role is not valid: the role has no technology. Choose a role, the columns that name sites, assets and sources, and for measurements their technology.',
+      'INVALID_INPUT: The methane role is not valid: the role has no technology. Choose a role and its columns, and for measurements their technology.',
     );
     expect(await message(role(ids.inventory, { ...r.inventory, zeta: 1, alpha: 2 } as never))).toMatch(
       /the role has the unknown member alpha, zeta\./,
@@ -201,6 +215,13 @@ describe('methane dataset roles', () => {
     expect(await message(role(ids.inventory, { ...r.inventory, site: '' }))).toMatch(
       /the site column is not a column ID or null\./,
     );
+    const { hours: _h, ...noHours } = r.inventory;
+    expect(await message(role(ids.inventory, noHours as never))).toMatch(/the role has no hours\./);
+    for (const part of ['rate', 'uncertainty', 'time', 'hours'] as const) {
+      expect(await message(role(ids.inventory, { ...r.inventory, [part]: 7 } as never))).toMatch(
+        new RegExp(`the ${part} column is not a column ID or null\\.`),
+      );
+    }
     expect(await message(role(ids.survey, { ...r.survey, technology: 'Aerial LiDAR' }))).toMatch(
       /the technology is not a technology ID or null\./,
     );
@@ -241,7 +262,7 @@ describe('methane dataset roles', () => {
       'INVALID_INPUT: Column Detected at holds datetime values; sites, assets and sources are named by text or whole numbers. Choose a column of text or whole numbers.',
     );
     expect(await message(role(ids.inventory, { ...r.inventory, source: r.inventory.site }))).toBe(
-      'INVALID_INPUT: Column Site is chosen for two of the site, the asset and the source. Choose a different column for each.',
+      'INVALID_INPUT: Column Site is chosen twice in the role. Choose a different column for each.',
     );
     expect(await message(role(ids.inventory, r.inventory, ' '))).toMatch(/^REASON_REQUIRED: /);
     expect((await engine.getProject()).auditHead.seq).toBe(head);
@@ -251,6 +272,158 @@ describe('methane dataset roles', () => {
       `INVALID_INPUT: Dataset ${ids.inventory} already has this methane role. Change the role, a column or the technology, or close the dialog.`,
     );
     expect((await engine.getProject()).auditHead.seq).toBe(head + 1);
+  });
+
+  it('refuses the parts a kind has none of, and columns of the wrong type or unit, with the native messages', async () => {
+    const { engine, ids, col } = await methaneProject();
+    const r = await roles(engine, ids);
+    const ops = (await importText(engine, 'operations.csv', OPERATIONS_CSV)).id;
+    const message = async (d: Decision) =>
+      engine.decide(d).then(
+        () => 'ACCEPTED',
+        (x: unknown) => {
+          const e = x as { code: string; message: string; fix: string };
+          return `${e.code}: ${e.message} ${e.fix}`;
+        },
+      );
+    const c = (name: string) => col(ops, name);
+    const operations: MethaneRole = {
+      kind: 'operations',
+      site: await c('Site'),
+      asset: null,
+      source: null,
+      rate: null,
+      uncertainty: null,
+      time: await c('Day'),
+      hours: await c('Hours on'),
+      technology: null,
+    };
+    const head = (await engine.getProject()).auditHead.seq;
+    const refusals: [MethaneRole, string, string][] = [
+      [
+        { ...operations, site: null },
+        ops,
+        "Operating data need the column that names each row's site. Choose the site column.",
+      ],
+      [
+        { ...operations, hours: null },
+        ops,
+        'Operating data need the column of operating hours. Choose the column of operating hours.',
+      ],
+      [
+        { ...operations, asset: await c('Note') },
+        ops,
+        'Operating data name sites only. Leave the asset and source columns unset.',
+      ],
+      [
+        { ...operations, technology: 'aerial-lidar' },
+        ops,
+        'Operating data have no technology: only measurements come from one. Leave the technology unset.',
+      ],
+      [
+        { ...operations, rate: await c('Emitted') },
+        ops,
+        'Operating data have no emission rate: only an inventory and measurements give one. Leave the rate and uncertainty columns unset.',
+      ],
+      [
+        { ...r.locations, uncertainty: 'c3' },
+        ids.locations,
+        'Locations have no emission rate: only an inventory and measurements give one. Leave the rate and uncertainty columns unset.',
+      ],
+      [
+        { ...r.inventory, rate: null, uncertainty: 'c1' },
+        ids.inventory,
+        "An uncertainty column is chosen, but no rate column: the uncertainty is the rate's. Choose the rate column, or no uncertainty column.",
+      ],
+      [
+        { ...r.inventory, time: 'c1' },
+        ids.inventory,
+        'An inventory has no time column: only measurements and operating data are dated. Leave the time column unset.',
+      ],
+      [
+        { ...r.locations, time: 'c1' },
+        ids.locations,
+        'Locations have no time column: only measurements and operating data are dated. Leave the time column unset.',
+      ],
+      [
+        { ...r.survey, hours: 'c2' },
+        ids.survey,
+        'Only operating data have a column of operating hours. Leave the operating hours column unset.',
+      ],
+      [
+        { ...r.survey, rate: r.survey.source },
+        ids.survey,
+        'Column Source holds string values; an emission rate is a number. Choose a column of numbers.',
+      ],
+      [
+        { ...r.survey, rate: await col(ids.survey, 'Tag') },
+        ids.survey,
+        "Column Tag has no unit; an emission rate needs one, such as kg/h. Set the column's unit, or choose another column.",
+      ],
+      [
+        { ...r.survey, uncertainty: r.survey.site },
+        ids.survey,
+        'Column Site holds string values; an uncertainty is a number. Choose a column of numbers.',
+      ],
+      [
+        { ...r.survey, time: await col(ids.survey, 'Tag') },
+        ids.survey,
+        'Column Tag holds integer values; a time column holds dates or date-times. Choose a column of dates or date-times.',
+      ],
+      [
+        { ...operations, kind: 'inventory', time: null, hours: null, source: await c('Note'), rate: await c('Flow') },
+        ops,
+        'Column Flow is in bbl/d, which is neither a mass per unit of time nor a mass. Choose a column of emission rates, such as kg/h, or of emissions over the period, such as t.',
+      ],
+      [
+        { ...operations, kind: 'measurements', hours: null, technology: 'aerial-lidar', rate: await c('Emitted') },
+        ops,
+        'Column Emitted is in t, which is not a mass per unit of time. Choose a column of emission rates, such as kg/h.',
+      ],
+      [
+        {
+          ...operations,
+          kind: 'inventory',
+          time: null,
+          hours: null,
+          source: await c('Note'),
+          rate: await c('Emitted'),
+          uncertainty: await c('Emitted'),
+        },
+        ops,
+        'Column Emitted is in t; an uncertainty is in percent. Choose a column in percent, or one with no unit.',
+      ],
+      [
+        { ...operations, hours: await c('Note') },
+        ops,
+        'Column Note holds string values; operating hours are a number. Choose a column of numbers.',
+      ],
+      [
+        { ...operations, hours: await c('Uptime') },
+        ops,
+        'Column Uptime is in %, which is not a unit of time. Choose a column of hours, or one with no unit.',
+      ],
+      [
+        { ...operations, time: await c('Hours on') },
+        ops,
+        'Column Hours on holds integer values; a time column holds dates or date-times. Choose a column of dates or date-times.',
+      ],
+    ];
+    for (const [x, d, text] of refusals) expect(await message(role(d, x))).toBe(`INVALID_INPUT: ${text}`);
+    expect((await engine.getProject()).auditHead.seq).toBe(head);
+    // An inventory's emission over the period, in a mass, with its uncertainty in percent; operating data.
+    const emitted = {
+      ...operations,
+      kind: 'inventory',
+      time: null,
+      hours: null,
+      source: await c('Note'),
+      rate: await c('Emitted'),
+    };
+    expect(await message(role(ops, { ...emitted, uncertainty: await c('Uptime') } as MethaneRole))).toBe('ACCEPTED');
+    expect(await message(role(ops, operations))).toBe('ACCEPTED');
+    expect(await message(role(ids.survey, r.survey))).toBe('ACCEPTED');
+    expect((await engine.getProject()).datasets.find((d) => d.id === ops)?.methaneRole).toEqual(operations);
   });
 
   it('refuses a column a step made: a role names columns read from the file', async () => {

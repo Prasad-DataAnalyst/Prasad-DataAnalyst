@@ -100,6 +100,10 @@ const ROLE_MEMBER_TEXT: Readonly<Record<string, string>> = {
   site: msg('site column'),
   asset: msg('asset column'),
   source: msg('source column'),
+  rate: msg('rate column'),
+  uncertainty: msg('uncertainty column'),
+  time: msg('time column'),
+  hours: msg('operating hours column'),
   technology: msg('technology'),
 };
 
@@ -113,7 +117,8 @@ function methaneChange(e: AuditEntry, t: Translate): string {
     return text === undefined ? String(r['kind']) : t(text);
   };
   if (before !== null && after !== null && before['kind'] === after['kind']) {
-    const changed = Object.keys(ROLE_MEMBER_TEXT).filter((k) => before[k] !== after[k]);
+    // An entry of protocol 0.26 has no rate, uncertainty, time or hours: they were unset.
+    const changed = Object.keys(ROLE_MEMBER_TEXT).filter((k) => (before[k] ?? null) !== (after[k] ?? null));
     return t('{role}: {members}', {
       role: kind(after),
       members: formatList(changed.map((k) => t(ROLE_MEMBER_TEXT[k] ?? k))),

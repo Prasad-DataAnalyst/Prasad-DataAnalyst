@@ -106,11 +106,13 @@ export {
   TECHNOLOGY_ID,
   TECHNOLOGY_PLATFORMS,
   TEMPORAL_COVERAGES,
+  METHANE_ROLE_COLUMNS,
   METHANE_ROLE_KINDS,
   methaneRoleProblem,
   putTechnology,
   recordedRole,
   recordedTechnology,
+  roleOfEntry,
   technologyProblem,
 } from './methane';
 

@@ -75,8 +75,9 @@ export type Decision =
    */
   | { kind: 'set_technology'; id: string; technology: MethaneTechnology | null; reason: string }
   /**
-   * Gives a dataset a methane role, with its columns that name sites, assets and sources and, for
-   * measurements, their technology; null takes the role away (FR-MET-02, protocol 0.26).
+   * Gives a dataset a methane role, with the columns each part of it reads and, for measurements,
+   * their technology; null takes the role away (FR-MET-02, protocol 0.26; a role's rate,
+   * uncertainty, time and operating hours columns, and the operating data role, 0.27).
    */
   | { kind: 'set_methane_role'; datasetId: DatasetId; role: MethaneRole | null; reason: string }
   /**

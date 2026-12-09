@@ -150,8 +150,11 @@ value, add a technology with its reference, or remove one, each with a reason; t
 is kept as released, and its version and SHA-256 are shown.
 
 Methane › Dataset role… says what a dataset is to a methane reconciliation (SAD decision D-35): an
-inventory of emission sources, the locations of sites, assets and sources, or measurements from a
-technology of the library, and which of its columns name each row's site, asset and source.
+inventory of emission sources, the locations of sites, assets and sources, measurements from a
+technology of the library, or operating data, and which of its columns each part of the role reads:
+the site, asset and source, the emission rate and its uncertainty, the time, and the hours each site
+operated. The dialog offers only the columns that fit a part, such as numbers in kg/h or t/d for a
+rate (an inventory's rate can also be a mass emitted over the period, in t or kg).
 Methane › Sites and sources then shows the hierarchy those rows make and flags where the datasets
 disagree: names left empty, a source under two assets, names that differ only in letter case or
 spacing, a site the inventory lacks, an inventory source with no location. Each conflict links to
