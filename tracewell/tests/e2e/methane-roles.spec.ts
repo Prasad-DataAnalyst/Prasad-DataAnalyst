@@ -4,9 +4,7 @@
  * engine's words, the hierarchy and its conflicts in Methane › Sites and sources, a conflict's row
  * opened in the grid, an edit there changing the hierarchy at once, the log, and saving.
  */
-import { writeFileSync } from 'node:fs';
-import type { Page, TestInfo } from '@playwright/test';
-import { chooseFile, expect, test } from './fixtures';
+import { expect, test } from './fixtures';
 
 const INVENTORY = [
   'Site,Asset,Source,Emission rate (kg/h)',
@@ -39,27 +37,15 @@ const SURVEY = [
   'West,,105,3.3,2026-03-02T10:20:00Z',
 ].join('\n');
 
-async function importText(page: Page, testInfo: TestInfo, name: string, text: string): Promise<void> {
-  const path = testInfo.outputPath(name);
-  writeFileSync(path, `${text}\n`);
-  await chooseFile(page, 'Control+i', path);
-  await page.getByTestId('tw-import-button').click();
-  await expect(page.getByTestId('tw-grid')).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByRole('tab', { name: name.replace('.csv', ''), exact: true })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
-}
-
 test('roles given with a reason, the sites and sources they name, conflicts opened in the grid, an edit seen at once, and saving', async ({
   app,
   page,
-}, testInfo) => {
+}) => {
   await app.open();
   const dialog = page.getByTestId('tw-methane-role-dialog');
 
   // An inventory: the dialog finds the columns named for sites, assets and sources.
-  await importText(page, testInfo, 'inventory.csv', INVENTORY);
+  await app.importText('inventory.csv', INVENTORY);
   const [site, asset, source] = [await app.columnId('Site'), await app.columnId('Asset'), await app.columnId('Source')];
   await app.menu('Methane', 'Dataset role…');
   await expect(dialog.getByTestId('tw-methane-role-kind')).toHaveValue('');
@@ -90,7 +76,7 @@ test('roles given with a reason, the sites and sources they name, conflicts open
   await app.giveReason('Per the operator inventory');
   await expect(dialog).toBeHidden();
 
-  await importText(page, testInfo, 'locations.csv', LOCATIONS);
+  await app.importText('locations.csv', LOCATIONS);
   await app.menu('Methane', 'Dataset role…');
   await dialog.getByTestId('tw-methane-role-kind').selectOption('locations');
   await dialog.getByTestId('tw-dialog-apply').click();
@@ -98,7 +84,7 @@ test('roles given with a reason, the sites and sources they name, conflicts open
   await expect(dialog).toBeHidden();
 
   // Measurements need the technology they come from: the engine says so, in its words.
-  await importText(page, testInfo, 'survey.csv', SURVEY);
+  await app.importText('survey.csv', SURVEY);
   await app.menu('Methane', 'Dataset role…');
   await dialog.getByTestId('tw-methane-role-kind').selectOption('measurements');
   await expect(dialog.getByTestId('tw-methane-role-asset')).toHaveValue('');

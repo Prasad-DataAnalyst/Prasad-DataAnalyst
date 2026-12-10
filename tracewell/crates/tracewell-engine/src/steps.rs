@@ -83,6 +83,14 @@ impl Method {
         self.from_factor == self.to_factor && self.from_offset == self.to_offset
     }
 
+    /// applyConversion on a number, operation for operation.
+    pub fn apply(&self, x: f64) -> f64 {
+        if self.identity() {
+            return x;
+        }
+        (x * self.from_factor + self.from_offset - self.to_offset) / self.to_factor
+    }
+
     /// applyConversion over a DOUBLE expression, operation for operation:
     /// y = ((x * fromFactor + fromOffset) - toOffset) / toFactor, or x for identical units.
     pub fn sql(&self, x: &str) -> String {

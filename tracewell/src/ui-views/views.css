@@ -900,6 +900,24 @@
 .tw-hierarchy-view > [data-testid] {
   padding: 0 var(--tw-pad);
 }
+.tw-reconcile-view > section,
+.tw-reconcile-view > p {
+  padding: 0 var(--tw-pad);
+}
+/* A figure and its range stay whole; the table scrolls sideways when the view is narrow. */
+.tw-reconcile-view td.tw-num {
+  white-space: nowrap;
+}
+.tw-reconcile-range {
+  display: block;
+  color: var(--tw-text-muted);
+  font-size: 0.85em;
+}
+.tw-reconcile-total th,
+.tw-reconcile-total td {
+  border-top: 2px solid var(--tw-border);
+  font-weight: 600;
+}
 .tw-hierarchy-conflicts {
   margin: 4px 0 12px;
   padding-inline-start: 22px;

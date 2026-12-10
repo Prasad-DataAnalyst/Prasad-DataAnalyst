@@ -9,8 +9,8 @@ import { EngineError, tx, type Msg } from './errors';
 export type JobKind = JobHandle['kind'];
 
 /**
- * The kinds of job that pause where they report progress. A step, a recipe run and a comparison
- * report none: they are short next to an import, or hold the project throughout.
+ * The kinds of job that pause where they report progress. A step, a recipe run, a comparison and a
+ * reconciliation report none: they are short next to an import, or hold the project throughout.
  */
 export const PAUSABLE_JOBS: readonly JobKind[] = ['import', 'check', 'export', 'save', 'open'];
 
@@ -22,6 +22,7 @@ const NOT_PAUSABLE: Readonly<Record<Exclude<JobKind, 'import' | 'check' | 'expor
   step: tx`A step being applied cannot be paused.`,
   recipe: tx`A recipe run cannot be paused.`,
   compare: tx`A comparison cannot be paused.`,
+  reconcile: tx`A reconciliation cannot be paused.`,
 };
 
 /** Why a running job of a kind that does not pause was not paused. */

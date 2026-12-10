@@ -6723,6 +6723,52 @@ pub fn compare_datasets(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
     Ok(json!({ "jobId": job, "kind": "compare" }))
 }
 
+/// Reconciles the project's methane inventory with its measurements as a job (reconcile,
+/// FR-MET-04 to FR-MET-07, SAD decision D-36): read-only, for every role. The rows are read while
+/// the job holds the engine; the draws are made without it, so a cancel gets through. Result:
+/// Reconciliation. Protocol 0.29.
+pub fn reconcile(shared: &Arc<Shared>) -> Result<Value> {
+    let mut engine = shared
+        .engine
+        .lock()
+        .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
+    if engine.project()?.reconciliation.is_null() {
+        return Err(crate::reconcile::no_settings());
+    }
+    let (job, cancel) = engine.start_job("reconcile");
+    drop(engine);
+    let shared = shared.clone();
+    let job_id = job.clone();
+    std::thread::spawn(move || {
+        let gathered = shared
+            .engine
+            .lock()
+            .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))
+            .and_then(|engine| crate::reconcile::gather(&engine, &cancel));
+        let mut last: Option<Instant> = None;
+        let mut progress = |done: usize, total: usize| {
+            if last.is_some_and(|t| t.elapsed().as_millis() < 100) && done < total {
+                return;
+            }
+            last = Some(Instant::now());
+            let p = job_progress(
+                &tx!("Reconciling"),
+                done as u64,
+                Some(total as u64),
+                "items",
+            );
+            if let Ok(mut e) = shared.engine.lock() {
+                e.jobs
+                    .insert(job_id.clone(), json!({ "state": "running", "progress": p }));
+            }
+            shared.event(json!({ "type": "job.progress", "jobId": job_id, "progress": p }));
+        };
+        let outcome = gathered.and_then(|g| crate::reconcile::run(g, &cancel, &mut progress));
+        finish_job(&shared, &job_id, outcome, &[], "");
+    });
+    Ok(json!({ "jobId": job, "kind": "reconcile" }))
+}
+
 /// Sets who is working from now on (setProfile, FR-AUD-03): later entries are recorded as theirs,
 /// and their role says what they may do. Protocol 0.12.
 pub fn set_profile(shared: &Arc<Shared>, profile: &Value) -> Result<Value> {

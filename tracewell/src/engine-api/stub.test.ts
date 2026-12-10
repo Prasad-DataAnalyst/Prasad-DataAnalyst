@@ -195,6 +195,12 @@ const SHAPES: Record<keyof EngineApi, (c: EngineClient) => Promise<void>> = {
       conflictCount: 0,
     });
   },
+  reconcile: async (c) => {
+    await expect(c.reconcile()).rejects.toMatchObject({
+      code: 'INVALID_INPUT',
+      message: 'The stub engine does not reconcile methane data.',
+    });
+  },
   getHealth: async (c) => {
     const ds = (await c.getProject()).datasets[0]?.id as string;
     const health = await c.getHealth(ds);

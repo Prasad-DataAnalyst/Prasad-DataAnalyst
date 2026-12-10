@@ -167,6 +167,10 @@ export class EngineClient implements EngineApi {
     return this.invoke('getMethaneHierarchy');
   }
 
+  reconcile(): Promise<JobHandle> {
+    return this.invoke('reconcile');
+  }
+
   decide(d: Decision): Promise<AuditEntry[]> {
     return this.invoke('decide', d);
   }

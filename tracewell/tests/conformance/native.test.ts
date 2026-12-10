@@ -73,6 +73,7 @@ import {
   type JsonValue,
   type RowWindow,
   type PlacesWindow,
+  type Reconciliation,
   type EngineError,
 } from '@tw/model';
 import { parsePolicy } from '@tw/rules';
@@ -4234,6 +4235,335 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
     }
   }, 120_000);
 
+  it('reconciles methane inventories with measurements as the TypeScript engine does, to the bit', async () => {
+    const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
+    const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+    const both = async <T>(what: string, run: (e: EngineClient) => Promise<T>): Promise<[T, T]> => {
+      const [x, y] = [await settled(() => run(nat.client)), await settled(() => run(lite))];
+      expect(x, what).toEqual(y);
+      return [x as T, y as T];
+    };
+    const csv = (lines: string[]) => new TextEncoder().encode(`${lines.join('\n')}\n`);
+    // A continuous monitor's hourly readings: zeros are non-detects below its threshold.
+    const readings = ['Site,Time,Methane (kg/h)'];
+    for (let i = 0; i < 600; i++) {
+      const at = new Date(Date.UTC(2026, 4, 1) + i * 3_600_000).toISOString();
+      readings.push(`${i < 480 ? 'South' : 'East'},${at},${((i * 37) % 11) / 2}`);
+    }
+    const files: [string, Uint8Array][] = [
+      [
+        'inventory.csv',
+        csv([
+          'Site,Source,Emission rate (kg/h),Uncertainty (%)',
+          'North,K-101 seal,0.8,25',
+          'North,K-101 vent,1.2,',
+          'North,V-201 PRV,0.3,1500',
+          'North,Tank T-1,2.5,40',
+          ' South ,W7 pneumatic,0.4,',
+          'South,W8 tank,1.9,60',
+          'East,E1 compressor,3.0,30',
+          ',W9 pneumatic,0.4,30',
+          'West,W1 flare,,',
+          'North,K-102 seal,-1,30',
+          'Ünïcode Pad,Ölé tank,0.5,0',
+          '𝔘nit 7,Tank,0.25,10',
+          'Ｕnit 7,Tank,0.25,10',
+        ]),
+      ],
+      ['inventory-tonnes.csv', csv(['Site,Source,Emitted (t)', 'West,Flare,8.76', 'West,Tank,4.38'])],
+      [
+        'survey.csv',
+        csv([
+          'Site,Source,Rate (kg/h),Uncertainty (%),Detected at',
+          'North,K-101 seal,1.1,30,2026-03-02T10:00:00Z',
+          'North,K-101 seal,0.9,,2026-03-02T11:00:00Z',
+          'North,Flare stack,4.0,,2026-03-02T10:05:00Z',
+          'North,,0.7,,2026-03-02T10:10:00Z',
+          'North,K-101 vent,,,2026-03-02T10:15:00Z',
+          'North,K-101 seal,1.5,2000,2026-06-10T09:00:00Z',
+          'North,Tank T-1,0,,2026-06-10T09:30:00Z',
+          'South,W7 pneumatic,0.6,,2026-06-11T08:00:00Z',
+          'Pad 9,,2.0,,2026-06-11T09:00:00Z',
+          'North,K-101 seal,1.0,,2025-12-31T23:00:00Z',
+          'North,K-101 seal,1.0,,',
+          'North,K-101 seal,-2,,2026-03-02T12:00:00Z',
+          ',K-101 seal,1.0,,2026-03-02T12:00:00Z',
+        ]),
+      ],
+      ['monitor.csv', csv(readings)],
+      [
+        'satellite.csv',
+        csv([
+          'Site,Rate (t/d),Overpass',
+          'North,6,2026-04-01',
+          'North,,2026-05-01',
+          'Pad 12,9.6,2026-07-01',
+          'North,7.2,2027-01-15',
+        ]),
+      ],
+      ['ogi.csv', csv(['Site,Source,Leak (kg/h),Day', 'West,Tank,0.2,2026-08-01', 'West,Flare,,2026-08-01'])],
+      [
+        'operations.csv',
+        csv([
+          'Site,Day,Hours on (h)',
+          'North,2026-01-01,4380',
+          'South,2026-02-01,8000',
+          'South,2026-03-01,1000',
+          'East,2025-06-01,100',
+          'West,2026-01-01,-5',
+          'West,2026-01-01,9000',
+          ',2026-01-01,10',
+          'North,2026-01-02,',
+        ]),
+      ],
+      ['walk.csv', csv(['Site,Rate (kg/h)', 'North,0.4'])],
+    ];
+    const role = (datasetId: string, r: unknown, reason = 'Per the operator inventory') =>
+      ({ kind: 'set_methane_role', datasetId, role: r, reason }) as Decision;
+    const none = { asset: null, source: null, rate: null, uncertainty: null, time: null, hours: null };
+    const settings = { from: '2026-01-01', to: '2026-12-31', inventoryUncertainty: 30, iterations: 2000, seed: 7 };
+    const set = (s: unknown, reason = 'The 2026 reporting year') =>
+      ({ kind: 'set_reconciliation', settings: s, reason }) as Decision;
+    const reconcile = async (e: EngineClient) => e.awaitJob<Reconciliation>(await e.reconcile());
+    try {
+      for (const e of [nat.client, lite]) await e.newProject({ name: 'Methane', profile: { ...PROFILE } });
+      const ids: string[] = [];
+      for (const [name, bytes] of files) {
+        const [id] = await both(`import ${name}`, async (e) => {
+          const ds = await e.awaitJob<DatasetSummary>(await e.importFile({ kind: 'bytes', bytes, name }));
+          return ds.id;
+        });
+        ids.push(id);
+      }
+      const [inv, tonnes, survey, monitor, satellite, ogi, ops, walk] = ids as [
+        string,
+        string,
+        string,
+        string,
+        string,
+        string,
+        string,
+        string,
+      ];
+      await both('refuses: no settings', (e) => e.reconcile());
+      const lidar = (await lite.getProject()).methane.technologies.find((t) => t.id === 'aerial-lidar');
+      const handheld = {
+        ...lidar,
+        id: 'handheld-ogi',
+        name: 'Handheld camera',
+        platform: 'handheld',
+        detectionThreshold: null,
+        quantificationUncertainty: null,
+        references: [],
+        note: '',
+      };
+      for (const [what, d] of [
+        ['a technology', { kind: 'set_technology', id: 'handheld-ogi', technology: handheld, reason: 'Our crew' }],
+        [
+          'inventory',
+          role(inv, {
+            ...none,
+            kind: 'inventory',
+            site: 'c0',
+            source: 'c1',
+            rate: 'c2',
+            uncertainty: 'c3',
+            technology: null,
+          }),
+        ],
+        [
+          'tonnes',
+          role(tonnes, { ...none, kind: 'inventory', site: 'c0', source: 'c1', rate: 'c2', technology: null }),
+        ],
+        [
+          'survey',
+          role(survey, {
+            ...none,
+            kind: 'measurements',
+            site: 'c0',
+            source: 'c1',
+            rate: 'c2',
+            uncertainty: 'c3',
+            time: 'c4',
+            technology: 'aerial-lidar',
+          }),
+        ],
+        [
+          'monitor',
+          role(monitor, {
+            ...none,
+            kind: 'measurements',
+            site: 'c0',
+            rate: 'c2',
+            time: 'c1',
+            technology: 'continuous-point-sensors',
+          }),
+        ],
+        [
+          'satellite',
+          role(satellite, {
+            ...none,
+            kind: 'measurements',
+            site: 'c0',
+            rate: 'c1',
+            time: 'c2',
+            technology: 'satellite-point-source',
+          }),
+        ],
+        [
+          'ogi',
+          role(ogi, {
+            ...none,
+            kind: 'measurements',
+            site: 'c0',
+            source: 'c1',
+            rate: 'c2',
+            time: 'c3',
+            technology: 'handheld-ogi',
+          }),
+        ],
+        [
+          'operations',
+          role(ops, { ...none, kind: 'operations', site: 'c0', time: 'c1', hours: 'c2', technology: null }),
+        ],
+        [
+          'a walk with no times',
+          role(walk, { ...none, kind: 'measurements', site: 'c0', rate: 'c1', technology: 'aerial-lidar' }),
+        ],
+        ['settings', set(settings)],
+      ] as const) {
+        await both(what, async (e) => (await e.decide(d as Decision)).map(content));
+      }
+      const [r] = await both('the reconciliation', reconcile);
+      expect(r.periodHours).toBe(8760);
+      expect(r.sites.map((s) => [s.site, s.status])).toEqual([
+        ['East', 'compared'],
+        ['North', 'compared'],
+        ['Pad 12', 'screening-only'],
+        ['Pad 9', 'not-in-inventory'],
+        ['South', 'compared'],
+        ['West', 'compared'],
+        ['Ünïcode Pad', 'not-measured'],
+        // UTF-16 code unit order: a surrogate pair comes before U+FF35, as it would not in UTF-8.
+        ['𝔘nit 7', 'not-measured'],
+        ['Ｕnit 7', 'not-measured'],
+      ]);
+      const north = r.sites.find((s) => s.site === 'North');
+      expect(north).toMatchObject({ visits: 2, measurements: 7, nonDetects: 2, operatingHours: 4380, screening: 1 });
+      expect(north?.operatingFraction).toBe(0.5);
+      expect(r.sites.find((s) => s.site === 'West')?.inventory?.value).toBeCloseTo(1.5, 12);
+      const skips = (...pairs: [string, number][]) => pairs.map(([reason, rows]) => ({ reason, rows }));
+      const notes = (...pairs: [string, number][]) => pairs.map(([note, rows]) => ({ note, rows }));
+      expect(r.datasets.map((d) => [d.name, d.use, d.counted, d.skipped, d.notes, d.problem])).toEqual([
+        [
+          'inventory',
+          'inventory',
+          10,
+          skips(['no-site', 1], ['no-rate', 1], ['rate-out-of-range', 1]),
+          notes(['default-uncertainty', 2], ['invalid-uncertainty', 1]),
+          null,
+        ],
+        ['inventory-tonnes', 'inventory', 2, [], notes(['default-uncertainty', 2]), null],
+        [
+          'survey',
+          'measurements',
+          9,
+          skips(['no-site', 1], ['no-time', 1], ['outside-period', 1], ['rate-out-of-range', 1]),
+          notes(['invalid-uncertainty', 1]),
+          null,
+        ],
+        ['monitor', 'measurements', 600, [], notes(['no-uncertainty', 545]), null],
+        ['satellite', 'screening', 3, skips(['outside-period', 1]), [], null],
+        ['ogi', 'measurements', 1, skips(['no-threshold', 1]), notes(['no-uncertainty', 1]), null],
+        [
+          'operations',
+          'operations',
+          3,
+          skips(['no-site', 1], ['outside-period', 1], ['no-hours', 1], ['hours-out-of-range', 2]),
+          [],
+          null,
+        ],
+        ['walk', 'unused', 0, [], [], 'Measurements need a site, a rate and a time column to be reconciled.'],
+      ]);
+      // North: visits of 1.0 + 4.0 + 0.7 + 1.5 and 1.5 + 1.5 kg/h, each non-detect at half the
+      // threshold, operating half the year.
+      expect(north?.measured?.value).toBe(2.55);
+      expect(north?.sensitivity).toEqual({
+        nonDetectsAtZero: 1.8,
+        nonDetectsAtThreshold: 3.3,
+        operatingAllPeriod: 5.1,
+      });
+      expect(north?.agreement).toBe('lower');
+      expect(r.totals?.sites).toBe(4);
+      // Another seed draws other ranges, and the same values.
+      await both('another seed', async (e) =>
+        (await e.decide(set({ ...settings, seed: 4_294_967_295 }, 'Seed check'))).map(content),
+      );
+      const [other] = await both('the other seed', reconcile);
+      expect(other.sites.map((s) => s.measured?.value)).toEqual(r.sites.map((s) => s.measured?.value));
+      expect(other.totals?.gap.low).not.toBe(r.totals?.gap.low);
+      // Edits and exclusions change what the working stage gives.
+      await both('edit', async (e) =>
+        (
+          await e.decide({
+            kind: 'edit_cell',
+            datasetId: inv,
+            rowId: 7,
+            columnId: 'c0',
+            value: { text: 'East' },
+            reason: 'The register names the site',
+          })
+        ).map(content),
+      );
+      await both('exclude', async (e) =>
+        (await e.decide({ kind: 'exclude_rows', datasetId: survey, rows: [2], reason: 'Flare, not a leak' })).map(
+          content,
+        ),
+      );
+      await both('edited and excluded', reconcile);
+      // A Reviewer reconciles too: it records nothing.
+      await both('a reviewer', async (e) => {
+        await e.setProfile({ id: 'r1', name: 'Rhea', role: 'Reviewer' });
+        const result = await settled(() => reconcile(e));
+        await e.setProfile({ ...PROFILE });
+        return result;
+      });
+      // A technology in use stays in the library; a role column whose unit no longer fits leaves
+      // its dataset unused.
+      await both('refuses: remove a technology in use', (e) =>
+        e.decide({ kind: 'set_technology', id: 'handheld-ogi', technology: null, reason: 'Not ours' } as Decision),
+      );
+      await both('a unit that no longer fits', async (e) =>
+        (
+          await e.decide({
+            kind: 'override_detection',
+            datasetId: ogi,
+            columnId: 'c2',
+            property: 'unit',
+            value: 'kg',
+            reason: 'The crew logs masses',
+          })
+        ).map(content),
+      );
+      const [unfit] = await both('with the unit', reconcile);
+      expect(unfit.datasets.find((d) => d.datasetId === ogi)).toMatchObject({
+        use: 'unused',
+        counted: 0,
+        problem: 'Column Leak is in kg, which is not a mass per unit of time.',
+      });
+      expect(unfit.sites.find((s) => s.site === 'West')?.status).toBe('not-measured');
+      // Too many draws: the rows times the draws.
+      await both('many draws', async (e) =>
+        (await e.decide(set({ ...settings, iterations: 100_000 }, 'More'))).map(content),
+      );
+      const [refused] = await both('refuses: too many draws', reconcile);
+      expect((refused as unknown as { message: string }).message).toMatch(/^The reconciliation would draw /);
+    } finally {
+      stopNative(nat);
+      lite.close();
+    }
+  }, 120_000);
+
   it('records, refuses, reverts, exports and reopens project conventions as the TypeScript engine does', async () => {
     const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
     const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
@@ -6949,6 +7279,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
             right: { datasetId: 'd1', stage: 'output' },
             key: [],
           }),
+        reconcile: (e) => e.reconcile(),
         exportData: (e) => e.exportData({ datasetId: 'd1', profile: 'csv' }),
         applyRecipe: (e) => e.applyRecipe('d1', file, 'Not a recipe.'),
         recoverProject: (e) => e.recoverProject(),

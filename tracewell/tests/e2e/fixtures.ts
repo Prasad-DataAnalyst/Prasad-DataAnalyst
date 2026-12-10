@@ -7,6 +7,7 @@
  * or the native one through the host bridge (`native`, SAD decision D-14). Tests tagged @lite use
  * what only the Lite engine has, such as a lowered memory budget, and run in the Lite project only.
  */
+import { writeFileSync } from 'node:fs';
 import { test as base, expect, type Locator, type Page } from '@playwright/test';
 import type { FixtureName } from '@tw/fixtures';
 import { fixturePath } from './files';
@@ -50,6 +51,8 @@ export interface AppDriver {
   page: Page;
   open(o?: { profile?: boolean }): Promise<void>;
   importFixture(name: FixtureName, o?: { acceptPreview?: boolean }): Promise<void>;
+  /** Writes the text to a file of the name in the test's output folder and imports it. */
+  importText(name: string, text: string): Promise<void>;
   runChecks(): Promise<void>;
   columnId(name: string): Promise<string>;
   cell(rowIndex: number, columnName: string): Promise<Locator>;
@@ -138,6 +141,17 @@ export const test = base.extend<{
         await page.getByTestId('tw-import-button').click();
         await expect(page.getByTestId('tw-grid')).toBeVisible();
         await expect(page.locator('[role="gridcell"]').first()).not.toBeEmpty();
+      },
+      async importText(name, text) {
+        const path = testInfo.outputPath(name);
+        writeFileSync(path, `${text}\n`);
+        await chooseFile(page, 'Control+i', path);
+        await page.getByTestId('tw-import-button').click();
+        await expect(page.getByTestId('tw-grid')).toBeVisible({ timeout: 60_000 });
+        await expect(page.getByRole('tab', { name: name.replace(/\.csv$/, ''), exact: true })).toHaveAttribute(
+          'aria-selected',
+          'true',
+        );
       },
       async runChecks() {
         await page.locator('[data-stage="check"]').click();

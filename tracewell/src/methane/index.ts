@@ -4,3 +4,5 @@ export type { RoleRows, RowNames } from './hierarchy';
 export { foldedName, methaneHierarchy, nameOf } from './hierarchy';
 export type { Spread } from './montecarlo';
 export { Draws, MAX_CHOICES, percentile, range95, spreadOf } from './montecarlo';
+export type { InventoryRate, MeasuredRate, SiteRows, VisitRows } from './reconcile';
+export { Reconciler } from './reconcile';

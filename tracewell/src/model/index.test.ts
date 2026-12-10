@@ -345,6 +345,8 @@ describe('model public API', () => {
         'methaneRoleProblem',
         'recordedRole',
         'roleOfEntry',
+        'MAX_DRAWS',
+        'MAX_RATE',
         'MAX_ITERATIONS',
         'MAX_RECONCILIATION_DAYS',
         'MAX_RECONCILIATION_UNCERTAINTY',

@@ -414,6 +414,16 @@ class StubEngine implements EngineImpl {
     return { datasets: [], sites: [], truncated: false, conflicts: [], conflictCount: 0 };
   }
 
+  /** The stub does not reconcile. */
+  async reconcile(): Promise<JobHandle> {
+    this.notWhilePaused();
+    throw new EngineError(
+      'INVALID_INPUT',
+      tx`The stub engine does not reconcile methane data.`,
+      tx`Use the Lite or the desktop engine to reconcile methane data.`,
+    );
+  }
+
   async decide(d: Decision): Promise<AuditEntry[]> {
     this.notWhilePaused();
     const applied = decide(this.project, d);

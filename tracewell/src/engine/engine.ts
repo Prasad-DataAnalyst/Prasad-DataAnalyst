@@ -152,6 +152,7 @@ import { compareDatasets } from './compare';
 import { seriesWindow } from './series';
 import { emptyProject, type DatasetState, type ProjectState } from './state';
 import { methaneHierarchyOf } from './methane';
+import { noSettingsError, reconcile } from './reconcile';
 import { joinSource, outputView, viewFor, workingView } from './views';
 import { columnStats, invalid, requireBox, requireCount, requireStage, rowWindow } from './windows';
 
@@ -159,6 +160,8 @@ export const ENGINE_NAME = 'tracewell-ts';
 
 const DEFAULT_MEMORY_BUDGET = 1_500_000_000;
 const DEFAULT_PROGRESS_INTERVAL_MS = 100;
+/** A reconciliation lets a cancel through after every this many sites. */
+const RECONCILE_YIELD = 8;
 const FORMATS: SourceFormat[] = [
   'csv',
   'tsv',
@@ -1027,6 +1030,25 @@ export class LocalEngine implements EngineImpl {
   /** The project's sites, assets and sources and the conflicts between its datasets (FR-MET-02). */
   async getMethaneHierarchy(): Promise<MethaneHierarchy> {
     return methaneHierarchyOf(this.project());
+  }
+
+  /**
+   * Reconciles the project's methane inventory with its measurements, as its settings say
+   * (FR-MET-04 to FR-MET-07, SAD decision D-36), as a job that records nothing, for every role.
+   */
+  async reconcile(): Promise<JobHandle> {
+    this.notWhilePaused();
+    if (this.project().reconciliation === null) throw noSettingsError();
+    return this.jobs.start('reconcile', (ctx) =>
+      this.exclusive(async () =>
+        reconcile(this.project(), async (done, total) => {
+          ctx.progress({ ...phaseFields(tx`Reconciling`), done, total, unit: 'items' });
+          // A pause point lets a cancel through, at the cost of a task: every few sites.
+          if (done % RECONCILE_YIELD === 0) await ctx.pausePoint();
+          else ctx.checkCancelled();
+        }),
+      ),
+    );
   }
 
   async decide(d: Decision): Promise<AuditEntry[]> {

@@ -330,6 +330,9 @@ fn call(shared: &Arc<Shared>, msg: &Incoming, method: &str, params: &[Value]) ->
     if method == "compareDatasets" {
         return engine::compare_datasets(shared, param(params, 0));
     }
+    if method == "reconcile" {
+        return engine::reconcile(shared);
+    }
     if method == "setProfile" {
         return engine::set_profile(shared, param(params, 0));
     }

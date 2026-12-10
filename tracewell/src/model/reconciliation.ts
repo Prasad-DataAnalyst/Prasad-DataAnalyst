@@ -5,7 +5,9 @@
  * `set_reconciliation` decisions. The native engine (reconcile.rs) checks them with the same rules
  * and the same messages.
  */
-import { tx, type Msg } from './errors';
+import { tx, type EngineText, type Msg } from './errors';
+import type { DatasetId } from './ids';
+import type { MethaneRoleKind } from './methane';
 import { isDateText } from './values';
 
 export interface ReconciliationSettings {
@@ -104,4 +106,120 @@ export function recordedReconciliation(s: ReconciliationSettings): Reconciliatio
 /** The hours in a reconciliation's period: whole days of 24 hours, UTC having no daylight saving. */
 export function periodHours(s: Pick<ReconciliationSettings, 'from' | 'to'>): number {
   return ((dayNumber(s.to) ?? 0) - (dayNumber(s.from) ?? 0) + 1) * 24;
+}
+
+/** The most rates a reconciliation draws: its rows times its draws (decision D-36). */
+export const MAX_DRAWS = 50_000_000;
+/**
+ * The highest rate a row may give, in kg/h: a thousand times any release yet measured, so a larger
+ * one is a mistake in the data, and the sums of the draws stay finite.
+ */
+export const MAX_RATE = 1_000_000_000;
+
+/** A result: its expected value and its 95% range, in kg/h, or a ratio for a ratio. */
+export interface Estimate {
+  value: number;
+  low: number;
+  high: number;
+}
+
+/**
+ * What a reconciliation can say about a site: its inventory compared with site-level measurements,
+ * an inventory not measured, measurements of a site the inventory lacks, or only detections that
+ * are not site-level measurements (FR-MET-13).
+ */
+export type SiteStatus = 'compared' | 'not-measured' | 'not-in-inventory' | 'screening-only';
+
+/** Whether the gap's 95% range includes zero, or lies above or below it. */
+export type Agreement = 'agree' | 'higher' | 'lower';
+
+/** The measured value under other assumptions (FR-MET-05). */
+export interface Sensitivity {
+  /** Non-detects at zero, in place of half the detection threshold. */
+  nonDetectsAtZero: number;
+  /** Non-detects at the detection threshold. */
+  nonDetectsAtThreshold: number;
+  /** Operating throughout the period, where operating data say otherwise; null without them. */
+  operatingAllPeriod: number | null;
+}
+
+export interface ReconciliationSite {
+  site: string;
+  status: SiteStatus;
+  inventory: Estimate | null;
+  measured: Estimate | null;
+  /** Measured minus inventory. */
+  gap: Estimate | null;
+  /** Measured divided by inventory, when the inventory is above zero. */
+  ratio: Estimate | null;
+  agreement: Agreement | null;
+  /** The inventory's rows counted. */
+  sources: number;
+  /** The visits counted: each dataset's site-level measurements of the site on one UTC day. */
+  visits: number;
+  /** The site-level measurement rows counted, non-detects included. */
+  measurements: number;
+  nonDetects: number;
+  /** The operating hours in the period, or null when no operating data name the site. */
+  operatingHours: number | null;
+  /** The share of the period the site operated, applied to its measurements: 1 when unknown. */
+  operatingFraction: number;
+  sensitivity: Sensitivity | null;
+  /** Detections in the period from technologies that are not site-level measurements. */
+  screening: number;
+}
+
+export interface ReconciliationTotals {
+  /** The sites compared, which the totals add up. */
+  sites: number;
+  inventory: Estimate;
+  measured: Estimate;
+  gap: Estimate;
+  ratio: Estimate | null;
+  agreement: Agreement;
+  sensitivity: Sensitivity;
+}
+
+/** Why rows were left out of a reconciliation. */
+export type SkipReason =
+  | 'no-site'
+  | 'no-time'
+  | 'outside-period'
+  | 'no-rate'
+  | 'rate-out-of-range'
+  | 'no-threshold'
+  | 'no-hours'
+  | 'hours-out-of-range';
+
+/** Rows counted with an assumption. */
+export type RowNote = 'default-uncertainty' | 'invalid-uncertainty' | 'no-uncertainty';
+
+/** What a reconciliation made of a dataset with a methane role, locations aside. */
+export interface ReconciliationDataset {
+  datasetId: DatasetId;
+  name: string;
+  kind: MethaneRoleKind;
+  /** How its rows were used; 'unused' when its role no longer fits it. */
+  use: 'inventory' | 'measurements' | 'screening' | 'operations' | 'unused';
+  /** The rows of its working stage. */
+  rows: number;
+  counted: number;
+  skipped: { reason: SkipReason; rows: number }[];
+  notes: { note: RowNote; rows: number }[];
+  /** Why it was not used, with its template for the interface to translate. */
+  problem: string | null;
+  problemText?: EngineText;
+}
+
+/** A methane reconciliation (FR-MET-04 to FR-MET-07; decision D-36). Protocol 0.29. */
+export interface Reconciliation {
+  settings: ReconciliationSettings;
+  periodHours: number;
+  /** The rates drawn: the rows counted times the number of draws. */
+  draws: number;
+  /** In UTF-16 code unit order of their names. */
+  sites: ReconciliationSite[];
+  /** Over the sites compared; null when none is. */
+  totals: ReconciliationTotals | null;
+  datasets: ReconciliationDataset[];
 }

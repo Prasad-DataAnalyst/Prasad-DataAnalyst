@@ -9,9 +9,6 @@
 //! method; a lognormal draw keeps its mean; percentiles interpolate between the sorted draws
 //! (type 7).
 
-// The reconcile job is the caller; until it is built, the tests are.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use crate::geodesy::{exp, log, log1p};
 
 const GOLDEN: u32 = 0x9e37_79b9;
@@ -88,6 +85,7 @@ impl Draws {
     }
 
     /// A stream from a raw state, which must not be all zero; for checking the generator.
+    #[cfg(test)]
     pub fn from_state(s: [u32; 4]) -> Draws {
         Draws { s, spare: None }
     }
@@ -158,9 +156,12 @@ pub fn percentile(sorted: &[f64], p: f64) -> f64 {
 }
 
 /// The 95% range of draws: their 2.5 and 97.5 percentiles. Sorts the draws in place, as a
-/// Float64Array sorts.
+/// Float64Array sorts: in numeric order, -0 before +0, and a NaN of either sign last.
 pub fn range95(draws: &mut [f64]) -> (f64, f64) {
-    draws.sort_by(f64::total_cmp);
+    draws.sort_by(|a, b| match (a.is_nan(), b.is_nan()) {
+        (false, false) => a.total_cmp(b),
+        (a, b) => a.cmp(&b),
+    });
     (percentile(draws, 0.025), percentile(draws, 0.975))
 }
 

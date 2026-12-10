@@ -117,6 +117,8 @@ export {
   technologyProblem,
 } from './methane';
 export {
+  MAX_DRAWS,
+  MAX_RATE,
   MAX_ITERATIONS,
   MAX_RECONCILIATION_DAYS,
   MAX_RECONCILIATION_UNCERTAINTY,

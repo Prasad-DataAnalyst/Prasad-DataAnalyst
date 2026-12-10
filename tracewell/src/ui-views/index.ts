@@ -15,6 +15,7 @@ import { JobsPanel, LogPanel } from './panels';
 import { PropertiesPanel } from './PropertiesPanel';
 import { ViewsHost } from './dialogs';
 import { RecipesView } from './RecipesView';
+import { ReconciliationView } from './ReconciliationView';
 import { TemplatesView } from './TemplatesView';
 import './views.css';
 
@@ -58,6 +59,7 @@ export const SHELL_VIEWS: ShellViews = {
     chart: ChartView,
     compare: CompareView,
     hierarchy: HierarchyView,
+    reconciliation: ReconciliationView,
   },
   properties: PropertiesPanel,
   issuesPanel: IssuesPanel,

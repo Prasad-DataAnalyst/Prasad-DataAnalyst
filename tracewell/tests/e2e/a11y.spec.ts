@@ -248,6 +248,33 @@ test('WCAG 2.2 AA: every view, dialog and menu, in the light theme', async ({ ap
   await page.keyboard.press('ArrowDown');
   expect(await focusProblem(page), 'the next chart panel').toBeNull();
   await expect(page.getByTestId('tw-chart-readout')).not.toBeEmpty();
+  // An inventory and a survey of its sites, reconciled, for Methane › Reconcile with a result.
+  await app.importText('inventory.csv', 'Site,Source,Emission rate (kg/h)\nNorth,K-101 seal,3\nSouth,W7 tank,0.5');
+  await menu(page, 'Methane', 'Dataset role…');
+  await role.getByTestId('tw-methane-role-kind').selectOption('inventory');
+  await role.getByTestId('tw-dialog-apply').click();
+  await app.giveReason('Operator inventory');
+  await expect(role).toBeHidden();
+  await app.importText(
+    'survey.csv',
+    'Site,Rate (kg/h),Detected at\nNorth,4,2026-03-02T10:00:00Z\nSouth,0,2026-03-02T11:00:00Z',
+  );
+  await menu(page, 'Methane', 'Dataset role…');
+  await role.getByTestId('tw-methane-role-kind').selectOption('measurements');
+  await role.getByTestId('tw-methane-role-technology').selectOption('aerial-lidar');
+  await role.getByTestId('tw-dialog-apply').click();
+  await app.giveReason('Aerial survey');
+  await expect(role).toBeHidden();
+  await menu(page, 'Methane', 'Reconciliation settings…');
+  const settings = page.getByTestId('tw-reconciliation-dialog');
+  await settings.getByTestId('tw-reconciliation-from').fill('2026-01-01');
+  await settings.getByTestId('tw-reconciliation-to').fill('2026-12-31');
+  await settings.getByTestId('tw-dialog-apply').click();
+  await app.giveReason('Calendar year 2026');
+  await expect(settings).toBeHidden();
+  await menu(page, 'Methane', 'Reconcile');
+  await expect(page.getByTestId('tw-reconcile-datasets')).toBeVisible();
+  await expectConformant(page, 'reconciliation with a result');
 });
 
 test('WCAG 2.2 AA: a right-to-left language, the frame mirrored', async ({ app, page }) => {

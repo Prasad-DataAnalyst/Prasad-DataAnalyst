@@ -166,6 +166,16 @@ and the number and seed of the Monte Carlo draws that give each result its range
 saved in the project with a reason, so the same project gives the same ranges in either edition. A
 new project is offered the last whole calendar year.
 
+Methane › Reconcile then sets each site's inventory beside its site-level measurements over the
+period (SAD decision D-36), each a value with its 95% range, with the gap between them, their ratio
+and whether the gap's range includes zero. A non-detect counts as half its technology's detection
+threshold, never zero; a site's visits count for the share of the period it operated when operating
+data say so; and the measured rate is also shown with non-detects at zero and at the threshold, and
+as if the site had operated all the period. Satellite detections are counted beside a site, not
+reconciled. The view says what was made of each dataset's rows, and which rows were left out and
+why. Reconciling records nothing, so every profile may, and a later change to the project is marked
+until it is run again.
+
 Data › Recipes… saves a dataset's checks, steps and export profile as a `.twr` recipe, which holds no
 data and can be shared. Run it on next month's file and the issues register shows only what is new
 or changed since the recipe was saved.
