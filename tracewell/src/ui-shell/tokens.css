@@ -23,6 +23,11 @@
   --tw-error: #b3261e;
   --tw-error-bg: #fbeceb;
 
+  /* Two series of one chart, such as a reconciliation's inventory and measured rates: told apart by
+     every common colour-vision deficiency, and 3:1 against the surface in each theme. */
+  --tw-series-1: #257de0;
+  --tw-series-2: #e0601a;
+
   --tw-font-size: 13px;
   --tw-row-height: 24px;
   --tw-gap: 6px;
@@ -46,6 +51,8 @@
   --tw-warn: #e0a83a;
   --tw-error: #f2786d;
   --tw-error-bg: #3a1f1d;
+  --tw-series-1: #5fa3e0;
+  --tw-series-2: #e76624;
 }
 
 .tw-app[data-density='comfortable'] {

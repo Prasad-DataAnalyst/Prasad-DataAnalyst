@@ -7,7 +7,6 @@
  */
 import type { EngineClient } from '@tw/engine-api';
 import type {
-  Agreement,
   Estimate,
   JobProgress,
   Reconciliation,
@@ -18,7 +17,6 @@ import type {
   SkipReason,
 } from '@tw/model';
 import {
-  currentLocale,
   engineText,
   formatCount,
   msg,
@@ -31,6 +29,8 @@ import {
 import { ErrorNote } from './common';
 import { attempt, useProject } from './hooks';
 import { ROLE_KIND_TEXT } from './MethaneDialogs';
+import { GapChart } from './ReconciliationChart';
+import { AGREEMENT_TEXT, estimateText, figure, hoursFigure } from './reconcile-format';
 import { openDialog, useViews, views } from './store';
 import { TID } from './testids';
 
@@ -39,12 +39,6 @@ const STATUS_TEXT: Readonly<Record<SiteStatus, string>> = {
   'not-measured': msg('Not measured'),
   'not-in-inventory': msg('Not in the inventory'),
   'screening-only': msg('Screening only'),
-};
-
-const AGREEMENT_TEXT: Readonly<Record<Agreement, string>> = {
-  agree: msg('Agree within the range'),
-  higher: msg('Measured higher'),
-  lower: msg('Measured lower'),
 };
 
 const USE_TEXT: Readonly<Record<ReconciliationDataset['use'], string>> = {
@@ -71,16 +65,6 @@ const NOTE_TEXT: Readonly<Record<RowNote, string>> = {
   'invalid-uncertainty': msg('an uncertainty that is not 0 to 1000%, so the default'),
   'no-uncertainty': msg('no uncertainty, stated or the technology’s, so no spread'),
 };
-
-/** A rate or a ratio to three significant digits, as the locale writes it. */
-function figure(n: number): string {
-  return new Intl.NumberFormat(currentLocale().formats, { maximumSignificantDigits: 3 }).format(n);
-}
-
-/** Hours to the tenth, as the locale writes them: a site's hours are read as recorded. */
-function hoursFigure(n: number): string {
-  return new Intl.NumberFormat(currentLocale().formats, { maximumFractionDigits: 1 }).format(n);
-}
 
 /** Starts a reconciliation and keeps its job for the view, which shows it once it is done. */
 export async function startReconcile(engine: EngineClient, t: Translate): Promise<void> {
@@ -194,10 +178,6 @@ function EstimateCell(p: { e: Estimate | null; ratio?: boolean }): React.JSX.Ele
   );
 }
 
-function estimateText(e: Estimate, t: Translate): string {
-  return t('{value} kg/h ({low} to {high})', { value: figure(e.value), low: figure(e.low), high: figure(e.high) });
-}
-
 function Result(p: { r: Reconciliation }): React.JSX.Element {
   const t = useT();
   const { r } = p;
@@ -234,6 +214,7 @@ function Result(p: { r: Reconciliation }): React.JSX.Element {
           </>
         )}
       </section>
+      {compared.length > 0 && <GapChart sites={r.sites} />}
       <Sites sites={r.sites} />
       {compared.length > 0 && totals !== null && <Sensitivity sites={compared} totals={totals} />}
       <Datasets datasets={r.datasets} />

@@ -2,7 +2,8 @@
  * Methane › Reconcile (FR-MET-04 to FR-MET-07, FR-MET-13, SAD decision D-36), in both editions: the
  * view asks for the settings first; then the inventory beside the site-level measurements, site by
  * site, each value with its 95% range; a non-detect counted at half its threshold and a site's
- * operating share applied; the measured rate under the other assumptions; what was made of each
+ * operating share applied; the gap chart, its sites ranked by gap and read out from the keyboard or
+ * the pointer (FR-MET-08); the measured rate under the other assumptions; what was made of each
  * dataset's rows; and a change to the project marked until the reconciliation is run again.
  *
  * Every value below is worked out by hand from the rows; the ranges come from the draws, which the
@@ -138,6 +139,40 @@ test('the inventory beside the measurements, site by site with 95% ranges, the o
   );
   await expect(summary).toContainText('Each range holds 95% of 2,000 draws.');
 
+  // The gap chart ranks the compared sites by gap, the one measured most above its inventory first;
+  // Up and Down, Home and End, or the pointer read a site's values out.
+  const chart = view.getByTestId('tw-reconcile-chart');
+  const bars = chart.locator('.tw-gapchart-row');
+  await expect(bars).toHaveCount(3);
+  await expect(bars.locator('.tw-gapchart-site')).toHaveText(['Central', 'South', 'North']);
+  await expect(bars.nth(0)).toHaveAttribute('data-agreement', 'higher');
+  await expect(bars.nth(1)).toHaveAttribute('data-agreement', 'agree');
+  await expect(chart.locator('.tw-gapchart-legend li')).toHaveCount(4);
+  const readout = chart.getByTestId('tw-reconcile-readout');
+  await expect(readout).toHaveText('Point at a site, or move to one with Up and Down, to read its values.');
+  await chart.getByRole('group').focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(bars.nth(0)).toHaveAttribute('data-active', '');
+  await expect(readout).toHaveText(
+    /^Central: inventory 0\.2 kg\/h \([\d.,]+ to [\d.,]+\), measured 20 kg\/h \([\d.,]+ to [\d.,]+\), gap 19\.8 kg\/h \([\d.,-]+ to [\d.,]+\)\. Measured higher\.$/,
+  );
+  await page.keyboard.press('ArrowUp');
+  await expect(readout).toHaveText(/^Central: /);
+  await page.keyboard.press('End');
+  await expect(bars.nth(2)).toHaveAttribute('data-active', '');
+  await expect(bars.nth(0)).not.toHaveAttribute('data-active');
+  await expect(readout).toHaveText(
+    /^North: inventory 3 kg\/h \(.+\), measured 1\.6 kg\/h \(.+\), gap -1\.4 kg\/h \(.+\)\. /,
+  );
+  await page.keyboard.press('ArrowUp');
+  await expect(readout).toHaveText(
+    /^South: inventory 0\.5 kg\/h \(.+\), measured 0\.6 kg\/h \(.+\), gap 0\.1 kg\/h \(.+\)\. Agree within the range\.$/,
+  );
+  await page.keyboard.press('Home');
+  await expect(readout).toHaveText(/^Central: /);
+  await bars.nth(2).hover();
+  await expect(readout).toHaveText(/^North: /);
+
   // North's measured rate with its non-detect at zero and at the threshold, and had it operated all
   // the period; the total adds the other sites as reconciled.
   const sensitivity = view.getByTestId('tw-reconcile-sensitivity').locator('tbody tr');
@@ -178,6 +213,9 @@ test('the inventory beside the measurements, site by site with 95% ranges, the o
   await view.getByTestId('tw-reconcile-run').click();
   await expect(view.getByTestId('tw-reconcile-stale')).toHaveCount(0);
   await expectRow(sites.nth(2), ['Compared', ESTIMATE('3.5'), ESTIMATE('1.6'), ESTIMATE('-1.9')]);
+  await chart.getByRole('group').focus();
+  await page.keyboard.press('End');
+  await expect(readout).toHaveText(/^North: inventory 3\.5 kg\/h \(.+\), measured 1\.6 kg\/h \(.+\), gap -1\.9 kg\/h /);
 
   // Reconciling records nothing: the log holds the roles, the settings and the edit only.
   await page.getByRole('tab', { name: 'Log' }).click();

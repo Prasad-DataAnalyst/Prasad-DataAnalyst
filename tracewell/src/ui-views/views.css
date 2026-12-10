@@ -918,6 +918,109 @@
   border-top: 2px solid var(--tw-border);
   font-weight: 600;
 }
+/* The gap chart: a row per site, its name then two plots whose marks are placed in percent of
+   their width, so the chart follows the view's width without measuring it. */
+.tw-gapchart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+.tw-gapchart-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.tw-gapchart-legend svg {
+  overflow: visible;
+}
+.tw-gapchart-head,
+.tw-gapchart-row {
+  display: grid;
+  grid-template-columns: minmax(5em, 10em) minmax(0, 1fr) minmax(0, 1fr);
+  column-gap: 20px;
+  align-items: center;
+  padding-inline-end: 12px;
+}
+.tw-gapchart-head {
+  align-items: end;
+}
+.tw-gapchart-head > span {
+  color: var(--tw-text-muted);
+  font-size: 12px;
+}
+.tw-gapchart-row {
+  height: 28px;
+}
+.tw-gapchart-row[data-active] {
+  background: var(--tw-selected);
+}
+.tw-gapchart-site {
+  overflow: hidden;
+  padding-inline-start: 4px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Each plot is inset so the labels and marks at the ends of its scale stay clear of its neighbour. */
+.tw-gapchart svg {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding-inline: 14px;
+  overflow: visible;
+}
+.tw-gapchart-axis text {
+  fill: var(--tw-text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-anchor: middle;
+}
+.tw-gapchart-grid {
+  stroke: var(--tw-border);
+  stroke-width: 1;
+}
+.tw-gapchart-zero {
+  stroke: var(--tw-text-muted);
+  stroke-width: 1;
+}
+.tw-gapchart-range {
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.tw-gapchart-mark {
+  stroke: var(--tw-surface);
+  stroke-width: 4;
+  paint-order: stroke;
+}
+.tw-gapchart-row[data-active] .tw-gapchart-mark {
+  stroke: var(--tw-selected);
+}
+.tw-gapchart-inventory .tw-gapchart-range {
+  stroke: var(--tw-series-1);
+}
+.tw-gapchart-inventory .tw-gapchart-mark {
+  fill: var(--tw-series-1);
+}
+.tw-gapchart-measured .tw-gapchart-range {
+  stroke: var(--tw-series-2);
+}
+.tw-gapchart-measured .tw-gapchart-mark {
+  fill: var(--tw-series-2);
+}
+.tw-gapchart-gap .tw-gapchart-range {
+  stroke: var(--tw-text);
+}
+.tw-gapchart-gap .tw-gapchart-mark {
+  fill: var(--tw-text);
+}
+.tw-gapchart-readout {
+  min-height: 1.4em;
+  margin: 4px 0 0;
+  font-size: 12px;
+}
 .tw-hierarchy-conflicts {
   margin: 4px 0 12px;
   padding-inline-start: 22px;

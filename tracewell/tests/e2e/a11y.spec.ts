@@ -275,6 +275,10 @@ test('WCAG 2.2 AA: every view, dialog and menu, in the light theme', async ({ ap
   await menu(page, 'Methane', 'Reconcile');
   await expect(page.getByTestId('tw-reconcile-datasets')).toBeVisible();
   await expectConformant(page, 'reconciliation with a result');
+  await page.getByTestId('tw-reconcile-chart').getByRole('group').focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByTestId('tw-reconcile-readout')).toHaveText(/^North: /);
+  await expectConformant(page, 'reconciliation: a site of the gap chart read out');
 });
 
 test('WCAG 2.2 AA: a right-to-left language, the frame mirrored', async ({ app, page }) => {

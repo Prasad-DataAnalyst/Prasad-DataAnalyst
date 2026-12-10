@@ -197,6 +197,8 @@ export const TID = {
   reconcileSites: 'tw-reconcile-sites',
   reconcileSensitivity: 'tw-reconcile-sensitivity',
   reconcileDatasets: 'tw-reconcile-datasets',
+  reconcileChart: 'tw-reconcile-chart',
+  reconcileReadout: 'tw-reconcile-readout',
   openReport: 'tw-open-report',
   profileDialog: 'tw-profile-dialog',
   profileName: 'tw-profile-name',

@@ -171,8 +171,10 @@ period (SAD decision D-36), each a value with its 95% range, with the gap betwee
 and whether the gap's range includes zero. A non-detect counts as half its technology's detection
 threshold, never zero; a site's visits count for the share of the period it operated when operating
 data say so; and the measured rate is also shown with non-detects at zero and at the threshold, and
-as if the site had operated all the period. Satellite detections are counted beside a site, not
-reconciled. The view says what was made of each dataset's rows, and which rows were left out and
+as if the site had operated all the period. A gap chart ranks the compared sites by gap: the
+inventory and the measured rate side by side on one scale, the gap on its own, each with its 95%
+range, and Up and Down read each site's values out. Satellite detections are counted beside a site,
+not reconciled. The view says what was made of each dataset's rows, and which rows were left out and
 why. Reconciling records nothing, so every profile may, and a later change to the project is marked
 until it is run again.
 
