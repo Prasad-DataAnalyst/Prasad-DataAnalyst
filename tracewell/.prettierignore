@@ -2,6 +2,8 @@
 fixtures/messy/
 # Written by src/geo/crs/vectors.test.ts and read as it writes it.
 src/geo/crs/__fixtures__/
+# Written by src/methane/montecarlo.test.ts and read as it writes it.
+src/methane/__fixtures__/
 dist/
 coverage/
 playwright-report/

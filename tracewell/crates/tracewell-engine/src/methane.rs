@@ -1060,7 +1060,7 @@ mod tests {
         let survey = json!({ "kind": "measurements", "site": "c0", "asset": null, "source": "c1", "technology": "aerial-lidar" });
         let mut h = Hierarchy::default();
         let name = |s: &str| (!s.is_empty()).then(|| s.to_string());
-        let mut add = |h: &mut Hierarchy, id: &str, role: &Value, rows: &[[&str; 3]]| {
+        let add = |h: &mut Hierarchy, id: &str, role: &Value, rows: &[[&str; 3]]| {
             let d = h.dataset(id, id, role, rows.len() as u64);
             for (i, [s, a, src]) in rows.iter().enumerate() {
                 h.row(d, i as u64, name(s), name(a), name(src));

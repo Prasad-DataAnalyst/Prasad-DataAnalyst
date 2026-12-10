@@ -20,3 +20,5 @@ export {
 } from './crs/transform';
 export { esriWkt, ogcWkt } from './crs/wkt';
 export { MERCATOR_MAX_LATITUDE, mercatorCell } from './crs/tiles';
+// The logarithm and exponential both engines compute to the same bits, for the methane draws.
+export { exp as exactExp, log as exactLog, log1p as exactLog1p } from './crs/exact';

@@ -49,6 +49,7 @@ mod kml;
 mod kml_import;
 mod memory;
 mod methane;
+mod montecarlo;
 mod overrides;
 mod parquet;
 mod parse;
