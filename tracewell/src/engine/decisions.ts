@@ -19,6 +19,8 @@ import {
   methaneRoleProblem,
   reconciliationProblem,
   recordedReconciliation,
+  attributionProblem,
+  recordedAttribution,
   investigationProblem,
   recordedInvestigation,
   MAX_INVESTIGATIONS,
@@ -71,6 +73,7 @@ const REVERTIBLE = new Set([
   'project.technology',
   'project.reconciliation',
   'project.investigation',
+  'project.attribution',
 ]);
 const LOGICAL_TYPES = new Set<LogicalType>(['string', 'integer', 'number', 'boolean', 'date', 'datetime', 'geometry']);
 const ROLES = new Set([
@@ -763,6 +766,17 @@ function requireRevertible(state: ProjectState, target: AuditEntry): void {
     }
     return;
   }
+  if (target.action === 'project.attribution') {
+    // A revert puts back the settings the entry replaced, so a later change would be lost.
+    if (canonicalJson(state.attribution as unknown as JsonValue) !== canonicalJson(target.new ?? null)) {
+      throw new EngineError(
+        'INVALID_INPUT',
+        tx`A later change replaced the attribution settings entry ${target.seq} set.`,
+        tx`Revert the later change first, or set the attribution again.`,
+      );
+    }
+    return;
+  }
   if (target.action === 'contract.set') {
     // Reverting the entry that added a contract removes it, which no dataset may still be under.
     const added = target.old === null ? (target.new as unknown as { name: string }).name : null;
@@ -1035,6 +1049,9 @@ function requireRoleShape(role: MethaneRole): void {
       tx`Leave the operating hours column unset.`,
     );
   }
+  if (kind !== 'measurements' && role.wind !== null) {
+    throw invalid(tx`Only measurements have a wind direction column.`, tx`Leave the wind direction column unset.`);
+  }
 }
 
 /** Why a column does not fit the part of a role it is chosen for, or null when it does. */
@@ -1110,6 +1127,21 @@ function rolePartProblem(kind: MethaneRole['kind'], part: MethaneRoleColumn, pla
         return invalid(
           tx`Column ${plan.name} is in ${unit}, which is not a unit of time.`,
           tx`Choose a column of hours, or one with no unit.`,
+        );
+      }
+      return null;
+    case 'wind':
+      if (!numeric) {
+        return invalid(
+          tx`Column ${plan.name} holds ${typeWord(type)} values; a wind direction is a number.`,
+          tx`Choose a column of numbers.`,
+        );
+      }
+      // The unit registry has no unit of angle: a direction is read in degrees from a column with none.
+      if (unit !== null) {
+        return invalid(
+          tx`Column ${plan.name} is in ${unit}; a wind direction is in degrees, from a column with no unit.`,
+          tx`Choose a column of degrees that has no unit.`,
         );
       }
       return null;
@@ -1222,6 +1254,29 @@ function reconciliationDraft(state: ProjectState, d: Extract<Decision, { kind: '
   return { action: 'project.reconciliation', target: {}, old, new: next as unknown as JsonValue, reason };
 }
 
+/** Sets how measurements that name no site are attributed to equipment (FR-MET-03, SAD decision D-38). */
+function attributionDraft(state: ProjectState, d: Extract<Decision, { kind: 'set_attribution' }>): AuditDraft {
+  const reason = requireReason(d.reason);
+  const problem = attributionProblem(d.settings);
+  if (problem !== null) {
+    throw new EngineError(
+      'INVALID_INPUT',
+      tx`The attribution settings are not valid: ${problem}.`,
+      tx`Give the radius and the near distance in metres, and the wind tolerance in degrees.`,
+    );
+  }
+  const next = recordedAttribution(d.settings);
+  const old = state.attribution as unknown as JsonValue;
+  if (canonicalJson(old) === canonicalJson(next as unknown as JsonValue)) {
+    throw new EngineError(
+      'INVALID_INPUT',
+      tx`The attribution is already set as given.`,
+      tx`Change at least one setting, or close the dialog.`,
+    );
+  }
+  return { action: 'project.attribution', target: {}, old, new: next as unknown as JsonValue, reason };
+}
+
 /** The site an investigation entry recorded, changed or removed the investigation of. */
 export function investigationSiteOf(e: Pick<AuditEntry, 'old' | 'new'>): string {
   return ((e.new ?? e.old) as unknown as Investigation).site;
@@ -1330,6 +1385,8 @@ export function decisionDraft(state: ProjectState, d: Decision): AuditDraft {
       return reconciliationDraft(state, d);
     case 'set_investigation':
       return investigationDraft(state, d);
+    case 'set_attribution':
+      return attributionDraft(state, d);
     case 'revert':
       return revertDraft(state, d);
   }

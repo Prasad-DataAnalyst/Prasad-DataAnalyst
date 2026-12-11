@@ -272,6 +272,7 @@ const DECISION_OPERATIONS: Readonly<Record<Decision['kind'], Operation>> = {
   set_methane_role: 'set_methane_role',
   set_reconciliation: 'set_reconciliation',
   set_investigation: 'set_investigation',
+  set_attribution: 'set_attribution',
   revert: 'revert',
 };
 
@@ -1557,6 +1558,7 @@ export class LocalEngine implements EngineImpl {
         technologies: structuredClone(state.technologies),
         reconciliation: state.reconciliation === null ? null : { ...state.reconciliation },
         investigations: state.investigations.map((i) => ({ ...i })),
+        attribution: state.attribution === null ? null : { ...state.attribution },
       },
       readOnly: state.readOnly,
       dirty: head.seq > 0 && state.lastSavedSeq !== head.seq,

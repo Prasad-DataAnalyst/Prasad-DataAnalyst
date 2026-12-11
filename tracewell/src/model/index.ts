@@ -20,6 +20,7 @@ export type * from './recipes';
 export type * from './compare';
 export type * from './methane';
 export type * from './reconciliation';
+export type * from './attribution';
 export { MAX_COMPARE_ROWS, MAX_DIFFERENCES, ROW_COUNT_COLUMN } from './compare';
 export { MAX_CALCULATION_OPS, MAX_JOIN_ROWS, MAX_RESAMPLE_ROWS } from './steps';
 export type { Operation, SignOff, SignOffStatus } from './review';
@@ -140,6 +141,7 @@ export {
   recordedInvestigation,
   recordedReconciliation,
 } from './reconciliation';
+export { MAX_ATTRIBUTION_RADIUS, MAX_WIND_TOLERANCE, attributionProblem, recordedAttribution } from './attribution';
 
 export { schemas } from './schemas';
 

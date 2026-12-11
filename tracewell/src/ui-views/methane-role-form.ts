@@ -21,6 +21,7 @@ export interface RoleFields {
   uncertainty: ColumnId | '';
   time: ColumnId | '';
   hours: ColumnId | '';
+  wind: ColumnId | '';
   technology: string;
 }
 
@@ -28,7 +29,7 @@ export interface RoleFields {
 export const ROLE_PARTS: Readonly<Record<MethaneRoleKind, readonly MethaneRoleColumn[]>> = Object.freeze({
   inventory: ['site', 'asset', 'source', 'rate', 'uncertainty'],
   locations: ['site', 'asset', 'source'],
-  measurements: ['site', 'asset', 'source', 'rate', 'uncertainty', 'time'],
+  measurements: ['site', 'asset', 'source', 'rate', 'uncertainty', 'time', 'wind'],
   operations: ['site', 'hours', 'time'],
 });
 
@@ -52,6 +53,9 @@ export function fitsPart(c: ColumnSchema, part: MethaneRoleColumn, kind: Methane
       return c.type.value === 'date' || c.type.value === 'datetime';
     case 'hours':
       return numeric(c) && (unit === null || c.quantity === 'time');
+    case 'wind':
+      // Degrees, from a column with no unit: the unit registry has no unit of angle.
+      return numeric(c) && unit === null;
   }
 }
 
@@ -78,6 +82,7 @@ const GUESS_WORDS: Readonly<Record<MethaneRoleColumn, readonly string[]>> = {
   uncertainty: ['uncert'],
   time: ['time', 'date'],
   hours: ['hour'],
+  wind: ['direction', 'wind_dir', 'wind dir', 'winddir', 'wind-dir'],
 };
 
 /** The parts whose type and unit say enough that the first column that fits is a good guess. */
@@ -98,6 +103,7 @@ export function roleFields(role: MethaneRole | null, columns: readonly ColumnSch
       uncertainty: role.uncertainty ?? '',
       time: role.time ?? '',
       hours: role.hours ?? '',
+      wind: role.wind ?? '',
       technology: role.technology ?? '',
     };
   }
@@ -122,6 +128,7 @@ export function roleFields(role: MethaneRole | null, columns: readonly ColumnSch
     uncertainty: '',
     time: '',
     hours: '',
+    wind: '',
     technology: '',
   };
   for (const part of METHANE_ROLE_COLUMNS) fields[part] = guess(part);
@@ -146,6 +153,7 @@ export function roleFromFields(f: RoleFields): MethaneRole | null {
     uncertainty: rate === null ? null : column('uncertainty'),
     time: column('time'),
     hours: column('hours'),
+    wind: column('wind'),
     technology: f.kind === 'measurements' && f.technology !== '' ? f.technology : null,
   };
 }

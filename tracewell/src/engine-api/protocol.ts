@@ -64,7 +64,7 @@ import type {
 } from '@tw/model';
 
 /** Semantic version of this protocol; a major mismatch between UI and engine is refused (SAD section 4.2). */
-export const PROTOCOL_VERSION = '0.31.0';
+export const PROTOCOL_VERSION = '0.32.0';
 
 /** What an engine is and can do; the UI adapts to the capabilities rather than assuming them. */
 export interface EngineInfo {
@@ -147,7 +147,8 @@ export interface EngineApi {
    * protocol 0.25; the `set_methane_role` decision and `DatasetSummary.methaneRole` 0.26; a role's
    * rate, uncertainty, time and operating hours columns, and the operating data role, 0.27; the
    * `set_reconciliation` decision and `ProjectSummary.methane.reconciliation` 0.28; the
-   * `set_investigation` decision and `ProjectSummary.methane.investigations` 0.31.
+   * `set_investigation` decision and `ProjectSummary.methane.investigations` 0.31; a role's wind
+   * direction column, the `set_attribution` decision and `ProjectSummary.methane.attribution` 0.32.
    */
   decide(d: Decision): Promise<AuditEntry[]>;
   /**

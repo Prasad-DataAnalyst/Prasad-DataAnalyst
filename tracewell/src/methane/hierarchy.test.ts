@@ -9,7 +9,7 @@ import {
 } from '@tw/model';
 import { foldedName, methaneHierarchy, nameOf, type RoleRows, type RowNames } from './hierarchy';
 
-const UNSET = { rate: null, uncertainty: null, time: null, hours: null };
+const UNSET = { rate: null, uncertainty: null, time: null, hours: null, wind: null };
 const INVENTORY: MethaneRole = { kind: 'inventory', site: 'c1', asset: 'c2', source: 'c3', ...UNSET, technology: null };
 const LOCATIONS: MethaneRole = { kind: 'locations', site: 'c1', asset: 'c2', source: 'c3', ...UNSET, technology: null };
 const SURVEY: MethaneRole = {

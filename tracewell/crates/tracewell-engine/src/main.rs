@@ -19,6 +19,7 @@
 //! spills. By default it is a folder of its own in the system's temporary folder, which the engine
 //! removes when its host closes its input; a folder the host names is the host's to remove.
 
+mod attribution;
 mod audit;
 mod calculate;
 mod canonical;

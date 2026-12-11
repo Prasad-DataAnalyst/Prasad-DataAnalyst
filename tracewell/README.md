@@ -152,9 +152,10 @@ is kept as released, and its version and SHA-256 are shown.
 Methane › Dataset role… says what a dataset is to a methane reconciliation (SAD decision D-35): an
 inventory of emission sources, the locations of sites, assets and sources, measurements from a
 technology of the library, or operating data, and which of its columns each part of the role reads:
-the site, asset and source, the emission rate and its uncertainty, the time, and the hours each site
-operated. The dialog offers only the columns that fit a part, such as numbers in kg/h or t/d for a
-rate (an inventory's rate can also be a mass emitted over the period, in t or kg).
+the site, asset and source, the emission rate and its uncertainty, the time, the hours each site
+operated and, for measurements, the direction the wind blew from, in degrees. The dialog offers only
+the columns that fit a part, such as numbers in kg/h or t/d for a rate (an inventory's rate can also
+be a mass emitted over the period, in t or kg).
 Methane › Sites and sources then shows the hierarchy those rows make and flags where the datasets
 disagree: names left empty, a source under two assets, names that differ only in letter case or
 spacing, a site the inventory lacks, an inventory source with no location. Each conflict links to
@@ -187,6 +188,13 @@ cause, the finding in their words, and the rate it adds to the site's inventory,
 that rate's uncertainty. The investigations are saved in the project with a reason, and each change
 is logged. The next reconciliation shows every investigated site, and the totals, both as the
 register has them and after the adjustments, so the difference is what the investigations explain.
+
+Methane › Attribution settings… records how measurements that name no site, such as plumes an
+aircraft or a satellite detected, are to be attributed to the equipment near them (SAD decision
+D-38): the radius within which a site, asset or source is a candidate, the near distance within
+which it counts whatever the wind, and how far either side of the direction the wind blew from a
+farther candidate may lie. The settings are saved in the project with a reason; a new project is
+offered 200 m, 50 m and 45°.
 
 Data › Recipes… saves a dataset's checks, steps and export profile as a `.twr` recipe, which holds no
 data and can be shared. Run it on next month's file and the issues register shows only what is new

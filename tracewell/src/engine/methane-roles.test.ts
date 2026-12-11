@@ -68,7 +68,7 @@ async function methaneProject(): Promise<{
 
 async function roles(engine: LocalEngine, ids: { inventory: string; locations: string; survey: string }) {
   const c = (d: string, n: string) => columnId(engine, d, n);
-  const unset = { rate: null, uncertainty: null, time: null, hours: null };
+  const unset = { rate: null, uncertainty: null, time: null, hours: null, wind: null };
   const inventory: MethaneRole = {
     kind: 'inventory',
     site: await c(ids.inventory, 'Site'),
@@ -296,6 +296,7 @@ describe('methane dataset roles', () => {
       uncertainty: null,
       time: await c('Day'),
       hours: await c('Hours on'),
+      wind: null,
       technology: null,
     };
     const head = (await engine.getProject()).auditHead.seq;
@@ -349,6 +350,11 @@ describe('methane dataset roles', () => {
         { ...r.survey, hours: 'c2' },
         ids.survey,
         'Only operating data have a column of operating hours. Leave the operating hours column unset.',
+      ],
+      [
+        { ...r.locations, wind: 'c3' },
+        ids.locations,
+        'Only measurements have a wind direction column. Leave the wind direction column unset.',
       ],
       [
         { ...r.survey, rate: r.survey.source },
@@ -408,6 +414,16 @@ describe('methane dataset roles', () => {
         ops,
         'Column Hours on holds integer values; a time column holds dates or date-times. Choose a column of dates or date-times.',
       ],
+      [
+        { ...r.survey, wind: r.survey.site },
+        ids.survey,
+        'Column Site holds string values; a wind direction is a number. Choose a column of numbers.',
+      ],
+      [
+        { ...operations, kind: 'measurements', hours: null, technology: 'aerial-lidar', wind: await c('Uptime') },
+        ops,
+        'Column Uptime is in %; a wind direction is in degrees, from a column with no unit. Choose a column of degrees that has no unit.',
+      ],
     ];
     for (const [x, d, text] of refusals) expect(await message(role(d, x))).toBe(`INVALID_INPUT: ${text}`);
     expect((await engine.getProject()).auditHead.seq).toBe(head);
@@ -422,6 +438,10 @@ describe('methane dataset roles', () => {
     };
     expect(await message(role(ops, { ...emitted, uncertainty: await c('Uptime') } as MethaneRole))).toBe('ACCEPTED');
     expect(await message(role(ops, operations))).toBe('ACCEPTED');
+    // A wind direction is a number of degrees from a column with no unit.
+    const windy = { ...r.survey, wind: await col(ids.survey, 'Tag') };
+    expect(await message(role(ids.survey, windy))).toBe('ACCEPTED');
+    expect((await engine.getProject()).datasets.find((d) => d.id === ids.survey)?.methaneRole).toEqual(windy);
     expect(await message(role(ids.survey, r.survey))).toBe('ACCEPTED');
     expect((await engine.getProject()).datasets.find((d) => d.id === ops)?.methaneRole).toEqual(operations);
   });

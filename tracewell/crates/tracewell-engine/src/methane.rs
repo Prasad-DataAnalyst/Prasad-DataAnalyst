@@ -87,14 +87,21 @@ pub fn defaults() -> Vec<Value> {
     library().technologies.clone()
 }
 
-/// The library as a project summary states it, beside the project's technologies.
-pub fn summary(technologies: &[Value], reconciliation: &Value, investigations: &[Value]) -> Value {
+/// The library as a project summary states it, beside the project's technologies, its
+/// reconciliation settings, investigations and attribution settings.
+pub fn summary(
+    technologies: &[Value],
+    reconciliation: &Value,
+    investigations: &[Value],
+    attribution: &Value,
+) -> Value {
     let lib = library();
     json!({
         "library": { "version": lib.version, "sha256": lib.sha256, "technologies": lib.technologies },
         "technologies": technologies,
         "reconciliation": reconciliation,
         "investigations": investigations,
+        "attribution": attribution,
     })
 }
 
@@ -339,7 +346,7 @@ pub fn put_technology(current: &mut Vec<Value>, id: &str, next: Value) {
 
 const ROLE_KINDS: [&str; 4] = ["inventory", "locations", "measurements", "operations"];
 /// A role's columns, in the order the engines check them (METHANE_ROLE_COLUMNS).
-pub const ROLE_COLUMNS: [&str; 7] = [
+pub const ROLE_COLUMNS: [&str; 8] = [
     "site",
     "asset",
     "source",
@@ -347,8 +354,9 @@ pub const ROLE_COLUMNS: [&str; 7] = [
     "uncertainty",
     "time",
     "hours",
+    "wind",
 ];
-const ROLE_KEYS: [&str; 9] = [
+const ROLE_KEYS: [&str; 10] = [
     "kind",
     "site",
     "asset",
@@ -357,6 +365,7 @@ const ROLE_KEYS: [&str; 9] = [
     "uncertainty",
     "time",
     "hours",
+    "wind",
     "technology",
 ];
 
@@ -395,6 +404,9 @@ pub fn role_problem(v: &Value) -> Option<Text> {
     if !is_column(&o["hours"]) {
         return Some(tx!("the hours column is not a column ID or null"));
     }
+    if !is_column(&o["wind"]) {
+        return Some(tx!("the wind direction column is not a column ID or null"));
+    }
     let t = &o["technology"];
     if !t.is_null() && !t.as_str().is_some_and(valid_id) {
         return Some(tx!("the technology is not a technology ID or null"));
@@ -413,12 +425,14 @@ pub fn recorded_role(r: &Value) -> Value {
         "uncertainty": r["uncertainty"],
         "time": r["time"],
         "hours": r["hours"],
+        "wind": r["wind"],
         "technology": r["technology"],
     })
 }
 
 /// The role a `dataset.methane` entry recorded, or None for none (roleOfEntry). Entries of
-/// protocol 0.26 have no rate, uncertainty, time or hours columns, so those read as null.
+/// protocol 0.26 have no rate, uncertainty, time or hours columns, and entries before 0.32 no
+/// wind direction column, so those read as null.
 pub fn role_of_entry(v: &Value) -> Option<Value> {
     let o = v.as_object()?;
     let text = |k: &str| {
@@ -435,6 +449,7 @@ pub fn role_of_entry(v: &Value) -> Option<Value> {
         "uncertainty": text("uncertainty"),
         "time": text("time"),
         "hours": text("hours"),
+        "wind": text("wind"),
         "technology": text("technology"),
     }))
 }
@@ -1242,7 +1257,7 @@ mod tests {
     fn a_role_is_checked_in_the_order_and_words_of_the_typescript_engine() {
         let ok = json!({
             "kind": "inventory", "site": "c0", "asset": null, "source": "c2", "rate": "c3",
-            "uncertainty": null, "time": null, "hours": null, "technology": null,
+            "uncertainty": null, "time": null, "hours": null, "wind": null, "technology": null,
         });
         assert!(role_problem(&ok).is_none());
         let text = |v: Value| role_problem(&v).map(|t| t.text);
@@ -1252,7 +1267,9 @@ mod tests {
         );
         assert_eq!(
             text(json!({ "kind": "inventory" })).as_deref(),
-            Some("the role has no site, asset, source, rate, uncertainty, time, hours, technology")
+            Some(
+                "the role has no site, asset, source, rate, uncertainty, time, hours, wind, technology"
+            )
         );
         let mut extra = ok.clone();
         extra["zeta"] = json!(1);
@@ -1287,6 +1304,13 @@ mod tests {
             Some("the hours column is not a column ID or null")
         );
         assert_eq!(
+            with("wind", json!(false)).as_deref(),
+            Some("the wind direction column is not a column ID or null")
+        );
+        let mut before = ok.clone();
+        before.as_object_mut().unwrap().remove("wind");
+        assert_eq!(text(before).as_deref(), Some("the role has no wind"));
+        assert_eq!(
             with("asset", json!("")).as_deref(),
             Some("the asset column is not a column ID or null")
         );
@@ -1313,19 +1337,32 @@ mod tests {
                 "uncertainty",
                 "time",
                 "hours",
+                "wind",
                 "technology"
             ]
         );
     }
 
     #[test]
-    fn an_entry_of_protocol_0_26_reads_with_the_new_columns_unset() {
+    fn entries_of_protocols_0_26_and_0_31_read_with_the_new_columns_unset() {
         let old = json!({ "kind": "inventory", "site": "c0", "asset": null, "source": "c2", "technology": null });
         assert_eq!(
             role_of_entry(&old),
             Some(json!({
                 "kind": "inventory", "site": "c0", "asset": null, "source": "c2", "rate": null,
-                "uncertainty": null, "time": null, "hours": null, "technology": null,
+                "uncertainty": null, "time": null, "hours": null, "wind": null, "technology": null,
+            }))
+        );
+        let before = json!({
+            "kind": "measurements", "site": "c0", "asset": null, "source": null, "rate": "c1",
+            "uncertainty": null, "time": "c2", "hours": null, "technology": "aerial-lidar",
+        });
+        assert_eq!(
+            role_of_entry(&before),
+            Some(json!({
+                "kind": "measurements", "site": "c0", "asset": null, "source": null, "rate": "c1",
+                "uncertainty": null, "time": "c2", "hours": null, "wind": null,
+                "technology": "aerial-lidar",
             }))
         );
         assert_eq!(role_of_entry(&Value::Null), None);

@@ -24,6 +24,7 @@ import {
   type OriginalFileInfo,
   type ProjectId,
   type Recipe,
+  type AttributionSettings,
   type ReconciliationSettings,
   type RulePack,
   type RulePackRef,
@@ -96,6 +97,8 @@ export interface ProjectState {
   reconciliation: ReconciliationSettings | null;
   /** The investigations of sites' gaps, as project.investigation entries recorded them, in site order (FR-MET-09). */
   investigations: Investigation[];
+  /** How measurements are attributed to equipment, as the last project.attribution entry set it (FR-MET-03). */
+  attribution: AttributionSettings | null;
   /** Rule-packs installed from signed files, in install order (a newer version replaces its pack). */
   installedPacks: { info: InstalledRulePack; pack: RulePack }[];
   /** Every pack version installed in the project, by SHA-256, so a project file can store what check runs used. */
@@ -129,6 +132,7 @@ export function emptyProject(id: ProjectId, log: AuditLog = new AuditLog(id)): P
     technologies: defaultTechnologies(),
     reconciliation: null,
     investigations: [],
+    attribution: null,
     installedPacks: [],
     packsBySha: new Map(),
     readOnly: false,

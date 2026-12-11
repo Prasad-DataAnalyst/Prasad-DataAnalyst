@@ -392,6 +392,9 @@ pub struct Project {
     /// The investigations of sites' gaps, as project.investigation entries recorded them, in the
     /// order of the sites' UTF-16 code units (FR-MET-09, reconcile.rs).
     pub investigations: Vec<Value>,
+    /// How measurements are attributed to equipment, as the last project.attribution entry set
+    /// it, or null (FR-MET-03, attribution.rs).
+    pub attribution: Value,
     /// The packs check runs use: the built-in ones, then those rulepack.install entries installed.
     pub packs: PackSet,
     /// The canonical JSON of every pack version installed, by SHA-256, so that a project file can
@@ -900,6 +903,7 @@ impl Engine {
             technologies: crate::methane::defaults(),
             reconciliation: Value::Null,
             investigations: Vec::new(),
+            attribution: Value::Null,
             packs: PackSet::default(),
             pack_texts: HashMap::new(),
             reverted: HashSet::new(),
@@ -954,7 +958,12 @@ impl Engine {
             "conventions": p.conventions,
             "contracts": p.contracts,
             "installedPacks": p.packs.installed().map(|i| i.info.clone()).collect::<Vec<_>>(),
-            "methane": crate::methane::summary(&p.technologies, &p.reconciliation, &p.investigations),
+            "methane": crate::methane::summary(
+                &p.technologies,
+                &p.reconciliation,
+                &p.investigations,
+                &p.attribution,
+            ),
             "readOnly": p.read_only,
             "dirty": p.log.entries().last().is_some_and(|e| e["action"] != "project.save"),
             "lastSavedAt": p.last_saved_at,
@@ -3156,7 +3165,8 @@ fn apply_decision(
         // Where a dataset sits changes no value and no check (FR-PRJ-05).
         "dataset.place" => dataset_mut(p, &id)?.place = place_of(&e["new"]),
         // A methane role changes no value and no check; the hierarchy is read when asked for (FR-MET-02).
-        // Entries of protocol 0.26 have no rate, uncertainty, time or hours columns: they read as unset.
+        // Entries of protocol 0.26 have no rate, uncertainty, time or hours columns, and entries
+        // before 0.32 no wind direction column: they read as unset.
         "dataset.methane" => {
             dataset_mut(p, &id)?.methane_role = crate::methane::role_of_entry(&e["new"])
         }
@@ -3166,6 +3176,8 @@ fn apply_decision(
         "project.reconciliation" => p.reconciliation = e["new"].clone(),
         // An investigation changes no value and no check: a reconciliation reads its adjustment.
         "project.investigation" => set_investigation(p, &e["old"], &e["new"]),
+        // The settings change no value and no check: an attribution reads them when it runs.
+        "project.attribution" => p.attribution = e["new"].clone(),
         "rulepack.install" => {
             let info = e["new"].clone();
             let pack = e["payload"]["pack"].clone();
@@ -3306,6 +3318,7 @@ fn apply_decision(
                 "project.technology" => set_technology(p, &target["new"], &target["old"]),
                 "project.reconciliation" => p.reconciliation = target["old"].clone(),
                 "project.investigation" => set_investigation(p, &target["new"], &target["old"]),
+                "project.attribution" => p.attribution = target["old"].clone(),
                 "detection.override" => {
                     let with = run_with(p);
                     let o = match prepared {
@@ -3394,7 +3407,7 @@ fn row_id(r: f64, n: u64) -> Option<u64> {
     (r.fract() == 0.0 && r >= 0.0 && r < n as f64).then_some(r as u64)
 }
 
-const REVERTIBLE: [&str; 14] = [
+const REVERTIBLE: [&str; 15] = [
     "cell.edit",
     "issue.accept",
     "rows.exclude",
@@ -3409,6 +3422,7 @@ const REVERTIBLE: [&str; 14] = [
     "project.technology",
     "project.reconciliation",
     "project.investigation",
+    "project.attribution",
 ];
 
 /// The longest name of a site or an asset, in UTF-16 code units (MAX_PLACE_NAME).
@@ -4142,6 +4156,31 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
             e.insert("reason".into(), json!(reason));
             e
         }
+        "set_attribution" => {
+            let reason = reason_of(&d["reason"])?;
+            if let Some(problem) = crate::attribution::settings_problem(&d["settings"]) {
+                return Err(EngineError::invalid(
+                    tx!("The attribution settings are not valid: {}.", problem),
+                    tx!(
+                        "Give the radius and the near distance in metres, and the wind tolerance in degrees."
+                    ),
+                ));
+            }
+            let next = crate::attribution::recorded_settings(&d["settings"]);
+            if crate::canonical::canonical_json(&p.attribution)
+                == crate::canonical::canonical_json(&next)
+            {
+                return Err(EngineError::invalid(
+                    tx!("The attribution is already set as given."),
+                    tx!("Change at least one setting, or close the dialog."),
+                ));
+            }
+            let mut e = draft("project.attribution", json!({}));
+            e.insert("old".into(), p.attribution.clone());
+            e.insert("new".into(), next);
+            e.insert("reason".into(), json!(reason));
+            e
+        }
         "set_investigation" => {
             let reason = reason_of(&d["reason"])?;
             let site = d["site"]
@@ -4273,6 +4312,19 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                     tx!("Revert the later change first, or set the reconciliation again."),
                 ));
             }
+            if action == "project.attribution"
+                && crate::canonical::canonical_json(&p.attribution)
+                    != crate::canonical::canonical_json(&target["new"])
+            {
+                // A revert puts back the settings the entry replaced, so a later change would be lost.
+                return Err(EngineError::invalid(
+                    tx!(
+                        "A later change replaced the attribution settings entry {} set.",
+                        seq
+                    ),
+                    tx!("Revert the later change first, or set the attribution again."),
+                ));
+            }
             if action == "project.investigation" {
                 // A revert puts back what the entry replaced, so a later change of the same
                 // site's would be lost.
@@ -4342,6 +4394,7 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                 && action != "project.technology"
                 && action != "project.reconciliation"
                 && action != "project.investigation"
+                && action != "project.attribution"
                 && !p.datasets.iter().any(|x| *dataset == x.id.as_str())
             {
                 return Err(EngineError::not_found(
@@ -4654,6 +4707,12 @@ fn require_role_shape(role: &Value) -> Result<()> {
             tx!("Leave the operating hours column unset."),
         );
     }
+    if kind != "measurements" && set("wind") {
+        return invalid(
+            tx!("Only measurements have a wind direction column."),
+            tx!("Leave the wind direction column unset."),
+        );
+    }
     Ok(())
 }
 
@@ -4762,6 +4821,31 @@ fn role_part_problem(kind: &str, part: &str, plan: &Value, name: &str) -> Option
                 ),
                 tx!("Choose a column of dates or date-times."),
             )
+        }
+        "wind" => {
+            if !numeric {
+                return invalid(
+                    tx!(
+                        "Column {} holds {} values; a wind direction is a number.",
+                        name,
+                        type_text
+                    ),
+                    tx!("Choose a column of numbers."),
+                );
+            }
+            // The unit registry has no unit of angle: a direction is read in degrees from a
+            // column with none.
+            if let Some(unit) = unit {
+                return invalid(
+                    tx!(
+                        "Column {} is in {}; a wind direction is in degrees, from a column with no unit.",
+                        name,
+                        unit
+                    ),
+                    tx!("Choose a column of degrees that has no unit."),
+                );
+            }
+            None
         }
         _ => {
             if !numeric {
@@ -5787,6 +5871,7 @@ pub fn recover_project(shared: &Arc<Shared>) -> Result<Value> {
                 technologies: crate::methane::defaults(),
                 reconciliation: Value::Null,
                 investigations: Vec::new(),
+                attribution: Value::Null,
                 packs: PackSet::default(),
                 pack_texts: HashMap::new(),
                 reverted: HashSet::new(),
@@ -8401,6 +8486,7 @@ impl Reopen<'_> {
                 | "project.technology"
                 | "project.reconciliation"
                 | "project.investigation"
+                | "project.attribution"
                 | "rulepack.install"
                 | "issue.assign"
                 | "dataset.signoff"
@@ -8816,6 +8902,7 @@ pub fn open_project(shared: &Arc<Shared>, msg: &Incoming, file: &Value) -> Resul
                 technologies: crate::methane::defaults(),
                 reconciliation: Value::Null,
                 investigations: Vec::new(),
+                attribution: Value::Null,
                 packs: PackSet::default(),
                 pack_texts: HashMap::new(),
                 reverted: HashSet::new(),

@@ -22,6 +22,7 @@ import {
   schemas,
   userDetection,
   type Assumption,
+  type AttributionSettings,
   type AuditEntry,
   type AuditSeq,
   type BBox,
@@ -466,7 +467,8 @@ export async function applyEntry(state: ProjectState, e: AuditEntry, env: Reduce
       return;
     case 'dataset.methane':
       // A methane role changes no value and no check; the hierarchy is read when asked for (FR-MET-02).
-      // Entries of protocol 0.26 have no rate, uncertainty, time or hours columns: they read as unset.
+      // Entries of protocol 0.26 have no rate, uncertainty, time or hours columns, and entries
+      // before 0.32 no wind direction column: they read as unset.
       dataset(state, e.target.datasetId).methaneRole = roleOfEntry(e.new ?? null);
       return;
     case 'project.technology':
@@ -480,6 +482,10 @@ export async function applyEntry(state: ProjectState, e: AuditEntry, env: Reduce
     case 'project.investigation':
       // An investigation changes no value and no check: a reconciliation reads its adjustment (FR-MET-09).
       setInvestigation(state, e.old, e.new);
+      return;
+    case 'project.attribution':
+      // The settings change no value and no check: an attribution reads them when it runs (FR-MET-03).
+      state.attribution = structuredClone(e.new) as unknown as AttributionSettings | null;
       return;
     case 'rulepack.install': {
       const info = structuredClone(e.new) as unknown as InstalledRulePack;
@@ -605,6 +611,9 @@ async function applyRevert(state: ProjectState, e: AuditEntry, env: ReduceEnv): 
       return;
     case 'project.investigation':
       setInvestigation(state, target.new, target.old);
+      return;
+    case 'project.attribution':
+      state.attribution = structuredClone(target.old) as unknown as AttributionSettings | null;
       return;
     default:
       return;

@@ -219,6 +219,13 @@ export function defaultCommands(): Command[] {
       run: () => openDialog({ kind: 'reconciliation' }),
     },
     {
+      id: 'methane.attribution',
+      label: msg('Attribution settings…'),
+      menu: 'methane',
+      enabled: hasProject,
+      run: () => openDialog({ kind: 'attribution' }),
+    },
+    {
       id: 'methane.reconcile',
       label: msg('Reconcile'),
       menu: 'methane',

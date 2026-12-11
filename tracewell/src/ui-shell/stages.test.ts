@@ -38,6 +38,7 @@ function project(over: Partial<ProjectSummary> = {}): ProjectSummary {
       technologies: [],
       reconciliation: null,
       investigations: [],
+      attribution: null,
     },
     readOnly: false,
     dirty: false,

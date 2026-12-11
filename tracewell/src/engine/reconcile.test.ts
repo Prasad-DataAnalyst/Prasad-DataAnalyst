@@ -22,7 +22,16 @@ async function importText(engine: LocalEngine, name: string, lines: string[]): P
   return awaitJob<DatasetSummary>(engine, await engine.importFile({ kind: 'bytes', bytes, name }));
 }
 
-const none = { asset: null, source: null, rate: null, uncertainty: null, time: null, hours: null, technology: null };
+const none = {
+  asset: null,
+  source: null,
+  rate: null,
+  uncertainty: null,
+  time: null,
+  hours: null,
+  wind: null,
+  technology: null,
+};
 
 /** A project with an inventory of `sites` sites and an aerial survey of each, and its settings. */
 async function methaneProject(sites: number, iterations = 1000): Promise<LocalEngine> {

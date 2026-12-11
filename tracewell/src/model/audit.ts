@@ -43,6 +43,8 @@ export type AuditAction =
   | 'project.reconciliation'
   /** The investigation of a site's gap recorded, changed or removed (FR-MET-09). */
   | 'project.investigation'
+  /** How measurements are attributed to equipment, set (FR-MET-03). */
+  | 'project.attribution'
   | 'rulepack.install'
   | 'dataset.signoff'
   | 'export.create'

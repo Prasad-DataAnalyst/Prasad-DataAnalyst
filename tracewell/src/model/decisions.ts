@@ -2,6 +2,7 @@
  * Decisions: the user's review actions. Each is validated, appended to the audit log and then
  * applied by the same reducer that replays the log (SAD section 8.1).
  */
+import type { AttributionSettings } from './attribution';
 import type { Conventions } from './conventions';
 import type { MethaneRole, MethaneTechnology } from './methane';
 import type { Investigation, ReconciliationSettings } from './reconciliation';
@@ -93,8 +94,14 @@ export type Decision =
    */
   | { kind: 'set_investigation'; site: string; investigation: Investigation | null; reason: string }
   /**
+   * Sets how measurements that name no site are attributed to the equipment near them: the radius,
+   * the near distance and the wind tolerance (FR-MET-03, protocol 0.32).
+   */
+  | { kind: 'set_attribution'; settings: AttributionSettings; reason: string }
+  /**
    * Allowed targets: cell.edit, issue.accept, rows.exclude, step.apply, detection.override,
    * project.area, project.conventions, contract.set, dataset.contract, dataset.place,
-   * project.technology, dataset.methane, project.reconciliation, project.investigation.
+   * project.technology, dataset.methane, project.reconciliation, project.investigation,
+   * project.attribution.
    */
   | { kind: 'revert'; seq: AuditSeq; reason: string };

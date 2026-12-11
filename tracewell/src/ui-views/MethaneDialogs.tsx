@@ -15,10 +15,12 @@ import { useMemo, useState } from 'react';
 import type { EngineClient } from '@tw/engine-api';
 import {
   INVESTIGATION_CAUSES,
+  MAX_ATTRIBUTION_RADIUS,
   MAX_EXPLANATION,
   MAX_ITERATIONS,
   MAX_TECHNOLOGY_NAME,
   MAX_TECHNOLOGY_NOTE,
+  MAX_WIND_TOLERANCE,
   METHANE_ROLE_KINDS,
   MIN_ITERATIONS,
   SPATIAL_SCALES,
@@ -37,6 +39,7 @@ import {
   type TemporalCoverage,
 } from '@tw/model';
 import { msg, roleOf, toErrorData, useT, useWorkbench, type Translate } from '@tw/ui-shell';
+import { attributionFields, attributionFromFields, sameAttribution, type AttributionFields } from './attribution-form';
 import { ErrorNote, Modal, useReasonPrompt } from './common';
 import { useEngineQuery } from './hooks';
 import {
@@ -104,7 +107,7 @@ const ROLE_KIND_HINT: Readonly<Record<MethaneRoleKind, string>> = {
     "Every row names a site. Name assets and sources too, to check that each of the inventory's is located.",
   ),
   measurements: msg(
-    'Measurements come from one technology of the library, and may name a site, an asset and a source, or none of them. A reconciliation reads their rates and times.',
+    'Measurements come from one technology of the library, and may name a site, an asset and a source, or none of them. A reconciliation reads their rates and times; an attribution places those that name no site by their position and the direction the wind blew from.',
   ),
   operations: msg(
     'Every row names a site and the hours it operated, and may say the day they are for. A column of hours with no unit is read in hours.',
@@ -120,6 +123,7 @@ const PART_TEXT: Readonly<Record<MethaneRoleColumn, string>> = {
   uncertainty: msg('Column of rate uncertainties (± %)'),
   time: msg('Column of dates or times'),
   hours: msg('Column of operating hours'),
+  wind: msg('Column of wind directions (degrees the wind blew from)'),
 };
 
 const PART_TEST_ID: Readonly<Record<MethaneRoleColumn, string>> = {
@@ -130,6 +134,7 @@ const PART_TEST_ID: Readonly<Record<MethaneRoleColumn, string>> = {
   uncertainty: TID.methaneRoleUncertainty,
   time: TID.methaneRoleTime,
   hours: TID.methaneRoleHours,
+  wind: TID.methaneRoleWind,
 };
 
 /** A built-in text in the language in use; a text the project changed shows as written. */
@@ -614,6 +619,98 @@ export function ReconciliationSettingsDialog(p: { engine: EngineClient; onClose(
           {t(
             'From {min} to {max} draws. More draws give steadier ranges and take longer. Another seed gives other draws.',
             { min: MIN_ITERATIONS, max: MAX_ITERATIONS },
+          )}
+        </p>
+      </fieldset>
+      <ErrorNote error={error} />
+      {reason.element}
+    </Modal>
+  );
+}
+
+/**
+ * Methane › Attribution settings… (FR-MET-03, D-38): how measurements that name no site are
+ * attributed to the sites, assets and sources that locations datasets place near them: the radius
+ * within which equipment is a candidate, the near distance within which it counts whatever the
+ * wind, and how far either side of the direction the wind blew from a farther candidate may lie.
+ */
+export function AttributionSettingsDialog(p: { engine: EngineClient; onClose(): void }): React.JSX.Element {
+  const t = useT();
+  const current = useWorkbench((s) => s.project?.methane.attribution ?? null);
+  const canChange = useWorkbench((s) => s.project !== null && !s.project.readOnly && roleOf(s) === 'Analyst');
+  const [edits, setEdits] = useState<Partial<AttributionFields>>({});
+  const fields: AttributionFields = { ...attributionFields(current), ...edits };
+  const [error, setError] = useState<EngineErrorData | null>(null);
+  const reason = useReasonPrompt();
+  const set = (k: keyof AttributionFields) => (v: string) => {
+    setEdits({ ...edits, [k]: v });
+    setError(null);
+  };
+  const next = attributionFromFields(fields);
+  const unchanged = sameAttribution(next, current);
+  const submit = async () => {
+    const why = await reason.ask(t('Set the attribution within {radius} m', { radius: String(next.radius) }));
+    if (why === null) return;
+    try {
+      await p.engine.decide({ kind: 'set_attribution', settings: next, reason: why });
+      p.onClose();
+    } catch (e) {
+      setError(toErrorData(e));
+    }
+  };
+  const field = (k: keyof AttributionFields, label: string, testId: string) => (
+    <label className="tw-field">
+      <span>{label}</span>
+      <input data-testid={testId} inputMode="decimal" value={fields[k]} onChange={(e) => set(k)(e.target.value)} />
+    </label>
+  );
+  return (
+    <Modal
+      title={t('Attribution settings')}
+      testId={TID.attributionDialog}
+      onClose={p.onClose}
+      actions={
+        <>
+          <button type="button" data-testid={TID.dialogCancel} onClick={p.onClose}>
+            {canChange ? t('Cancel') : t('Close')}
+          </button>
+          {canChange && (
+            <button
+              type="button"
+              className="tw-primary"
+              data-testid={TID.dialogApply}
+              disabled={unchanged}
+              onClick={() => void submit()}
+            >
+              {t('Apply…')}
+            </button>
+          )}
+        </>
+      }
+    >
+      <p className="tw-hint">
+        {t(
+          'Measurements that name no site, such as plumes an aircraft or a satellite detected, are attributed to the sites, assets and sources that locations datasets place near them. Beyond the near distance, a candidate must lie upwind: a plume is carried downwind of its source. A measurement whose candidates are at two or more sites is flagged as ambiguous, never attributed by guessing. No value changes.',
+        )}
+      </p>
+      {current === null && (
+        <p className="tw-hint" data-testid={TID.attributionUnset}>
+          {t('The project has no attribution settings yet. These are the usual ones.')}
+        </p>
+      )}
+      <fieldset className="tw-attribution-form" disabled={!canChange}>
+        <legend className="tw-visually-hidden">{t('Attribution settings')}</legend>
+        {field('radius', t('Radius: the farthest a candidate may be from a measurement (m)'), TID.attributionRadius)}
+        {field('near', t('Near distance: a candidate this close counts whatever the wind (m)'), TID.attributionNear)}
+        {field(
+          'windTolerance',
+          t('Wind tolerance: how far a farther candidate may lie either side of the direction the wind blew from (°)'),
+          TID.attributionWindTolerance,
+        )}
+        <p className="tw-hint">
+          {t(
+            'A radius of at most {radius} m, and a near distance no greater than it. A wind tolerance of at most {tolerance}°. A measurement that gives no wind direction counts every candidate within the radius.',
+            { radius: MAX_ATTRIBUTION_RADIUS, tolerance: MAX_WIND_TOLERANCE },
           )}
         </p>
       </fieldset>

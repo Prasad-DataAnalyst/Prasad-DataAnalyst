@@ -101,11 +101,12 @@ const ROLE: MethaneRole = {
   uncertainty: null,
   time: 'c1',
   hours: 'c2',
+  wind: null,
   technology: null,
 };
 
 describe('methane roles', () => {
-  it('checks the shape of a role: its nine members, its kind and its column IDs', () => {
+  it('checks the shape of a role: its ten members, its kind and its column IDs', () => {
     const problem = (v: unknown) => methaneRoleProblem(v)?.text ?? null;
     expect(problem(ROLE)).toBeNull();
     expect(problem({ ...ROLE, kind: 'emissions' })).toBe(
@@ -115,10 +116,13 @@ describe('methane roles', () => {
     expect(problem(partial)).toBe('the role has no rate, hours');
     expect(problem({ ...ROLE, hours: '' })).toBe('the hours column is not a column ID or null');
     expect(problem({ ...ROLE, uncertainty: 3 })).toBe('the uncertainty column is not a column ID or null');
+    expect(problem({ ...ROLE, wind: false })).toBe('the wind direction column is not a column ID or null');
+    const { wind: _w, ...before } = ROLE;
+    expect(problem(before)).toBe('the role has no wind');
   });
 
-  it('records a role in member order, and reads an entry of protocol 0.26 with the new columns unset', () => {
-    const shuffled = { technology: null, hours: 'c2', kind: 'operations', site: 'c0', time: 'c1' };
+  it('records a role in member order, and reads entries of protocols 0.26 and 0.31 with the new columns unset', () => {
+    const shuffled = { technology: null, wind: null, hours: 'c2', kind: 'operations', site: 'c0', time: 'c1' };
     expect(Object.keys(recordedRole({ ...ROLE, ...shuffled } as MethaneRole))).toEqual([
       'kind',
       'site',
@@ -128,6 +132,7 @@ describe('methane roles', () => {
       'uncertainty',
       'time',
       'hours',
+      'wind',
       'technology',
     ]);
     const old = { kind: 'inventory', site: 'c0', asset: null, source: 'c2', technology: null };
@@ -140,8 +145,11 @@ describe('methane roles', () => {
       uncertainty: null,
       time: null,
       hours: null,
+      wind: null,
       technology: null,
     });
+    const { wind: _w, ...before } = ROLE;
+    expect(roleOfEntry(before)).toEqual(ROLE);
     expect(roleOfEntry(ROLE)).toEqual(ROLE);
     expect(roleOfEntry(null)).toBeNull();
   });

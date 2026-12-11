@@ -38,6 +38,8 @@ const COLUMNS = [
   column('c8', 'Hours on', 'number'),
   column('c9', 'Days on', 'integer', ['d', 'time']),
   column('c10', 'Flow', 'number', ['bbl/d', 'volume_rate']),
+  column('c11', 'Wind direction', 'number'),
+  column('c12', 'Wind speed', 'number', ['m/s', 'velocity']),
 ];
 
 const SURVEY: MethaneRole = {
@@ -49,6 +51,7 @@ const SURVEY: MethaneRole = {
   uncertainty: null,
   time: null,
   hours: null,
+  wind: null,
   technology: 'aerial-lidar',
 };
 
@@ -61,9 +64,12 @@ describe('the methane role form', () => {
     // An inventory's rate can be a mass over the period; a measurement's cannot.
     expect(ids(partColumns(COLUMNS, 'rate', 'inventory', null))).toEqual(['c3', 'c6']);
     expect(ids(partColumns(COLUMNS, 'rate', 'measurements', null))).toEqual(['c3']);
-    expect(ids(partColumns(COLUMNS, 'uncertainty', 'inventory', null))).toEqual(['c2', 'c7', 'c8']);
+    expect(ids(partColumns(COLUMNS, 'uncertainty', 'inventory', null))).toEqual(['c2', 'c7', 'c8', 'c11']);
     expect(ids(partColumns(COLUMNS, 'time', 'operations', null))).toEqual(['c4']);
-    expect(ids(partColumns(COLUMNS, 'hours', 'operations', null))).toEqual(['c2', 'c8', 'c9']);
+    expect(ids(partColumns(COLUMNS, 'hours', 'operations', null))).toEqual(['c2', 'c8', 'c9', 'c11']);
+    // A wind direction is in degrees, from a number column with no unit: the registry has no unit of angle.
+    expect(ids(partColumns(COLUMNS, 'wind', 'measurements', null))).toEqual(['c2', 'c8', 'c11']);
+    expect(fitsPart(COLUMNS[12] as ColumnSchema, 'wind', 'measurements')).toBe(false);
     expect(fitsPart(COLUMNS[10] as ColumnSchema, 'rate', 'inventory')).toBe(false);
     expect(fitsPart(COLUMNS[2] as ColumnSchema, 'hours', 'operations')).toBe(true);
   });
@@ -78,6 +84,7 @@ describe('the methane role form', () => {
       uncertainty: '',
       time: '',
       hours: '',
+      wind: '',
       technology: 'aerial-lidar',
     });
     // "Source site" says site too, but the site is already "Site name"; the derived asset is not offered.
@@ -90,6 +97,7 @@ describe('the methane role form', () => {
       uncertainty: 'c7',
       time: 'c4',
       hours: 'c8',
+      wind: 'c11',
       technology: '',
     });
   });
@@ -104,6 +112,7 @@ describe('the methane role form', () => {
       uncertainty: 'c7',
       time: 'c4',
       hours: 'c8',
+      wind: 'c11',
       technology: 'aerial-lidar',
     } as const;
     expect(roleFromFields(fields)).toEqual({
@@ -115,12 +124,14 @@ describe('the methane role form', () => {
       uncertainty: 'c7',
       time: null,
       hours: null,
+      wind: null,
       technology: null,
     });
     expect(roleFromFields({ ...fields, rate: '' })).toMatchObject({ rate: null, uncertainty: null });
     expect(roleFromFields({ ...fields, kind: 'measurements' })).toMatchObject({
       time: 'c4',
       hours: null,
+      wind: 'c11',
       technology: 'aerial-lidar',
     });
     expect(roleFromFields({ ...fields, kind: 'measurements', technology: '' })?.technology).toBeNull();
@@ -138,6 +149,7 @@ describe('the methane role form', () => {
       uncertainty: null,
       time: 'c4',
       hours: 'c8',
+      wind: null,
       technology: null,
     });
     expect(roleFromFields({ ...fields, kind: '' })).toBeNull();
@@ -145,6 +157,7 @@ describe('the methane role form', () => {
     expect(sameRole(roleFromFields(roleFields(SURVEY, COLUMNS)), SURVEY)).toBe(true);
     expect(sameRole(SURVEY, { ...SURVEY, asset: 'c2' })).toBe(false);
     expect(sameRole(SURVEY, { ...SURVEY, time: 'c4' })).toBe(false);
+    expect(sameRole(SURVEY, { ...SURVEY, wind: 'c11' })).toBe(false);
     expect(sameRole(null, null)).toBe(true);
     expect(sameRole(SURVEY, null)).toBe(false);
   });

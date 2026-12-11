@@ -61,6 +61,7 @@ export type Operation =
   | 'set_methane_role'
   | 'set_reconciliation'
   | 'set_investigation'
+  | 'set_attribution'
   | 'revert';
 
 export const OPERATIONS: Readonly<Record<Operation, { what: string; roles: readonly Role[] }>> = {
@@ -92,6 +93,7 @@ export const OPERATIONS: Readonly<Record<Operation, { what: string; roles: reado
   set_methane_role: { what: 'give datasets a methane role', roles: ['Analyst'] },
   set_reconciliation: { what: 'set the reconciliation', roles: ['Analyst'] },
   set_investigation: { what: 'record investigations', roles: ['Analyst'] },
+  set_attribution: { what: 'set the attribution', roles: ['Analyst'] },
   revert: { what: 'revert changes', roles: ['Analyst'] },
 };
 

@@ -14,6 +14,7 @@
  */
 import { tx, type Msg } from './errors';
 import type { ColumnId, DatasetId, RowId, Sha256Hex } from './ids';
+import type { AttributionSettings } from './attribution';
 import type { Investigation, ReconciliationSettings } from './reconciliation';
 
 export type TechnologyPlatform = 'fixed' | 'aircraft' | 'drone' | 'vehicle' | 'satellite' | 'handheld';
@@ -58,6 +59,8 @@ export interface MethaneSummary {
   reconciliation: ReconciliationSettings | null;
   /** The investigations recorded, one per site, in the order of the sites' UTF-16 code units (protocol 0.31). */
   investigations: Investigation[];
+  /** How measurements are attributed to equipment, as the last project.attribution entry set it; null until set (protocol 0.32). */
+  attribution: AttributionSettings | null;
 }
 
 export const TECHNOLOGY_PLATFORMS: readonly TechnologyPlatform[] = Object.freeze([
@@ -264,8 +267,9 @@ export const METHANE_ROLE_KINDS: readonly MethaneRoleKind[] = Object.freeze([
  * A dataset's methane role and the columns, of its own, that each part of it reads. An inventory
  * names a site and a source on every row, and may give each source's emission rate and its
  * uncertainty; locations name a site; measurements come from one technology of the project's
- * library, may name any of the three levels, and may give each measurement's rate, uncertainty and
- * time; operating data name a site and give its operating hours, and may say the day they are for.
+ * library, may name any of the three levels, and may give each measurement's rate, uncertainty,
+ * time and the direction the wind blew from; operating data name a site and give its operating
+ * hours, and may say the day they are for.
  * An asset is always at a site, and a source is known by its site and its name.
  */
 export interface MethaneRole {
@@ -284,6 +288,11 @@ export interface MethaneRole {
   time: ColumnId | null;
   /** Operating data: the hours each row says a site operated (in hours when the column has no unit). */
   hours: ColumnId | null;
+  /**
+   * Measurements: the direction the wind blew from at each one, in degrees clockwise from true
+   * north, a number with no unit (protocol 0.32). It rules out candidates downwind of a plume.
+   */
+  wind: ColumnId | null;
   /** The technology the measurements come from; null for every other role. */
   technology: string | null;
 }
@@ -297,6 +306,7 @@ export const METHANE_ROLE_COLUMNS = Object.freeze([
   'uncertainty',
   'time',
   'hours',
+  'wind',
 ] as const);
 
 export type MethaneRoleColumn = (typeof METHANE_ROLE_COLUMNS)[number];
@@ -322,6 +332,7 @@ export function methaneRoleProblem(v: unknown): Msg | null {
   if (!isColumn(v['uncertainty'])) return tx`the uncertainty column is not a column ID or null`;
   if (!isColumn(v['time'])) return tx`the time column is not a column ID or null`;
   if (!isColumn(v['hours'])) return tx`the hours column is not a column ID or null`;
+  if (!isColumn(v['wind'])) return tx`the wind direction column is not a column ID or null`;
   const t = v['technology'];
   if (t !== null && (typeof t !== 'string' || !TECHNOLOGY_ID.test(t))) {
     return tx`the technology is not a technology ID or null`;
@@ -340,13 +351,15 @@ export function recordedRole(r: MethaneRole): MethaneRole {
     uncertainty: r.uncertainty,
     time: r.time,
     hours: r.hours,
+    wind: r.wind,
     technology: r.technology,
   };
 }
 
 /**
  * The role a `dataset.methane` entry recorded, or null for none. Entries of protocol 0.26 have no
- * rate, uncertainty, time or hours columns, so those read as null.
+ * rate, uncertainty, time or hours columns, and entries before 0.32 no wind direction column, so
+ * those read as null.
  */
 export function roleOfEntry(v: unknown): MethaneRole | null {
   if (!isRecord(v)) return null;
@@ -364,6 +377,7 @@ export function roleOfEntry(v: unknown): MethaneRole | null {
     uncertainty: column('uncertainty'),
     time: column('time'),
     hours: column('hours'),
+    wind: column('wind'),
     technology: typeof technology === 'string' ? technology : null,
   };
 }

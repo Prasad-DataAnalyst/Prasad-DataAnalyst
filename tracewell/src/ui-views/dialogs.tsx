@@ -79,6 +79,7 @@ import {
 } from './calculate-form';
 import { attempt, useEngineQuery, useProject, useRedoWatch } from './hooks';
 import {
+  AttributionSettingsDialog,
   InvestigationDialog,
   MethaneRoleDialog,
   ReconciliationSettingsDialog,
@@ -149,6 +150,8 @@ export function DialogHost(p: { engine: EngineClient }): React.JSX.Element | nul
       return <ReconciliationSettingsDialog engine={p.engine} onClose={closeDialog} />;
     case 'investigation':
       return <InvestigationDialog engine={p.engine} site={d.site} onClose={closeDialog} />;
+    case 'attribution':
+      return <AttributionSettingsDialog engine={p.engine} onClose={closeDialog} />;
     case 'contract':
       return <ContractDialog engine={p.engine} datasetId={d.datasetId} onClose={closeDialog} />;
     case 'place':

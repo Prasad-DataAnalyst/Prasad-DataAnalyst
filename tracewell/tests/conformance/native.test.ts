@@ -3918,6 +3918,93 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
     }
   }, 120_000);
 
+  it('records, refuses, reverts and reopens the attribution settings as the TypeScript engine does', async () => {
+    const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
+    const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+    const both = async <T>(what: string, run: (e: EngineClient) => Promise<T>): Promise<[T, T]> => {
+      const [x, y] = [await settled(() => run(nat.client)), await settled(() => run(lite))];
+      expect(x, what).toEqual(y);
+      return [x as T, y as T];
+    };
+    const set = (settings: unknown, reason = 'The aerial survey of 2026') =>
+      ({ kind: 'set_attribution', settings, reason }) as Decision;
+    const settings = { radius: 200, near: 50, windTolerance: 45 };
+    const current = async (e: EngineClient) => (await e.getProject()).methane.attribution;
+    try {
+      for (const e of [nat.client, lite]) await e.newProject({ name: 'Methane', profile: { ...PROFILE } });
+      await both('no settings', current);
+      const [first] = await both('set', async (e) =>
+        (await e.decide(set({ windTolerance: 45, near: 50, radius: 200 }))).map(content),
+      );
+      expect(first?.[0]?.action).toBe('project.attribution');
+      const [second] = await both('change', async (e) =>
+        (await e.decide(set({ radius: 50_000, near: 0, windTolerance: 0.25 }, 'Satellite plumes'))).map(content),
+      );
+      await both('settings', current);
+      for (const [what, d] of [
+        ['not an object', set('200')],
+        ['null', set(null)],
+        ['a list', set([settings])],
+        ['missing settings', { kind: 'set_attribution', reason: 'The aerial survey of 2026' }],
+        ['missing members', set({ near: 50 })],
+        ['unknown members', set({ ...settings, zeta: 1, Alpha: 2 })],
+        ['radius zero', set({ ...settings, radius: 0 })],
+        ['radius too far', set({ ...settings, radius: 50_000.5 })],
+        ['radius text', set({ ...settings, radius: '200' })],
+        ['near below zero', set({ ...settings, near: -0.5 })],
+        ['near null', set({ ...settings, near: null })],
+        ['near beyond the radius', set({ ...settings, near: 200.5 })],
+        ['near too far and beyond', set({ radius: -5, near: 60_000, windTolerance: 45 })],
+        ['tolerance zero', set({ ...settings, windTolerance: 0 })],
+        ['tolerance crosswind', set({ ...settings, windTolerance: 90.5 })],
+        ['tolerance text', set({ ...settings, windTolerance: '45' })],
+        ['unchanged', set({ radius: 50_000, near: 0, windTolerance: 0.25 })],
+        ['no reason', set({ ...settings, radius: 300 }, ' ')],
+        ['a revert under a later change', { kind: 'revert', seq: first?.[0]?.seq ?? 0, reason: 'Wrong radius' }],
+      ] as const) {
+        await both(`refuses: ${what}`, (e) => e.decide(d as Decision));
+      }
+      await both('a reviewer', async (e) => {
+        await e.setProfile({ id: 'r1', name: 'Rhea', role: 'Reviewer' });
+        const refused = await settled(() => e.decide(set({ ...settings, radius: 300 })));
+        await e.setProfile({ ...PROFILE });
+        return refused;
+      });
+      await both('revert', async (e) =>
+        (await e.decide({ kind: 'revert', seq: second?.[0]?.seq ?? 0, reason: 'Back to the aerial survey' })).map(
+          content,
+        ),
+      );
+      const [reverted] = await both('reverted', current);
+      expect(reverted).toEqual(settings);
+      // Each engine opens the other's project file to the same settings.
+      const saved = await nat.client.awaitJob<SaveResult>(await nat.client.saveProject());
+      const bytes = saved.bytes as Uint8Array;
+      const opener = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+      const liteSaved = await lite.awaitJob<SaveResult>(await lite.saveProject());
+      const { opened } = await openNatively(bytes);
+      const { opened: openedLite } = await openNatively(liteSaved.bytes as Uint8Array);
+      try {
+        await opener.awaitJob<ProjectOpenReport>(
+          await opener.openProject({ kind: 'bytes', bytes, name: saved.fileName }),
+        );
+        for (const e of [opened.client, openedLite.client, opener]) expect(await current(e)).toEqual(settings);
+        // Reverting the first entry now takes the settings away.
+        await both('revert the first', async (e) =>
+          (await e.decide({ kind: 'revert', seq: first?.[0]?.seq ?? 0, reason: 'No attribution' })).map(content),
+        );
+        await both('none again', current);
+      } finally {
+        stopNative(opened);
+        stopNative(openedLite);
+        opener.close();
+      }
+    } finally {
+      stopNative(nat);
+      lite.close();
+    }
+  }, 120_000);
+
   it('records, refuses, reverts and reopens investigations as the TypeScript engine does', async () => {
     const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
     const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
@@ -4137,7 +4224,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       const [inv, loc, sur, ops] = ids as [string, string, string, string];
       await hierarchy('no roles');
       await both('refuses: no role to remove', (e) => e.decide(role(loc, null)));
-      const unset = { rate: null, uncertainty: null, time: null, hours: null };
+      const unset = { rate: null, uncertainty: null, time: null, hours: null, wind: null };
       const inventory = {
         kind: 'inventory',
         site: 'c0',
@@ -4283,6 +4370,12 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
         ['hours of text', role(ops, { ...operations, hours: 'c4' })],
         ['hours in %', role(ops, { ...operations, hours: 'c3' })],
         ['time of numbers', role(ops, { ...operations, time: 'c2' })],
+        ['locations with wind', role(loc, { ...locations, wind: 'c3' })],
+        ['wind of text', role(sur, { ...survey, source: 'c2', wind: 'c1' })],
+        ['wind with a unit', role(sur, { ...survey, rate: null, wind: 'c3' })],
+        ['wind of date-times', role(sur, { ...survey, time: null, wind: 'c4' })],
+        ['wind twice', role(sur, { ...survey, wind: 'c3' })],
+        ['wind not text', role(sur, { ...survey, wind: 90 })],
         ['unchanged', role(inv, inventory)],
         ['no reason', role(inv, { ...inventory, asset: null }, ' ')],
         ['unknown dataset', role('ds99', inventory)],
@@ -4301,7 +4394,8 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       ] as const) {
         await both(`refuses: ${what}`, (e) => e.decide(d as Decision));
       }
-      // A technology stays in the library while measurements come from it.
+      // A technology stays in the library while measurements come from it. The drone survey reads its
+      // wind directions from a column of numbers with no unit, so the saved files carry a wind column.
       const lidar: Record<string, unknown> = { ...(await lite.getProject()).methane.technologies[1] };
       const drone = { ...lidar, id: 'drone-tdlas', name: 'Drone, laser absorption', platform: 'drone' };
       const [added] = await both('add drone', async (e) =>
@@ -4315,7 +4409,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
         ).map(content),
       );
       await both('survey by drone', async (e) =>
-        (await e.decide(role(sur, { ...survey, technology: 'drone-tdlas' }, 'Drone survey'))).map(content),
+        (await e.decide(role(sur, { ...survey, technology: 'drone-tdlas', wind: 'c2' }, 'Drone survey'))).map(content),
       );
       await both('refuses: removal in use', (e) =>
         e.decide({ kind: 'set_technology', id: 'drone-tdlas', technology: null, reason: 'Contract ended' }),
@@ -4460,7 +4554,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
     ];
     const role = (datasetId: string, r: unknown, reason = 'Per the operator inventory') =>
       ({ kind: 'set_methane_role', datasetId, role: r, reason }) as Decision;
-    const none = { asset: null, source: null, rate: null, uncertainty: null, time: null, hours: null };
+    const none = { asset: null, source: null, rate: null, uncertainty: null, time: null, hours: null, wind: null };
     const settings = { from: '2026-01-01', to: '2026-12-31', inventoryUncertainty: 30, iterations: 2000, seed: 7 };
     const set = (s: unknown, reason = 'The 2026 reporting year') =>
       ({ kind: 'set_reconciliation', settings: s, reason }) as Decision;

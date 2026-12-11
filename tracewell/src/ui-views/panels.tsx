@@ -40,6 +40,7 @@ const ACTION_TEXT: Record<AuditAction, string> = {
   'project.technology': msg('Technology library changed'),
   'project.reconciliation': msg('Reconciliation settings changed'),
   'project.investigation': msg('Investigation log changed'),
+  'project.attribution': msg('Attribution settings changed'),
   'rulepack.install': msg('Rule-pack installed'),
   'dataset.signoff': msg('Signed off'),
   'export.create': msg('Exported'),
@@ -116,6 +117,23 @@ function reconciliationChange(e: AuditEntry, t: Translate): string {
   return formatList(changed.map((k) => t(RECONCILIATION_MEMBER_TEXT[k] ?? k)));
 }
 
+/** The attribution settings the log names when a change alters them (FR-MET-03). */
+const ATTRIBUTION_MEMBER_TEXT: Readonly<Record<string, string>> = {
+  radius: msg('radius'),
+  near: msg('near distance'),
+  windTolerance: msg('wind tolerance'),
+};
+
+/** An attribution settings change: the radius first set, or the settings it changed. */
+function attributionChange(e: AuditEntry, t: Translate): string {
+  const before = recordOf(e.old);
+  const after = recordOf(e.new);
+  if (after === null) return t('not set');
+  if (before === null) return t('within {radius} m', { radius: String(after['radius']) });
+  const changed = Object.keys(ATTRIBUTION_MEMBER_TEXT).filter((k) => before[k] !== after[k]);
+  return formatList(changed.map((k) => t(ATTRIBUTION_MEMBER_TEXT[k] ?? k)));
+}
+
 /** The members of an investigation the log names when a change alters them (FR-MET-09). */
 const INVESTIGATION_MEMBER_TEXT: Readonly<Record<string, string>> = {
   cause: msg('cause'),
@@ -145,6 +163,7 @@ const ROLE_MEMBER_TEXT: Readonly<Record<string, string>> = {
   uncertainty: msg('uncertainty column'),
   time: msg('time column'),
   hours: msg('operating hours column'),
+  wind: msg('wind direction column'),
   technology: msg('technology'),
 };
 
@@ -158,7 +177,8 @@ function methaneChange(e: AuditEntry, t: Translate): string {
     return text === undefined ? String(r['kind']) : t(text);
   };
   if (before !== null && after !== null && before['kind'] === after['kind']) {
-    // An entry of protocol 0.26 has no rate, uncertainty, time or hours: they were unset.
+    // An entry of protocol 0.26 has no rate, uncertainty, time or hours, and one before 0.32 no
+    // wind direction: they were unset.
     const changed = Object.keys(ROLE_MEMBER_TEXT).filter((k) => (before[k] ?? null) !== (after[k] ?? null));
     return t('{role}: {members}', {
       role: kind(after),
@@ -208,6 +228,7 @@ function change(e: AuditEntry, t: Translate): string {
   if (e.action === 'dataset.methane') return methaneChange(e, t);
   if (e.action === 'project.reconciliation') return reconciliationChange(e, t);
   if (e.action === 'project.investigation') return investigationChange(e, t);
+  if (e.action === 'project.attribution') return attributionChange(e, t);
   if (e.old === undefined && e.new === undefined) return '';
   return e.old === undefined ? short(e.new, t) : `${short(e.old, t)} → ${short(e.new, t)}`;
 }

@@ -17,6 +17,7 @@ import {
   type StandardConditions,
   type TonneEnergyUnit,
 } from './conventions';
+import type { AttributionSettings } from './attribution';
 import type { Confidence } from './detection';
 import type { OverridableProperty, Decision } from './decisions';
 import type { ExportManifest, ExportProfileId, ValidationCheck } from './export';
@@ -189,6 +190,7 @@ const AUDIT_ACTIONS = members<AuditAction>()([
   'dataset.methane',
   'project.reconciliation',
   'project.investigation',
+  'project.attribution',
   'rulepack.install',
   'dataset.signoff',
   'export.create',
@@ -368,6 +370,7 @@ const methaneRole: z.ZodType<MethaneRole> = z.strictObject({
   uncertainty: z.string().min(1).nullable(),
   time: z.string().min(1).nullable(),
   hours: z.string().min(1).nullable(),
+  wind: z.string().min(1).nullable(),
   technology: z.string().regex(TECHNOLOGY_ID, 'Expected a technology ID.').nullable(),
 });
 
@@ -378,6 +381,13 @@ const reconciliationSettings: z.ZodType<ReconciliationSettings> = z.strictObject
   inventoryUncertainty: z.number().positive(),
   iterations: z.number().int(),
   seed: z.number().int().nonnegative(),
+});
+
+/** An attribution's settings (the engines check them further: attributionProblem). */
+const attributionSettings: z.ZodType<AttributionSettings> = z.strictObject({
+  radius: z.number().positive(),
+  near: z.number().nonnegative(),
+  windTolerance: z.number().positive(),
 });
 
 /** An investigation of a site (the engines check it further: investigationProblem). */
@@ -696,6 +706,7 @@ const decision = z.discriminatedUnion('kind', [
     investigation: investigation.nullable(),
     reason: z.string(),
   }),
+  z.strictObject({ kind: z.literal('set_attribution'), settings: attributionSettings, reason: z.string() }),
   z.strictObject({ kind: z.literal('revert'), seq: auditSeq, reason: z.string() }),
 ]);
 

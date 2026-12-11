@@ -136,6 +136,11 @@ export function decide(project: StubProject, input: unknown): Applied {
         tx`The stub engine does not reconcile methane emissions.`,
         tx`Use the Lite or the desktop engine to record investigations.`,
       );
+    case 'set_attribution':
+      throw invalid(
+        tx`The stub engine does not attribute methane measurements.`,
+        tx`Use the Lite or the desktop engine to attribute measurements to equipment.`,
+      );
     case 'revert':
       return revert(project, d);
   }
