@@ -74,6 +74,7 @@ import {
   type RowWindow,
   type PlacesWindow,
   type Reconciliation,
+  type ReconciliationSiteRows,
   type EngineError,
 } from '@tw/model';
 import { parsePolicy } from '@tw/rules';
@@ -4495,6 +4496,49 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       });
       expect(north?.agreement).toBe('lower');
       expect(r.totals?.sites).toBe(4);
+      // Each site's rows (FR-MET-08), the same in both engines, and the rows behind its result:
+      // its counts, and its measured rate to the bit.
+      const rowsOf = async (e: EngineClient, names: string[]) => {
+        const out: ReconciliationSiteRows[] = [];
+        for (const name of names) out.push(await e.getReconciliationSite(name));
+        return out;
+      };
+      const [siteRows] = await both("the sites' rows", (e) =>
+        rowsOf(e, [...r.sites.map((s) => s.site), 'Nowhere', ' South ']),
+      );
+      for (const [i, s] of r.sites.entries()) {
+        const rows = siteRows[i] as ReconciliationSiteRows;
+        expect(rows, s.site).toMatchObject({
+          site: s.site,
+          sourceCount: s.sources,
+          visitCount: s.visits,
+          detectionCount: s.screening,
+        });
+        expect(
+          rows.visits.reduce((n, v) => n + v.rows, 0),
+          s.site,
+        ).toBe(s.measurements);
+        expect(
+          rows.visits.reduce((n, v) => n + v.nonDetects, 0),
+          s.site,
+        ).toBe(s.nonDetects);
+        expect(
+          rows.operations.map((o) => o.hours),
+          s.site,
+        ).toEqual(s.operatingHours === null ? [] : [s.operatingHours]);
+        if (s.measured !== null) {
+          const mean = rows.visits.reduce((sum, v) => sum + v.rate, 0) / rows.visits.length;
+          expect(mean * s.operatingFraction, s.site).toBe(s.measured.value);
+        }
+      }
+      // North's first visit: a source's two rows, a row naming none, and a non-detect.
+      expect(siteRows[1]?.visits[0]?.groups.map((g) => [g.source, g.rows, g.nonDetects, g.rowIds])).toEqual([
+        ['K-101 seal', 2, 0, [0, 1]],
+        ['Flare stack', 1, 0, [2]],
+        [null, 1, 0, [3]],
+        ['K-101 vent', 1, 1, [4]],
+      ]);
+      await both('refuses: a site that is not text', (e) => e.getReconciliationSite(7 as unknown as string));
       // Another seed draws other ranges, and the same values.
       await both('another seed', async (e) =>
         (await e.decide(set({ ...settings, seed: 4_294_967_295 }, 'Seed check'))).map(content),
@@ -4521,6 +4565,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
         ),
       );
       await both('edited and excluded', reconcile);
+      await both("the sites' rows, edited and excluded", (e) => rowsOf(e, ['North', 'East']));
       // A Reviewer reconciles too: it records nothing.
       await both('a reviewer', async (e) => {
         await e.setProfile({ id: 'r1', name: 'Rhea', role: 'Reviewer' });

@@ -58,8 +58,8 @@ export interface SiteRows {
   screening: number;
 }
 
-/** A non-detect's share of its threshold in a value: half. */
-const HALF = 0.5;
+/** A non-detect's share of its threshold in a value: half (FR-MET-06). */
+export const NON_DETECT_SHARE = 0.5;
 
 function estimate(value: number, draws: Float64Array): Estimate {
   const { low, high } = range95(draws);
@@ -156,11 +156,11 @@ export class Reconciler {
         }
         meas[i] = (sum / count) * f;
       }
-      measValue = visitsValue(visits, HALF) * f;
+      measValue = visitsValue(visits, NON_DETECT_SHARE) * f;
       sensitivity = {
         nonDetectsAtZero: visitsValue(visits, 0) * f,
         nonDetectsAtThreshold: visitsValue(visits, 1) * f,
-        operatingAllPeriod: s.operatingHours === null ? null : visitsValue(visits, HALF),
+        operatingAllPeriod: s.operatingHours === null ? null : visitsValue(visits, NON_DETECT_SHARE),
       };
       for (const v of visits) {
         for (const g of v) {

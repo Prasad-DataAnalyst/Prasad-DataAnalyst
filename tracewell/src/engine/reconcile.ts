@@ -12,8 +12,12 @@
  * - Measurements by any other technology are screening: their detections in the period are counted
  *   per site and compared with nothing (FR-MET-13).
  * - Operating data give their sites their operating hours in the period.
+ *
+ * Asked for one site's rows (getReconciliationSite, FR-MET-08), the same reading also keeps what
+ * each dataset gave that site and the rows of it left out, so the two always agree.
  */
 import {
+  NON_DETECT_SHARE,
   Reconciler,
   nameOf,
   spreadOf,
@@ -28,18 +32,29 @@ import {
   MAX_DRAWS,
   MAX_RATE,
   MAX_RECONCILIATION_UNCERTAINTY,
+  MAX_SITE_ITEMS,
+  MAX_SITE_ROW_IDS,
   dayNumber,
+  dayText,
   periodHours,
   textOf,
   tx,
   type CellValue,
   type ColumnId,
+  type DatasetId,
   type MethaneTechnology,
   type Msg,
   type Reconciliation,
   type ReconciliationDataset,
   type ReconciliationSettings,
+  type ReconciliationSiteRows,
+  type RowId,
   type RowNote,
+  type SiteDetection,
+  type SiteOperations,
+  type SiteSkipped,
+  type SiteSource,
+  type SiteVisit,
   type SkipReason,
 } from '@tw/model';
 import { applyConversion, conversionMethod, getUnit } from '@tw/units';
@@ -68,6 +83,8 @@ interface Visit {
   groups: MeasuredRate[][];
   /** A source's group, by its name. */
   bySource: Map<string, number>;
+  /** The site's whose rows are asked for: each group's source and first rows. */
+  detail: { datasetId: DatasetId; technology: string; sources: (string | null)[]; rowIds: RowId[][] } | null;
 }
 
 interface SiteAcc {
@@ -98,6 +115,65 @@ class Tally {
 
   notes(): ReconciliationDataset['notes'] {
     return NOTES.filter((n) => this.marks.has(n)).map((note) => ({ note, rows: this.marks.get(note) ?? 0 }));
+  }
+}
+
+/** Adds a row to a list of the first rows, at most MAX_SITE_ROW_IDS. */
+function firstRows(rowIds: RowId[], r: RowId): void {
+  if (rowIds.length < MAX_SITE_ROW_IDS) rowIds.push(r);
+}
+
+/**
+ * The rows of the site whose rows are asked for, as they are read: the inventory rows and the
+ * detections counted, each dataset's operating hours, and its rows left out by reason.
+ */
+class SiteDetail {
+  readonly sources: SiteSource[] = [];
+  sourceCount = 0;
+  readonly detections: SiteDetection[] = [];
+  detectionCount = 0;
+  readonly operations: SiteOperations[] = [];
+  readonly skipped: SiteSkipped[] = [];
+  /** The dataset being read: its rows left out by reason, and its operating hours. */
+  private skips = new Map<SkipReason, SiteSkipped>();
+  private hours: SiteOperations | null = null;
+
+  constructor(readonly site: string) {}
+
+  source(s: SiteSource): void {
+    if (this.sourceCount++ < MAX_SITE_ITEMS) this.sources.push(s);
+  }
+
+  detection(d: SiteDetection): void {
+    if (this.detectionCount++ < MAX_SITE_ITEMS) this.detections.push(d);
+  }
+
+  operating(datasetId: DatasetId, r: RowId, hours: number): void {
+    this.hours ??= { datasetId, hours: 0, rows: 0, rowIds: [] };
+    this.hours.hours += hours;
+    this.hours.rows++;
+    firstRows(this.hours.rowIds, r);
+  }
+
+  skip(datasetId: DatasetId, reason: Exclude<SkipReason, 'no-site'>, r: RowId): void {
+    let s = this.skips.get(reason);
+    if (s === undefined) {
+      s = { datasetId, reason, rows: 0, rowIds: [] };
+      this.skips.set(reason, s);
+    }
+    s.rows++;
+    firstRows(s.rowIds, r);
+  }
+
+  /** Ends a dataset: its rows left out, in the order of the reasons, and its operating hours. */
+  done(): void {
+    for (const r of REASONS) {
+      const s = this.skips.get(r);
+      if (s !== undefined) this.skipped.push(s);
+    }
+    this.skips = new Map();
+    if (this.hours !== null) this.operations.push(this.hours);
+    this.hours = null;
   }
 }
 
@@ -137,7 +213,8 @@ interface Gathered {
   datasets: ReconciliationDataset[];
 }
 
-function gather(state: ProjectState, settings: ReconciliationSettings): Gathered {
+/** Reads the rows; with `detail`, also keeps that site's rows in it. */
+function gather(state: ProjectState, settings: ReconciliationSettings, detail: SiteDetail | null = null): Gathered {
   const from = dayNumber(settings.from) ?? 0;
   const to = dayNumber(settings.to) ?? 0;
   const hours = periodHours(settings);
@@ -203,7 +280,7 @@ function gather(state: ProjectState, settings: ReconciliationSettings): Gathered
     const value = (c: ColumnId | null, r: number): CellValue => (c === null ? null : view.value(r, c));
     const tally = new Tally();
     // In the period: true, or the reason the row's time puts it out.
-    const inPeriod = (r: number): true | SkipReason => {
+    const inPeriod = (r: number): true | 'no-time' | 'outside-period' => {
       if (role.time === null) return true;
       const day = dayOf(value(role.time, r));
       if (day === null) return value(role.time, r) === null ? 'no-time' : 'outside-period';
@@ -223,6 +300,12 @@ function gather(state: ProjectState, settings: ReconciliationSettings): Gathered
       continue;
     }
 
+    // A row of a site left out: the site's rows asked for keep it too.
+    const skip = (site: string, reason: Exclude<SkipReason, 'no-site'>, r: RowId) => {
+      tally.skip(reason);
+      if (site === detail?.site) detail.skip(ds.id, reason, r);
+    };
+
     if (role.kind === 'inventory') {
       for (const r of view.rows()) {
         const site = nameOf(value(role.site, r));
@@ -232,21 +315,33 @@ function gather(state: ProjectState, settings: ReconciliationSettings): Gathered
         }
         const v = numberOf(value(role.rate, r));
         if (v === null) {
-          tally.skip('no-rate');
+          skip(site, 'no-rate', r);
           continue;
         }
         const x = convert(v);
         if (!(x >= 0 && x <= MAX_RATE)) {
-          tally.skip('rate-out-of-range');
+          skip(site, 'rate-out-of-range', r);
           continue;
         }
         const u = statedUncertainty(value(role.uncertainty, r));
         if (u === null) tally.note('default-uncertainty');
         else if (u === 'invalid') tally.note('invalid-uncertainty');
-        const spread = spreadOf(typeof u === 'number' ? u : settings.inventoryUncertainty);
-        siteOf(site).inventory.push({ rate: x, spread });
+        const uncertainty = typeof u === 'number' ? u : settings.inventoryUncertainty;
+        siteOf(site).inventory.push({ rate: x, spread: spreadOf(uncertainty) });
+        if (site === detail?.site) {
+          const note = u === null ? 'default-uncertainty' : u === 'invalid' ? 'invalid-uncertainty' : null;
+          detail.source({
+            datasetId: ds.id,
+            rowId: r,
+            source: nameOf(value(role.source, r)),
+            rate: x,
+            uncertainty,
+            note,
+          });
+        }
         tally.counted++;
       }
+      detail?.done();
       entry('inventory', tally, null);
       continue;
     }
@@ -260,23 +355,25 @@ function gather(state: ProjectState, settings: ReconciliationSettings): Gathered
         }
         const when = inPeriod(r);
         if (when !== true) {
-          tally.skip(when);
+          skip(site, when, r);
           continue;
         }
         const v = numberOf(value(role.hours, r));
         if (v === null) {
-          tally.skip('no-hours');
+          skip(site, 'no-hours', r);
           continue;
         }
         const x = convert(v);
         if (!(x >= 0 && x <= hours)) {
-          tally.skip('hours-out-of-range');
+          skip(site, 'hours-out-of-range', r);
           continue;
         }
         const s = siteOf(site);
         s.hours = (s.hours ?? 0) + x;
+        if (site === detail?.site) detail.operating(ds.id, r, x);
         tally.counted++;
       }
+      detail?.done();
       entry('operations', tally, null);
       continue;
     }
@@ -291,24 +388,30 @@ function gather(state: ProjectState, settings: ReconciliationSettings): Gathered
       }
       const when = inPeriod(r);
       if (when !== true) {
-        tally.skip(when);
+        skip(site, when, r);
         continue;
       }
       const v = numberOf(value(role.rate, r));
       const x = v === null ? 0 : convert(v);
       if (x !== 0 && !(x > 0 && x <= MAX_RATE)) {
-        tally.skip('rate-out-of-range');
+        skip(site, 'rate-out-of-range', r);
         continue;
       }
       if (!tech.siteLevel) {
-        if (x > 0) siteOf(site).screening++;
+        if (x > 0) {
+          siteOf(site).screening++;
+          if (site === detail?.site) {
+            const day = dayText(dayOf(value(role.time, r)) as number);
+            detail.detection({ datasetId: ds.id, technology: tech.id, rowId: r, day, rate: x });
+          }
+        }
         tally.counted++;
         continue;
       }
       let row: MeasuredRate;
       if (x === 0) {
         if (threshold === null) {
-          tally.skip('no-threshold');
+          skip(site, 'no-threshold', r);
           continue;
         }
         row = { detected: false, rate: threshold, spread: NO_SPREAD };
@@ -326,24 +429,44 @@ function gather(state: ProjectState, settings: ReconciliationSettings): Gathered
       const key = `${index}:${day}`;
       let visit = s.visits.get(key);
       if (visit === undefined) {
-        visit = { dataset: index, day, groups: [], bySource: new Map() };
+        const keep = site === detail?.site;
+        visit = {
+          dataset: index,
+          day,
+          groups: [],
+          bySource: new Map(),
+          detail: keep ? { datasetId: ds.id, technology: tech.id, sources: [], rowIds: [] } : null,
+        };
         s.visits.set(key, visit);
       }
       const source = tech.scale === 'source' ? nameOf(value(role.source, r)) : null;
+      // The group the row joins: a new one at the end, or one the visit has.
+      let at: number;
       if (tech.scale === 'site') {
         if (visit.groups.length === 0) visit.groups.push([]);
-        (visit.groups[0] as MeasuredRate[]).push(row);
+        at = 0;
       } else if (source === null) {
-        visit.groups.push([row]);
+        at = visit.groups.length;
+        visit.groups.push([]);
       } else {
-        const at = visit.bySource.get(source);
-        if (at === undefined) {
-          visit.bySource.set(source, visit.groups.length);
-          visit.groups.push([row]);
-        } else (visit.groups[at] as MeasuredRate[]).push(row);
+        const known = visit.bySource.get(source);
+        if (known === undefined) {
+          at = visit.groups.length;
+          visit.bySource.set(source, at);
+          visit.groups.push([]);
+        } else at = known;
+      }
+      (visit.groups[at] as MeasuredRate[]).push(row);
+      if (visit.detail !== null) {
+        if (at === visit.detail.sources.length) {
+          visit.detail.sources.push(source);
+          visit.detail.rowIds.push([]);
+        }
+        firstRows(visit.detail.rowIds[at] as RowId[], r);
       }
       tally.counted++;
     }
+    detail?.done();
     entry(tech.siteLevel ? 'measurements' : 'screening', tally, null);
   }
   return { settings, hours, sites, datasets };
@@ -362,6 +485,63 @@ function siteRows(g: Gathered): SiteRows[] {
     out.push({ name, inventory: s.inventory, visits, operatingHours: s.hours, screening: s.screening });
   }
   return out;
+}
+
+/** A visit's rate and its groups', as the reconciliation works them out (visitsValue). */
+function siteVisit(v: Visit): SiteVisit {
+  const d = v.detail as NonNullable<Visit['detail']>;
+  let rate = 0;
+  let rows = 0;
+  let nonDetects = 0;
+  const groups = v.groups.map((g, i) => {
+    let sum = 0;
+    let missed = 0;
+    for (const m of g) {
+      sum += m.detected ? m.rate : m.rate * NON_DETECT_SHARE;
+      if (!m.detected) missed++;
+    }
+    const groupRate = sum / g.length;
+    rate += groupRate;
+    rows += g.length;
+    nonDetects += missed;
+    return {
+      source: d.sources[i] ?? null,
+      rate: groupRate,
+      rows: g.length,
+      nonDetects: missed,
+      rowIds: d.rowIds[i] ?? [],
+    };
+  });
+  return { datasetId: d.datasetId, technology: d.technology, day: dayText(v.day), rate, rows, nonDetects, groups };
+}
+
+/** The rows `detail` kept, with the site's visits, in the reconciliation's order. */
+function siteRowsOf(g: Gathered, detail: SiteDetail): ReconciliationSiteRows {
+  const visits = [...(g.sites.get(detail.site)?.visits.values() ?? [])].sort(
+    (a, b) => a.dataset - b.dataset || a.day - b.day,
+  );
+  return {
+    site: detail.site,
+    sources: detail.sources,
+    sourceCount: detail.sourceCount,
+    visits: visits.slice(0, MAX_SITE_ITEMS).map(siteVisit),
+    visitCount: visits.length,
+    detections: detail.detections,
+    detectionCount: detail.detectionCount,
+    operations: detail.operations,
+    skipped: detail.skipped,
+  };
+}
+
+/**
+ * The rows behind one site of the project's reconciliation (getReconciliationSite, FR-MET-08),
+ * read by the reconciliation's rules from the rows as they are now. A site no row names has none.
+ */
+export function reconciliationSite(state: ProjectState, site: string): ReconciliationSiteRows {
+  const settings = state.reconciliation;
+  if (settings === null) throw noSettingsError();
+  const detail = new SiteDetail(site);
+  return siteRowsOf(gather(state, settings, detail), detail);
 }
 
 /**

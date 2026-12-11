@@ -1,7 +1,8 @@
 //! The methane reconciliation (R1, FR-MET-04 to FR-MET-07, FR-MET-13, SAD decision D-36): its
 //! settings, as model/reconciliation.ts checks them, with the same rules and messages; the rows it
 //! reads, as engine/reconcile.ts reads them; and its arithmetic, as methane/reconcile.ts does it,
-//! operation for operation and in the same order, so both engines give the same bits.
+//! operation for operation and in the same order, so both engines give the same bits. Asked for
+//! one site's rows (getReconciliationSite, FR-MET-08), the same reading keeps them as it goes.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,7 +15,7 @@ use crate::import::quote_ident;
 use crate::montecarlo::{Draws, Spread, range95, spread_of};
 use crate::parse::Kind;
 use crate::steps::{Method, conversion_method};
-use crate::time::days_from_civil;
+use crate::time::{date_text, days_from_civil};
 use crate::tx;
 
 /// The longest period a reconciliation covers, in days: ten years (MAX_RECONCILIATION_DAYS).
@@ -180,8 +181,8 @@ pub struct SiteRows {
     pub screening: u64,
 }
 
-/// A non-detect's share of its threshold in a value: half.
-const HALF: f64 = 0.5;
+/// A non-detect's share of its threshold in a value: half (NON_DETECT_SHARE, FR-MET-06).
+const NON_DETECT_SHARE: f64 = 0.5;
 
 #[derive(Clone, Copy)]
 struct Estimate {
@@ -330,11 +331,12 @@ impl Reconciler {
                 *x = (sum / count as f64) * f;
             }
             meas = Some(draws);
-            meas_value = visits_value(visits, HALF) * f;
+            meas_value = visits_value(visits, NON_DETECT_SHARE) * f;
             sensitivity = Some((
                 visits_value(visits, 0.0) * f,
                 visits_value(visits, 1.0) * f,
-                s.operating_hours.map(|_| visits_value(visits, HALF)),
+                s.operating_hours
+                    .map(|_| visits_value(visits, NON_DETECT_SHARE)),
             ));
             for v in visits {
                 for g in v {
@@ -465,6 +467,118 @@ struct Visit {
     groups: Vec<Vec<MeasuredRate>>,
     /// A source's group, by its name.
     by_source: HashMap<String, usize>,
+    /// The site's whose rows are asked for: each group's source and first rows.
+    detail: Option<VisitDetail>,
+}
+
+/// The most sources, visits or detections a site's rows list (MAX_SITE_ITEMS).
+pub const MAX_SITE_ITEMS: usize = 1000;
+/// The most row IDs a site's rows give for a group of rows (MAX_SITE_ROW_IDS).
+pub const MAX_SITE_ROW_IDS: usize = 10;
+
+/// Adds a row to a list of the first rows (firstRows).
+fn first_rows(row_ids: &mut Vec<u64>, r: u64) {
+    if row_ids.len() < MAX_SITE_ROW_IDS {
+        row_ids.push(r);
+    }
+}
+
+struct VisitDetail {
+    dataset_id: String,
+    technology: String,
+    sources: Vec<Option<String>>,
+    row_ids: Vec<Vec<u64>>,
+}
+
+/// A dataset's rows of a site: how many, and the first.
+#[derive(Default)]
+struct RowSet {
+    rows: u64,
+    row_ids: Vec<u64>,
+}
+
+impl RowSet {
+    fn add(&mut self, r: u64) {
+        self.rows += 1;
+        first_rows(&mut self.row_ids, r);
+    }
+}
+
+/// The rows of the site whose rows are asked for, as they are read (SiteDetail): the inventory rows
+/// and the detections counted, each dataset's operating hours, and its rows left out by reason.
+pub struct SiteDetail {
+    site: String,
+    sources: Vec<Value>,
+    source_count: u64,
+    detections: Vec<Value>,
+    detection_count: u64,
+    operations: Vec<Value>,
+    skipped: Vec<Value>,
+    /// The dataset being read: its rows left out by reason, and its operating hours.
+    skips: HashMap<&'static str, RowSet>,
+    hours: Option<(f64, RowSet)>,
+}
+
+impl SiteDetail {
+    pub fn new(site: &str) -> SiteDetail {
+        SiteDetail {
+            site: site.to_string(),
+            sources: Vec::new(),
+            source_count: 0,
+            detections: Vec::new(),
+            detection_count: 0,
+            operations: Vec::new(),
+            skipped: Vec::new(),
+            skips: HashMap::new(),
+            hours: None,
+        }
+    }
+
+    fn source(&mut self, v: Value) {
+        if self.source_count < MAX_SITE_ITEMS as u64 {
+            self.sources.push(v);
+        }
+        self.source_count += 1;
+    }
+
+    fn detection(&mut self, v: Value) {
+        if self.detection_count < MAX_SITE_ITEMS as u64 {
+            self.detections.push(v);
+        }
+        self.detection_count += 1;
+    }
+
+    fn operating(&mut self, r: u64, hours: f64) {
+        let (sum, set) = self.hours.get_or_insert_with(|| (0.0, RowSet::default()));
+        *sum += hours;
+        set.add(r);
+    }
+
+    fn skip(&mut self, reason: &'static str, r: u64) {
+        self.skips.entry(reason).or_default().add(r);
+    }
+
+    /// Ends a dataset: its rows left out, in the order of the reasons, and its operating hours.
+    fn done(&mut self, dataset_id: &str) {
+        for reason in REASONS {
+            if let Some(set) = self.skips.remove(reason) {
+                self.skipped.push(json!({
+                    "datasetId": dataset_id,
+                    "reason": reason,
+                    "rows": set.rows,
+                    "rowIds": set.row_ids,
+                }));
+            }
+        }
+        if let Some((hours, set)) = self.hours.take() {
+            self.operations.push(json!({
+                "datasetId": dataset_id,
+                "hours": hours,
+                "rows": set.rows,
+                "rowIds": set.row_ids,
+            }));
+        }
+    }
 }
 
 #[derive(Default)]
@@ -562,14 +676,14 @@ const UNCERTAINTY: usize = 3;
 const TIME: usize = 4;
 const HOURS: usize = 5;
 
-/// Calls `f` with each row's cells of the role's parts, in row order: Null for a part the role
-/// leaves unset.
+/// Calls `f` with each row's ID and cells of the role's parts, in row order: Null for a part the
+/// role leaves unset.
 fn each_row(
     engine: &Engine,
     ds: &Dataset,
     role: &Value,
     cancel: &AtomicBool,
-    mut f: impl FnMut(&[Value]),
+    mut f: impl FnMut(u64, &[Value]),
 ) -> Result<()> {
     let picked: Vec<Option<(&str, Kind)>> = PARTS
         .iter()
@@ -590,7 +704,7 @@ fn each_row(
         return Ok(());
     }
     let sql = format!(
-        "SELECT {} FROM {} ORDER BY __rid",
+        "SELECT __rid, {} FROM {} ORDER BY __rid",
         select.join(", "),
         quote_ident(&ds.view)
     );
@@ -603,7 +717,8 @@ fn each_row(
         if read % 65_536 == 0 && cancel.load(Ordering::Relaxed) {
             return Err(cancelled());
         }
-        let mut j = 0;
+        let rid: i64 = row.get(0)?;
+        let mut j = 1;
         for (k, part) in picked.iter().enumerate() {
             cells[k] = match part {
                 Some((_, kind)) => {
@@ -614,7 +729,7 @@ fn each_row(
                 None => Value::Null,
             };
         }
-        f(&cells);
+        f(rid as u64, &cells);
     }
     Ok(())
 }
@@ -645,6 +760,15 @@ pub fn no_settings() -> EngineError {
 
 /// Reads the rows of every dataset with a methane role, locations aside, in project order (gather).
 pub fn gather(engine: &Engine, cancel: &AtomicBool) -> Result<Gathered> {
+    gather_keeping(engine, cancel, None)
+}
+
+/// Reads the rows (gather); with `detail`, also keeps that site's rows in it.
+fn gather_keeping(
+    engine: &Engine,
+    cancel: &AtomicBool,
+    mut detail: Option<&mut SiteDetail>,
+) -> Result<Gathered> {
     let p = engine.project()?;
     let settings = p.reconciliation.clone();
     if settings.is_null() {
@@ -764,13 +888,29 @@ pub fn gather(engine: &Engine, cancel: &AtomicBool) -> Result<Gathered> {
             }
         };
 
+        // The site's rows asked for, when the row is one of them.
+        let keep = |detail: &mut Option<&mut SiteDetail>, site: &str| -> bool {
+            detail.as_ref().is_some_and(|d| d.site == site)
+        };
+        // A row of a site left out: the site's rows asked for keep it too.
+        let skip = |tally: &mut Tally,
+                    detail: &mut Option<&mut SiteDetail>,
+                    site: &str,
+                    reason: &'static str,
+                    rid: u64| {
+            tally.skip(reason);
+            if let Some(d) = detail.as_deref_mut().filter(|d| d.site == site) {
+                d.skip(reason, rid);
+            }
+        };
+
         if kind == "inventory" {
-            each_row(engine, ds, role, cancel, |cells| {
+            each_row(engine, ds, role, cancel, |rid, cells| {
                 let Some(site) = crate::methane::name_of(&cells[SITE]) else {
                     return tally.skip("no-site");
                 };
                 let Some(v) = cells[RATE].as_f64() else {
-                    return tally.skip("no-rate");
+                    return skip(&mut tally, &mut detail, &site, "no-rate", rid);
                 };
                 let x = if mass {
                     convert(&method, v) / hours
@@ -778,19 +918,31 @@ pub fn gather(engine: &Engine, cancel: &AtomicBool) -> Result<Gathered> {
                     convert(&method, v)
                 };
                 if !(x >= 0.0 && x <= MAX_RATE) {
-                    return tally.skip("rate-out-of-range");
+                    return skip(&mut tally, &mut detail, &site, "rate-out-of-range", rid);
                 }
-                let u = match stated_uncertainty(&cells[UNCERTAINTY]) {
-                    Stated::Value(u) => u,
+                let (u, note) = match stated_uncertainty(&cells[UNCERTAINTY]) {
+                    Stated::Value(u) => (u, None),
                     Stated::None => {
                         tally.note("default-uncertainty");
-                        default_uncertainty
+                        (default_uncertainty, Some("default-uncertainty"))
                     }
                     Stated::Invalid => {
                         tally.note("invalid-uncertainty");
-                        default_uncertainty
+                        (default_uncertainty, Some("invalid-uncertainty"))
                     }
                 };
+                if keep(&mut detail, &site) {
+                    if let Some(d) = detail.as_deref_mut() {
+                        d.source(json!({
+                            "datasetId": ds.id,
+                            "rowId": rid,
+                            "source": crate::methane::name_of(&cells[SOURCE]),
+                            "rate": x,
+                            "uncertainty": u,
+                            "note": note,
+                        }));
+                    }
+                }
                 sites
                     .entry(site)
                     .or_default()
@@ -801,29 +953,40 @@ pub fn gather(engine: &Engine, cancel: &AtomicBool) -> Result<Gathered> {
                     });
                 tally.counted += 1;
             })?;
+            if let Some(d) = detail.as_deref_mut() {
+                d.done(&ds.id);
+            }
             datasets.push(entry("inventory", Some(&tally), None));
             continue;
         }
 
         if kind == "operations" {
-            each_row(engine, ds, role, cancel, |cells| {
+            each_row(engine, ds, role, cancel, |rid, cells| {
                 let Some(site) = crate::methane::name_of(&cells[SITE]) else {
                     return tally.skip("no-site");
                 };
                 if let Some(reason) = out_of_period(cells) {
-                    return tally.skip(reason);
+                    return skip(&mut tally, &mut detail, &site, reason, rid);
                 }
                 let Some(v) = cells[HOURS].as_f64() else {
-                    return tally.skip("no-hours");
+                    return skip(&mut tally, &mut detail, &site, "no-hours", rid);
                 };
                 let x = convert(&method, v);
                 if !(x >= 0.0 && x <= hours) {
-                    return tally.skip("hours-out-of-range");
+                    return skip(&mut tally, &mut detail, &site, "hours-out-of-range", rid);
+                }
+                if keep(&mut detail, &site) {
+                    if let Some(d) = detail.as_deref_mut() {
+                        d.operating(rid, x);
+                    }
                 }
                 let s = sites.entry(site).or_default();
                 s.hours = Some(s.hours.unwrap_or(0.0) + x);
                 tally.counted += 1;
             })?;
+            if let Some(d) = detail.as_deref_mut() {
+                d.done(&ds.id);
+            }
             datasets.push(entry("operations", Some(&tally), None));
             continue;
         }
@@ -833,19 +996,31 @@ pub fn gather(engine: &Engine, cancel: &AtomicBool) -> Result<Gathered> {
         let by_source = tech["scale"] == "source";
         let threshold = tech["detectionThreshold"]["high"].as_f64();
         let quantification = tech["quantificationUncertainty"].as_f64();
-        each_row(engine, ds, role, cancel, |cells| {
+        let tech_id = tech["id"].as_str().unwrap_or_default();
+        each_row(engine, ds, role, cancel, |rid, cells| {
             let Some(site) = crate::methane::name_of(&cells[SITE]) else {
                 return tally.skip("no-site");
             };
             if let Some(reason) = out_of_period(cells) {
-                return tally.skip(reason);
+                return skip(&mut tally, &mut detail, &site, reason, rid);
             }
             let x = cells[RATE].as_f64().map_or(0.0, |v| convert(&method, v));
             if x != 0.0 && !(x > 0.0 && x <= MAX_RATE) {
-                return tally.skip("rate-out-of-range");
+                return skip(&mut tally, &mut detail, &site, "rate-out-of-range", rid);
             }
             if !site_level {
                 if x > 0.0 {
+                    if keep(&mut detail, &site) {
+                        if let Some(d) = detail.as_deref_mut() {
+                            d.detection(json!({
+                                "datasetId": ds.id,
+                                "technology": tech_id,
+                                "rowId": rid,
+                                "day": date_text(day_of(&cells[TIME]).unwrap_or(0)),
+                                "rate": x,
+                            }));
+                        }
+                    }
                     sites.entry(site).or_default().screening += 1;
                 }
                 tally.counted += 1;
@@ -853,7 +1028,7 @@ pub fn gather(engine: &Engine, cancel: &AtomicBool) -> Result<Gathered> {
             }
             let row = if x == 0.0 {
                 let Some(threshold) = threshold else {
-                    return tally.skip("no-threshold");
+                    return skip(&mut tally, &mut detail, &site, "no-threshold", rid);
                 };
                 MeasuredRate {
                     detected: false,
@@ -881,6 +1056,7 @@ pub fn gather(engine: &Engine, cancel: &AtomicBool) -> Result<Gathered> {
                 }
             };
             let day = day_of(&cells[TIME]).unwrap_or(0);
+            let kept = keep(&mut detail, &site);
             let visit = sites
                 .entry(site)
                 .or_default()
@@ -889,30 +1065,51 @@ pub fn gather(engine: &Engine, cancel: &AtomicBool) -> Result<Gathered> {
                 .or_insert_with(|| Visit {
                     groups: Vec::new(),
                     by_source: HashMap::new(),
+                    detail: kept.then(|| VisitDetail {
+                        dataset_id: ds.id.clone(),
+                        technology: tech_id.to_string(),
+                        sources: Vec::new(),
+                        row_ids: Vec::new(),
+                    }),
                 });
             let source = if by_source {
                 crate::methane::name_of(&cells[SOURCE])
             } else {
                 None
             };
-            if !by_source {
+            // The group the row joins: a new one at the end, or one the visit has.
+            let at = if !by_source {
                 if visit.groups.is_empty() {
                     visit.groups.push(Vec::new());
                 }
-                visit.groups[0].push(row);
-            } else if let Some(source) = source {
-                match visit.by_source.get(&source) {
-                    Some(&at) => visit.groups[at].push(row),
+                0
+            } else if let Some(name) = &source {
+                match visit.by_source.get(name) {
+                    Some(&at) => at,
                     None => {
-                        visit.by_source.insert(source, visit.groups.len());
-                        visit.groups.push(vec![row]);
+                        let at = visit.groups.len();
+                        visit.by_source.insert(name.clone(), at);
+                        visit.groups.push(Vec::new());
+                        at
                     }
                 }
             } else {
-                visit.groups.push(vec![row]);
+                visit.groups.push(Vec::new());
+                visit.groups.len() - 1
+            };
+            visit.groups[at].push(row);
+            if let Some(d) = &mut visit.detail {
+                if at == d.sources.len() {
+                    d.sources.push(source);
+                    d.row_ids.push(Vec::new());
+                }
+                first_rows(&mut d.row_ids[at], rid);
             }
             tally.counted += 1;
         })?;
+        if let Some(d) = detail.as_deref_mut() {
+            d.done(&ds.id);
+        }
         datasets.push(entry(
             if site_level {
                 "measurements"
@@ -929,6 +1126,81 @@ pub fn gather(engine: &Engine, cancel: &AtomicBool) -> Result<Gathered> {
         sites,
         datasets,
     })
+}
+
+/// A visit's rate and its groups', as the reconciliation works them out (siteVisit, visits_value).
+fn site_visit(day: i64, v: &Visit, d: &VisitDetail) -> Value {
+    let mut rate = 0.0;
+    let mut rows = 0u64;
+    let mut non_detects = 0u64;
+    let groups: Vec<Value> = v
+        .groups
+        .iter()
+        .enumerate()
+        .map(|(i, g)| {
+            let mut sum = 0.0;
+            let mut missed = 0u64;
+            for m in g {
+                sum += if m.detected {
+                    m.rate
+                } else {
+                    m.rate * NON_DETECT_SHARE
+                };
+                if !m.detected {
+                    missed += 1;
+                }
+            }
+            let group_rate = sum / g.len() as f64;
+            rate += group_rate;
+            rows += g.len() as u64;
+            non_detects += missed;
+            json!({
+                "source": d.sources.get(i).cloned().flatten(),
+                "rate": group_rate,
+                "rows": g.len(),
+                "nonDetects": missed,
+                "rowIds": d.row_ids.get(i).cloned().unwrap_or_default(),
+            })
+        })
+        .collect();
+    json!({
+        "datasetId": d.dataset_id,
+        "technology": d.technology,
+        "day": date_text(day),
+        "rate": rate,
+        "rows": rows,
+        "nonDetects": non_detects,
+        "groups": groups,
+    })
+}
+
+/// The rows behind one site of the project's reconciliation (getReconciliationSite, FR-MET-08),
+/// read by the reconciliation's rules from the rows as they are now (reconciliationSite). A site
+/// no row names has none.
+pub fn site_rows(engine: &Engine, site: &str) -> Result<Value> {
+    let mut detail = SiteDetail::new(site);
+    let g = gather_keeping(engine, &AtomicBool::new(false), Some(&mut detail))?;
+    let mut visits: Vec<Value> = Vec::new();
+    let mut visit_count = 0;
+    if let Some(s) = g.sites.get(site) {
+        visit_count = s.visits.len();
+        for ((_, day), v) in s.visits.iter().take(MAX_SITE_ITEMS) {
+            if let Some(d) = &v.detail {
+                visits.push(site_visit(*day, v, d));
+            }
+        }
+    }
+    Ok(json!({
+        "site": site,
+        "sources": detail.sources,
+        "sourceCount": detail.source_count,
+        "visits": visits,
+        "visitCount": visit_count,
+        "detections": detail.detections,
+        "detectionCount": detail.detection_count,
+        "operations": detail.operations,
+        "skipped": detail.skipped,
+    }))
 }
 
 /// Works out the reconciliation of the rows read (reconcile): `progress` is called before each

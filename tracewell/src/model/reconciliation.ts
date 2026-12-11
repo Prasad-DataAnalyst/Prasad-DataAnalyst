@@ -6,7 +6,7 @@
  * and the same messages.
  */
 import { tx, type EngineText, type Msg } from './errors';
-import type { DatasetId } from './ids';
+import type { DatasetId, RowId } from './ids';
 import type { MethaneRoleKind } from './methane';
 import { isDateText } from './values';
 
@@ -54,6 +54,20 @@ function daysFromCivil(year: number, month: number, day: number): number {
 export function dayNumber(text: unknown): number | null {
   if (typeof text !== 'string' || !isDateText(text)) return null;
   return daysFromCivil(Number(text.slice(0, 4)), Number(text.slice(5, 7)), Number(text.slice(8, 10)));
+}
+
+/** The canonical text, YYYY-MM-DD, of a day counted as dayNumber counts it (time.rs date_text). */
+export function dayText(days: number): string {
+  const z = days + 719_468;
+  const era = Math.trunc((z >= 0 ? z : z - 146_096) / 146_097);
+  const doe = z - era * 146_097;
+  const yoe = Math.trunc((doe - Math.trunc(doe / 1460) + Math.trunc(doe / 36_524) - Math.trunc(doe / 146_096)) / 365);
+  const doy = doe - (365 * yoe + Math.trunc(yoe / 4) - Math.trunc(yoe / 100));
+  const mp = Math.trunc((5 * doy + 2) / 153);
+  const d = doy - Math.trunc((153 * mp + 2) / 5) + 1;
+  const m = mp < 10 ? mp + 3 : mp - 9;
+  const y = yoe + era * 400 + (m <= 2 ? 1 : 0);
+  return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -222,4 +236,103 @@ export interface Reconciliation {
   /** Over the sites compared; null when none is. */
   totals: ReconciliationTotals | null;
   datasets: ReconciliationDataset[];
+}
+
+/** The most sources, visits or detections a site's rows list; the counts say how many there are. */
+export const MAX_SITE_ITEMS = 1000;
+/** The most row IDs a site's rows give for a group of rows: the first, in row order. */
+export const MAX_SITE_ROW_IDS = 10;
+
+/** An inventory row counted for a site. */
+export interface SiteSource {
+  datasetId: DatasetId;
+  rowId: RowId;
+  /** The source the row names, without the spaces around it; null when it names none. */
+  source: string | null;
+  /** In kg/h: a mass over the period is divided by its hours. */
+  rate: number;
+  /** Plus or minus percent at 95% confidence, as drawn. */
+  uncertainty: number;
+  /** Why the uncertainty is the settings' and not the row's: the row states none, or one it cannot be. */
+  note: 'default-uncertainty' | 'invalid-uncertainty' | null;
+}
+
+/** A visit's rows that give one rate: a source's, or all of a whole-site technology's. */
+export interface SiteVisitGroup {
+  /**
+   * The source a source-level technology's rows name; null for a whole-site technology's rows, and
+   * for a row that names none, which is a group of its own.
+   */
+  source: string | null;
+  /** In kg/h: the mean of its rows' rates, each non-detect at half its technology's threshold. */
+  rate: number;
+  rows: number;
+  nonDetects: number;
+  /** Its first rows, at most MAX_SITE_ROW_IDS. */
+  rowIds: RowId[];
+}
+
+/** One dataset's site-level measurements of a site on one UTC day. */
+export interface SiteVisit {
+  datasetId: DatasetId;
+  technology: string;
+  /** YYYY-MM-DD. */
+  day: string;
+  /** In kg/h: the sum of its groups' rates. */
+  rate: number;
+  rows: number;
+  nonDetects: number;
+  /** In the order of their first rows. */
+  groups: SiteVisitGroup[];
+}
+
+/** A detection by a technology that is not a site-level measurement (FR-MET-13). */
+export interface SiteDetection {
+  datasetId: DatasetId;
+  technology: string;
+  rowId: RowId;
+  /** YYYY-MM-DD. */
+  day: string;
+  /** In kg/h. */
+  rate: number;
+}
+
+/** One dataset's operating hours of a site in the period. */
+export interface SiteOperations {
+  datasetId: DatasetId;
+  hours: number;
+  rows: number;
+  /** Its first rows, at most MAX_SITE_ROW_IDS. */
+  rowIds: RowId[];
+}
+
+/** One dataset's rows of a site left out for one reason. */
+export interface SiteSkipped {
+  datasetId: DatasetId;
+  reason: Exclude<SkipReason, 'no-site'>;
+  rows: number;
+  /** Its first rows, at most MAX_SITE_ROW_IDS. */
+  rowIds: RowId[];
+}
+
+/**
+ * The rows behind one site of a reconciliation (FR-MET-08; decision D-36), read by the same rules
+ * and in the same order as the reconciliation reads them: what each dataset gave the site, and the
+ * rows that name it but were left out, and why. Protocol 0.30.
+ */
+export interface ReconciliationSiteRows {
+  site: string;
+  /** The inventory rows counted, by dataset in the project's order and then by row: the first MAX_SITE_ITEMS. */
+  sources: SiteSource[];
+  sourceCount: number;
+  /** By dataset in the project's order and then by day: the first MAX_SITE_ITEMS. */
+  visits: SiteVisit[];
+  visitCount: number;
+  /** In the project's order of datasets, then of rows: the first MAX_SITE_ITEMS. */
+  detections: SiteDetection[];
+  detectionCount: number;
+  /** By dataset in the project's order. */
+  operations: SiteOperations[];
+  /** By dataset in the project's order, then by reason in the order of a dataset's reasons. */
+  skipped: SiteSkipped[];
 }

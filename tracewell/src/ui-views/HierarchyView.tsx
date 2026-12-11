@@ -14,15 +14,14 @@ import type {
   HierarchySource,
   HierarchyUse,
   MethaneHierarchy,
-  RowId,
 } from '@tw/model';
 import { MAX_HIERARCHY_NAMES } from '@tw/model';
-import { formatCount, useWorkbench, type CentreViewProps, type Translate, useT } from '@tw/ui-shell';
+import { formatCount, type CentreViewProps, type Translate, useT } from '@tw/ui-shell';
 import { useEngineQuery, useProject } from './hooks';
 import { libraryText, ROLE_KIND_TEXT } from './MethaneDialogs';
-import { gotoRow, openDialog } from './store';
+import { openDialog } from './store';
 import { TID } from './testids';
-import { ErrorNote } from './common';
+import { ErrorNote, showCell } from './common';
 
 /** How many sites the tree shows at first, and how many more each time it is asked. */
 const SITE_PAGE = 100;
@@ -89,14 +88,6 @@ function counts(sites: readonly HierarchySite[]): { assets: number; sources: num
     for (const a of s.assets) sources += a.sources.length;
   }
   return { assets, sources };
-}
-
-function goto(datasetId: DatasetId, rowId: RowId, columnId: ColumnId | null): void {
-  const s = useWorkbench.getState();
-  const ds = s.project?.datasets.find((d) => d.id === datasetId);
-  s.openTab({ id: `data-${datasetId}`, kind: 'data', title: ds?.name ?? datasetId, datasetId });
-  gotoRow(datasetId, rowId, columnId ?? undefined);
-  if (columnId !== null) s.select({ kind: 'cell', datasetId, rowId, columnId });
 }
 
 export function HierarchyView(p: CentreViewProps): React.JSX.Element {
@@ -294,7 +285,7 @@ function Conflicts(p: { data: HierarchyData; datasetName(id: DatasetId): string 
                             row: rowId + 1,
                             dataset: p.datasetName(r.datasetId),
                           })}
-                          onClick={() => goto(r.datasetId, rowId, column)}
+                          onClick={() => showCell(r.datasetId, rowId, column)}
                         >
                           {rowId + 1}
                         </button>

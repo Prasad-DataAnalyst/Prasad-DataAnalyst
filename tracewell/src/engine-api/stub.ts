@@ -26,6 +26,7 @@ import {
   type CompareRequest,
   type DatasetHealth,
   type MethaneHierarchy,
+  type ReconciliationSiteRows,
   type DatasetId,
   type DatasetSummary,
   type Decision,
@@ -417,6 +418,15 @@ class StubEngine implements EngineImpl {
   /** The stub does not reconcile. */
   async reconcile(): Promise<JobHandle> {
     this.notWhilePaused();
+    throw new EngineError(
+      'INVALID_INPUT',
+      tx`The stub engine does not reconcile methane data.`,
+      tx`Use the Lite or the desktop engine to reconcile methane data.`,
+    );
+  }
+
+  /** Nor does it read a site's rows. */
+  async getReconciliationSite(_site: string): Promise<ReconciliationSiteRows> {
     throw new EngineError(
       'INVALID_INPUT',
       tx`The stub engine does not reconcile methane data.`,

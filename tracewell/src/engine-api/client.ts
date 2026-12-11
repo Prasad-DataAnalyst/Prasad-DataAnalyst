@@ -17,6 +17,7 @@ import {
   type ColumnStats,
   type DatasetHealth,
   type MethaneHierarchy,
+  type ReconciliationSiteRows,
   type DatasetId,
   type Decision,
   type ExportProfileId,
@@ -169,6 +170,10 @@ export class EngineClient implements EngineApi {
 
   reconcile(): Promise<JobHandle> {
     return this.invoke('reconcile');
+  }
+
+  getReconciliationSite(site: string): Promise<ReconciliationSiteRows> {
+    return this.invoke('getReconciliationSite', site);
   }
 
   decide(d: Decision): Promise<AuditEntry[]> {

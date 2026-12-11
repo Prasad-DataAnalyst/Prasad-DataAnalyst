@@ -954,6 +954,7 @@
 }
 .tw-gapchart-row {
   height: 28px;
+  cursor: pointer;
 }
 .tw-gapchart-row[data-active] {
   background: var(--tw-selected);
@@ -1020,6 +1021,41 @@
   min-height: 1.4em;
   margin: 4px 0 0;
   font-size: 12px;
+}
+/* The rows behind a picked site: its heading and Close side by side, a part per kind of row. */
+.tw-reconcile-site-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tw-reconcile-site-head h3 {
+  flex: 1;
+}
+/* A day stays whole, as the figures do. */
+.tw-reconcile-day {
+  white-space: nowrap;
+}
+.tw-reconcile-site h4 {
+  margin: 10px 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.tw-reconcile-groups {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tw-reconcile-groups li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+}
+.tw-reconcile-rows {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 6px;
 }
 .tw-hierarchy-conflicts {
   margin: 4px 0 12px;

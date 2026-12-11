@@ -1,8 +1,28 @@
 /** Small building blocks shared by the views: modal frame, badges, reason prompt, downloads. */
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import type { ColumnRole, Confidence, Detection, EngineErrorData, LogicalType, Severity } from '@tw/model';
-import { ReasonDialog, errorText, msg, t, useT } from '@tw/ui-shell';
+import type {
+  ColumnId,
+  ColumnRole,
+  Confidence,
+  DatasetId,
+  Detection,
+  EngineErrorData,
+  LogicalType,
+  RowId,
+  Severity,
+} from '@tw/model';
+import { ReasonDialog, errorText, msg, t, useT, useWorkbench } from '@tw/ui-shell';
+import { gotoRow } from './store';
 import { TID } from './testids';
+
+/** Opens a dataset's grid at a row, with the cell of `columnId` selected when one is given. */
+export function showCell(datasetId: DatasetId, rowId: RowId, columnId: ColumnId | null): void {
+  const s = useWorkbench.getState();
+  const ds = s.project?.datasets.find((d) => d.id === datasetId);
+  s.openTab({ id: `data-${datasetId}`, kind: 'data', title: ds?.name ?? datasetId, datasetId });
+  gotoRow(datasetId, rowId, columnId ?? undefined);
+  if (columnId !== null) s.select({ kind: 'cell', datasetId, rowId, columnId });
+}
 
 /** A native modal dialog: focus is trapped, Escape closes it, and it sits above everything else. */
 export function Modal(p: {

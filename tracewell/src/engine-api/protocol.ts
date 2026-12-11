@@ -60,10 +60,11 @@ import type {
   SeriesRequest,
   SeriesWindow,
   MethaneHierarchy,
+  ReconciliationSiteRows,
 } from '@tw/model';
 
 /** Semantic version of this protocol; a major mismatch between UI and engine is refused (SAD section 4.2). */
-export const PROTOCOL_VERSION = '0.29.0';
+export const PROTOCOL_VERSION = '0.30.0';
 
 /** What an engine is and can do; the UI adapts to the capabilities rather than assuming them. */
 export interface EngineInfo {
@@ -133,6 +134,13 @@ export interface EngineApi {
    * Reconciliation. Protocol 0.29.
    */
   reconcile(): Promise<JobHandle>;
+  /**
+   * The rows behind one site of the project's reconciliation, read from the rows as they are now by
+   * the reconciliation's rules: the inventory's sources, the visits and their groups, detections,
+   * operating hours and the rows left out, with their row IDs (FR-MET-08, SAD decision D-36); a
+   * site no row names has none. Protocol 0.30.
+   */
+  getReconciliationSite(site: string): Promise<ReconciliationSiteRows>;
   /**
    * The `set_technology` decision and `ProjectSummary.methane`, the methane technology library, are
    * protocol 0.25; the `set_methane_role` decision and `DatasetSummary.methaneRole` 0.26; a role's
@@ -279,6 +287,7 @@ export const ENGINE_METHODS = [
   'getHealth',
   'getMethaneHierarchy',
   'reconcile',
+  'getReconciliationSite',
   'decide',
   'installRulePack',
   'listAudit',

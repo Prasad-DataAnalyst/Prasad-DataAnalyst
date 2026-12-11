@@ -173,8 +173,10 @@ threshold, never zero; a site's visits count for the share of the period it oper
 data say so; and the measured rate is also shown with non-detects at zero and at the threshold, and
 as if the site had operated all the period. A gap chart ranks the compared sites by gap: the
 inventory and the measured rate side by side on one scale, the gap on its own, each with its 95%
-range, and Up and Down read each site's values out. Satellite detections are counted beside a site,
-not reconciled. The view says what was made of each dataset's rows, and which rows were left out and
+range, and Up and Down read each site's values out. Pick a site, in the table or the chart, to see the
+rows behind it: its inventory sources, its visits and the rates each adds up, its operating hours and
+the rows left out and why, each row a click away in its dataset. Satellite detections are counted
+beside a site, not reconciled. The view says what was made of each dataset's rows, and which rows were left out and
 why. Reconciling records nothing, so every profile may, and a later change to the project is marked
 until it is run again.
 

@@ -3,13 +3,32 @@
  * chart: rates and ratios to three significant digits and hours to the tenth, as the language in
  * use writes numbers.
  */
-import type { Agreement, Estimate } from '@tw/model';
+import type { Agreement, Estimate, RowNote, SkipReason } from '@tw/model';
 import { currentLocale, msg, type Translate } from '@tw/ui-shell';
 
 export const AGREEMENT_TEXT: Readonly<Record<Agreement, string>> = {
   agree: msg('Agree within the range'),
   higher: msg('Measured higher'),
   lower: msg('Measured lower'),
+};
+
+/** Why rows were left out. */
+export const SKIP_TEXT: Readonly<Record<SkipReason, string>> = {
+  'no-site': msg('no site'),
+  'no-time': msg('no time'),
+  'outside-period': msg('outside the period'),
+  'no-rate': msg('no rate'),
+  'rate-out-of-range': msg('a rate below zero or above 1,000,000,000 kg/h'),
+  'no-threshold': msg('a non-detect by a technology with no detection threshold'),
+  'no-hours': msg('no operating hours'),
+  'hours-out-of-range': msg('operating hours below zero or above the period’s'),
+};
+
+/** What was assumed of rows counted. */
+export const NOTE_TEXT: Readonly<Record<RowNote, string>> = {
+  'default-uncertainty': msg('no uncertainty stated, so the settings’ one'),
+  'invalid-uncertainty': msg('an uncertainty that is not 0 to 1000%, so the default'),
+  'no-uncertainty': msg('no uncertainty, stated or the technology’s, so no spread'),
 };
 
 /** A rate or a ratio to three significant digits, as the locale writes it. */

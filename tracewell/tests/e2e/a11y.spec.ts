@@ -279,6 +279,9 @@ test('WCAG 2.2 AA: every view, dialog and menu, in the light theme', async ({ ap
   await page.keyboard.press('ArrowDown');
   await expect(page.getByTestId('tw-reconcile-readout')).toHaveText(/^North: /);
   await expectConformant(page, 'reconciliation: a site of the gap chart read out');
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('tw-reconcile-site')).toHaveAttribute('data-site', 'North');
+  await expectConformant(page, 'reconciliation: the rows of a site');
 });
 
 test('WCAG 2.2 AA: a right-to-left language, the frame mirrored', async ({ app, page }) => {

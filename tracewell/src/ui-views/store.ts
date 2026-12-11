@@ -1,7 +1,7 @@
 /**
  * State the views share that is not project state: the dialog a command asked for, a pending
  * "go to row", files waiting in the import preview, the latest export job per destination, the
- * latest reconciliation and the changes Redo can make again.
+ * latest reconciliation and the site whose rows it shows, and the changes Redo can make again.
  * A small external store read with useSyncExternalStore, so this module depends on React alone.
  */
 import { useSyncExternalStore } from 'react';
@@ -51,6 +51,8 @@ export interface ViewsState {
   redo: RedoStack | null;
   /** The latest reconcile job of this session, its project and the audit entry it followed. */
   reconcile: { handle: JobHandle; projectId: string; seq: number } | null;
+  /** The site whose rows the Reconciliation tab shows, and the pick that showed it. */
+  reconcileSite: { projectId: string; site: string; nonce: number } | null;
 }
 
 type Listener = () => void;
@@ -86,6 +88,7 @@ export const views = createStore<ViewsState>({
   editNonce: 0,
   redo: null,
   reconcile: null,
+  reconcileSite: null,
 });
 
 /** Reads one slice of the views store; the selector must return a stored value, not a new object. */

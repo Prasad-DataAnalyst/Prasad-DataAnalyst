@@ -43,6 +43,7 @@ import {
   type ConversionMethod,
   type DatasetHealth,
   type MethaneHierarchy,
+  type ReconciliationSiteRows,
   type DatasetId,
   type DatasetSummary,
   type CompareRequest,
@@ -152,7 +153,7 @@ import { compareDatasets } from './compare';
 import { seriesWindow } from './series';
 import { emptyProject, type DatasetState, type ProjectState } from './state';
 import { methaneHierarchyOf } from './methane';
-import { noSettingsError, reconcile } from './reconcile';
+import { noSettingsError, reconcile, reconciliationSite } from './reconcile';
 import { joinSource, outputView, viewFor, workingView } from './views';
 import { columnStats, invalid, requireBox, requireCount, requireStage, rowWindow } from './windows';
 
@@ -1049,6 +1050,15 @@ export class LocalEngine implements EngineImpl {
         }),
       ),
     );
+  }
+
+  /**
+   * The rows behind one site of the project's reconciliation (FR-MET-08, SAD decision D-36), read
+   * now by the reconciliation's rules, for every role.
+   */
+  async getReconciliationSite(site: string): Promise<ReconciliationSiteRows> {
+    if (typeof site !== 'string') throw invalid(tx`A site is named by text.`, tx`Name the site as the datasets do.`);
+    return reconciliationSite(this.project(), site);
   }
 
   async decide(d: Decision): Promise<AuditEntry[]> {

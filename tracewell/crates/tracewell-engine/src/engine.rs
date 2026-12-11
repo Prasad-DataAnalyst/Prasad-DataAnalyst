@@ -1970,6 +1970,18 @@ impl Engine {
         Ok(h.finish())
     }
 
+    /// The rows behind one site of the project's reconciliation (getReconciliationSite,
+    /// FR-MET-08, decision D-36), read now by the reconciliation's rules, for every role.
+    pub fn reconciliation_site(&self, site: &Value) -> Result<Value> {
+        let Some(site) = site.as_str() else {
+            return Err(EngineError::invalid(
+                tx!("A site is named by text."),
+                tx!("Name the site as the datasets do."),
+            ));
+        };
+        crate::reconcile::site_rows(self, site)
+    }
+
     /// The data health score (FR-VAL-05), as queries.ts datasetHealth.
     pub fn health(&self, dataset: &Value) -> Result<Value> {
         let d = self.dataset(dataset)?;

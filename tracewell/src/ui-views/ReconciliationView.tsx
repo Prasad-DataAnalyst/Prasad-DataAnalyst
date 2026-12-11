@@ -1,9 +1,10 @@
 /**
- * Methane › Reconcile (R1, FR-MET-04 to FR-MET-07, FR-MET-13, SAD decision D-36): the project's
+ * Methane › Reconcile (R1, FR-MET-04 to FR-MET-08, FR-MET-13, SAD decision D-36): the project's
  * inventory beside its site-level measurements, site by site, each result a value with its 95%
  * range; the measured value under other assumptions; and what was made of each dataset's rows. The
  * engine reads the rows and works it all out as a job, so the view only starts it and shows its
  * result, which it keeps while the session lasts. Reconciling records nothing, so every role may.
+ * A site picked in the sites' table or the gap chart shows the rows behind it (ReconciliationSite).
  */
 import type { EngineClient } from '@tw/engine-api';
 import type {
@@ -12,9 +13,7 @@ import type {
   Reconciliation,
   ReconciliationDataset,
   ReconciliationSite,
-  RowNote,
   SiteStatus,
-  SkipReason,
 } from '@tw/model';
 import {
   engineText,
@@ -30,7 +29,8 @@ import { ErrorNote } from './common';
 import { attempt, useProject } from './hooks';
 import { ROLE_KIND_TEXT } from './MethaneDialogs';
 import { GapChart } from './ReconciliationChart';
-import { AGREEMENT_TEXT, estimateText, figure, hoursFigure } from './reconcile-format';
+import { SiteRows, pickSite } from './ReconciliationSite';
+import { AGREEMENT_TEXT, NOTE_TEXT, SKIP_TEXT, estimateText, figure, hoursFigure } from './reconcile-format';
 import { openDialog, useViews, views } from './store';
 import { TID } from './testids';
 
@@ -47,23 +47,6 @@ const USE_TEXT: Readonly<Record<ReconciliationDataset['use'], string>> = {
   screening: msg('Screening, not site-level'),
   operations: msg('Operating hours'),
   unused: msg('Not used'),
-};
-
-const SKIP_TEXT: Readonly<Record<SkipReason, string>> = {
-  'no-site': msg('no site'),
-  'no-time': msg('no time'),
-  'outside-period': msg('outside the period'),
-  'no-rate': msg('no rate'),
-  'rate-out-of-range': msg('a rate below zero or above 1,000,000,000 kg/h'),
-  'no-threshold': msg('a non-detect by a technology with no detection threshold'),
-  'no-hours': msg('no operating hours'),
-  'hours-out-of-range': msg('operating hours below zero or above the period’s'),
-};
-
-const NOTE_TEXT: Readonly<Record<RowNote, string>> = {
-  'default-uncertainty': msg('no uncertainty stated, so the settings’ one'),
-  'invalid-uncertainty': msg('an uncertainty that is not 0 to 1000%, so the default'),
-  'no-uncertainty': msg('no uncertainty, stated or the technology’s, so no spread'),
 };
 
 /** Starts a reconciliation and keeps its job for the view, which shows it once it is done. */
@@ -94,6 +77,22 @@ export function ReconciliationView(p: CentreViewProps): React.JSX.Element {
   const job = useJob<Reconciliation>(mine?.handle ?? null);
   const running = job.state === 'running';
   const stale = mine !== null && job.result !== null && project !== null && project.auditHead.seq !== mine.seq;
+  const keptSite = useViews((s) => s.reconcileSite);
+  const picked = keptSite !== null && project !== null && keptSite.projectId === project.id ? keptSite : null;
+  const pick = (site: string) => {
+    if (project !== null) pickSite(project.id, site);
+  };
+  const close = () => {
+    const site = picked?.site;
+    views.set({ reconcileSite: null });
+    if (site === undefined) return;
+    // The focus goes back to the site's name in the table, which showed its rows.
+    document
+      .querySelector<HTMLButtonElement>(
+        `[data-testid="${TID.reconcileSites}"] tr[data-site="${CSS.escape(site)}"] button`,
+      )
+      ?.focus();
+  };
 
   return (
     <div className="tw-view tw-reconcile-view" data-testid={TID.reconcileView}>
@@ -148,7 +147,18 @@ export function ReconciliationView(p: CentreViewProps): React.JSX.Element {
           {t('The project has changed since this reconciliation. Reconcile again to include the change.')}
         </p>
       )}
-      {job.result !== null && <Result r={job.result} />}
+      {job.result !== null && (
+        <Result
+          r={job.result}
+          picked={picked?.site ?? null}
+          onPick={pick}
+          details={
+            picked === null ? null : (
+              <SiteRows engine={engine} site={picked.site} nonce={picked.nonce} stale={stale} onClose={close} />
+            )
+          }
+        />
+      )}
     </div>
   );
 }
@@ -178,7 +188,13 @@ function EstimateCell(p: { e: Estimate | null; ratio?: boolean }): React.JSX.Ele
   );
 }
 
-function Result(p: { r: Reconciliation }): React.JSX.Element {
+function Result(p: {
+  r: Reconciliation;
+  /** The site whose rows are shown, if any, and how to show another's. */
+  picked: string | null;
+  onPick: (site: string) => void;
+  details: React.ReactNode;
+}): React.JSX.Element {
   const t = useT();
   const { r } = p;
   const totals = r.totals;
@@ -214,15 +230,20 @@ function Result(p: { r: Reconciliation }): React.JSX.Element {
           </>
         )}
       </section>
-      {compared.length > 0 && <GapChart sites={r.sites} />}
-      <Sites sites={r.sites} />
+      {compared.length > 0 && <GapChart sites={r.sites} picked={p.picked} onPick={p.onPick} />}
+      <Sites sites={r.sites} picked={p.picked} onPick={p.onPick} />
+      {p.details}
       {compared.length > 0 && totals !== null && <Sensitivity sites={compared} totals={totals} />}
       <Datasets datasets={r.datasets} />
     </>
   );
 }
 
-function Sites(p: { sites: readonly ReconciliationSite[] }): React.JSX.Element {
+function Sites(p: {
+  sites: readonly ReconciliationSite[];
+  picked: string | null;
+  onPick: (site: string) => void;
+}): React.JSX.Element {
   const t = useT();
   return (
     <section aria-label={t('Sites')}>
@@ -266,7 +287,17 @@ function Sites(p: { sites: readonly ReconciliationSite[] }): React.JSX.Element {
             <tbody>
               {p.sites.map((s) => (
                 <tr key={s.site} data-site={s.site} data-status={s.status}>
-                  <th scope="row">{s.site}</th>
+                  <th scope="row">
+                    <button
+                      type="button"
+                      className="tw-link"
+                      aria-label={t('Show the rows of {site}', { site: s.site })}
+                      aria-current={p.picked === s.site ? 'true' : undefined}
+                      onClick={() => p.onPick(s.site)}
+                    >
+                      {s.site}
+                    </button>
+                  </th>
                   <td>{t(STATUS_TEXT[s.status])}</td>
                   <EstimateCell e={s.inventory} />
                   <EstimateCell e={s.measured} />

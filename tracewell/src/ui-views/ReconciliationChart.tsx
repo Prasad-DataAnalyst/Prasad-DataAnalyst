@@ -4,7 +4,7 @@
  * zero line, every result a value with its 95% range; the sites ranked by gap, those most above
  * their inventory first. The inventory is a square and the measured rate a circle, so they are told
  * apart without colour, and the sites' table below is the chart's table view. Pointing at a site,
- * or moving to it with Up and Down, reads its values out.
+ * or moving to it with Up and Down, reads its values out; clicking it, or Enter, shows its rows.
  */
 import { useId, useRef, useState } from 'react';
 import type { Estimate, ReconciliationSite } from '@tw/model';
@@ -80,7 +80,12 @@ function Key(p: { kind: Kind; label: string }): React.JSX.Element {
   );
 }
 
-export function GapChart(p: { sites: readonly ReconciliationSite[] }): React.JSX.Element {
+export function GapChart(p: {
+  sites: readonly ReconciliationSite[];
+  /** The site whose rows are shown, and how to show a site's rows. */
+  picked: string | null;
+  onPick: (site: string) => void;
+}): React.JSX.Element {
   const t = useT();
   const readout = useId();
   const { shown, compared } = chartSites(p.sites);
@@ -102,6 +107,7 @@ export function GapChart(p: { sites: readonly ReconciliationSite[] }): React.JSX
     else if (e.key === 'ArrowUp') move(index < 0 ? 0 : Math.max(0, index - 1));
     else if (e.key === 'Home') move(0);
     else if (e.key === 'End') move(last);
+    else if ((e.key === 'Enter' || e.key === ' ') && current !== undefined) p.onPick(current.site);
     else return;
     e.preventDefault();
   };
@@ -127,7 +133,9 @@ export function GapChart(p: { sites: readonly ReconciliationSite[] }): React.JSX
         className="tw-gapchart"
         role="group"
         tabIndex={0}
-        aria-label={t('Sites ranked by gap. Up and Down move from site to site, Home and End to the first and last.')}
+        aria-label={t(
+          'Sites ranked by gap. Up and Down move from site to site, Home and End to the first and last, and Enter shows the rows of the site.',
+        )}
         aria-describedby={readout}
         onKeyDown={onKey}
         onPointerLeave={() => setActive((a) => (a?.keyboard === true ? a : null))}
@@ -152,7 +160,9 @@ export function GapChart(p: { sites: readonly ReconciliationSite[] }): React.JSX
             data-site={s.site}
             data-agreement={s.agreement}
             data-active={i === index ? '' : undefined}
+            data-picked={s.site === p.picked ? '' : undefined}
             onPointerEnter={() => setActive({ site: s.site, keyboard: false })}
+            onClick={() => p.onPick(s.site)}
           >
             <span className="tw-gapchart-site" title={s.site}>
               {s.site}
@@ -171,7 +181,9 @@ export function GapChart(p: { sites: readonly ReconciliationSite[] }): React.JSX
       </div>
       <p id={readout} className="tw-gapchart-readout" aria-live="polite" data-testid={TID.reconcileReadout}>
         {current === undefined
-          ? t('Point at a site, or move to one with Up and Down, to read its values.')
+          ? t(
+              'Point at a site, or move to one with Up and Down, to read its values; click it, or press Enter, for its rows.',
+            )
           : t('{site}: inventory {inventory}, measured {measured}, gap {gap}. {agreement}.', {
               site: current.site,
               inventory: estimateText(current.inventory, t),
