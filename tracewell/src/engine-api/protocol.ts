@@ -64,7 +64,7 @@ import type {
 } from '@tw/model';
 
 /** Semantic version of this protocol; a major mismatch between UI and engine is refused (SAD section 4.2). */
-export const PROTOCOL_VERSION = '0.30.0';
+export const PROTOCOL_VERSION = '0.31.0';
 
 /** What an engine is and can do; the UI adapts to the capabilities rather than assuming them. */
 export interface EngineInfo {
@@ -131,7 +131,8 @@ export interface EngineApi {
   /**
    * Reconciles the project's methane inventory with its measurements, as its reconciliation
    * settings say (FR-MET-04 to FR-MET-07, SAD decision D-36); nothing is recorded. Result:
-   * Reconciliation. Protocol 0.29.
+   * Reconciliation. Protocol 0.29; each site's and the totals' figures after the investigations'
+   * adjustments (FR-MET-09, SAD decision D-37) 0.31.
    */
   reconcile(): Promise<JobHandle>;
   /**
@@ -145,7 +146,8 @@ export interface EngineApi {
    * The `set_technology` decision and `ProjectSummary.methane`, the methane technology library, are
    * protocol 0.25; the `set_methane_role` decision and `DatasetSummary.methaneRole` 0.26; a role's
    * rate, uncertainty, time and operating hours columns, and the operating data role, 0.27; the
-   * `set_reconciliation` decision and `ProjectSummary.methane.reconciliation` 0.28.
+   * `set_reconciliation` decision and `ProjectSummary.methane.reconciliation` 0.28; the
+   * `set_investigation` decision and `ProjectSummary.methane.investigations` 0.31.
    */
   decide(d: Decision): Promise<AuditEntry[]>;
   /**

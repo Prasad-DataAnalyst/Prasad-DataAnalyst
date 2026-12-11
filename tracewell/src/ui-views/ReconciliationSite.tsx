@@ -3,7 +3,8 @@
  * sources, each visit with the rates its own rate adds up, the screening detections, the operating
  * hours, and the rows that name the site but were left out, and why. The engine reads them by the
  * reconciliation's rules from the rows as they are now, and every row number opens its row in the
- * dataset's grid, at the cell the reconciliation read.
+ * dataset's grid, at the cell the reconciliation read. The site's investigation, if one is
+ * recorded, comes first (FR-MET-09, decision D-37), with the button that records or changes it.
  */
 import { useEffect, useRef } from 'react';
 import type { EngineClient } from '@tw/engine-api';
@@ -18,11 +19,11 @@ import type {
   SiteVisit,
   SiteVisitGroup,
 } from '@tw/model';
-import { formatCount, useT, type Translate } from '@tw/ui-shell';
+import { formatCount, roleOf, useT, useWorkbench, type Translate } from '@tw/ui-shell';
 import { ErrorNote, showCell } from './common';
 import { useEngineQuery, useProject } from './hooks';
-import { NOTE_TEXT, SKIP_TEXT, figure, hoursFigure } from './reconcile-format';
-import { views } from './store';
+import { CAUSE_TEXT, NOTE_TEXT, SKIP_TEXT, adjustmentText, figure, hoursFigure } from './reconcile-format';
+import { openDialog, views } from './store';
 import { TID } from './testids';
 
 /** Each pick of a site moves this on; the site's rows take the focus once for each. */
@@ -338,6 +339,35 @@ function Body(p: { rows: ReconciliationSiteRows; names: Names }): React.JSX.Elem
   );
 }
 
+/** The site's investigation, if one is recorded, and the button that records or changes it. */
+function SiteInvestigation(p: { site: string }): React.JSX.Element {
+  const t = useT();
+  const investigation = useWorkbench((s) => s.project?.methane.investigations.find((i) => i.site === p.site) ?? null);
+  const canChange = useWorkbench((s) => s.project !== null && !s.project.readOnly && roleOf(s) === 'Analyst');
+  return (
+    <div data-testid={TID.reconcileSiteInvestigation}>
+      <h4>{t('Investigation')}</h4>
+      {investigation === null ? (
+        <p className="tw-muted">{t('No investigation of the site is recorded.')}</p>
+      ) : (
+        <dl className="tw-kv">
+          <dt>{t('Cause')}</dt>
+          <dd>{t(CAUSE_TEXT[investigation.cause])}</dd>
+          <dt>{t('What was found')}</dt>
+          <dd className="tw-reconcile-finding">{investigation.explanation}</dd>
+          <dt>{t('Adjustment')}</dt>
+          <dd>{adjustmentText(investigation, t)}</dd>
+        </dl>
+      )}
+      {canChange && (
+        <button type="button" onClick={() => openDialog({ kind: 'investigation', site: p.site })}>
+          {investigation === null ? t('Record an investigation…') : t('Change the investigation…')}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function SiteRows(p: {
   engine: EngineClient;
   site: string;
@@ -384,6 +414,7 @@ export function SiteRows(p: {
               'The rows the reconciliation read for the site, by its rules. A row number opens the row in its dataset.',
             )}
       </p>
+      <SiteInvestigation site={site} />
       <ErrorNote error={query.error} />
       {query.data !== null ? (
         <Body rows={query.data} names={namesOf(project)} />

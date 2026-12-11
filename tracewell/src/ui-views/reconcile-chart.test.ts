@@ -25,6 +25,7 @@ function site(name: string, inventory: Estimate | null, measured: Estimate | nul
     operatingFraction: 1,
     sensitivity: null,
     screening: 0,
+    adjusted: null,
   };
 }
 

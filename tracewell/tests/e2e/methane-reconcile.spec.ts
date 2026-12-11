@@ -5,7 +5,10 @@
  * operating share applied; the gap chart, its sites ranked by gap and read out from the keyboard or
  * the pointer (FR-MET-08); a site's rows, picked in the table or the chart, each opening in its
  * dataset (FR-MET-08); the measured rate under the other assumptions; what was made of each
- * dataset's rows; and a change to the project marked until the reconciliation is run again.
+ * dataset's rows; and a change to the project marked until the reconciliation is run again. Then
+ * the sites that call for an investigation, each investigation recorded, refused, changed and
+ * removed, the sites and the totals after the adjustments, the log, and a saved project reopened
+ * (FR-MET-09, decision D-37).
  *
  * Every value below is worked out by hand from the rows; the ranges come from the draws, which the
  * engine tests and the parity test check, so here they are only checked to be shown.
@@ -281,4 +284,208 @@ test('the inventory beside the measurements, site by site with 95% ranges, the o
   await page.getByRole('tab', { name: 'Log' }).click();
   await expect(page.locator('tr[data-action^="dataset.methane"]')).toHaveCount(3);
   await expect(page.locator('tr[data-action="project.reconciliation"]')).toHaveCount(1);
+});
+
+// Central is measured at 20 kg/h against the 0.2 of its inventory, and West, at 5 kg/h, is not in
+// it: both call for an investigation. North's 3.2 kg/h cannot be told from its 3, with LiDAR's ±87%
+// and the inventory's ±30%, and East is not measured.
+const INVENTORY_FOUND = [
+  'Site,Source,Emission rate (kg/h)',
+  'North,K-101 seal,2.0',
+  'North,Tank T-1,1.0',
+  'Central,Vent,0.2',
+  'East,Flare,4.0',
+].join('\n');
+
+const SURVEY_FOUND = [
+  'Site,Source,Rate (kg/h),Detected at',
+  'North,K-101 seal,2.0,2026-03-02T10:00:00Z',
+  'North,Tank T-1,1.2,2026-03-02T10:05:00Z',
+  'Central,Vent,20,2026-03-02T11:30:00Z',
+  'West,Compressor,5.0,2026-03-02T12:00:00Z',
+].join('\n');
+
+const VENT = 'A vent stack on the compressor building that the register lacks.';
+const COMPRESSOR = 'A compressor installed in 2025, not yet in the register.';
+
+test('each site that calls for an investigation, what was found and its adjustment, the sites and totals after it, logged and kept', async ({
+  app,
+  page,
+}) => {
+  await app.open();
+  const role = page.getByTestId('tw-methane-role-dialog');
+  await app.importText('inventory.csv', INVENTORY_FOUND);
+  await app.menu('Methane', 'Dataset role…');
+  await role.getByTestId('tw-methane-role-kind').selectOption('inventory');
+  await role.getByTestId('tw-dialog-apply').click();
+  await app.giveReason('Operator inventory for 2026');
+  await expect(role).toBeHidden();
+  await app.importText('survey.csv', SURVEY_FOUND);
+  await app.menu('Methane', 'Dataset role…');
+  await role.getByTestId('tw-methane-role-kind').selectOption('measurements');
+  await role.getByTestId('tw-methane-role-technology').selectOption('aerial-lidar');
+  await role.getByTestId('tw-dialog-apply').click();
+  await app.giveReason('Aerial survey of 2026');
+  await expect(role).toBeHidden();
+  await app.menu('Methane', 'Reconciliation settings…');
+  const settings = page.getByTestId('tw-reconciliation-dialog');
+  await settings.getByTestId('tw-reconciliation-from').fill('2026-01-01');
+  await settings.getByTestId('tw-reconciliation-to').fill('2026-12-31');
+  await settings.getByTestId('tw-reconciliation-iterations').fill('2000');
+  await settings.getByTestId('tw-dialog-apply').click();
+  await app.giveReason('Calendar year 2026');
+  await expect(settings).toBeHidden();
+  await app.menu('Methane', 'Reconcile');
+  const view = page.getByTestId('tw-reconcile-view');
+  await view.getByTestId('tw-reconcile-run').click();
+  await expect(page.getByTestId('tw-announcer')).toHaveText(/: finished\.$/);
+
+  // Central and West call for an investigation, and none is recorded yet.
+  const summary = view.getByTestId('tw-reconcile-investigations-summary');
+  await expect(summary).toHaveText('2 sites call for an investigation. None is explained yet.');
+  const lines = view.getByTestId('tw-reconcile-investigations').locator('tbody tr');
+  await expect(lines.locator('th')).toHaveText(['Central', 'West']);
+  await expectRow(lines.nth(0), ['measured higher', 'not investigated', ESTIMATE('19.8'), '', '—', '', '', 'Record…']);
+  await expectRow(lines.nth(1), [
+    'emitting, not in the inventory',
+    'not investigated',
+    '—',
+    '',
+    '—',
+    '',
+    '',
+    'Record…',
+  ]);
+  // The totals add Central and North, the sites compared; nothing is adjusted yet.
+  const totals = view.getByTestId('tw-reconcile-summary');
+  await expect(totals.locator('p').first()).toHaveText(
+    /^2 sites compared: inventory 3\.2 kg\/h \([\d.,]+ to [\d.,]+\), measured 23\.2 kg\/h \([\d.,]+ to [\d.,]+\), gap 20 kg\/h \([\d.,-]+ to [\d.,]+\)\. Measured higher$/,
+  );
+  await expect(view.getByTestId('tw-reconcile-adjusted')).toHaveCount(0);
+
+  // Central: a vent stack the register lacks, adding the 19.8 kg/h measured above the inventory.
+  // Nothing can be recorded before a cause is chosen.
+  await lines.nth(0).getByRole('button', { name: 'Record the investigation of Central' }).click();
+  const dialog = page.getByTestId('tw-investigation-dialog');
+  await expect(dialog.getByRole('heading', { name: 'Investigation of Central' })).toBeVisible();
+  await expect(dialog.getByTestId('tw-investigation-remove')).toHaveCount(0);
+  await expect(dialog.getByTestId('tw-dialog-apply')).toBeDisabled();
+  await dialog.getByTestId('tw-investigation-cause').selectOption('missing-source');
+  await dialog.getByTestId('tw-investigation-explanation').fill(VENT);
+  await dialog.getByTestId('tw-investigation-adjustment').fill('19.8');
+  await dialog.getByTestId('tw-dialog-apply').click();
+  await app.giveReason('Site visit of 2026-03-10');
+  await expect(dialog).toBeHidden();
+  // The investigation shows at once; its adjusted results wait for the next reconciliation.
+  await expect(view.getByTestId('tw-reconcile-stale')).toBeVisible();
+  await expect(summary).toHaveText('2 sites call for an investigation. 1 is explained.');
+  await expectRow(lines.nth(0), [
+    'measured higher',
+    'A source the inventory lacks',
+    ESTIMATE('19.8'),
+    '+19.8 kg/h',
+    '—',
+    '',
+    VENT,
+    'Change…',
+  ]);
+
+  // West: a compressor the register lacks, at the survey's 5 kg/h with ±50%. An uncertainty of 0
+  // is refused with the reason, and the dialog stays open to correct it.
+  await lines.nth(1).getByRole('button', { name: 'Record the investigation of West' }).click();
+  await dialog.getByTestId('tw-investigation-cause').selectOption('missing-source');
+  await dialog.getByTestId('tw-investigation-explanation').fill(COMPRESSOR);
+  await dialog.getByTestId('tw-investigation-adjustment').fill('5');
+  await dialog.getByTestId('tw-investigation-uncertainty').fill('0');
+  await dialog.getByTestId('tw-dialog-apply').click();
+  await app.giveReason('Contractor survey of 2026-04-02');
+  await expect(dialog.getByRole('alert')).toContainText(
+    "The investigation is not valid: the adjustment's uncertainty is not a percentage greater than 0 and at most 1000.",
+  );
+  await dialog.getByTestId('tw-investigation-uncertainty').fill('50');
+  await dialog.getByTestId('tw-dialog-apply').click();
+  await app.giveReason('Contractor survey of 2026-04-02');
+  await expect(dialog).toBeHidden();
+
+  // Reconciled again, each site is shown after its adjustment: Central's 0.2 + 19.8 kg/h against
+  // its 20, and West's 5 against its 5, each gap 0 and within its range.
+  await view.getByTestId('tw-reconcile-run').click();
+  await expect(view.getByTestId('tw-reconcile-stale')).toHaveCount(0);
+  await expect(summary).toHaveText('2 sites call for an investigation. 2 are explained.');
+  await expectRow(lines.nth(0), [
+    'measured higher',
+    'A source the inventory lacks',
+    ESTIMATE('19.8'),
+    '+19.8 kg/h',
+    ESTIMATE('0'),
+    'Agree within the range',
+    VENT,
+    'Change…',
+  ]);
+  await expectRow(lines.nth(1), [
+    'emitting, not in the inventory',
+    'A source the inventory lacks',
+    '—',
+    '+5 kg/h ± 50%',
+    ESTIMATE('0'),
+    'Agree within the range',
+    COMPRESSOR,
+    'Change…',
+  ]);
+  // The totals before the adjustments stay as they were; after them, West is compared too:
+  // 20 + 3 + 5 kg/h of inventory against 20 + 3.2 + 5 measured.
+  await expect(totals.locator('p').first()).toHaveText(/^2 sites compared: inventory 3\.2 kg\/h /);
+  await expect(view.getByTestId('tw-reconcile-adjusted')).toHaveText(
+    /^After the investigations’ adjustments, 3 sites compared: inventory 28 kg\/h \([\d.,]+ to [\d.,]+\), measured 28\.2 kg\/h \([\d.,]+ to [\d.,]+\), gap 0\.2 kg\/h \([\d.,-]+ to [\d.,]+\)\. Agree within the range$/,
+  );
+
+  // Central's rows begin with its investigation.
+  const sites = view.getByTestId('tw-reconcile-sites').locator('tbody tr');
+  await sites.nth(0).getByRole('button', { name: 'Show the rows of Central' }).click();
+  const found = view.getByTestId('tw-reconcile-site').getByTestId('tw-reconcile-site-investigation');
+  await expect(found.locator('dd')).toHaveText(['A source the inventory lacks', VENT, '+19.8 kg/h']);
+  await expect(found.getByRole('button')).toHaveText('Change the investigation…');
+
+  // Changing an investigation keeps what is not changed; removing it leaves the site unexplained.
+  await found.getByRole('button').click();
+  await expect(dialog.getByTestId('tw-investigation-explanation')).toHaveValue(VENT);
+  await expect(dialog.getByTestId('tw-dialog-apply')).toBeDisabled();
+  await dialog.getByTestId('tw-dialog-cancel').click();
+  await expect(dialog).toBeHidden();
+  await lines.nth(1).getByRole('button', { name: 'Change the investigation of West' }).click();
+  await expect(dialog.getByTestId('tw-investigation-uncertainty')).toHaveValue('50');
+  await dialog.getByTestId('tw-investigation-remove').click();
+  await app.giveReason('Recorded against the wrong site');
+  await expect(dialog).toBeHidden();
+  await expect(summary).toHaveText('2 sites call for an investigation. 1 is explained.');
+  await expect(lines.nth(1).locator('td').nth(1)).toHaveText('not investigated');
+
+  // The log holds each investigation recorded and removed; the refusal recorded nothing.
+  await page.getByRole('tab', { name: 'Log' }).click();
+  const entries = page.locator('tr[data-action="project.investigation"]');
+  await expect(entries).toHaveCount(3);
+  await expect(entries.filter({ hasText: 'Site visit of 2026-03-10' })).toContainText('Central');
+  await expect(entries.filter({ hasText: 'Contractor survey of 2026-04-02' })).toContainText('recorded');
+  await expect(entries.filter({ hasText: 'Recorded against the wrong site' })).toContainText('removed');
+
+  // The investigations are saved with the project and come back when it is opened.
+  const { path } = await app.saveProject();
+  await app.openProject(path);
+  await page.getByTestId('tw-open-report').getByRole('button', { name: 'Close' }).click();
+  await app.menu('Methane', 'Reconcile');
+  await view.getByTestId('tw-reconcile-run').click();
+  await expect(view.getByTestId('tw-reconcile-stale')).toHaveCount(0);
+  await expect(view.getByTestId('tw-reconcile-adjusted')).toHaveText(
+    /^After the investigations’ adjustments, 2 sites compared: inventory 23 kg\/h \([\d.,]+ to [\d.,]+\), measured 23\.2 kg\/h \([\d.,]+ to [\d.,]+\), gap 0\.2 kg\/h \([\d.,-]+ to [\d.,]+\)\. Agree within the range$/,
+  );
+  await expect(summary).toHaveText('2 sites call for an investigation. 1 is explained.');
+  await expectRow(lines.nth(0), [
+    'measured higher',
+    'A source the inventory lacks',
+    ESTIMATE('19.8'),
+    '+19.8 kg/h',
+    ESTIMATE('0'),
+    'Agree within the range',
+    VENT,
+  ]);
 });

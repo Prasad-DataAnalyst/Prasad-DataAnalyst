@@ -14,7 +14,9 @@ import {
   EngineError,
   conventionsAgree,
   effectiveConventions,
+  putInvestigation,
   putTechnology,
+  recordedInvestigation,
   recordedTechnology,
   roleOfEntry,
   schemas,
@@ -30,6 +32,7 @@ import {
   type Conventions,
   type DatasetPlace,
   type InstalledRulePack,
+  type Investigation,
   type RulePack,
   type CrsRef,
   type Detection,
@@ -128,6 +131,13 @@ function setTechnology(state: ProjectState, from: JsonValue | undefined, to: Jso
   const next = to === undefined || to === null ? null : recordedTechnology(to as unknown as MethaneTechnology);
   const id = next?.id ?? (from as unknown as MethaneTechnology).id;
   state.technologies = putTechnology(state.technologies, TECHNOLOGY_LIBRARY.technologies, id, next);
+}
+
+/** Puts `to` in place of the investigation `from` or `to` is of, or takes it away when `to` is null (FR-MET-09). */
+function setInvestigation(state: ProjectState, from: JsonValue | undefined, to: JsonValue | undefined): void {
+  const next = to === undefined || to === null ? null : recordedInvestigation(to as unknown as Investigation);
+  const site = next?.site ?? (from as unknown as Investigation).site;
+  state.investigations = putInvestigation(state.investigations, site, next);
 }
 
 const NEVER = new AbortController().signal;
@@ -467,6 +477,10 @@ export async function applyEntry(state: ProjectState, e: AuditEntry, env: Reduce
       // The settings change no value and no check: a reconciliation reads them when it runs.
       state.reconciliation = structuredClone(e.new) as unknown as ReconciliationSettings | null;
       return;
+    case 'project.investigation':
+      // An investigation changes no value and no check: a reconciliation reads its adjustment (FR-MET-09).
+      setInvestigation(state, e.old, e.new);
+      return;
     case 'rulepack.install': {
       const info = structuredClone(e.new) as unknown as InstalledRulePack;
       const parsed = schemas.rulePack.safeParse(payload<{ pack: unknown }>(e).pack);
@@ -588,6 +602,9 @@ async function applyRevert(state: ProjectState, e: AuditEntry, env: ReduceEnv): 
       return;
     case 'project.reconciliation':
       state.reconciliation = structuredClone(target.old) as unknown as ReconciliationSettings | null;
+      return;
+    case 'project.investigation':
+      setInvestigation(state, target.new, target.old);
       return;
     default:
       return;

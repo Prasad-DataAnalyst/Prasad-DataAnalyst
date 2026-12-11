@@ -3,7 +3,15 @@
  * chart: rates and ratios to three significant digits and hours to the tenth, as the language in
  * use writes numbers.
  */
-import type { Agreement, Estimate, RowNote, SkipReason } from '@tw/model';
+import type {
+  Agreement,
+  Estimate,
+  Investigation,
+  InvestigationCause,
+  InvestigationTrigger,
+  RowNote,
+  SkipReason,
+} from '@tw/model';
 import { currentLocale, msg, type Translate } from '@tw/ui-shell';
 
 export const AGREEMENT_TEXT: Readonly<Record<Agreement, string>> = {
@@ -31,6 +39,24 @@ export const NOTE_TEXT: Readonly<Record<RowNote, string>> = {
   'no-uncertainty': msg('no uncertainty, stated or the technology’s, so no spread'),
 };
 
+/** What an investigation found had caused a site's gap (FR-MET-09). */
+export const CAUSE_TEXT: Readonly<Record<InvestigationCause, string>> = {
+  'missing-source': msg('A source the inventory lacks'),
+  'inventory-rate': msg('An inventory rate or factor that is wrong'),
+  intermittent: msg('An intermittent or abnormal event'),
+  measurement: msg('A measurement that is wrong or not representative'),
+  attribution: msg('Emissions attributed to the wrong site'),
+  other: msg('Another cause'),
+};
+
+/** Why a site calls for an investigation (FR-MET-09, FR-MET-13). */
+export const TRIGGER_TEXT: Readonly<Record<InvestigationTrigger, string>> = {
+  'measured-higher': msg('measured higher'),
+  'measured-lower': msg('measured lower'),
+  'not-in-inventory': msg('emitting, not in the inventory'),
+  screening: msg('detected by screening'),
+};
+
 /** A rate or a ratio to three significant digits, as the locale writes it. */
 export function figure(n: number): string {
   return new Intl.NumberFormat(currentLocale().formats, { maximumSignificantDigits: 3 }).format(n);
@@ -44,4 +70,16 @@ export function hoursFigure(n: number): string {
 /** A rate and its 95% range in kg/h, as one phrase. */
 export function estimateText(e: Estimate, t: Translate): string {
   return t('{value} kg/h ({low} to {high})', { value: figure(e.value), low: figure(e.low), high: figure(e.high) });
+}
+
+/** An investigation's adjustment in kg/h, signed as the locale signs numbers, with its uncertainty when it states one. */
+export function adjustmentText(i: Pick<Investigation, 'adjustment' | 'uncertainty'>, t: Translate): string {
+  if (i.adjustment === 0) return t('none');
+  const rate = new Intl.NumberFormat(currentLocale().formats, {
+    maximumSignificantDigits: 3,
+    signDisplay: 'exceptZero',
+  }).format(i.adjustment);
+  return i.uncertainty === null
+    ? t('{rate} kg/h', { rate })
+    : t('{rate} kg/h ± {uncertainty}%', { rate, uncertainty: figure(i.uncertainty) });
 }

@@ -38,7 +38,12 @@ import {
   type TemporalCoverage,
 } from './methane';
 import type { ProjectManifest } from './project';
-import type { ReconciliationSettings } from './reconciliation';
+import {
+  INVESTIGATION_CAUSES,
+  type Investigation,
+  type InvestigationCause,
+  type ReconciliationSettings,
+} from './reconciliation';
 import type { CheckSpec, RuleCategory, RulePack, Severity } from './rules';
 import type { ColumnRole, DateFormat, QuantityKind, SourceFormat, TimezoneMode } from './schema';
 import type { AggregationMethod, Calculation, CalculationOp, Predicate, ResampleInterval, StepInput } from './steps';
@@ -183,6 +188,7 @@ const AUDIT_ACTIONS = members<AuditAction>()([
   'project.technology',
   'dataset.methane',
   'project.reconciliation',
+  'project.investigation',
   'rulepack.install',
   'dataset.signoff',
   'export.create',
@@ -372,6 +378,15 @@ const reconciliationSettings: z.ZodType<ReconciliationSettings> = z.strictObject
   inventoryUncertainty: z.number().positive(),
   iterations: z.number().int(),
   seed: z.number().int().nonnegative(),
+});
+
+/** An investigation of a site (the engines check it further: investigationProblem). */
+const investigation: z.ZodType<Investigation> = z.strictObject({
+  site: z.string(),
+  cause: z.enum(INVESTIGATION_CAUSES as [InvestigationCause, ...InvestigationCause[]]),
+  explanation: z.string(),
+  adjustment: z.number(),
+  uncertainty: z.number().nullable(),
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -675,6 +690,12 @@ const decision = z.discriminatedUnion('kind', [
     reason: z.string(),
   }),
   z.strictObject({ kind: z.literal('set_reconciliation'), settings: reconciliationSettings, reason: z.string() }),
+  z.strictObject({
+    kind: z.literal('set_investigation'),
+    site: z.string(),
+    investigation: investigation.nullable(),
+    reason: z.string(),
+  }),
   z.strictObject({ kind: z.literal('revert'), seq: auditSeq, reason: z.string() }),
 ]);
 

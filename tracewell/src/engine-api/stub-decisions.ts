@@ -131,6 +131,11 @@ export function decide(project: StubProject, input: unknown): Applied {
         tx`The stub engine does not reconcile methane emissions.`,
         tx`Use the Lite or the desktop engine to set up a reconciliation.`,
       );
+    case 'set_investigation':
+      throw invalid(
+        tx`The stub engine does not reconcile methane emissions.`,
+        tx`Use the Lite or the desktop engine to record investigations.`,
+      );
     case 'revert':
       return revert(project, d);
   }

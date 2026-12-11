@@ -37,6 +37,7 @@ function project(over: Partial<ProjectSummary> = {}): ProjectSummary {
       library: { version: '2026.1', sha256: 'c'.repeat(64), technologies: [] },
       technologies: [],
       reconciliation: null,
+      investigations: [],
     },
     readOnly: false,
     dirty: false,

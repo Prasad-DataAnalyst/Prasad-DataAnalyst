@@ -14,7 +14,7 @@
  */
 import { tx, type Msg } from './errors';
 import type { ColumnId, DatasetId, RowId, Sha256Hex } from './ids';
-import type { ReconciliationSettings } from './reconciliation';
+import type { Investigation, ReconciliationSettings } from './reconciliation';
 
 export type TechnologyPlatform = 'fixed' | 'aircraft' | 'drone' | 'vehicle' | 'satellite' | 'handheld';
 /** Whether a technology measures all the time or at moments: a snapshot needs operating data to be annualised. */
@@ -56,6 +56,8 @@ export interface MethaneSummary {
   technologies: MethaneTechnology[];
   /** How the reconciliation is run, as the last project.reconciliation entry set it; null until set (protocol 0.28). */
   reconciliation: ReconciliationSettings | null;
+  /** The investigations recorded, one per site, in the order of the sites' UTF-16 code units (protocol 0.31). */
+  investigations: Investigation[];
 }
 
 export const TECHNOLOGY_PLATFORMS: readonly TechnologyPlatform[] = Object.freeze([

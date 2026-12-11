@@ -19,6 +19,10 @@ import {
   methaneRoleProblem,
   reconciliationProblem,
   recordedReconciliation,
+  investigationProblem,
+  recordedInvestigation,
+  MAX_INVESTIGATIONS,
+  MAX_SITE_NAME,
   recordedRole,
   roleOfEntry,
   recordedTechnology,
@@ -34,6 +38,7 @@ import {
   type Conventions,
   type DatasetPlace,
   type Decision,
+  type Investigation,
   type JsonValue,
   type LogicalType,
   type MethaneRole,
@@ -65,6 +70,7 @@ const REVERTIBLE = new Set([
   'dataset.methane',
   'project.technology',
   'project.reconciliation',
+  'project.investigation',
 ]);
 const LOGICAL_TYPES = new Set<LogicalType>(['string', 'integer', 'number', 'boolean', 'date', 'datetime', 'geometry']);
 const ROLES = new Set([
@@ -731,6 +737,21 @@ function requireRevertible(state: ProjectState, target: AuditEntry): void {
     if (target.old === null) requireTechnologyUnused(state, id);
     return;
   }
+  if (target.action === 'project.investigation') {
+    // A revert puts back what the entry replaced, so a later change of the same site's would be lost.
+    const site = investigationSiteOf(target);
+    const current = state.investigations.find((i) => i.site === site) ?? null;
+    if (canonicalJson(current as unknown as JsonValue) !== canonicalJson(target.new ?? null)) {
+      throw new EngineError(
+        'INVALID_INPUT',
+        tx`A later change replaced the investigation of site ${site} as entry ${target.seq} left it.`,
+        tx`Revert the later change first, or record the investigation again.`,
+      );
+    }
+    // Reverting the entry that removed an investigation records it again.
+    if (target.new === null) requireInvestigationRoom(state);
+    return;
+  }
   if (target.action === 'project.reconciliation') {
     // A revert puts back the settings the entry replaced, so a later change would be lost.
     if (canonicalJson(state.reconciliation as unknown as JsonValue) !== canonicalJson(target.new ?? null)) {
@@ -1201,6 +1222,80 @@ function reconciliationDraft(state: ProjectState, d: Extract<Decision, { kind: '
   return { action: 'project.reconciliation', target: {}, old, new: next as unknown as JsonValue, reason };
 }
 
+/** The site an investigation entry recorded, changed or removed the investigation of. */
+export function investigationSiteOf(e: Pick<AuditEntry, 'old' | 'new'>): string {
+  return ((e.new ?? e.old) as unknown as Investigation).site;
+}
+
+function requireInvestigationRoom(state: ProjectState): void {
+  if (state.investigations.length >= MAX_INVESTIGATIONS) {
+    throw new EngineError(
+      'INVALID_INPUT',
+      tx`The project holds ${MAX_INVESTIGATIONS} investigations, the most it can.`,
+      tx`Remove an investigation the project no longer needs first.`,
+    );
+  }
+}
+
+const INVESTIGATION_FIX = tx`Name the site, choose a cause, say what was found, and give the adjustment to the site's inventory in kg/h, 0 for none, with its uncertainty or none.`;
+
+/**
+ * Records what the investigation of a site found and the adjustment it makes to the site's
+ * inventory, changes it, or removes it (FR-MET-09, SAD decision D-37).
+ */
+function investigationDraft(state: ProjectState, d: Extract<Decision, { kind: 'set_investigation' }>): AuditDraft {
+  const reason = requireReason(d.reason);
+  const site = typeof d.site === 'string' ? d.site.trim() : '';
+  if (site === '' || site.length > MAX_SITE_NAME) {
+    throw new EngineError(
+      'INVALID_INPUT',
+      tx`A site is named by text of 1 to ${MAX_SITE_NAME} characters.`,
+      tx`Name the site as the datasets do.`,
+    );
+  }
+  const existing = state.investigations.find((i) => i.site === site) ?? null;
+  if (d.investigation === null) {
+    if (existing === null) {
+      throw new EngineError(
+        'NOT_FOUND',
+        tx`No investigation of site ${site} is recorded.`,
+        tx`Choose a site whose investigation is recorded.`,
+      );
+    }
+    return { action: 'project.investigation', target: {}, old: existing as unknown as JsonValue, new: null, reason };
+  }
+  const problem = investigationProblem(d.investigation);
+  if (problem !== null) {
+    throw new EngineError('INVALID_INPUT', tx`The investigation is not valid: ${problem}.`, INVESTIGATION_FIX);
+  }
+  const next = recordedInvestigation(d.investigation);
+  if (next.site !== site) {
+    throw new EngineError(
+      'INVALID_INPUT',
+      tx`The investigation is of site ${next.site}, not ${site}, the site it is recorded for.`,
+      tx`Record an investigation under its own site.`,
+    );
+  }
+  if (existing === null) requireInvestigationRoom(state);
+  if (
+    existing !== null &&
+    canonicalJson(existing as unknown as JsonValue) === canonicalJson(next as unknown as JsonValue)
+  ) {
+    throw new EngineError(
+      'INVALID_INPUT',
+      tx`The investigation of site ${site} is already recorded as given.`,
+      tx`Change at least one value, or close the dialog.`,
+    );
+  }
+  return {
+    action: 'project.investigation',
+    target: {},
+    old: (existing ?? null) as unknown as JsonValue,
+    new: next as unknown as JsonValue,
+    reason,
+  };
+}
+
 export function decisionDraft(state: ProjectState, d: Decision): AuditDraft {
   switch (d.kind) {
     case 'edit_cell':
@@ -1233,6 +1328,8 @@ export function decisionDraft(state: ProjectState, d: Decision): AuditDraft {
       return methaneRoleDraft(state, d);
     case 'set_reconciliation':
       return reconciliationDraft(state, d);
+    case 'set_investigation':
+      return investigationDraft(state, d);
     case 'revert':
       return revertDraft(state, d);
   }

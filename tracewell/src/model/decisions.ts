@@ -4,7 +4,7 @@
  */
 import type { Conventions } from './conventions';
 import type { MethaneRole, MethaneTechnology } from './methane';
-import type { ReconciliationSettings } from './reconciliation';
+import type { Investigation, ReconciliationSettings } from './reconciliation';
 import type { AuditSeq, BBox, ColumnId, DatasetId, IssueId, JsonValue, RowId } from './ids';
 import type { SignOffStatus } from './review';
 import type { CellValue } from './values';
@@ -87,8 +87,14 @@ export type Decision =
    */
   | { kind: 'set_reconciliation'; settings: ReconciliationSettings; reason: string }
   /**
+   * Records what the investigation of site `site` found and the adjustment it makes to the site's
+   * inventory, as `investigation` (whose site must be `site`), or changes it; null removes it
+   * (FR-MET-09, protocol 0.31).
+   */
+  | { kind: 'set_investigation'; site: string; investigation: Investigation | null; reason: string }
+  /**
    * Allowed targets: cell.edit, issue.accept, rows.exclude, step.apply, detection.override,
    * project.area, project.conventions, contract.set, dataset.contract, dataset.place,
-   * project.technology, dataset.methane, project.reconciliation.
+   * project.technology, dataset.methane, project.reconciliation, project.investigation.
    */
   | { kind: 'revert'; seq: AuditSeq; reason: string };

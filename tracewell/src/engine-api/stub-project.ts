@@ -339,8 +339,13 @@ export class StubProject {
       conventions: structuredClone(this.conventions),
       contracts: [],
       installedPacks: [],
-      // The stub keeps no technology library and no reconciliation (it refuses both decisions).
-      methane: { library: { version: '', sha256: '', technologies: [] }, technologies: [], reconciliation: null },
+      // The stub keeps no technology library, no reconciliation and no investigation (it refuses their decisions).
+      methane: {
+        library: { version: '', sha256: '', technologies: [] },
+        technologies: [],
+        reconciliation: null,
+        investigations: [],
+      },
       readOnly: this.readOnly,
       dirty: this.dirty,
       lastSavedAt: this.lastSavedAt,

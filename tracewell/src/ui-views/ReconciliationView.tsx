@@ -5,10 +5,13 @@
  * engine reads the rows and works it all out as a job, so the view only starts it and shows its
  * result, which it keeps while the session lasts. Reconciling records nothing, so every role may.
  * A site picked in the sites' table or the gap chart shows the rows behind it (ReconciliationSite).
+ * The sites that call for an investigation are listed with what each investigation found and the
+ * site's gap after the adjustment it makes (FR-MET-09, decision D-37), which an Analyst records.
  */
 import type { EngineClient } from '@tw/engine-api';
 import type {
   Estimate,
+  Investigation,
   JobProgress,
   Reconciliation,
   ReconciliationDataset,
@@ -19,6 +22,7 @@ import {
   engineText,
   formatCount,
   msg,
+  roleOf,
   useJob,
   useT,
   useWorkbench,
@@ -27,10 +31,21 @@ import {
 } from '@tw/ui-shell';
 import { ErrorNote } from './common';
 import { attempt, useProject } from './hooks';
+import { investigationLines } from './investigations';
 import { ROLE_KIND_TEXT } from './MethaneDialogs';
 import { GapChart } from './ReconciliationChart';
 import { SiteRows, pickSite } from './ReconciliationSite';
-import { AGREEMENT_TEXT, NOTE_TEXT, SKIP_TEXT, estimateText, figure, hoursFigure } from './reconcile-format';
+import {
+  AGREEMENT_TEXT,
+  CAUSE_TEXT,
+  NOTE_TEXT,
+  SKIP_TEXT,
+  TRIGGER_TEXT,
+  adjustmentText,
+  estimateText,
+  figure,
+  hoursFigure,
+} from './reconcile-format';
 import { openDialog, useViews, views } from './store';
 import { TID } from './testids';
 
@@ -77,6 +92,7 @@ export function ReconciliationView(p: CentreViewProps): React.JSX.Element {
   const job = useJob<Reconciliation>(mine?.handle ?? null);
   const running = job.state === 'running';
   const stale = mine !== null && job.result !== null && project !== null && project.auditHead.seq !== mine.seq;
+  const canChange = useWorkbench((s) => s.project !== null && !s.project.readOnly && roleOf(s) === 'Analyst');
   const keptSite = useViews((s) => s.reconcileSite);
   const picked = keptSite !== null && project !== null && keptSite.projectId === project.id ? keptSite : null;
   const pick = (site: string) => {
@@ -150,6 +166,8 @@ export function ReconciliationView(p: CentreViewProps): React.JSX.Element {
       {job.result !== null && (
         <Result
           r={job.result}
+          investigations={project?.methane.investigations ?? []}
+          canChange={canChange}
           picked={picked?.site ?? null}
           onPick={pick}
           details={
@@ -190,6 +208,10 @@ function EstimateCell(p: { e: Estimate | null; ratio?: boolean }): React.JSX.Ele
 
 function Result(p: {
   r: Reconciliation;
+  /** The project's investigations as they are now. */
+  investigations: readonly Investigation[];
+  /** Whether the profile working may record investigations. */
+  canChange: boolean;
   /** The site whose rows are shown, if any, and how to show another's. */
   picked: string | null;
   onPick: (site: string) => void;
@@ -198,6 +220,7 @@ function Result(p: {
   const t = useT();
   const { r } = p;
   const totals = r.totals;
+  const adjusted = r.adjustedTotals;
   const compared = r.sites.filter((s) => s.status === 'compared');
   return (
     <>
@@ -229,10 +252,25 @@ function Result(p: {
             </p>
           </>
         )}
+        {adjusted !== null && (
+          <p data-testid={TID.reconcileAdjusted}>
+            {t(
+              'After the investigations’ adjustments, {sites, plural, one {# site compared} other {# sites compared}}: inventory {inventory}, measured {measured}, gap {gap}.',
+              {
+                sites: adjusted.sites,
+                inventory: estimateText(adjusted.inventory, t),
+                measured: estimateText(adjusted.measured, t),
+                gap: estimateText(adjusted.gap, t),
+              },
+            )}{' '}
+            <strong data-agreement={adjusted.agreement}>{t(AGREEMENT_TEXT[adjusted.agreement])}</strong>
+          </p>
+        )}
       </section>
       {compared.length > 0 && <GapChart sites={r.sites} picked={p.picked} onPick={p.onPick} />}
       <Sites sites={r.sites} picked={p.picked} onPick={p.onPick} />
       {p.details}
+      <Investigations r={r} investigations={p.investigations} canChange={p.canChange} />
       {compared.length > 0 && totals !== null && <Sensitivity sites={compared} totals={totals} />}
       <Datasets datasets={r.datasets} />
     </>
@@ -326,6 +364,116 @@ function Sites(p: {
                   <td className="tw-num">{s.screening > 0 ? formatCount(s.screening) : ''}</td>
                 </tr>
               ))}
+            </tbody>
+          </table>
+        </Scroller>
+      )}
+    </section>
+  );
+}
+
+/**
+ * The sites that call for an investigation and why, those with one recorded, and the
+ * investigations of sites this reconciliation does not list: what each found, its adjustment, and
+ * the site's gap after it.
+ */
+function Investigations(p: {
+  r: Reconciliation;
+  investigations: readonly Investigation[];
+  canChange: boolean;
+}): React.JSX.Element {
+  const t = useT();
+  const { lines, called, explained } = investigationLines(p.r, p.investigations);
+  return (
+    <section aria-label={t('Investigations')}>
+      <h3 className="tw-prop-subtitle">{t('Investigations')}</h3>
+      <p data-testid={TID.reconcileInvestigationsSummary}>
+        {t(
+          '{count, plural, =0 {No site calls for an investigation.} one {# site calls for an investigation.} other {# sites call for an investigation.}}',
+          { count: called },
+        )}
+        {called > 0 &&
+          ` ${t('{count, plural, =0 {None is explained yet.} one {# is explained.} other {# are explained.}}', {
+            count: explained,
+          })}`}
+      </p>
+      <p className="tw-hint">
+        {t(
+          'A site calls for an investigation when the 95% range of its gap lies above or below zero, when it emits but is not in the inventory, or when screening detected it. The results after the adjustments add each investigation’s adjustment to its site’s inventory.',
+        )}
+      </p>
+      {lines.length > 0 && (
+        <Scroller label={t('Table of the investigations')}>
+          <table className="tw-table" data-testid={TID.reconcileInvestigations} aria-label={t('Investigations')}>
+            <thead>
+              <tr>
+                <th scope="col">{t('Site')}</th>
+                <th scope="col">{t('Why')}</th>
+                <th scope="col">{t('Cause')}</th>
+                <th scope="col" className="tw-num">
+                  {t('Gap, kg/h')}
+                </th>
+                <th scope="col" className="tw-num">
+                  {t('Adjustment')}
+                </th>
+                <th scope="col" className="tw-num">
+                  {t('Gap after adjustment, kg/h')}
+                </th>
+                <th scope="col">{t('Agreement after adjustment')}</th>
+                <th scope="col">{t('What was found')}</th>
+                {p.canChange && (
+                  <th scope="col">
+                    <span className="tw-visually-hidden">{t('Record or change')}</span>
+                  </th>
+                )}
+              </tr>
+            </thead>
+            <tbody>
+              {lines.map((l) => {
+                const after = l.result?.adjusted ?? null;
+                return (
+                  <tr key={l.site} data-site={l.site} data-explained={l.investigation !== null}>
+                    <th scope="row">{l.site}</th>
+                    <td className="tw-reconcile-phrase">
+                      {l.result === null ? (
+                        <span className="tw-muted">{t('not in this reconciliation')}</span>
+                      ) : (
+                        l.triggers.map((x) => t(TRIGGER_TEXT[x])).join('; ')
+                      )}
+                    </td>
+                    <td className="tw-reconcile-phrase">
+                      {l.investigation === null ? (
+                        <span className="tw-muted">{t('not investigated')}</span>
+                      ) : (
+                        t(CAUSE_TEXT[l.investigation.cause])
+                      )}
+                    </td>
+                    <EstimateCell e={l.result?.gap ?? null} />
+                    <td className="tw-num">{l.investigation === null ? '' : adjustmentText(l.investigation, t)}</td>
+                    <EstimateCell e={after?.gap ?? null} />
+                    <td className="tw-reconcile-phrase" data-agreement={after?.agreement ?? ''}>
+                      {after?.agreement == null ? '' : t(AGREEMENT_TEXT[after.agreement])}
+                    </td>
+                    <td className="tw-reconcile-finding">{l.investigation?.explanation ?? ''}</td>
+                    {p.canChange && (
+                      <td>
+                        <button
+                          type="button"
+                          data-testid={TID.reconcileInvestigate}
+                          aria-label={
+                            l.investigation === null
+                              ? t('Record the investigation of {site}', { site: l.site })
+                              : t('Change the investigation of {site}', { site: l.site })
+                          }
+                          onClick={() => openDialog({ kind: 'investigation', site: l.site })}
+                        >
+                          {l.investigation === null ? t('Record…') : t('Change…')}
+                        </button>
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </Scroller>

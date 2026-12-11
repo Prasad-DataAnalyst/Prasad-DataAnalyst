@@ -39,6 +39,7 @@ const ACTION_TEXT: Record<AuditAction, string> = {
   'dataset.methane': msg('Dataset methane role changed'),
   'project.technology': msg('Technology library changed'),
   'project.reconciliation': msg('Reconciliation settings changed'),
+  'project.investigation': msg('Investigation log changed'),
   'rulepack.install': msg('Rule-pack installed'),
   'dataset.signoff': msg('Signed off'),
   'export.create': msg('Exported'),
@@ -115,6 +116,26 @@ function reconciliationChange(e: AuditEntry, t: Translate): string {
   return formatList(changed.map((k) => t(RECONCILIATION_MEMBER_TEXT[k] ?? k)));
 }
 
+/** The members of an investigation the log names when a change alters them (FR-MET-09). */
+const INVESTIGATION_MEMBER_TEXT: Readonly<Record<string, string>> = {
+  cause: msg('cause'),
+  explanation: msg('explanation'),
+  adjustment: msg('adjustment'),
+  uncertainty: msg("adjustment's uncertainty"),
+};
+
+/** An investigation log change: the site's investigation recorded or removed, or the members it changed. */
+function investigationChange(e: AuditEntry, t: Translate): string {
+  const before = recordOf(e.old);
+  const after = recordOf(e.new);
+  if (before === null) return t('recorded');
+  if (after === null) return t('removed');
+  const changed = Object.keys(INVESTIGATION_MEMBER_TEXT).filter(
+    (k) => JSON.stringify(before[k] ?? null) !== JSON.stringify(after[k] ?? null),
+  );
+  return formatList(changed.map((k) => t(INVESTIGATION_MEMBER_TEXT[k] ?? k)));
+}
+
 /** The members of a methane role the log names when a change keeps the role's kind (FR-MET-02). */
 const ROLE_MEMBER_TEXT: Readonly<Record<string, string>> = {
   site: msg('site column'),
@@ -152,6 +173,10 @@ function target(e: AuditEntry, t: Translate): string {
     const id = (recordOf(e.new) ?? recordOf(e.old))?.['id'];
     return typeof id === 'string' ? id : '';
   }
+  if (e.action === 'project.investigation') {
+    const site = (recordOf(e.new) ?? recordOf(e.old))?.['site'];
+    return typeof site === 'string' ? site : '';
+  }
   const at = e.target;
   const parts = [
     at.datasetId,
@@ -182,6 +207,7 @@ function change(e: AuditEntry, t: Translate): string {
   if (e.action === 'project.technology') return technologyChange(e, t);
   if (e.action === 'dataset.methane') return methaneChange(e, t);
   if (e.action === 'project.reconciliation') return reconciliationChange(e, t);
+  if (e.action === 'project.investigation') return investigationChange(e, t);
   if (e.old === undefined && e.new === undefined) return '';
   return e.old === undefined ? short(e.new, t) : `${short(e.old, t)} → ${short(e.new, t)}`;
 }

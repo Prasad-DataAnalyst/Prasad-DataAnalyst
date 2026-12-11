@@ -115,6 +115,43 @@ describe('the reconcile job', () => {
       fix: 'Set fewer draws in the reconciliation settings, or a shorter period.',
     });
   });
+
+  it("adds each investigation's adjustment to its site's inventory, and draws it as a row", async () => {
+    const engine = await methaneProject(3);
+    const before = await awaitJob<Reconciliation>(engine, await engine.reconcile());
+    const investigate = (site: string, adjustment: number, uncertainty: number | null): Decision => ({
+      kind: 'set_investigation',
+      site,
+      investigation: {
+        site,
+        cause: 'inventory-rate',
+        explanation: 'The register is out of date.',
+        adjustment,
+        uncertainty,
+      },
+      reason: 'Field visit of 2026-07-03',
+    });
+    await engine.decide(investigate('Site 1', -0.5, 20));
+    // Explained with no adjustment, and an investigation of a site no row names: neither is drawn.
+    await engine.decide(investigate('Site 2', 0, null));
+    await engine.decide(investigate('Nowhere', 4, null));
+    const r = await awaitJob<Reconciliation>(engine, await engine.reconcile());
+    expect(r.draws).toBe((6 + 1) * 1000);
+    expect(r.sites.map((s) => s.site)).toEqual(['Site 0', 'Site 1', 'Site 2']);
+    // The results before the adjustments are those of the run without them.
+    expect(r.sites.map((s) => ({ ...s, adjusted: null }))).toEqual(before.sites);
+    expect(r.totals).toEqual(before.totals);
+    const adjusted = r.sites[1]?.adjusted;
+    expect(adjusted?.adjustment).toBe(-0.5);
+    expect(adjusted?.uncertainty).toBe(20);
+    expect(adjusted?.inventory.value).toBe(2 - 0.5);
+    expect(adjusted?.gap?.value).toBe((r.sites[1]?.measured?.value ?? 0) - 1.5);
+    expect(r.sites[0]?.adjusted).toBeNull();
+    expect(r.sites[2]?.adjusted).toBeNull();
+    expect(r.adjustedTotals?.sites).toBe(3);
+    expect(r.adjustedTotals?.inventory.value).toBe((before.totals?.inventory.value ?? 0) - 0.5);
+    expect(r.adjustedTotals?.measured).toEqual(before.totals?.measured);
+  });
 });
 
 describe("a site's rows", () => {

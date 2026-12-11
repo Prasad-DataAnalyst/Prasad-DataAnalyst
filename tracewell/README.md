@@ -180,6 +180,14 @@ beside a site, not reconciled. The view says what was made of each dataset's row
 why. Reconciling records nothing, so every profile may, and a later change to the project is marked
 until it is run again.
 
+Each site whose gap's range lies above or below zero, that emits but is not in the inventory, or
+that screening detected, calls for an investigation (SAD decision D-37). The Reconciliation tab
+lists them and says how many are explained. An Analyst records what each investigation found: its
+cause, the finding in their words, and the rate it adds to the site's inventory, or takes away, with
+that rate's uncertainty. The investigations are saved in the project with a reason, and each change
+is logged. The next reconciliation shows every investigated site, and the totals, both as the
+register has them and after the adjustments, so the difference is what the investigations explain.
+
 Data › Recipes… saves a dataset's checks, steps and export profile as a `.twr` recipe, which holds no
 data and can be shared. Run it on next month's file and the issues register shows only what is new
 or changed since the recipe was saved.

@@ -2,7 +2,9 @@
  * How a methane reconciliation is run (R1, FR-MET-04 to FR-MET-07, SAD decision D-36): the period
  * it covers, the uncertainty of an inventory rate whose row states none, and the Monte Carlo draws
  * that give every result its range. A project holds one set of settings, set and changed by
- * `set_reconciliation` decisions. The native engine (reconcile.rs) checks them with the same rules
+ * `set_reconciliation` decisions, and an investigation of any site whose gap was looked into, with
+ * the adjustment it makes to the site's inventory (FR-MET-09, decision D-37), recorded by
+ * `set_investigation` decisions. The native engine (reconcile.rs) checks both with the same rules
  * and the same messages.
  */
 import { tx, type EngineText, type Msg } from './errors';
@@ -181,6 +183,39 @@ export interface ReconciliationSite {
   sensitivity: Sensitivity | null;
   /** Detections in the period from technologies that are not site-level measurements. */
   screening: number;
+  /**
+   * The site's results after the adjustment its investigation makes to its inventory (FR-MET-09);
+   * null when it has no investigation, or one that adjusts nothing. Protocol 0.31.
+   */
+  adjusted: AdjustedSite | null;
+}
+
+/** A site's results after its investigation's adjustment (FR-MET-09; decision D-37). */
+export interface AdjustedSite {
+  /** The rate added to the inventory, in kg/h, as the investigation states it. */
+  adjustment: number;
+  /** The adjustment's uncertainty, plus or minus percent at 95% confidence, or null. */
+  uncertainty: number | null;
+  /** The inventory with the adjustment added: the adjustment alone for a site not in the inventory. */
+  inventory: Estimate;
+  /** Measured minus the adjusted inventory, when the site was measured. */
+  gap: Estimate | null;
+  /** Measured divided by the adjusted inventory, when that is above zero in its value and in every draw. */
+  ratio: Estimate | null;
+  agreement: Agreement | null;
+}
+
+/**
+ * The totals after the investigations' adjustments: over the sites measured that, adjusted, have an
+ * inventory, so a site measured but not in the inventory counts once an adjustment gives it one.
+ */
+export interface AdjustedTotals {
+  sites: number;
+  inventory: Estimate;
+  measured: Estimate;
+  gap: Estimate;
+  ratio: Estimate | null;
+  agreement: Agreement;
 }
 
 export interface ReconciliationTotals {
@@ -225,16 +260,18 @@ export interface ReconciliationDataset {
   problemText?: EngineText;
 }
 
-/** A methane reconciliation (FR-MET-04 to FR-MET-07; decision D-36). Protocol 0.29. */
+/** A methane reconciliation (FR-MET-04 to FR-MET-07; decision D-36). Protocol 0.29; adjustments 0.31. */
 export interface Reconciliation {
   settings: ReconciliationSettings;
   periodHours: number;
-  /** The rates drawn: the rows counted times the number of draws. */
+  /** The rates drawn: the rows counted and the investigations' adjustments, times the number of draws. */
   draws: number;
   /** In UTF-16 code unit order of their names. */
   sites: ReconciliationSite[];
   /** Over the sites compared; null when none is. */
   totals: ReconciliationTotals | null;
+  /** After the investigations' adjustments; null unless one adjusts a site that was measured (protocol 0.31). */
+  adjustedTotals: AdjustedTotals | null;
   datasets: ReconciliationDataset[];
 }
 
@@ -335,4 +372,127 @@ export interface ReconciliationSiteRows {
   operations: SiteOperations[];
   /** By dataset in the project's order, then by reason in the order of a dataset's reasons. */
   skipped: SiteSkipped[];
+}
+
+// ---------------------------------------------------------------------------------------------
+// Investigations (FR-MET-09, FR-MET-13; SAD decision D-37)
+
+/** What an investigation found had caused a site's gap. */
+export type InvestigationCause =
+  'missing-source' | 'inventory-rate' | 'intermittent' | 'measurement' | 'attribution' | 'other';
+
+export const INVESTIGATION_CAUSES: readonly InvestigationCause[] = Object.freeze([
+  'missing-source',
+  'inventory-rate',
+  'intermittent',
+  'measurement',
+  'attribution',
+  'other',
+]);
+
+/**
+ * What the investigation of a site found, and the adjustment to its inventory that follows from it
+ * (FR-MET-09). A project holds at most one per site, recorded, changed and removed by
+ * `set_investigation` decisions (protocol 0.31).
+ */
+export interface Investigation {
+  /** The site, as the datasets name it, without the spaces around it. */
+  site: string;
+  cause: InvestigationCause;
+  /** What was found, in the investigator's words. */
+  explanation: string;
+  /** The rate added to the site's inventory, in kg/h: below zero lowers it, and zero changes nothing. */
+  adjustment: number;
+  /** The adjustment's uncertainty, plus or minus percent at 95% confidence; null when it states none. */
+  uncertainty: number | null;
+}
+
+/** The longest site name an investigation takes, in UTF-16 code units. */
+export const MAX_SITE_NAME = 200;
+/** The longest explanation, in UTF-16 code units, without the spaces around it. */
+export const MAX_EXPLANATION = 1000;
+/** The most investigations a project holds. */
+export const MAX_INVESTIGATIONS = 1000;
+
+const INVESTIGATION_KEYS = ['site', 'cause', 'explanation', 'adjustment', 'uncertainty'];
+
+function byCodeUnits(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** Why a value is not an investigation, or null when it is one. */
+export function investigationProblem(v: unknown): Msg | null {
+  if (!isRecord(v)) return tx`the investigation is not an object`;
+  const missing = INVESTIGATION_KEYS.filter((k) => !(k in v));
+  if (missing.length > 0) return tx`the investigation has no ${missing.join(', ')}`;
+  const extra = Object.keys(v)
+    .filter((k) => !INVESTIGATION_KEYS.includes(k))
+    .sort(byCodeUnits);
+  if (extra.length > 0) return tx`the investigation has the unknown member ${extra.join(', ')}`;
+  const site = v['site'];
+  if (typeof site !== 'string') return tx`the site is not text`;
+  if (site.trim() === '') return tx`the investigation names no site`;
+  if (site.trim().length > MAX_SITE_NAME) return tx`the site's name is longer than ${MAX_SITE_NAME} characters`;
+  if (!INVESTIGATION_CAUSES.includes(v['cause'] as InvestigationCause)) {
+    return tx`the cause is not one of missing-source, inventory-rate, intermittent, measurement, attribution and other`;
+  }
+  const explanation = v['explanation'];
+  if (typeof explanation !== 'string') return tx`the explanation is not text`;
+  if (explanation.trim() === '') return tx`the investigation has no explanation`;
+  if (explanation.trim().length > MAX_EXPLANATION) {
+    return tx`the explanation is longer than ${MAX_EXPLANATION} characters`;
+  }
+  const a = v['adjustment'];
+  if (typeof a !== 'number' || !Number.isFinite(a) || a < -MAX_RATE || a > MAX_RATE) {
+    return tx`the adjustment is not a number of kg/h from ${-MAX_RATE} to ${MAX_RATE}`;
+  }
+  const u = v['uncertainty'];
+  if (u !== null && (typeof u !== 'number' || !Number.isFinite(u) || u <= 0 || u > MAX_RECONCILIATION_UNCERTAINTY)) {
+    return tx`the adjustment's uncertainty is not a percentage greater than 0 and at most ${MAX_RECONCILIATION_UNCERTAINTY}`;
+  }
+  if (a === 0 && u !== null) return tx`an adjustment of 0 has no uncertainty`;
+  return null;
+}
+
+/** A valid investigation as a project records it: its members in their order, its texts trimmed. */
+export function recordedInvestigation(i: Investigation): Investigation {
+  return {
+    site: i.site.trim(),
+    cause: i.cause,
+    explanation: i.explanation.trim(),
+    // JSON has no -0, so the log would read it back as 0.
+    adjustment: i.adjustment === 0 ? 0 : i.adjustment,
+    uncertainty: i.uncertainty,
+  };
+}
+
+/**
+ * The project's investigations with `next` in place of site `site`'s, or without it when `next` is
+ * null, in the order of the sites' UTF-16 code units.
+ */
+export function putInvestigation(
+  current: readonly Investigation[],
+  site: string,
+  next: Investigation | null,
+): Investigation[] {
+  const out = current.filter((i) => i.site !== site);
+  if (next !== null) out.push(next);
+  return out.sort((a, b) => byCodeUnits(a.site, b.site));
+}
+
+/** Why a site of a reconciliation calls for an investigation (FR-MET-09, FR-MET-13). */
+export type InvestigationTrigger = 'measured-higher' | 'measured-lower' | 'not-in-inventory' | 'screening';
+
+/**
+ * Why a site calls for an investigation: a gap whose 95% range lies above or below zero, a site
+ * measured but not in the inventory with at least one detection, or detections by a technology
+ * that is not a site-level measurement, such as a satellite's.
+ */
+export function investigationTriggers(s: ReconciliationSite): InvestigationTrigger[] {
+  const out: InvestigationTrigger[] = [];
+  if (s.agreement === 'higher') out.push('measured-higher');
+  if (s.agreement === 'lower') out.push('measured-lower');
+  if (s.status === 'not-in-inventory' && s.measurements > s.nonDetects) out.push('not-in-inventory');
+  if (s.screening > 0) out.push('screening');
+  return out;
 }

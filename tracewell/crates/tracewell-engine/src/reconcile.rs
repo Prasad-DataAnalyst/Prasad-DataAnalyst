@@ -144,6 +144,154 @@ pub fn period_hours(s: &Value) -> f64 {
     (days * 24) as f64
 }
 
+// ---------------------------------------------------------------------------------------------
+// Investigations (model/reconciliation.ts; FR-MET-09, decision D-37)
+
+/// What an investigation may find had caused a gap (INVESTIGATION_CAUSES).
+pub const INVESTIGATION_CAUSES: [&str; 6] = [
+    "missing-source",
+    "inventory-rate",
+    "intermittent",
+    "measurement",
+    "attribution",
+    "other",
+];
+/// The longest site name an investigation takes, in UTF-16 code units (MAX_SITE_NAME).
+pub const MAX_SITE_NAME: usize = 200;
+/// The longest explanation, in UTF-16 code units, without the spaces around it (MAX_EXPLANATION).
+pub const MAX_EXPLANATION: usize = 1000;
+/// The most investigations a project holds (MAX_INVESTIGATIONS).
+pub const MAX_INVESTIGATIONS: usize = 1000;
+
+const INVESTIGATION_KEYS: [&str; 5] = ["site", "cause", "explanation", "adjustment", "uncertainty"];
+
+/// Text without the spaces around it, as JavaScript's trim takes them away.
+pub fn js_trimmed(s: &str) -> &str {
+    s.trim_matches(crate::units::is_js_space)
+}
+
+fn utf16_units(s: &str) -> usize {
+    s.encode_utf16().count()
+}
+
+/// Why a value is not an investigation, or None when it is one (investigationProblem).
+pub fn investigation_problem(v: &Value) -> Option<Text> {
+    let Some(o) = v.as_object() else {
+        return Some(tx!("the investigation is not an object"));
+    };
+    let missing: Vec<&str> = INVESTIGATION_KEYS
+        .iter()
+        .copied()
+        .filter(|k| !o.contains_key(*k))
+        .collect();
+    if !missing.is_empty() {
+        return Some(tx!("the investigation has no {}", missing.join(", ")));
+    }
+    let mut extra: Vec<&String> = o
+        .keys()
+        .filter(|k| !INVESTIGATION_KEYS.contains(&k.as_str()))
+        .collect();
+    extra.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+    if !extra.is_empty() {
+        let names: Vec<&str> = extra.iter().map(|k| k.as_str()).collect();
+        return Some(tx!(
+            "the investigation has the unknown member {}",
+            names.join(", ")
+        ));
+    }
+    let Some(site) = o["site"].as_str() else {
+        return Some(tx!("the site is not text"));
+    };
+    if js_trimmed(site).is_empty() {
+        return Some(tx!("the investigation names no site"));
+    }
+    if utf16_units(js_trimmed(site)) > MAX_SITE_NAME {
+        return Some(tx!(
+            "the site's name is longer than {} characters",
+            MAX_SITE_NAME
+        ));
+    }
+    if !o["cause"]
+        .as_str()
+        .is_some_and(|c| INVESTIGATION_CAUSES.contains(&c))
+    {
+        return Some(tx!(
+            "the cause is not one of missing-source, inventory-rate, intermittent, measurement, attribution and other"
+        ));
+    }
+    let Some(explanation) = o["explanation"].as_str() else {
+        return Some(tx!("the explanation is not text"));
+    };
+    if js_trimmed(explanation).is_empty() {
+        return Some(tx!("the investigation has no explanation"));
+    }
+    if utf16_units(js_trimmed(explanation)) > MAX_EXPLANATION {
+        return Some(tx!(
+            "the explanation is longer than {} characters",
+            MAX_EXPLANATION
+        ));
+    }
+    let a = o["adjustment"].as_f64();
+    if !a.is_some_and(|a| a.is_finite() && (-MAX_RATE..=MAX_RATE).contains(&a)) {
+        return Some(tx!(
+            "the adjustment is not a number of kg/h from {} to {}",
+            -MAX_RATE,
+            MAX_RATE
+        ));
+    }
+    let u = &o["uncertainty"];
+    if !u.is_null()
+        && !u
+            .as_f64()
+            .is_some_and(|u| u.is_finite() && u > 0.0 && u <= MAX_RECONCILIATION_UNCERTAINTY)
+    {
+        return Some(tx!(
+            "the adjustment's uncertainty is not a percentage greater than 0 and at most {}",
+            MAX_RECONCILIATION_UNCERTAINTY
+        ));
+    }
+    if a == Some(0.0) && !u.is_null() {
+        return Some(tx!("an adjustment of 0 has no uncertainty"));
+    }
+    None
+}
+
+/// A valid investigation as a project records it: its members in their order, its texts trimmed
+/// (recordedInvestigation).
+pub fn recorded_investigation(i: &Value) -> Value {
+    let text = |k: &str| json!(js_trimmed(i[k].as_str().unwrap_or_default()));
+    // JSON has no -0, so the log would read it back as 0.
+    let adjustment = if i["adjustment"].as_f64() == Some(0.0) {
+        json!(0)
+    } else {
+        i["adjustment"].clone()
+    };
+    let mut m = Map::new();
+    m.insert("site".into(), text("site"));
+    m.insert("cause".into(), i["cause"].clone());
+    m.insert("explanation".into(), text("explanation"));
+    m.insert("adjustment".into(), adjustment);
+    m.insert("uncertainty".into(), i["uncertainty"].clone());
+    Value::Object(m)
+}
+
+/// The investigations with `next` in place of site `site`'s, or without it when `next` is null,
+/// in the order of the sites' UTF-16 code units (putInvestigation).
+pub fn put_investigation(list: &mut Vec<Value>, site: &str, next: Value) {
+    list.retain(|i| i["site"] != site);
+    if !next.is_null() {
+        list.push(next);
+    }
+    let key = |v: &Value| {
+        v["site"]
+            .as_str()
+            .unwrap_or_default()
+            .encode_utf16()
+            .collect::<Vec<u16>>()
+    };
+    list.sort_by_key(key);
+}
+
 /// The most rates a reconciliation draws: its rows times its draws (MAX_DRAWS).
 pub const MAX_DRAWS: u64 = 50_000_000;
 /// The highest rate a row may give, in kg/h (MAX_RATE).
@@ -170,6 +318,13 @@ pub struct MeasuredRate {
 /// rows for a whole-site technology; no group is empty.
 pub type VisitRows = Vec<Vec<MeasuredRate>>;
 
+/// The adjustment an investigation makes to a site's inventory, in kg/h: never zero.
+pub struct Adjustment {
+    pub rate: f64,
+    /// Plus or minus percent at 95% confidence, or None: the adjustment is then drawn as itself.
+    pub uncertainty: Option<f64>,
+}
+
 /// What the engine read for a site.
 pub struct SiteRows {
     pub name: String,
@@ -179,6 +334,8 @@ pub struct SiteRows {
     pub operating_hours: Option<f64>,
     /// Detections in the period from technologies that are not site-level measurements.
     pub screening: u64,
+    /// The adjustment the site's investigation makes to its inventory, or None (FR-MET-09).
+    pub adjustment: Option<Adjustment>,
 }
 
 /// A non-detect's share of its threshold in a value: half (NON_DETECT_SHARE, FR-MET-06).
@@ -261,6 +418,12 @@ pub struct Reconciler {
     at_threshold_sum: f64,
     all_period_sum: f64,
     any_operating: bool,
+    adjusted_inventory: Vec<f64>,
+    adjusted_measured: Vec<f64>,
+    adjusted_sites: u64,
+    adjusted_inventory_sum: f64,
+    adjusted_measured_sum: f64,
+    any_adjusted: bool,
 }
 
 impl Reconciler {
@@ -279,7 +442,25 @@ impl Reconciler {
             at_threshold_sum: 0.0,
             all_period_sum: 0.0,
             any_operating: false,
+            adjusted_inventory: vec![0.0; iterations],
+            adjusted_measured: vec![0.0; iterations],
+            adjusted_sites: 0,
+            adjusted_inventory_sum: 0.0,
+            adjusted_measured_sum: 0.0,
+            any_adjusted: false,
         }
+    }
+
+    /// Adds a measured site with an inventory, adjusted or not, to the totals after the
+    /// adjustments (addAdjusted).
+    fn add_adjusted(&mut self, inv: &[f64], meas: &[f64], inv_value: f64, meas_value: f64) {
+        self.adjusted_sites += 1;
+        for i in 0..self.n {
+            self.adjusted_inventory[i] += inv[i];
+            self.adjusted_measured[i] += meas[i];
+        }
+        self.adjusted_inventory_sum += inv_value;
+        self.adjusted_measured_sum += meas_value;
     }
 
     pub fn add(&mut self, s: &SiteRows) {
@@ -378,6 +559,51 @@ impl Reconciler {
                 ));
             }
         }
+        let mut adjusted = Value::Null;
+        if let Some(a) = &s.adjustment {
+            let spread = spread_of(a.uncertainty.unwrap_or(0.0));
+            let mut d = Draws::new(self.seed, &format!("adjustment:{}", s.name));
+            let mut adj = vec![0.0; n];
+            let mut positive = true;
+            for (i, y) in adj.iter_mut().enumerate() {
+                let x = if a.rate < 0.0 {
+                    -d.lognormal(-a.rate, spread)
+                } else {
+                    d.lognormal(a.rate, spread)
+                };
+                *y = inv.as_ref().map_or(0.0, |v| v[i]) + x;
+                if !(*y > 0.0) {
+                    positive = false;
+                }
+            }
+            let adj_value = inv_value + a.rate;
+            let mut adj_gap: Option<Estimate> = None;
+            let mut adj_ratio: Option<Estimate> = None;
+            if let Some(meas) = &meas {
+                self.any_adjusted = true;
+                self.add_adjusted(&adj, meas, adj_value, meas_value);
+                adj_gap = Some(Estimate::of(
+                    meas_value - adj_value,
+                    &mut combine(meas, &adj, true),
+                ));
+                if adj_value > 0.0 && positive {
+                    adj_ratio = Some(Estimate::of(
+                        meas_value / adj_value,
+                        &mut combine(meas, &adj, false),
+                    ));
+                }
+            }
+            adjusted = json!({
+                "adjustment": a.rate,
+                "uncertainty": a.uncertainty,
+                "inventory": Estimate::of(adj_value, &mut adj).json(),
+                "gap": adj_gap.map_or(Value::Null, |e| e.json()),
+                "ratio": adj_ratio.map_or(Value::Null, |e| e.json()),
+                "agreement": adj_gap.as_ref().map(agreement_of),
+            });
+        } else if let (Some(inv), Some(meas)) = (&inv, &meas) {
+            self.add_adjusted(inv, meas, inv_value, meas_value);
+        }
         let inventory = inv.map(|mut d| Estimate::of(inv_value, &mut d));
         let measured = meas.map(|mut d| Estimate::of(meas_value, &mut d));
         let status = match (&inventory, &measured) {
@@ -403,13 +629,44 @@ impl Reconciler {
             "operatingFraction": f,
             "sensitivity": sensitivity.map_or(Value::Null, |(z, t, a)| sensitivity_json(z, t, a)),
             "screening": s.screening,
+            "adjusted": adjusted,
         }));
     }
 
-    /// The sites and the totals, Null when no site was compared.
-    pub fn finish(mut self) -> (Vec<Value>, Value) {
+    /// The totals after the adjustments, over every site measured that, adjusted, has an
+    /// inventory (adjustedTotalsOf).
+    fn adjusted_totals(&mut self) -> Value {
+        let gap = Estimate::of(
+            self.adjusted_measured_sum - self.adjusted_inventory_sum,
+            &mut combine(&self.adjusted_measured, &self.adjusted_inventory, true),
+        );
+        let positive = self.adjusted_inventory.iter().all(|x| *x > 0.0);
+        let ratio = (self.adjusted_inventory_sum > 0.0 && positive).then(|| {
+            Estimate::of(
+                self.adjusted_measured_sum / self.adjusted_inventory_sum,
+                &mut combine(&self.adjusted_measured, &self.adjusted_inventory, false),
+            )
+        });
+        json!({
+            "sites": self.adjusted_sites,
+            "inventory": Estimate::of(self.adjusted_inventory_sum, &mut self.adjusted_inventory).json(),
+            "measured": Estimate::of(self.adjusted_measured_sum, &mut self.adjusted_measured).json(),
+            "gap": gap.json(),
+            "ratio": ratio.map_or(Value::Null, |r| r.json()),
+            "agreement": agreement_of(&gap),
+        })
+    }
+
+    /// The sites, the totals, Null when no site was compared, and the totals after the
+    /// adjustments, Null unless one adjusts a site that was measured.
+    pub fn finish(mut self) -> (Vec<Value>, Value, Value) {
+        let adjusted_totals = if self.any_adjusted {
+            self.adjusted_totals()
+        } else {
+            Value::Null
+        };
         if self.compared == 0 {
-            return (self.sites, Value::Null);
+            return (self.sites, Value::Null, adjusted_totals);
         }
         let gap = Estimate::of(
             self.measured_sum - self.inventory_sum,
@@ -434,7 +691,7 @@ impl Reconciler {
                 self.any_operating.then_some(self.all_period_sum),
             ),
         });
-        (self.sites, totals)
+        (self.sites, totals, adjusted_totals)
     }
 }
 
@@ -748,6 +1005,8 @@ pub struct Gathered {
     hours: f64,
     sites: HashMap<String, SiteAcc>,
     datasets: Vec<Value>,
+    /// The project's investigations when the rows were read.
+    investigations: Vec<Value>,
 }
 
 /// Why the project cannot be reconciled before any row is read (noSettingsError).
@@ -774,6 +1033,7 @@ fn gather_keeping(
     if settings.is_null() {
         return Err(no_settings());
     }
+    let investigations = p.investigations.clone();
     let from = day_number(&settings["from"]).unwrap_or(0);
     let to = day_number(&settings["to"]).unwrap_or(0);
     let hours = period_hours(&settings);
@@ -1125,6 +1385,7 @@ fn gather_keeping(
         hours,
         sites,
         datasets,
+        investigations,
     })
 }
 
@@ -1215,9 +1476,14 @@ pub fn run(
         hours,
         sites,
         datasets,
+        investigations,
     } = g;
     let mut names: Vec<String> = sites.keys().cloned().collect();
     names.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+    let by_site: HashMap<&str, &Value> = investigations
+        .iter()
+        .map(|i| (i["site"].as_str().unwrap_or_default(), i))
+        .collect();
     let mut sites = sites;
     let mut rows_of: Vec<SiteRows> = Vec::new();
     for name in names {
@@ -1227,14 +1493,23 @@ pub fn run(
         if s.inventory.is_empty() && s.visits.is_empty() && s.screening == 0 {
             continue;
         }
+        let adjustment = by_site.get(name.as_str()).and_then(|i| {
+            let rate = i["adjustment"].as_f64().unwrap_or(0.0);
+            (rate != 0.0).then(|| Adjustment {
+                rate,
+                uncertainty: i["uncertainty"].as_f64(),
+            })
+        });
         rows_of.push(SiteRows {
             name,
             inventory: s.inventory,
             visits: s.visits.into_values().map(|v| v.groups).collect(),
             operating_hours: s.hours,
             screening: s.screening,
+            adjustment,
         });
     }
+    // An adjustment is drawn as a row is, so it counts as one.
     let mut rows = 0u64;
     for s in &rows_of {
         rows += s.inventory.len() as u64;
@@ -1242,6 +1517,9 @@ pub fn run(
             for g in v {
                 rows += g.len() as u64;
             }
+        }
+        if s.adjustment.is_some() {
+            rows += 1;
         }
     }
     let iterations = settings["iterations"].as_u64().unwrap_or(0);
@@ -1272,13 +1550,14 @@ pub fn run(
         return Err(cancelled());
     }
     progress(total, total);
-    let (results, totals) = reconciler.finish();
+    let (results, totals, adjusted_totals) = reconciler.finish();
     let mut out = Map::new();
     out.insert("settings".into(), settings);
     out.insert("periodHours".into(), json!(hours));
     out.insert("draws".into(), json!(draws));
     out.insert("sites".into(), Value::Array(results));
     out.insert("totals".into(), totals);
+    out.insert("adjustedTotals".into(), adjusted_totals);
     out.insert("datasets".into(), Value::Array(datasets));
     Ok(Value::Object(out))
 }
@@ -1302,6 +1581,7 @@ mod tests {
             visits: Vec::new(),
             operating_hours: None,
             screening: 0,
+            adjustment: None,
         }
     }
 
@@ -1333,7 +1613,9 @@ mod tests {
         let mut r = Reconciler::new(1, 10_000, 8760.0);
         r.add(&north);
         r.add(&below);
-        let (sites, totals) = r.finish();
+        let (sites, totals, adjusted_totals) = r.finish();
+        assert!(adjusted_totals.is_null());
+        assert!(sites[0]["adjusted"].is_null());
         assert_eq!(
             sites[0]["inventory"],
             json!({ "value": 3.0, "low": 3.0, "high": 3.0 })
@@ -1361,13 +1643,207 @@ mod tests {
         only.screening = 2;
         let mut r = Reconciler::new(1, 100, 8760.0);
         r.add(&only);
-        let (sites, totals) = r.finish();
+        let (sites, totals, _) = r.finish();
         assert_eq!(sites[0]["status"], "screening-only");
         assert_eq!(sites[0]["screening"], 2);
         assert!(totals.is_null());
         assert_eq!(
             period_hours(&json!({ "from": "2024-01-01", "to": "2024-12-31" })),
             8784.0
+        );
+    }
+
+    #[test]
+    fn adjustments_are_worked_out_as_the_typescript_engine_works_them_out() {
+        // methane/reconcile.test.ts: every rate exact, so every range is a single value.
+        let exact = |rate: f64| InventoryRate {
+            rate,
+            spread: spread_of(0.0),
+        };
+        let mut a = site("A");
+        a.inventory = vec![exact(2.0)];
+        a.visits = vec![vec![vec![detection(5.0)]]];
+        a.adjustment = Some(Adjustment {
+            rate: 3.0,
+            uncertainty: None,
+        });
+        let mut b = site("B");
+        b.visits = vec![vec![vec![detection(5.0)]]];
+        b.adjustment = Some(Adjustment {
+            rate: 4.0,
+            uncertainty: None,
+        });
+        let mut c = site("C");
+        c.inventory = vec![exact(2.0)];
+        c.visits = vec![vec![vec![detection(1.0)]]];
+        c.adjustment = Some(Adjustment {
+            rate: -2.0,
+            uncertainty: None,
+        });
+        let mut d = site("D");
+        d.inventory = vec![exact(1.0)];
+        d.adjustment = Some(Adjustment {
+            rate: 0.5,
+            uncertainty: None,
+        });
+        let mut r = Reconciler::new(1, 100, 8760.0);
+        for s in [&a, &b, &c, &d] {
+            r.add(s);
+        }
+        let (sites, totals, adjusted) = r.finish();
+        let e = |v: f64| json!({ "value": v, "low": v, "high": v });
+        assert_eq!(sites[0]["agreement"], "higher");
+        assert_eq!(
+            sites[0]["adjusted"],
+            json!({ "adjustment": 3.0, "uncertainty": null, "inventory": e(5.0), "gap": e(0.0), "ratio": e(1.0), "agreement": "agree" })
+        );
+        // A site measured but not in the inventory has the adjustment as its inventory.
+        assert_eq!(sites[1]["status"], "not-in-inventory");
+        assert_eq!(
+            sites[1]["adjusted"],
+            json!({ "adjustment": 4.0, "uncertainty": null, "inventory": e(4.0), "gap": e(1.0), "ratio": e(1.25), "agreement": "higher" })
+        );
+        // No ratio over an adjusted inventory of zero.
+        assert_eq!(sites[2]["adjusted"]["inventory"], e(0.0));
+        assert!(sites[2]["adjusted"]["ratio"].is_null());
+        assert_eq!(sites[2]["adjusted"]["gap"], e(1.0));
+        // A site not measured has its adjusted inventory only.
+        assert_eq!(
+            sites[3]["adjusted"],
+            json!({ "adjustment": 0.5, "uncertainty": null, "inventory": e(1.5), "gap": null, "ratio": null, "agreement": null })
+        );
+        assert_eq!(totals["sites"], 2);
+        assert_eq!(adjusted["sites"], 3);
+        assert_eq!(adjusted["inventory"], e(9.0));
+        assert_eq!(adjusted["measured"], e(11.0));
+        assert_eq!(adjusted["gap"], e(2.0));
+        assert_eq!(adjusted["agreement"], "higher");
+    }
+
+    #[test]
+    fn an_uncertain_adjustment_keeps_its_sign_and_draws_from_its_own_stream() {
+        let mut a = site("A");
+        a.visits = vec![vec![vec![detection(5.0)]]];
+        a.adjustment = Some(Adjustment {
+            rate: -2.0,
+            uncertainty: Some(50.0),
+        });
+        let mut r = Reconciler::new(7, 1000, 8760.0);
+        r.add(&a);
+        let (sites, _, _) = r.finish();
+        let inventory = &sites[0]["adjusted"]["inventory"];
+        assert_eq!(inventory["value"], -2.0);
+        assert!(inventory["high"].as_f64().unwrap() < 0.0);
+        assert!(inventory["low"].as_f64().unwrap() < -2.0);
+        // The draws before the adjustment are those of a site with no investigation.
+        let mut plain = site("A");
+        plain.visits = a
+            .visits
+            .iter()
+            .map(|v| {
+                v.iter()
+                    .map(|g| g.iter().map(|m| detection(m.rate)).collect())
+                    .collect()
+            })
+            .collect();
+        let mut r = Reconciler::new(7, 1000, 8760.0);
+        r.add(&plain);
+        let (alone, _, _) = r.finish();
+        assert_eq!(sites[0]["measured"], alone[0]["measured"]);
+    }
+
+    #[test]
+    fn investigations_are_checked_in_the_order_and_words_of_the_typescript_engine() {
+        let ok = json!({ "site": " North ", "cause": "missing-source", "explanation": " A vent. ", "adjustment": 2.5, "uncertainty": 30 });
+        assert!(investigation_problem(&ok).is_none());
+        let text = |v: Value| investigation_problem(&v).map(|t| t.text);
+        let with = |k: &str, v: Value| {
+            let mut s = ok.clone();
+            s[k] = v;
+            text(s)
+        };
+        assert_eq!(
+            text(json!(null)).as_deref(),
+            Some("the investigation is not an object")
+        );
+        assert_eq!(
+            text(json!({ "site": "A" })).as_deref(),
+            Some("the investigation has no cause, explanation, adjustment, uncertainty")
+        );
+        let mut extra = ok.clone();
+        extra["zeta"] = json!(1);
+        extra["Alpha"] = json!(1);
+        assert_eq!(
+            text(extra).as_deref(),
+            Some("the investigation has the unknown member Alpha, zeta")
+        );
+        assert_eq!(
+            with("site", json!(3)).as_deref(),
+            Some("the site is not text")
+        );
+        assert_eq!(
+            with("site", json!(" \u{3000}")).as_deref(),
+            Some("the investigation names no site")
+        );
+        assert_eq!(
+            with("site", json!("\u{1F600}".repeat(101))).as_deref(),
+            Some("the site's name is longer than 200 characters")
+        );
+        assert!(with("site", json!("\u{1F600}".repeat(100))).is_none());
+        assert_eq!(
+            with("cause", json!("leak")).as_deref(),
+            Some(
+                "the cause is not one of missing-source, inventory-rate, intermittent, measurement, attribution and other"
+            )
+        );
+        assert_eq!(
+            with("explanation", json!(null)).as_deref(),
+            Some("the explanation is not text")
+        );
+        assert_eq!(
+            with("explanation", json!("\u{FEFF} ")).as_deref(),
+            Some("the investigation has no explanation")
+        );
+        assert_eq!(
+            with("explanation", json!("x".repeat(1001))).as_deref(),
+            Some("the explanation is longer than 1000 characters")
+        );
+        assert_eq!(
+            with("adjustment", json!(-1_000_000_001.0)).as_deref(),
+            Some("the adjustment is not a number of kg/h from -1000000000 to 1000000000")
+        );
+        assert_eq!(
+            with("uncertainty", json!(0)).as_deref(),
+            Some(
+                "the adjustment's uncertainty is not a percentage greater than 0 and at most 1000"
+            )
+        );
+        let mut zero = ok.clone();
+        zero["adjustment"] = json!(-0.0);
+        assert_eq!(
+            text(zero.clone()).as_deref(),
+            Some("an adjustment of 0 has no uncertainty")
+        );
+        zero["uncertainty"] = Value::Null;
+        assert!(text(zero.clone()).is_none());
+        let recorded = recorded_investigation(&zero);
+        assert_eq!(recorded["site"], "North");
+        assert_eq!(recorded["explanation"], "A vent.");
+        assert_eq!(
+            crate::canonical::canonical_json(&recorded["adjustment"]),
+            "0"
+        );
+        let mut list = vec![json!({ "site": "b" }), json!({ "site": "\u{1F600}" })];
+        put_investigation(&mut list, "\u{FF41}", json!({ "site": "\u{FF41}" }));
+        put_investigation(&mut list, "b", Value::Null);
+        // UTF-16 order, as JavaScript sorts: a character outside the Basic Multilingual Plane starts
+        // with a surrogate, 0xD83D, so it comes before U+FF41, unlike in code point order.
+        assert_eq!(
+            list,
+            vec![
+                json!({ "site": "\u{1F600}" }),
+                json!({ "site": "\u{FF41}" })
+            ]
         );
     }
 

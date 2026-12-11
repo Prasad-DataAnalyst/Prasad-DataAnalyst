@@ -22,7 +22,7 @@ const detection = (rate: number, u = 0): MeasuredRate => ({ detected: true, rate
 const nonDetect = (threshold: number): MeasuredRate => ({ detected: false, rate: threshold, spread: NONE });
 
 function site(p: Partial<SiteRows> & { name: string }): SiteRows {
-  return { inventory: [], visits: [], operatingHours: null, screening: 0, ...p };
+  return { inventory: [], visits: [], operatingHours: null, screening: 0, adjustment: null, ...p };
 }
 
 function run(sites: SiteRows[], settings = SETTINGS, hours = YEAR) {
@@ -150,5 +150,110 @@ describe('the reconciliation arithmetic', () => {
     const b = run(rows(), { ...SETTINGS, seed: 2 });
     expect(b.sites[0]?.measured?.value).toBe(a.sites[0]?.measured?.value);
     expect(b.sites[0]?.measured?.low).not.toBe(a.sites[0]?.measured?.low);
+  });
+});
+
+describe("an investigation's adjustment (FR-MET-09, decision D-37)", () => {
+  const exact = (v: number) => ({ value: v, low: v, high: v });
+
+  it('is added to the inventory and the results worked out again, every rate exact', () => {
+    // reconcile.rs adjustments_are_worked_out_as_the_typescript_engine_works_them_out.
+    const { sites, totals, adjustedTotals } = run(
+      [
+        site({
+          name: 'A',
+          inventory: [{ rate: 2, spread: NONE }],
+          visits: [[[detection(5)]]],
+          adjustment: { rate: 3, uncertainty: null },
+        }),
+        site({ name: 'B', visits: [[[detection(5)]]], adjustment: { rate: 4, uncertainty: null } }),
+        site({
+          name: 'C',
+          inventory: [{ rate: 2, spread: NONE }],
+          visits: [[[detection(1)]]],
+          adjustment: { rate: -2, uncertainty: null },
+        }),
+        site({ name: 'D', inventory: [{ rate: 1, spread: NONE }], adjustment: { rate: 0.5, uncertainty: null } }),
+        site({ name: 'E', inventory: [{ rate: 1, spread: NONE }], visits: [[[detection(1)]]] }),
+      ],
+      { ...SETTINGS, iterations: 100 },
+    );
+    expect(sites[0]?.agreement).toBe('higher');
+    expect(sites[0]?.adjusted).toEqual({
+      adjustment: 3,
+      uncertainty: null,
+      inventory: exact(5),
+      gap: exact(0),
+      ratio: exact(1),
+      agreement: 'agree',
+    });
+    // A site measured but not in the inventory has the adjustment as its inventory.
+    expect(sites[1]?.status).toBe('not-in-inventory');
+    expect(sites[1]?.adjusted).toEqual({
+      adjustment: 4,
+      uncertainty: null,
+      inventory: exact(4),
+      gap: exact(1),
+      ratio: exact(1.25),
+      agreement: 'higher',
+    });
+    // No ratio over an adjusted inventory of zero.
+    expect(sites[2]?.adjusted?.inventory).toEqual(exact(0));
+    expect(sites[2]?.adjusted?.ratio).toBeNull();
+    expect(sites[2]?.adjusted?.gap).toEqual(exact(1));
+    // A site not measured has its adjusted inventory only, and one without an investigation none.
+    expect(sites[3]?.adjusted).toEqual({
+      adjustment: 0.5,
+      uncertainty: null,
+      inventory: exact(1.5),
+      gap: null,
+      ratio: null,
+      agreement: null,
+    });
+    expect(sites[4]?.adjusted).toBeNull();
+    // The totals before are unchanged; after, they add B, which the adjustment put in the inventory.
+    expect(totals?.sites).toBe(3);
+    expect(totals?.inventory).toEqual(exact(5));
+    expect(adjustedTotals).toEqual({
+      sites: 4,
+      inventory: exact(10),
+      measured: exact(12),
+      gap: exact(2),
+      ratio: exact(1.2),
+      agreement: 'higher',
+    });
+  });
+
+  it('gives no totals after adjustments unless one adjusts a site that was measured', () => {
+    const plain = site({ name: 'A', inventory: [{ rate: 1, spread: NONE }], visits: [[[detection(1)]]] });
+    expect(run([plain]).adjustedTotals).toBeNull();
+    const notMeasured = site({
+      name: 'B',
+      inventory: [{ rate: 1, spread: NONE }],
+      adjustment: { rate: 1, uncertainty: 20 },
+    });
+    expect(run([plain, notMeasured]).adjustedTotals).toBeNull();
+    // A site measured but not in the inventory, adjusted, is the only one the totals after add.
+    const measured = site({ name: 'C', visits: [[[detection(2)]]], adjustment: { rate: 2, uncertainty: null } });
+    const alone = run([measured]);
+    expect(alone.totals).toBeNull();
+    expect(alone.adjustedTotals?.sites).toBe(1);
+    expect(alone.adjustedTotals?.gap).toEqual(exact(0));
+  });
+
+  it('keeps its sign when it is uncertain, and draws from its own stream', () => {
+    const rows = (adjustment: SiteRows['adjustment']) => [
+      site({ name: 'A', visits: [[[detection(5, 30)]], [[detection(3, 30)]]], adjustment }),
+    ];
+    const settings = { ...SETTINGS, iterations: 1000, seed: 7 };
+    const { sites } = run(rows({ rate: -2, uncertainty: 50 }), settings);
+    const inventory = sites[0]?.adjusted?.inventory;
+    expect(inventory?.value).toBe(-2);
+    expect(inventory?.high).toBeLessThan(0);
+    expect(inventory?.low).toBeLessThan(-2);
+    // The draws before the adjustment are those of the site with no investigation.
+    const alone = run(rows(null), settings).sites[0];
+    expect(sites[0]?.measured).toEqual(alone?.measured);
+    expect({ ...sites[0], adjusted: null }).toEqual(alone);
   });
 });

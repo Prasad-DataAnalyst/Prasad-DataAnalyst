@@ -172,7 +172,7 @@ export const test = base.extend<{
       async giveReason(reason) {
         const box = page.getByTestId('tw-reason-input');
         await box.fill(reason);
-        await page.getByRole('button', { name: 'Record' }).click();
+        await page.getByRole('button', { name: 'Record', exact: true }).click();
         await expect(box).toBeHidden();
       },
       async editCell(rowIndex, columnName, value, reason) {

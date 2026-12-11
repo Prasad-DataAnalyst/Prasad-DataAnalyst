@@ -7,11 +7,15 @@
  * locations, measurements or operating data, and the columns each part of the role reads.
  * Methane › Reconciliation settings… (FR-MET-04 to FR-MET-07, D-36): the period a reconciliation
  * covers, the uncertainty of an inventory rate whose row states none, and the Monte Carlo draws.
- * Every change asks for a reason and is recorded in the audit log.
+ * The investigation of a site (FR-MET-09, D-37), opened from Methane › Reconcile: what was found,
+ * its cause and the adjustment it makes to the site's inventory. Every change asks for a reason and
+ * is recorded in the audit log.
  */
 import { useMemo, useState } from 'react';
 import type { EngineClient } from '@tw/engine-api';
 import {
+  INVESTIGATION_CAUSES,
+  MAX_EXPLANATION,
   MAX_ITERATIONS,
   MAX_TECHNOLOGY_NAME,
   MAX_TECHNOLOGY_NOTE,
@@ -23,6 +27,8 @@ import {
   recordedTechnology,
   type DatasetId,
   type EngineErrorData,
+  type Investigation,
+  type InvestigationCause,
   type MethaneRoleColumn,
   type MethaneRoleKind,
   type MethaneTechnology,
@@ -33,7 +39,14 @@ import {
 import { msg, roleOf, toErrorData, useT, useWorkbench, type Translate } from '@tw/ui-shell';
 import { ErrorNote, Modal, useReasonPrompt } from './common';
 import { useEngineQuery } from './hooks';
+import {
+  investigationFields,
+  investigationFromFields,
+  sameInvestigation,
+  type InvestigationFields,
+} from './investigation-form';
 import { ROLE_PARTS, partColumns, roleFields, roleFromFields, sameRole, type RoleFields } from './methane-role-form';
+import { CAUSE_TEXT } from './reconcile-format';
 import {
   reconciliationFields,
   sameSettings,
@@ -601,6 +614,134 @@ export function ReconciliationSettingsDialog(p: { engine: EngineClient; onClose(
           {t(
             'From {min} to {max} draws. More draws give steadier ranges and take longer. Another seed gives other draws.',
             { min: MIN_ITERATIONS, max: MAX_ITERATIONS },
+          )}
+        </p>
+      </fieldset>
+      <ErrorNote error={error} />
+      {reason.element}
+    </Modal>
+  );
+}
+
+/**
+ * The investigation of a site (FR-MET-09, D-37), opened from Methane › Reconcile: the cause of its
+ * gap, what was found, and the rate it adds to the site's inventory, or takes away, with the
+ * rate's uncertainty. A reconciliation then shows the site before and after the adjustment.
+ */
+export function InvestigationDialog(p: { engine: EngineClient; site: string; onClose(): void }): React.JSX.Element {
+  const t = useT();
+  const { site } = p;
+  const current = useWorkbench((s) => s.project?.methane.investigations.find((i) => i.site === site) ?? null);
+  const canChange = useWorkbench((s) => s.project !== null && !s.project.readOnly && roleOf(s) === 'Analyst');
+  const [edits, setEdits] = useState<Partial<InvestigationFields>>({});
+  const fields: InvestigationFields = { ...investigationFields(current), ...edits };
+  const [error, setError] = useState<EngineErrorData | null>(null);
+  const reason = useReasonPrompt();
+  const set = (k: keyof InvestigationFields) => (v: string) => {
+    setEdits({ ...edits, [k]: v });
+    setError(null);
+  };
+  const next = investigationFromFields(site, fields);
+  const unchanged = fields.cause === '' || sameInvestigation(next, current);
+  const decide = async (investigation: Investigation | null, prompt: string) => {
+    const why = await reason.ask(prompt);
+    if (why === null) return;
+    try {
+      await p.engine.decide({ kind: 'set_investigation', site, investigation, reason: why });
+      p.onClose();
+    } catch (e) {
+      setError(toErrorData(e));
+    }
+  };
+  const number = (k: 'adjustment' | 'uncertainty', label: string, testId: string) => (
+    <label className="tw-field">
+      <span>{label}</span>
+      <input data-testid={testId} inputMode="decimal" value={fields[k]} onChange={(e) => set(k)(e.target.value)} />
+    </label>
+  );
+  return (
+    <Modal
+      title={t('Investigation of {site}', { site })}
+      testId={TID.investigationDialog}
+      onClose={p.onClose}
+      actions={
+        <>
+          <button type="button" data-testid={TID.dialogCancel} onClick={p.onClose}>
+            {canChange ? t('Cancel') : t('Close')}
+          </button>
+          {canChange && current !== null && (
+            <button
+              type="button"
+              data-testid={TID.investigationRemove}
+              onClick={() => void decide(null, t('Remove the investigation of {site}', { site }))}
+            >
+              {t('Remove…')}
+            </button>
+          )}
+          {canChange && (
+            <button
+              type="button"
+              className="tw-primary"
+              data-testid={TID.dialogApply}
+              disabled={unchanged}
+              onClick={() =>
+                void decide(
+                  next,
+                  current === null
+                    ? t('Record the investigation of {site}', { site })
+                    : t('Change the investigation of {site}', { site }),
+                )
+              }
+            >
+              {t('Apply…')}
+            </button>
+          )}
+        </>
+      }
+    >
+      <p className="tw-hint">
+        {t(
+          "Record what explains the site's gap between its inventory and its measurements, and what it changes in the inventory. A reconciliation adds the adjustment to the site's inventory and shows the site before and after it. No value changes.",
+        )}
+      </p>
+      <fieldset className="tw-investigation-form" disabled={!canChange}>
+        <legend className="tw-visually-hidden">{t('Investigation of {site}', { site })}</legend>
+        <label className="tw-field">
+          <span>{t('Cause')}</span>
+          <select
+            data-testid={TID.investigationCause}
+            value={fields.cause}
+            onChange={(e) => set('cause')(e.target.value as InvestigationCause)}
+          >
+            <option value="">{t('Choose the cause…')}</option>
+            {INVESTIGATION_CAUSES.map((c) => (
+              <option key={c} value={c}>
+                {t(CAUSE_TEXT[c])}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="tw-field">
+          <span>{t('What was found')}</span>
+          <textarea
+            data-testid={TID.investigationExplanation}
+            rows={4}
+            value={fields.explanation}
+            onChange={(e) => set('explanation')(e.target.value)}
+          />
+        </label>
+        <p className="tw-hint">{t('At most {max} characters.', { max: MAX_EXPLANATION })}</p>
+        <div className="tw-form-grid">
+          {number('adjustment', t("Adjustment to the site's inventory, kg/h"), TID.investigationAdjustment)}
+          {number(
+            'uncertainty',
+            t('Uncertainty of the adjustment (± % at 95% confidence)'),
+            TID.investigationUncertainty,
+          )}
+        </div>
+        <p className="tw-hint">
+          {t(
+            'A rate the inventory lacks adds to it; a rate below zero takes away from it. Leave the adjustment empty, or 0, when the investigation changes nothing in the inventory, and the uncertainty empty when it states none.',
           )}
         </p>
       </fieldset>

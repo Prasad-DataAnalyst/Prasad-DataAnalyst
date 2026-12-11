@@ -31,6 +31,7 @@ export type DialogRequest =
   | { kind: 'technologies' }
   | { kind: 'methaneRole'; datasetId: DatasetId }
   | { kind: 'reconciliation' }
+  | { kind: 'investigation'; site: string }
   | { kind: 'contract'; datasetId: DatasetId }
   | { kind: 'place'; datasetId: DatasetId }
   | { kind: 'openReport'; report: ProjectOpenReport }

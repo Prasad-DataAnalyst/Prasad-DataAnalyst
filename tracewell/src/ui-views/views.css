@@ -1051,6 +1051,16 @@
   align-items: baseline;
   gap: 0 8px;
 }
+/* Why a site calls for an investigation, and its cause, wrap no narrower than a few words; what an
+   investigation found wraps at a readable width and keeps the investigator's lines. */
+.tw-reconcile-phrase {
+  min-width: 9em;
+}
+.tw-reconcile-finding {
+  min-width: 14em;
+  max-width: 36em;
+  white-space: pre-line;
+}
 .tw-reconcile-rows {
   display: inline-flex;
   flex-wrap: wrap;

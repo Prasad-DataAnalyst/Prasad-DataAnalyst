@@ -282,6 +282,21 @@ test('WCAG 2.2 AA: every view, dialog and menu, in the light theme', async ({ ap
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('tw-reconcile-site')).toHaveAttribute('data-site', 'North');
   await expectConformant(page, 'reconciliation: the rows of a site');
+  // The investigation of a site, recorded from its rows, then the investigations listed.
+  await page
+    .getByTestId('tw-reconcile-site-investigation')
+    .getByRole('button', { name: 'Record an investigation…' })
+    .click();
+  const investigation = page.getByTestId('tw-investigation-dialog');
+  await expect(investigation).toBeVisible();
+  await expectConformant(page, 'reconciliation: the investigation of a site');
+  await investigation.getByTestId('tw-investigation-cause').selectOption('measurement');
+  await investigation.getByTestId('tw-investigation-explanation').fill('The survey flew in a gust of wind.');
+  await investigation.getByTestId('tw-dialog-apply').click();
+  await app.giveReason('Survey report reviewed');
+  await expect(investigation).toBeHidden();
+  await expect(page.getByTestId('tw-reconcile-investigations')).toBeVisible();
+  await expectConformant(page, 'reconciliation: the investigations');
 });
 
 test('WCAG 2.2 AA: a right-to-left language, the frame mirrored', async ({ app, page }) => {

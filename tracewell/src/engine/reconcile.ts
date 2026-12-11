@@ -42,6 +42,7 @@ import {
   type CellValue,
   type ColumnId,
   type DatasetId,
+  type Investigation,
   type MethaneTechnology,
   type Msg,
   type Reconciliation,
@@ -473,8 +474,14 @@ function gather(state: ProjectState, settings: ReconciliationSettings, detail: S
 }
 
 /** The sites worth reporting, in UTF-16 code unit order of their names, with their rows. */
-function siteRows(g: Gathered): SiteRows[] {
+/**
+ * The sites rows name, in the order of their UTF-16 code units, each with the adjustment its
+ * investigation makes, if any; a site that rows name only as operating data, or only by screening
+ * non-detects, is left out, as is an investigation of a site no row names.
+ */
+function siteRows(g: Gathered, investigations: readonly Investigation[]): SiteRows[] {
   const names = [...g.sites.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const bySite = new Map(investigations.map((i) => [i.site, i]));
   const out: SiteRows[] = [];
   for (const name of names) {
     const s = g.sites.get(name) as SiteAcc;
@@ -482,7 +489,10 @@ function siteRows(g: Gathered): SiteRows[] {
     const visits: VisitRows[] = [...s.visits.values()]
       .sort((a, b) => a.dataset - b.dataset || a.day - b.day)
       .map((v) => v.groups);
-    out.push({ name, inventory: s.inventory, visits, operatingHours: s.hours, screening: s.screening });
+    const found = bySite.get(name);
+    const adjustment =
+      found === undefined || found.adjustment === 0 ? null : { rate: found.adjustment, uncertainty: found.uncertainty };
+    out.push({ name, inventory: s.inventory, visits, operatingHours: s.hours, screening: s.screening, adjustment });
   }
   return out;
 }
@@ -555,11 +565,13 @@ export async function reconcile(
   const settings = state.reconciliation;
   if (settings === null) throw noSettingsError();
   const g = gather(state, settings);
-  const sites = siteRows(g);
+  const sites = siteRows(g, state.investigations);
+  // An adjustment is drawn as a row is, so it counts as one.
   let rows = 0;
   for (const s of sites) {
     rows += s.inventory.length;
     for (const v of s.visits) for (const group of v) rows += group.length;
+    if (s.adjustment !== null) rows++;
   }
   const draws = rows * settings.iterations;
   if (draws > MAX_DRAWS) {
@@ -575,8 +587,8 @@ export async function reconcile(
     reconciler.add(sites[i] as SiteRows);
   }
   await onSite(sites.length, sites.length);
-  const { sites: results, totals } = reconciler.finish();
-  return { settings, periodHours: g.hours, draws, sites: results, totals, datasets: g.datasets };
+  const { sites: results, totals, adjustedTotals } = reconciler.finish();
+  return { settings, periodHours: g.hours, draws, sites: results, totals, adjustedTotals, datasets: g.datasets };
 }
 
 export function noSettingsError(): EngineError {

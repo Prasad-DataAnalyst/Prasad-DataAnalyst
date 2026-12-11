@@ -78,7 +78,12 @@ import {
   type OperandForm,
 } from './calculate-form';
 import { attempt, useEngineQuery, useProject, useRedoWatch } from './hooks';
-import { MethaneRoleDialog, ReconciliationSettingsDialog, TechnologyLibraryDialog } from './MethaneDialogs';
+import {
+  InvestigationDialog,
+  MethaneRoleDialog,
+  ReconciliationSettingsDialog,
+  TechnologyLibraryDialog,
+} from './MethaneDialogs';
 import { initialJoin, joinStep, type JoinForm } from './join-form';
 import {
   INTERVAL_LABELS,
@@ -142,6 +147,8 @@ export function DialogHost(p: { engine: EngineClient }): React.JSX.Element | nul
       return <MethaneRoleDialog engine={p.engine} datasetId={d.datasetId} onClose={closeDialog} />;
     case 'reconciliation':
       return <ReconciliationSettingsDialog engine={p.engine} onClose={closeDialog} />;
+    case 'investigation':
+      return <InvestigationDialog engine={p.engine} site={d.site} onClose={closeDialog} />;
     case 'contract':
       return <ContractDialog engine={p.engine} datasetId={d.datasetId} onClose={closeDialog} />;
     case 'place':

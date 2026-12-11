@@ -126,10 +126,18 @@ export {
   MIN_ITERATIONS,
   MAX_SITE_ITEMS,
   MAX_SITE_ROW_IDS,
+  INVESTIGATION_CAUSES,
+  MAX_EXPLANATION,
+  MAX_INVESTIGATIONS,
+  MAX_SITE_NAME,
   dayNumber,
   dayText,
+  investigationProblem,
+  investigationTriggers,
   periodHours,
+  putInvestigation,
   reconciliationProblem,
+  recordedInvestigation,
   recordedReconciliation,
 } from './reconciliation';
 

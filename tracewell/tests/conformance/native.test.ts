@@ -3918,6 +3918,145 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
     }
   }, 120_000);
 
+  it('records, refuses, reverts and reopens investigations as the TypeScript engine does', async () => {
+    const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
+    const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+    const both = async <T>(what: string, run: (e: EngineClient) => Promise<T>): Promise<[T, T]> => {
+      const [x, y] = [await settled(() => run(nat.client)), await settled(() => run(lite))];
+      expect(x, what).toEqual(y);
+      return [x as T, y as T];
+    };
+    const investigate = (site: unknown, investigation: unknown, reason = 'Field visit of 2026-07-03') =>
+      ({ kind: 'set_investigation', site, investigation, reason }) as Decision;
+    const found = {
+      site: 'North',
+      cause: 'missing-source',
+      explanation: 'A compressor vent the register lacks.',
+      adjustment: 2.5,
+      uncertainty: 40,
+    };
+    const current = async (e: EngineClient) => (await e.getProject()).methane.investigations;
+    try {
+      for (const e of [nat.client, lite]) await e.newProject({ name: 'Methane', profile: { ...PROFILE } });
+      await both('none', current);
+      const [first] = await both('record', async (e) =>
+        (
+          await e.decide(
+            investigate(' North', {
+              uncertainty: 40,
+              adjustment: 2.5,
+              explanation: '\uFEFF A compressor vent the register lacks.\n',
+              cause: 'missing-source',
+              site: 'North\u3000',
+            }),
+          )
+        ).map(content),
+      );
+      expect(first?.[0]?.action).toBe('project.investigation');
+      expect(first?.[0]?.new).toEqual(found);
+      const [second] = await both('change', async (e) =>
+        (
+          await e.decide(investigate('North', { ...found, adjustment: -0.000_125, uncertainty: 999.5 }, 'Re-measured'))
+        ).map(content),
+      );
+      for (const [what, site, cause] of [
+        ['a site outside the Basic Multilingual Plane', '𝔘nit 7', 'intermittent'],
+        ['a full-width site', 'Ｕnit 7', 'measurement'],
+        ['an accented site', 'Ünïcode Pad', 'other'],
+      ] as const) {
+        await both(what, async (e) =>
+          (await e.decide(investigate(site, { ...found, site, cause, adjustment: 0, uncertainty: null }))).map(content),
+        );
+      }
+      const [listed] = await both('in site order', current);
+      expect(listed.map((i) => i.site)).toEqual(['North', 'Ünïcode Pad', '𝔘nit 7', 'Ｕnit 7']);
+      const long = '\u{1F600}'.repeat(101);
+      for (const [what, d] of [
+        ['a site that is not text', investigate(7, found)],
+        ['an empty site', investigate(' \u3000', found)],
+        ['a site too long', investigate(long, { ...found, site: long })],
+        ['nothing to remove', investigate('South', null)],
+        ['not an object', investigate('North', 'found')],
+        ['no investigation', { kind: 'set_investigation', site: 'North', reason: 'Field visit of 2026-07-03' }],
+        ['missing members', investigate('North', { site: 'North' })],
+        ['unknown members', investigate('North', { ...found, zeta: 1, Alpha: 2 })],
+        ['its site not text', investigate('North', { ...found, site: ['North'] })],
+        ['its site empty', investigate('North', { ...found, site: '\uFEFF' })],
+        ['a cause', investigate('North', { ...found, cause: 'leak' })],
+        ['an explanation not text', investigate('North', { ...found, explanation: 7 })],
+        ['no explanation', investigate('North', { ...found, explanation: ' \n ' })],
+        ['an explanation too long', investigate('North', { ...found, explanation: '\u00e9'.repeat(1001) })],
+        ['an adjustment not a number', investigate('North', { ...found, adjustment: '2.5' })],
+        ['an adjustment too large', investigate('North', { ...found, adjustment: 1_000_000_000.5 })],
+        ['an adjustment too low', investigate('North', { ...found, adjustment: -1e10 })],
+        ['an uncertainty of zero', investigate('North', { ...found, uncertainty: 0 })],
+        ['an uncertainty too high', investigate('North', { ...found, uncertainty: 1000.5 })],
+        ['an uncertainty as text', investigate('North', { ...found, uncertainty: '40' })],
+        ['an uncertain zero', investigate('North', { ...found, adjustment: 0 })],
+        ['another site', investigate('South', found)],
+        ['unchanged', investigate('North', { ...found, adjustment: -0.000_125, uncertainty: 999.5 })],
+        ['no reason', investigate('North', found, ' ')],
+        ['a revert under a later change', { kind: 'revert', seq: first?.[0]?.seq ?? 0, reason: 'Wrong site' }],
+      ] as const) {
+        await both(`refuses: ${what}`, (e) => e.decide(d as Decision));
+      }
+      await both('a reviewer', async (e) => {
+        await e.setProfile({ id: 'r1', name: 'Rhea', role: 'Reviewer' });
+        const refused = await settled(() => e.decide(investigate('North', null)));
+        await e.setProfile({ ...PROFILE });
+        return refused;
+      });
+      await both('revert', async (e) =>
+        (await e.decide({ kind: 'revert', seq: second?.[0]?.seq ?? 0, reason: 'The first finding stands' })).map(
+          content,
+        ),
+      );
+      await both('remove', async (e) =>
+        (await e.decide(investigate('Ｕnit 7', null, 'Recorded in error'))).map(content),
+      );
+      const [kept] = await both('kept', current);
+      expect(kept.map((i) => i.site)).toEqual(['North', 'Ünïcode Pad', '𝔘nit 7']);
+      expect(kept[0]).toEqual(found);
+      // Both engines open each engine's project file to the same investigations.
+      const saved = await nat.client.awaitJob<SaveResult>(await nat.client.saveProject());
+      const bytes = saved.bytes as Uint8Array;
+      const opener = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+      const openerLite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+      const liteSaved = await lite.awaitJob<SaveResult>(await lite.saveProject());
+      const liteBytes = liteSaved.bytes as Uint8Array;
+      const { opened } = await openNatively(bytes);
+      const { opened: openedLite } = await openNatively(liteBytes);
+      try {
+        await opener.awaitJob<ProjectOpenReport>(
+          await opener.openProject({ kind: 'bytes', bytes, name: saved.fileName }),
+        );
+        await openerLite.awaitJob<ProjectOpenReport>(
+          await openerLite.openProject({ kind: 'bytes', bytes: liteBytes, name: liteSaved.fileName }),
+        );
+        for (const e of [opened.client, openedLite.client, opener, openerLite]) {
+          expect(await current(e)).toEqual(kept);
+        }
+      } finally {
+        stopNative(opened);
+        stopNative(openedLite);
+        opener.close();
+        openerLite.close();
+      }
+      // A project holds at most 1,000 investigations.
+      for (const e of [nat.client, lite]) {
+        for (let i = kept.length; i < 1000; i++) {
+          const site = `Site ${i}`;
+          await e.decide(investigate(site, { ...found, site }));
+        }
+      }
+      await both('refuses: the 1,001st', (e) => e.decide(investigate('One more', { ...found, site: 'One more' })));
+      await both('the thousand', async (e) => (await current(e)).length);
+    } finally {
+      stopNative(nat);
+      lite.close();
+    }
+  }, 120_000);
+
   it('gives datasets methane roles, refuses, reverts and reopens them, and builds the same hierarchy as the TypeScript engine', async () => {
     const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
     const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
@@ -4539,6 +4678,43 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
         ['K-101 vent', 1, 1, [4]],
       ]);
       await both('refuses: a site that is not text', (e) => e.getReconciliationSite(7 as unknown as string));
+      // Investigations (FR-MET-09): each adjustment drawn from its own stream, to the bit in both.
+      const investigate = (site: string, adjustment: number, uncertainty: number | null, cause = 'missing-source') =>
+        ({
+          kind: 'set_investigation',
+          site,
+          investigation: { site, cause, explanation: `What was found at ${site}.`, adjustment, uncertainty },
+          reason: 'Field visit of 2026-07-03',
+        }) as Decision;
+      for (const [what, d] of [
+        ['North: a vent the inventory lacks', investigate('North', 1.25, 40)],
+        ['South: an inventory too high', investigate('South', -0.75, 20, 'inventory-rate')],
+        ['Pad 9: not in the inventory', investigate('Pad 9', 1.5, null)],
+        ['Pad 12: screening, explained', investigate('Pad 12', 0, null, 'attribution')],
+        ['Ünïcode Pad: not measured', investigate('Ünïcode Pad', 0.1, 1000)],
+        ['a site no row names', investigate('Nowhere', 9, null, 'other')],
+      ] as const) {
+        await both(what, async (e) => (await e.decide(d)).map(content));
+      }
+      const [adjusted] = await both('the reconciliation after investigations', reconcile);
+      // Four adjustments are drawn: none for an adjustment of zero or a site no row names.
+      expect(adjusted.draws).toBe(r.draws + 4 * settings.iterations);
+      expect(adjusted.sites.map((s) => ({ ...s, adjusted: null }))).toEqual(r.sites);
+      expect(adjusted.totals).toEqual(r.totals);
+      expect(adjusted.sites.filter((s) => s.adjusted !== null).map((s) => [s.site, s.adjusted?.adjustment])).toEqual([
+        ['North', 1.25],
+        ['Pad 9', 1.5],
+        ['South', -0.75],
+        ['Ünïcode Pad', 0.1],
+      ]);
+      expect(adjusted.sites.find((s) => s.site === 'Pad 9')?.adjusted?.inventory).toEqual({
+        value: 1.5,
+        low: 1.5,
+        high: 1.5,
+      });
+      expect(adjusted.sites.find((s) => s.site === 'Ünïcode Pad')?.adjusted?.gap).toBeNull();
+      // The totals after the adjustments add Pad 9, which its adjustment put in the inventory.
+      expect(adjusted.adjustedTotals?.sites).toBe(5);
       // Another seed draws other ranges, and the same values.
       await both('another seed', async (e) =>
         (await e.decide(set({ ...settings, seed: 4_294_967_295 }, 'Seed check'))).map(content),

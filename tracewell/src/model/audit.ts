@@ -41,6 +41,8 @@ export type AuditAction =
   | 'dataset.methane'
   /** How the project's methane reconciliation is run, set (FR-MET-04 to FR-MET-07). */
   | 'project.reconciliation'
+  /** The investigation of a site's gap recorded, changed or removed (FR-MET-09). */
+  | 'project.investigation'
   | 'rulepack.install'
   | 'dataset.signoff'
   | 'export.create'

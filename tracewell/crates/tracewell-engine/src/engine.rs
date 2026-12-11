@@ -389,6 +389,9 @@ pub struct Project {
     /// How the methane reconciliation is run, as the last project.reconciliation entry set it, or
     /// null (FR-MET-04 to FR-MET-07, reconcile.rs).
     pub reconciliation: Value,
+    /// The investigations of sites' gaps, as project.investigation entries recorded them, in the
+    /// order of the sites' UTF-16 code units (FR-MET-09, reconcile.rs).
+    pub investigations: Vec<Value>,
     /// The packs check runs use: the built-in ones, then those rulepack.install entries installed.
     pub packs: PackSet,
     /// The canonical JSON of every pack version installed, by SHA-256, so that a project file can
@@ -896,6 +899,7 @@ impl Engine {
             contracts: Vec::new(),
             technologies: crate::methane::defaults(),
             reconciliation: Value::Null,
+            investigations: Vec::new(),
             packs: PackSet::default(),
             pack_texts: HashMap::new(),
             reverted: HashSet::new(),
@@ -950,7 +954,7 @@ impl Engine {
             "conventions": p.conventions,
             "contracts": p.contracts,
             "installedPacks": p.packs.installed().map(|i| i.info.clone()).collect::<Vec<_>>(),
-            "methane": crate::methane::summary(&p.technologies, &p.reconciliation),
+            "methane": crate::methane::summary(&p.technologies, &p.reconciliation, &p.investigations),
             "readOnly": p.read_only,
             "dirty": p.log.entries().last().is_some_and(|e| e["action"] != "project.save"),
             "lastSavedAt": p.last_saved_at,
@@ -2598,6 +2602,38 @@ fn contract_of(c: &Value) -> Value {
 }
 
 /// The library with the technology `from` named set to `to`, or removed when `to` is null.
+/// Puts `to` in place of the investigation `from` or `to` is of, or takes it away when `to` is
+/// null (setInvestigation, FR-MET-09).
+fn set_investigation(p: &mut Project, from: &Value, to: &Value) {
+    let next = if to.is_null() {
+        Value::Null
+    } else {
+        crate::reconcile::recorded_investigation(to)
+    };
+    let site = if next.is_null() {
+        from["site"].as_str()
+    } else {
+        next["site"].as_str()
+    }
+    .unwrap_or_default()
+    .to_string();
+    crate::reconcile::put_investigation(&mut p.investigations, &site, next);
+}
+
+/// Refuses an investigation the project has no room for (requireInvestigationRoom).
+fn require_investigation_room(p: &Project) -> Result<()> {
+    if p.investigations.len() >= crate::reconcile::MAX_INVESTIGATIONS {
+        return Err(EngineError::invalid(
+            tx!(
+                "The project holds {} investigations, the most it can.",
+                crate::reconcile::MAX_INVESTIGATIONS
+            ),
+            tx!("Remove an investigation the project no longer needs first."),
+        ));
+    }
+    Ok(())
+}
+
 fn set_technology(p: &mut Project, from: &Value, to: &Value) {
     let next = if to.is_null() {
         Value::Null
@@ -3128,6 +3164,8 @@ fn apply_decision(
         "project.technology" => set_technology(p, &e["old"], &e["new"]),
         // The settings change no value and no check: a reconciliation reads them when it runs.
         "project.reconciliation" => p.reconciliation = e["new"].clone(),
+        // An investigation changes no value and no check: a reconciliation reads its adjustment.
+        "project.investigation" => set_investigation(p, &e["old"], &e["new"]),
         "rulepack.install" => {
             let info = e["new"].clone();
             let pack = e["payload"]["pack"].clone();
@@ -3267,6 +3305,7 @@ fn apply_decision(
                 }
                 "project.technology" => set_technology(p, &target["new"], &target["old"]),
                 "project.reconciliation" => p.reconciliation = target["old"].clone(),
+                "project.investigation" => set_investigation(p, &target["new"], &target["old"]),
                 "detection.override" => {
                     let with = run_with(p);
                     let o = match prepared {
@@ -3355,7 +3394,7 @@ fn row_id(r: f64, n: u64) -> Option<u64> {
     (r.fract() == 0.0 && r >= 0.0 && r < n as f64).then_some(r as u64)
 }
 
-const REVERTIBLE: [&str; 13] = [
+const REVERTIBLE: [&str; 14] = [
     "cell.edit",
     "issue.accept",
     "rows.exclude",
@@ -3369,6 +3408,7 @@ const REVERTIBLE: [&str; 13] = [
     "dataset.methane",
     "project.technology",
     "project.reconciliation",
+    "project.investigation",
 ];
 
 /// The longest name of a site or an asset, in UTF-16 code units (MAX_PLACE_NAME).
@@ -4102,6 +4142,73 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
             e.insert("reason".into(), json!(reason));
             e
         }
+        "set_investigation" => {
+            let reason = reason_of(&d["reason"])?;
+            let site = d["site"]
+                .as_str()
+                .map(crate::reconcile::js_trimmed)
+                .unwrap_or("");
+            if site.is_empty() || site.encode_utf16().count() > crate::reconcile::MAX_SITE_NAME {
+                return Err(EngineError::invalid(
+                    tx!(
+                        "A site is named by text of 1 to {} characters.",
+                        crate::reconcile::MAX_SITE_NAME
+                    ),
+                    tx!("Name the site as the datasets do."),
+                ));
+            }
+            let existing = p.investigations.iter().find(|i| i["site"] == site).cloned();
+            let mut e = draft("project.investigation", json!({}));
+            if d.get("investigation") == Some(&Value::Null) {
+                let Some(existing) = existing else {
+                    return Err(EngineError::not_found(
+                        tx!("No investigation of site {} is recorded.", site),
+                        tx!("Choose a site whose investigation is recorded."),
+                    ));
+                };
+                e.insert("old".into(), existing);
+                e.insert("new".into(), Value::Null);
+                e.insert("reason".into(), json!(reason));
+                return Ok(e);
+            }
+            if let Some(problem) = crate::reconcile::investigation_problem(&d["investigation"]) {
+                return Err(EngineError::invalid(
+                    tx!("The investigation is not valid: {}.", problem),
+                    tx!(
+                        "Name the site, choose a cause, say what was found, and give the adjustment to the site's inventory in kg/h, 0 for none, with its uncertainty or none."
+                    ),
+                ));
+            }
+            let next = crate::reconcile::recorded_investigation(&d["investigation"]);
+            if next["site"] != site {
+                return Err(EngineError::invalid(
+                    tx!(
+                        "The investigation is of site {}, not {}, the site it is recorded for.",
+                        next["site"].as_str().unwrap_or_default(),
+                        site
+                    ),
+                    tx!("Record an investigation under its own site."),
+                ));
+            }
+            if existing.is_none() {
+                require_investigation_room(p)?;
+            }
+            if existing.as_ref().is_some_and(|x| {
+                crate::canonical::canonical_json(x) == crate::canonical::canonical_json(&next)
+            }) {
+                return Err(EngineError::invalid(
+                    tx!(
+                        "The investigation of site {} is already recorded as given.",
+                        site
+                    ),
+                    tx!("Change at least one value, or close the dialog."),
+                ));
+            }
+            e.insert("old".into(), existing.unwrap_or(Value::Null));
+            e.insert("new".into(), next);
+            e.insert("reason".into(), json!(reason));
+            e
+        }
         "revert" => {
             let reason = reason_of(&d["reason"])?;
             let seq = d["seq"].as_u64();
@@ -4166,6 +4273,38 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                     tx!("Revert the later change first, or set the reconciliation again."),
                 ));
             }
+            if action == "project.investigation" {
+                // A revert puts back what the entry replaced, so a later change of the same
+                // site's would be lost.
+                let site = if target["new"].is_null() {
+                    &target["old"]["site"]
+                } else {
+                    &target["new"]["site"]
+                };
+                let site = site.as_str().unwrap_or_default();
+                let current = p
+                    .investigations
+                    .iter()
+                    .find(|i| i["site"] == site)
+                    .cloned()
+                    .unwrap_or(Value::Null);
+                if crate::canonical::canonical_json(&current)
+                    != crate::canonical::canonical_json(&target["new"])
+                {
+                    return Err(EngineError::invalid(
+                        tx!(
+                            "A later change replaced the investigation of site {} as entry {} left it.",
+                            site,
+                            seq
+                        ),
+                        tx!("Revert the later change first, or record the investigation again."),
+                    ));
+                }
+                // Reverting the entry that removed an investigation records it again.
+                if target["new"].is_null() {
+                    require_investigation_room(p)?;
+                }
+            }
             if action == "project.technology" {
                 // A revert puts back what the entry replaced, so a later change of the same
                 // technology would be lost.
@@ -4202,6 +4341,7 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                 && action != "contract.set"
                 && action != "project.technology"
                 && action != "project.reconciliation"
+                && action != "project.investigation"
                 && !p.datasets.iter().any(|x| *dataset == x.id.as_str())
             {
                 return Err(EngineError::not_found(
@@ -5646,6 +5786,7 @@ pub fn recover_project(shared: &Arc<Shared>) -> Result<Value> {
                 contracts: Vec::new(),
                 technologies: crate::methane::defaults(),
                 reconciliation: Value::Null,
+                investigations: Vec::new(),
                 packs: PackSet::default(),
                 pack_texts: HashMap::new(),
                 reverted: HashSet::new(),
@@ -8259,6 +8400,7 @@ impl Reopen<'_> {
                 | "dataset.methane"
                 | "project.technology"
                 | "project.reconciliation"
+                | "project.investigation"
                 | "rulepack.install"
                 | "issue.assign"
                 | "dataset.signoff"
@@ -8673,6 +8815,7 @@ pub fn open_project(shared: &Arc<Shared>, msg: &Incoming, file: &Value) -> Resul
                 contracts: Vec::new(),
                 technologies: crate::methane::defaults(),
                 reconciliation: Value::Null,
+                investigations: Vec::new(),
                 packs: PackSet::default(),
                 pack_texts: HashMap::new(),
                 reverted: HashSet::new(),
