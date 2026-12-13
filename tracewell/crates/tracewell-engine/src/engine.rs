@@ -1041,7 +1041,7 @@ impl Engine {
     /// a valid shape, or the point of its coordinate columns, transformed to WGS 84 longitude and
     /// latitude when the stage's CRS is another. Returns the stage's row count and what the walk
     /// found before any row: the CRS, the source and whether it transforms, or why not.
-    fn walk_places(
+    pub(crate) fn walk_places(
         &self,
         q: &Value,
         visit: &mut dyn FnMut(i64, crate::json::J) -> Result<()>,
@@ -7005,6 +7005,47 @@ pub fn reconcile(shared: &Arc<Shared>) -> Result<Value> {
         finish_job(&shared, &job_id, outcome, &[], "");
     });
     Ok(json!({ "jobId": job, "kind": "reconcile" }))
+}
+
+/// Attributes the project's measurements that name no site to the sites, assets and sources its
+/// locations place, by position and wind, as a job (attribute, FR-MET-03, SAD decision D-38):
+/// read-only, for every role. The rows are read while the job holds the engine; they are
+/// attributed without it, so a cancel gets through. Result: Attribution. Protocol 0.33.
+pub fn attribute(shared: &Arc<Shared>) -> Result<Value> {
+    let mut engine = shared
+        .engine
+        .lock()
+        .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
+    if engine.project()?.attribution.is_null() {
+        return Err(crate::attribution::no_settings());
+    }
+    let (job, cancel) = engine.start_job("attribute");
+    drop(engine);
+    let shared = shared.clone();
+    let job_id = job.clone();
+    std::thread::spawn(move || {
+        let gathered = shared
+            .engine
+            .lock()
+            .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))
+            .and_then(|engine| crate::attribution::gather(&engine, &cancel));
+        let mut last: Option<Instant> = None;
+        let mut progress = |done: usize, total: usize| {
+            if last.is_some_and(|t| t.elapsed().as_millis() < 100) && done < total {
+                return;
+            }
+            last = Some(Instant::now());
+            let p = job_progress(&tx!("Attributing"), done as u64, Some(total as u64), "rows");
+            if let Ok(mut e) = shared.engine.lock() {
+                e.jobs
+                    .insert(job_id.clone(), json!({ "state": "running", "progress": p }));
+            }
+            shared.event(json!({ "type": "job.progress", "jobId": job_id, "progress": p }));
+        };
+        let outcome = gathered.and_then(|g| crate::attribution::run(g, &cancel, &mut progress));
+        finish_job(&shared, &job_id, outcome, &[], "");
+    });
+    Ok(json!({ "jobId": job, "kind": "attribute" }))
 }
 
 /// Sets who is working from now on (setProfile, FR-AUD-03): later entries are recorded as theirs,

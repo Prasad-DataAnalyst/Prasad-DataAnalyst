@@ -75,6 +75,7 @@ import {
   type PlacesWindow,
   type Reconciliation,
   type ReconciliationSiteRows,
+  type Attribution,
   type EngineError,
 } from '@tw/model';
 import { parsePolicy } from '@tw/rules';
@@ -4005,6 +4006,311 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
     }
   }, 120_000);
 
+  it('attributes measurements to the equipment upwind as the TypeScript engine does, to the bit', async () => {
+    const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
+    const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+    const both = async <T>(what: string, run: (e: EngineClient) => Promise<T>): Promise<[T, T]> => {
+      const [x, y] = [await settled(() => run(nat.client)), await settled(() => run(lite))];
+      expect(x, what).toEqual(y);
+      return [x as T, y as T];
+    };
+    const csv = (lines: string[]) => new TextEncoder().encode(`${lines.join('\n')}\n`);
+    const feature = (properties: Record<string, string | null>, geometry: unknown) => ({
+      type: 'Feature',
+      properties,
+      geometry,
+    });
+    const square = (lon: number, lat: number, h: number) => [
+      [lon - h, lat - h],
+      [lon + h, lat - h],
+      [lon + h, lat + h],
+      [lon - h, lat + h],
+      [lon - h, lat - h],
+    ];
+    const pads = {
+      type: 'FeatureCollection',
+      features: [
+        // A pad's boundary with a hole, a pipeline, two wells as one source, an unclosed ring.
+        feature(
+          { Site: 'West', Asset: 'Pad 3', Source: null },
+          {
+            type: 'Polygon',
+            coordinates: [square(-2.3, 57.2, 0.001), square(-2.3, 57.2, 0.0003)],
+          },
+        ),
+        feature(
+          { Site: 'West', Asset: 'Export line', Source: null },
+          {
+            type: 'LineString',
+            coordinates: [
+              [-2.3, 57.2015],
+              [-2.29, 57.2015],
+            ],
+          },
+        ),
+        feature(
+          { Site: 'West', Asset: 'Wells', Source: 'W1' },
+          {
+            type: 'MultiPoint',
+            coordinates: [
+              [-2.302, 57.198],
+              [-2.298, 57.198],
+            ],
+          },
+        ),
+        feature(
+          { Site: 'Delta', Asset: null, Source: null },
+          {
+            type: 'MultiPolygon',
+            coordinates: [[square(-2.25, 57.15, 0.0005)], [square(-2.24, 57.15, 0.0005).slice(0, 4)]],
+          },
+        ),
+        // Across the antimeridian: a platform and its flowline, as one collection.
+        feature(
+          { Site: 'Dateline', Asset: 'Platform', Source: null },
+          {
+            type: 'GeometryCollection',
+            geometries: [
+              { type: 'Point', coordinates: [179.9995, 0.0005] },
+              {
+                type: 'LineString',
+                coordinates: [
+                  [179.998, 0],
+                  [179.999, 0],
+                ],
+              },
+            ],
+          },
+        ),
+        // A trunk line across thirty degrees of latitude, checked for every measurement.
+        feature(
+          { Site: 'Trunk', Asset: null, Source: 'Trunk line' },
+          {
+            type: 'LineString',
+            coordinates: [
+              [10, 0],
+              [10, 30],
+            ],
+          },
+        ),
+        feature({ Site: 'Nowhere', Asset: null, Source: null }, null),
+        feature({ Site: null, Asset: 'Orphan', Source: null }, { type: 'Point', coordinates: [-2.3, 57.2] }),
+      ],
+    };
+    // Plumes over North and South: winds from every direction, some out of range, some rows with no
+    // position and some naming their site.
+    const plumes = ['Site,Latitude,Longitude,Wind from (deg),Rate (kg/h)'];
+    for (let i = 0; i < 1500; i++) {
+      const lat = 57.1 + (((i * 7919) % 1000) - 500) / 100_000;
+      const lon = -2.1 + (((i * 104_729) % 1000) - 500) / 50_000;
+      const site = i % 89 === 0 ? 'North' : '';
+      const position = i % 97 === 0 ? ',' : `${lat},${lon}`;
+      const wind = i % 13 === 0 ? '' : String((i * 37) % 365);
+      plumes.push(`${site},${position},${wind},1.0`);
+    }
+    const files: [string, Uint8Array][] = [
+      [
+        'equipment.csv',
+        csv([
+          'Site,Asset,Source,Latitude,Longitude',
+          'North,Compressor 1,K-101 seal,57.1012,-2.1',
+          'North,Compressor 1,K-101 vent,57.1013,-2.1004',
+          'North,Separator,,57.1009,-2.0995',
+          ' North ,Separator,V-201 PRV,57.1008,-2.0996',
+          'South,,,57.0985,-2.1',
+          'South,Wellpad 7,W7 pneumatic,57.0984,-2.1003',
+          ',,,57.1,-2.2',
+          'East,,,,',
+          // Equally near, so ordered by name: UTF-16 puts the surrogate pair first, UTF-8 would not.
+          'Ｕnit 7,,,57.1,-2.0975',
+          '𝔘nit 7,,,57.1,-2.0975',
+          'Caister,Tower,,52.6578,1.718',
+        ]),
+      ],
+      ['pads.geojson', new TextEncoder().encode(JSON.stringify(pads))],
+      [
+        'survey.csv',
+        csv([
+          'Site,Latitude,Longitude,Wind from,Rate (kg/h)',
+          ',57.1,-2.1,0,2.0',
+          ',57.1,-2.1,,1.0',
+          ',57.1,-2.1,90,1.0',
+          ',57.1,-2.1,180,1.0',
+          ',57.1,-2.1,-5,1.0',
+          ',57.1,-2.1,400,1.0',
+          ',57.1,-2.1,0.5,1.0',
+          ',57.2,-2.3,270,1.0',
+          ',57.2007,-2.3,0,1.0',
+          ',57.15,-2.2445,,1.0',
+          ',0,-179.9995,270,1.0',
+          ',15,10.001,90,1.0',
+          ',15,10.001,270,1.0',
+          ',89.9999,0,0,1.0',
+          ',-33.9,151.2,45,1.0',
+          ',,,0,1.0',
+          'North,57.1,-2.1,0,1.0',
+        ]),
+      ],
+      ['plumes.csv', csv(plumes)],
+      ['grid.csv', csv(['Site,Easting,Northing,Wind from', ',651409.903,313177.270,200', ',651500,313200,'])],
+      ['inventory.csv', csv(['Site,Source,Rate (kg/h)', 'North,K-101 seal,0.8'])],
+    ];
+    const role = (datasetId: string, r: unknown) =>
+      ({ kind: 'set_methane_role', datasetId, role: r, reason: 'From the GIS team' }) as Decision;
+    const none = {
+      asset: null,
+      source: null,
+      rate: null,
+      uncertainty: null,
+      time: null,
+      hours: null,
+      wind: null,
+      technology: null,
+    };
+    const attribute = async (e: EngineClient) => e.awaitJob<Attribution>(await e.attribute());
+    try {
+      for (const e of [nat.client, lite]) await e.newProject({ name: 'Methane', profile: { ...PROFILE } });
+      const ids: string[] = [];
+      for (const [name, bytes] of files) {
+        const [id] = await both(`import ${name}`, async (e) => {
+          const ds = await e.awaitJob<DatasetSummary>(await e.importFile({ kind: 'bytes', bytes, name }));
+          return ds.id;
+        });
+        ids.push(id);
+      }
+      const [equipment, padsId, survey, plumesId, grid, inventory] = ids as [
+        string,
+        string,
+        string,
+        string,
+        string,
+        string,
+      ];
+      const column = async (datasetId: string, name: string) =>
+        (await lite.getSchema(datasetId)).columns.find((c) => c.name === name)?.id ?? null;
+      await both('refuses: no settings', (e) => e.attribute());
+      const measurements = (site: string | null, wind: string | null) => ({
+        ...none,
+        kind: 'measurements',
+        site,
+        wind,
+        technology: 'aerial-lidar',
+      });
+      for (const [what, d] of [
+        ['equipment', role(equipment, { ...none, kind: 'locations', site: 'c0', asset: 'c1', source: 'c2' })],
+        [
+          'pads',
+          role(padsId, {
+            ...none,
+            kind: 'locations',
+            site: await column(padsId, 'Site'),
+            asset: await column(padsId, 'Asset'),
+            source: await column(padsId, 'Source'),
+          }),
+        ],
+        ['survey', role(survey, { ...measurements('c0', 'c3'), rate: 'c4' })],
+        ['plumes', role(plumesId, { ...measurements('c0', 'c3'), rate: 'c4' })],
+        ['grid', role(grid, measurements(null, 'c3'))],
+        ['inventory', role(inventory, { ...none, kind: 'inventory', site: 'c0', source: 'c1', rate: 'c2' })],
+        [
+          'settings',
+          {
+            kind: 'set_attribution',
+            settings: { radius: 2000, near: 30, windTolerance: 30 },
+            reason: 'The aerial survey of 2026',
+          },
+        ],
+      ] as const) {
+        await both(what, async (e) => (await e.decide(d as Decision)).map(content));
+      }
+      const [a] = await both('the attribution', attribute);
+      expect(a.places).toBe(15);
+      expect(a.datasets.map((d) => [d.name, d.kind, d.rows, d.places, d.noName, d.noPosition, d.problem])).toEqual([
+        ['equipment', 'locations', 11, 9, 1, 1, null],
+        ['pads', 'locations', 8, 6, 1, 1, null],
+        ['survey', 'measurements', 17, 0, 0, 1, null],
+        ['plumes', 'measurements', 1500, 0, 0, 15, null],
+        [
+          'grid',
+          'measurements',
+          2,
+          0,
+          0,
+          2,
+          'The coordinate reference system of the data is not known, so its rows cannot be placed on the map.',
+        ],
+      ]);
+      expect(a.rows.slice(0, 16).map((r) => [r.status, r.site, r.asset, r.source])).toEqual([
+        ['attributed', 'North', null, null],
+        ['ambiguous', null, null, null],
+        ['ambiguous', null, null, null],
+        ['attributed', 'South', null, null],
+        ['ambiguous', null, null, null],
+        ['ambiguous', null, null, null],
+        ['attributed', 'North', null, null],
+        ['attributed', 'West', 'Pad 3', null],
+        ['attributed', 'West', null, null],
+        ['attributed', 'Delta', null, null],
+        ['attributed', 'Dateline', 'Platform', null],
+        ['unattributed', null, null, null],
+        ['attributed', 'Trunk', null, 'Trunk line'],
+        ['unattributed', null, null, null],
+        ['unattributed', null, null, null],
+        ['not-placed', null, null, null],
+      ]);
+      // From the east, the two units are equally near and upwind: listed in UTF-16 order.
+      expect(a.rows[2]?.candidates.filter((c) => c.counted).map((c) => c.site)).toEqual(['𝔘nit 7', 'Ｕnit 7']);
+      expect(a.rows[7]?.candidates[0]).toMatchObject({ asset: 'Pad 3', wind: 'near' });
+      expect(a.rows[8]?.candidates[0]).toMatchObject({ asset: 'Pad 3', distance: 0, bearing: null });
+      expect(a.datasets[2]).toMatchObject({ named: 1, attributed: 8, ambiguous: 4, unattributed: 3, invalidWind: 2 });
+      expect(a.counts.rows).toBe(16 + 1500 - 17 + 2);
+      // A Reviewer may attribute; nothing is recorded.
+      await both('a reviewer', async (e) => {
+        await e.setProfile({ id: 'r1', name: 'Rhea', role: 'Reviewer' });
+        const again = await attribute(e);
+        await e.setProfile({ ...PROFILE });
+        return again;
+      });
+      // The grid's coordinates, once their system is known, are transformed and placed.
+      await both('the grid system', async (e) =>
+        (
+          await e.decide({
+            kind: 'override_detection',
+            datasetId: grid,
+            property: 'crs',
+            value: { code: 'EPSG:27700', source: 'user' },
+            reason: 'Grid stated by the survey contractor',
+          })
+        ).map(content),
+      );
+      // The survey's wind read as text no longer fits its role, which is left unread.
+      await both('the survey wind as text', async (e) =>
+        (
+          await e.decide({
+            kind: 'override_detection',
+            datasetId: survey,
+            columnId: 'c3',
+            property: 'type',
+            value: 'string',
+            reason: 'Directions are given as compass points',
+          })
+        ).map(content),
+      );
+      const [b] = await both('the attribution again', attribute);
+      expect(b.datasets[2]?.problem).toBe('Column Wind from holds string values; a wind direction is a number.');
+      expect(b.datasets[4]).toMatchObject({ noPosition: 0, problem: null });
+      // The tower lies east of the first point, 101° off a wind from 200°; the second gives no wind.
+      const caister = b.rows.filter((r) => r.datasetId === grid);
+      expect(caister.map((r) => [r.status, r.site, r.asset, r.candidates[0]?.wind])).toEqual([
+        ['unattributed', null, null, 'not-upwind'],
+        ['attributed', 'Caister', 'Tower', 'no-wind'],
+      ]);
+    } finally {
+      stopNative(nat);
+      lite.close();
+    }
+  }, 120_000);
+
   it('records, refuses, reverts and reopens investigations as the TypeScript engine does', async () => {
     const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
     const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
@@ -7595,6 +7901,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
             key: [],
           }),
         reconcile: (e) => e.reconcile(),
+        attribute: (e) => e.attribute(),
         exportData: (e) => e.exportData({ datasetId: 'd1', profile: 'csv' }),
         applyRecipe: (e) => e.applyRecipe('d1', file, 'Not a recipe.'),
         recoverProject: (e) => e.recoverProject(),

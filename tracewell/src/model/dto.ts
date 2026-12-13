@@ -336,7 +336,7 @@ export interface StepResult {
 
 export interface JobHandle {
   jobId: JobId;
-  kind: 'import' | 'check' | 'step' | 'export' | 'save' | 'open' | 'recipe' | 'compare' | 'reconcile';
+  kind: 'import' | 'check' | 'step' | 'export' | 'save' | 'open' | 'recipe' | 'compare' | 'reconcile' | 'attribute';
 }
 
 export interface JobProgress {

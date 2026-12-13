@@ -141,7 +141,14 @@ export {
   recordedInvestigation,
   recordedReconciliation,
 } from './reconciliation';
-export { MAX_ATTRIBUTION_RADIUS, MAX_WIND_TOLERANCE, attributionProblem, recordedAttribution } from './attribution';
+export {
+  MAX_ATTRIBUTED_ROWS,
+  MAX_ATTRIBUTION_RADIUS,
+  MAX_ROW_CANDIDATES,
+  MAX_WIND_TOLERANCE,
+  attributionProblem,
+  recordedAttribution,
+} from './attribution';
 
 export { schemas } from './schemas';
 

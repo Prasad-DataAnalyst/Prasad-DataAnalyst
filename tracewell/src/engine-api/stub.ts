@@ -425,6 +425,16 @@ class StubEngine implements EngineImpl {
     );
   }
 
+  /** Nor does it attribute measurements. */
+  async attribute(): Promise<JobHandle> {
+    this.notWhilePaused();
+    throw new EngineError(
+      'INVALID_INPUT',
+      tx`The stub engine does not attribute methane measurements.`,
+      tx`Use the Lite or the desktop engine to attribute measurements to equipment.`,
+    );
+  }
+
   /** Nor does it read a site's rows. */
   async getReconciliationSite(_site: string): Promise<ReconciliationSiteRows> {
     throw new EngineError(

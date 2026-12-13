@@ -154,6 +154,7 @@ import { seriesWindow } from './series';
 import { emptyProject, type DatasetState, type ProjectState } from './state';
 import { methaneHierarchyOf } from './methane';
 import { noSettingsError, reconcile, reconciliationSite } from './reconcile';
+import { attribute, noAttributionSettingsError } from './attribution';
 import { joinSource, outputView, viewFor, workingView } from './views';
 import { columnStats, invalid, requireBox, requireCount, requireStage, rowWindow } from './windows';
 
@@ -1049,6 +1050,25 @@ export class LocalEngine implements EngineImpl {
           // A pause point lets a cancel through, at the cost of a task: every few sites.
           if (done % RECONCILE_YIELD === 0) await ctx.pausePoint();
           else ctx.checkCancelled();
+        }),
+      ),
+    );
+  }
+
+  /**
+   * Attributes the project's measurements that name no site to the sites, assets and sources its
+   * locations place, by position and wind, as its settings say (FR-MET-03, SAD decision D-38), as
+   * a job that records nothing, for every role.
+   */
+  async attribute(): Promise<JobHandle> {
+    this.notWhilePaused();
+    if (this.project().attribution === null) throw noAttributionSettingsError();
+    return this.jobs.start('attribute', (ctx) =>
+      this.exclusive(async () =>
+        attribute(this.project(), async (done, total) => {
+          ctx.progress({ ...phaseFields(tx`Attributing`), done, total, unit: 'rows' });
+          // A pause point lets a cancel through, at the cost of a task: every block of rows.
+          await ctx.pausePoint();
         }),
       ),
     );

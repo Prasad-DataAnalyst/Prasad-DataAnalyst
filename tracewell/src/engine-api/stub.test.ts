@@ -201,6 +201,12 @@ const SHAPES: Record<keyof EngineApi, (c: EngineClient) => Promise<void>> = {
       message: 'The stub engine does not reconcile methane data.',
     });
   },
+  attribute: async (c) => {
+    await expect(c.attribute()).rejects.toMatchObject({
+      code: 'INVALID_INPUT',
+      message: 'The stub engine does not attribute methane measurements.',
+    });
+  },
   getReconciliationSite: async (c) => {
     await expect(c.getReconciliationSite('North')).rejects.toMatchObject({
       code: 'INVALID_INPUT',

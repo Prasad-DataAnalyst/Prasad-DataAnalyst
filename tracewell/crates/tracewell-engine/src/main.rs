@@ -334,6 +334,9 @@ fn call(shared: &Arc<Shared>, msg: &Incoming, method: &str, params: &[Value]) ->
     if method == "reconcile" {
         return engine::reconcile(shared);
     }
+    if method == "attribute" {
+        return engine::attribute(shared);
+    }
     if method == "setProfile" {
         return engine::set_profile(shared, param(params, 0));
     }

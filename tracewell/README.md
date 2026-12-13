@@ -196,6 +196,15 @@ which it counts whatever the wind, and how far either side of the direction the 
 farther candidate may lie. The settings are saved in the project with a reason; a new project is
 offered 200 m, 50 m and 45°.
 
+With them, each such measurement is attributed by its position. Every site, asset or source that a
+locations dataset places within the radius is a candidate, measured to its nearest point: a point, a
+pipeline's nearest stretch, or 0 m inside a pad's boundary. A candidate counts within the near
+distance whatever the wind, and beyond it when it lies upwind, within the tolerance of the direction
+the wind blew from, or when the row gives no wind. A measurement whose counted candidates are all at
+one site is attributed to that site, and to the asset or source they share; one whose counted
+candidates are at two or more sites is flagged as ambiguous, never given to the nearest. Attributing
+records nothing, and both engines give the same answer to the bit.
+
 Data › Recipes… saves a dataset's checks, steps and export profile as a `.twr` recipe, which holds no
 data and can be shared. Run it on next month's file and the issues register shows only what is new
 or changed since the recipe was saved.

@@ -64,7 +64,7 @@ import type {
 } from '@tw/model';
 
 /** Semantic version of this protocol; a major mismatch between UI and engine is refused (SAD section 4.2). */
-export const PROTOCOL_VERSION = '0.32.0';
+export const PROTOCOL_VERSION = '0.33.0';
 
 /** What an engine is and can do; the UI adapts to the capabilities rather than assuming them. */
 export interface EngineInfo {
@@ -142,6 +142,13 @@ export interface EngineApi {
    * site no row names has none. Protocol 0.30.
    */
   getReconciliationSite(site: string): Promise<ReconciliationSiteRows>;
+  /**
+   * Attributes the project's measurements that name no site to the sites, assets and sources its
+   * locations datasets place, by position and the direction the wind blew from, as its attribution
+   * settings say (FR-MET-03, SAD decision D-38); nothing is recorded. Result: Attribution.
+   * Protocol 0.33.
+   */
+  attribute(): Promise<JobHandle>;
   /**
    * The `set_technology` decision and `ProjectSummary.methane`, the methane technology library, are
    * protocol 0.25; the `set_methane_role` decision and `DatasetSummary.methaneRole` 0.26; a role's
@@ -291,6 +298,7 @@ export const ENGINE_METHODS = [
   'getMethaneHierarchy',
   'reconcile',
   'getReconciliationSite',
+  'attribute',
   'decide',
   'installRulePack',
   'listAudit',
@@ -344,6 +352,7 @@ export const HELD_WHILE_PAUSED = [
   'removeStep',
   'compareDatasets',
   'reconcile',
+  'attribute',
   'exportData',
   'applyRecipe',
   'recoverProject',

@@ -176,6 +176,10 @@ export class EngineClient implements EngineApi {
     return this.invoke('getReconciliationSite', site);
   }
 
+  attribute(): Promise<JobHandle> {
+    return this.invoke('attribute');
+  }
+
   decide(d: Decision): Promise<AuditEntry[]> {
     return this.invoke('decide', d);
   }

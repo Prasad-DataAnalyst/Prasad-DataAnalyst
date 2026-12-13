@@ -22,3 +22,5 @@ export { esriWkt, ogcWkt } from './crs/wkt';
 export { MERCATOR_MAX_LATITUDE, mercatorCell } from './crs/tiles';
 // The logarithm and exponential both engines compute to the same bits, for the methane draws.
 export { exp as exactExp, log as exactLog, log1p as exactLog1p } from './crs/exact';
+// The sine, cosine and arctangent both engines compute to the same bits, for methane attribution.
+export { PI as EXACT_PI, atan2 as exactAtan2, cos as exactCos, sin as exactSin } from './crs/exact';

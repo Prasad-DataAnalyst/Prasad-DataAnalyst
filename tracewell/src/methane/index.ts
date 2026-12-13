@@ -1,4 +1,16 @@
 // Public entry point of the methane module (R1, SAD decision D-34), imported as '@tw/methane'.
+export type { Candidate, LonLat, Nearest, Part, Place, Plane, RowAttribution } from './attribution';
+export {
+  PlaceIndex,
+  angleBetween,
+  attributeAt,
+  bearingOf,
+  boxOfParts,
+  nearestOf,
+  partsOf,
+  planeAt,
+  windDirection,
+} from './attribution';
 export { LIBRARY_BASIS, TECHNOLOGY_LIBRARY, defaultTechnologies } from './library';
 export type { RoleRows, RowNames } from './hierarchy';
 export { foldedName, methaneHierarchy, nameOf } from './hierarchy';

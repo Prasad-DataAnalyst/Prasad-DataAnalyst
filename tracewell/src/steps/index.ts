@@ -4,7 +4,8 @@
 
 export type { CompiledPredicate } from './predicate';
 export { compilePredicate, describePredicate } from './predicate';
-export { densityOf, placesOf } from './places';
+export type { Placing } from './places';
+export { densityOf, placesOf, pointOf, walkPlaces } from './places';
 export { requireNothingAfterResample } from './resample';
 export { calculatedColumnId, calculationColumns, mapCalculation } from './calculate';
 export type { JoinSource, JoinTable } from './join';

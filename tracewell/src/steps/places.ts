@@ -77,7 +77,7 @@ type Density = Omit<DensityGrid, 'datasetId' | 'stage' | 'level'>;
 type Box = [number, number, number, number];
 
 /** What the walk over a view's places found before any row: the CRS, the source, or why not. */
-interface Placing {
+export interface Placing {
   crs: string | null;
   source: PlacesWindow['source'];
   transformed: boolean;
@@ -89,7 +89,7 @@ interface Placing {
  * on: its geometry of a valid shape, or the point of its coordinate columns, transformed from the
  * view's CRS when it is another.
  */
-function walkPlaces(view: View, visit: (rowId: number, g: Geometry) => void): Placing {
+export function walkPlaces(view: View, visit: (rowId: number, g: Geometry) => void): Placing {
   const code = view.schema.crs?.value.code;
   const crs = code === undefined || code === 'unknown' ? null : code;
   const nothing = (unplaced: Unplaced): Placing => ({ crs, source: null, transformed: false, unplaced });
@@ -174,7 +174,7 @@ function boxOf(g: Geometry): Box | null {
 }
 
 /** A row's point for the density view: a point's position, or the centre of the geometry's box. */
-function pointOf(g: Geometry): [number, number] | null {
+export function pointOf(g: Geometry): [number, number] | null {
   if (g.type === 'Point') {
     const [x, y] = g.coordinates;
     return typeof x === 'number' && typeof y === 'number' ? [x, y] : null;

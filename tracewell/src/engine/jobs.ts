@@ -57,6 +57,7 @@ const CANCELLED: Readonly<Record<JobKind, Msg>> = {
   recipe: tx`The recipe run was cancelled.`,
   compare: tx`The comparison was cancelled.`,
   reconcile: tx`The reconciliation was cancelled.`,
+  attribute: tx`The attribution was cancelled.`,
 };
 
 export function cancelledError(kind: JobKind): EngineError {
