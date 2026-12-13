@@ -298,6 +298,28 @@ test('WCAG 2.2 AA: every view, dialog and menu, in the light theme', async ({ ap
   await expect(investigation).toBeHidden();
   await expect(page.getByTestId('tw-reconcile-investigations')).toBeVisible();
   await expectConformant(page, 'reconciliation: the investigations');
+  // Plumes that name no site, attributed to the wells, for Methane › Attribute with a result.
+  await app.importText(
+    'plumes.csv',
+    'Rate (kg/h),Detected at,Wind direction,Latitude,Longitude\n4,2026-03-02T10:00:00Z,0,57.4820,1.7354\n2,2026-03-02T10:05:00Z,,57.6,1.9',
+  );
+  await menu(page, 'Methane', 'Dataset role…');
+  await role.getByTestId('tw-methane-role-kind').selectOption('measurements');
+  await role.getByTestId('tw-methane-role-technology').selectOption('aerial-lidar');
+  await role.getByTestId('tw-dialog-apply').click();
+  await app.giveReason('Aerial plumes');
+  await expect(role).toBeHidden();
+  await menu(page, 'Methane', 'Attribution settings…');
+  const attribution = page.getByTestId('tw-attribution-dialog');
+  await attribution.getByTestId('tw-dialog-apply').click();
+  await app.giveReason('The usual settings');
+  await expect(attribution).toBeHidden();
+  await menu(page, 'Methane', 'Attribute');
+  await expect(page.getByTestId('tw-attribute-map')).toHaveAttribute('data-ready', 'true', { timeout: 30_000 });
+  await expectConformant(page, 'attribution with a result');
+  await page.getByTestId('tw-attribute-rows').locator('tbody tr').first().getByRole('button').click();
+  await expect(page.getByTestId('tw-attribute-candidates')).toBeVisible();
+  await expectConformant(page, 'attribution: the candidates of a measurement');
 });
 
 test('WCAG 2.2 AA: a right-to-left language, the frame mirrored', async ({ app, page }) => {

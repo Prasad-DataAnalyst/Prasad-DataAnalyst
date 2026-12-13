@@ -1067,6 +1067,99 @@
   align-items: baseline;
   gap: 0 6px;
 }
+/* Attribution (FR-MET-03, decision D-38): the map at a height of its own among the view's parts,
+   its legend above it. What became of a measurement is a status: its colour is a status colour, and
+   its shape says it too, as the map draws it: a disc, a ring, a ring round a dot. */
+.tw-attribute-view > section,
+.tw-attribute-view > p {
+  padding: 0 var(--tw-pad);
+}
+.tw-attribute-view td.tw-num,
+.tw-attribute-view tbody th .tw-link {
+  white-space: nowrap;
+}
+.tw-attribute-canvas {
+  position: relative;
+  height: clamp(240px, 45vh, 520px);
+  border: 1px solid var(--tw-border);
+}
+.tw-attribute-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+.tw-attribute-legend li,
+.tw-attribute-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.tw-attribute-status {
+  white-space: nowrap;
+}
+.tw-attribute-legend svg,
+.tw-attribute-status svg {
+  flex: none;
+  overflow: visible;
+}
+.tw-attribute-mark circle {
+  fill: none;
+}
+.tw-attribute-mark[data-status='attributed'] circle {
+  fill: var(--tw-ok);
+}
+.tw-attribute-mark[data-status='ambiguous'] circle {
+  stroke: var(--tw-warn);
+  stroke-width: 2.5;
+}
+.tw-attribute-mark[data-status='unattributed'] circle {
+  stroke: var(--tw-error);
+  stroke-width: 2;
+}
+.tw-attribute-mark[data-status='unattributed'] .tw-attribute-mark-dot {
+  fill: var(--tw-error);
+  stroke: none;
+}
+.tw-attribute-equipment rect {
+  fill: var(--tw-accent);
+}
+.tw-attribute-link line {
+  stroke: var(--tw-text);
+  stroke-width: 1.5;
+}
+.tw-attribute-link[data-counted='false'] line {
+  stroke: var(--tw-text-muted);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+.tw-attribute-upwind path {
+  fill: var(--tw-accent);
+  fill-opacity: 0.18;
+  stroke: var(--tw-accent);
+  stroke-width: 1;
+}
+/* The status filter wraps rather than widen the view (WCAG 2.2 1.4.10). */
+.tw-attribute-view .tw-segmented {
+  flex-wrap: wrap;
+  margin: 0 0 6px;
+}
+.tw-attribute-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tw-gap);
+  margin: 6px 0;
+}
+.tw-attribute-became {
+  min-width: 16em;
+}
+.tw-attribute-problem {
+  display: block;
+}
 .tw-hierarchy-conflicts {
   margin: 4px 0 12px;
   padding-inline-start: 22px;

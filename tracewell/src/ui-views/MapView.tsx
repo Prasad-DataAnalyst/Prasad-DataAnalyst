@@ -83,7 +83,8 @@ function PlacesMap(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX
       (m) => {
         if (!live || container.current === null) return;
         lib.current = m;
-        const style = getComputedStyle(document.documentElement);
+        // The theme's tokens are set on the workbench, not the document, so they are read where the map is.
+        const style = getComputedStyle(container.current);
         made = m.createMap(
           container.current,
           themeColours((n) => style.getPropertyValue(n)),

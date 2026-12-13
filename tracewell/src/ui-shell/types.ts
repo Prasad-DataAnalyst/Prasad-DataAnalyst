@@ -15,7 +15,8 @@ export type CentreTabKind =
   | 'chart'
   | 'compare'
   | 'hierarchy'
-  | 'reconciliation';
+  | 'reconciliation'
+  | 'attribution';
 
 export interface CentreTab {
   id: string;

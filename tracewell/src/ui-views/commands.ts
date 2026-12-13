@@ -5,6 +5,7 @@
 import type { AuditEntry, DatasetId, DatasetSummary, ProjectOpenReport, SaveResult } from '@tw/model';
 import { activeDataset, msg, roleOf, t, type Command, type CommandContext, type WorkbenchState } from '@tw/ui-shell';
 import { canRedo, heldRedo, newestSeq, redoAction } from './redo';
+import { startAttribute } from './AttributionView';
 import { startReconcile } from './ReconciliationView';
 import { addPendingImport, openDialog, views } from './store';
 
@@ -186,7 +187,7 @@ export function defaultCommands(): Command[] {
       },
     },
 
-    // Methane (R1, FR-MET-01, FR-MET-02, FR-MET-04)
+    // Methane (R1, FR-MET-01 to FR-MET-04)
     {
       id: 'methane.technologies',
       label: msg('Technology library…'),
@@ -233,6 +234,16 @@ export function defaultCommands(): Command[] {
       run: async (ctx) => {
         ctx.store.openTab({ id: 'reconciliation', kind: 'reconciliation', title: t('Reconciliation') });
         if (ctx.store.project?.methane.reconciliation != null) await startReconcile(ctx.engine, t);
+      },
+    },
+    {
+      id: 'methane.attribute',
+      label: msg('Attribute'),
+      menu: 'methane',
+      enabled: hasProject,
+      run: async (ctx) => {
+        ctx.store.openTab({ id: 'attribution', kind: 'attribution', title: t('Attribution') });
+        if (ctx.store.project?.methane.attribution != null) await startAttribute(ctx.engine, t);
       },
     },
 

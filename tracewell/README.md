@@ -196,14 +196,22 @@ which it counts whatever the wind, and how far either side of the direction the 
 farther candidate may lie. The settings are saved in the project with a reason; a new project is
 offered 200 m, 50 m and 45°.
 
-With them, each such measurement is attributed by its position. Every site, asset or source that a
-locations dataset places within the radius is a candidate, measured to its nearest point: a point, a
-pipeline's nearest stretch, or 0 m inside a pad's boundary. A candidate counts within the near
-distance whatever the wind, and beyond it when it lies upwind, within the tolerance of the direction
-the wind blew from, or when the row gives no wind. A measurement whose counted candidates are all at
-one site is attributed to that site, and to the asset or source they share; one whose counted
-candidates are at two or more sites is flagged as ambiguous, never given to the nearest. Attributing
-records nothing, and both engines give the same answer to the bit.
+With them, Methane › Attribute attributes each such measurement by its position. Every site, asset
+or source that a locations dataset places within the radius is a candidate, measured to its nearest
+point: a point, a pipeline's nearest stretch, or 0 m inside a pad's boundary. A candidate counts
+within the near distance whatever the wind, and beyond it when it lies upwind, within the tolerance
+of the direction the wind blew from, or when the row gives no wind. A measurement whose counted
+candidates are all at one site is attributed to that site, and to the asset or source they share;
+one whose counted candidates are at two or more sites is flagged as ambiguous, never given to the
+nearest. Attributing records nothing, so every profile may, and both engines give the same answer to
+the bit.
+
+The Attribution tab draws the equipment and the measurements on a map, each measurement marked by
+what became of it, with a line to each candidate: solid when it counts, dashed when the wind rules it
+out. The list below it holds the same measurements by status, a hundred at a time. Pick one, on the
+map or in the list, to see its candidates: how far each is, its bearing, how far it lies off the wind
+and whether it counts, while the map draws the radius, the near distance and the sector upwind of
+it. A later change to the project is marked until it is attributed again.
 
 Data › Recipes… saves a dataset's checks, steps and export profile as a `.twr` recipe, which holds no
 data and can be shared. Run it on next month's file and the issues register shows only what is new

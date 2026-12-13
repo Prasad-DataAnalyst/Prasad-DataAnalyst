@@ -1,9 +1,10 @@
 /**
- * The map itself, with MapLibre GL JS, loaded only when a map tab opens: a stage's places drawn
+ * The maps themselves, with MapLibre GL JS, loaded only when a map opens: a stage's places drawn
  * over a basemap read from a local PMTiles file, or over a graticule when there is none, with the
- * selected row marked and a box drawn to filter by. MapLibre's worker is a file of the application's
- * own origin, as the Content Security Policy requires, and basemap tiles are read from the chosen
- * file through the pmtiles protocol: nothing is fetched from a network (NFR-07).
+ * selected row marked and a box drawn to filter by; and an attribution's measurements, equipment
+ * and candidates over the same basemap. MapLibre's worker is a file of the application's own
+ * origin, as the Content Security Policy requires, and basemap tiles are read from the chosen file
+ * through the pmtiles protocol: nothing is fetched from a network (NFR-07).
  */
 import {
   AttributionControl,
@@ -22,6 +23,15 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { FileSource, PMTiles, Protocol } from 'pmtiles';
 import type { DensityGrid, PlacesWindow, RowId } from '@tw/model';
+import {
+  squareIcon,
+  type AttributionColours,
+  type Collection,
+  type EquipmentFeature,
+  type LinkFeature,
+  type MeasurementFeature,
+  type PickedFeature,
+} from './attribution-map';
 import {
   basemapLayers,
   boundsOf,
@@ -93,13 +103,9 @@ function basemapSource(c: NonNullable<typeof current>): SourceSpecification {
   return c.info.kind === 'raster' ? { type: 'raster', url: c.url, tileSize: 256 } : { type: 'vector', url: c.url };
 }
 
-function styleOf(colours: MapColours): StyleSpecification {
-  const sources: StyleSpecification['sources'] = {
-    graticule: { type: 'geojson', data: graticule() },
-    places: { type: 'geojson', data: EMPTY },
-    density: { type: 'geojson', data: EMPTY },
-    area: { type: 'geojson', data: EMPTY },
-  };
+/** The background, the basemap chosen in this session and the graticule, under what a map draws. */
+function baseStyle(colours: MapColours): { sources: StyleSpecification['sources']; layers: LayerSpecification[] } {
+  const sources: StyleSpecification['sources'] = { graticule: { type: 'geojson', data: graticule() } };
   const layers: LayerSpecification[] = [
     { id: 'background', type: 'background', paint: { 'background-color': colours.background } },
   ];
@@ -107,13 +113,21 @@ function styleOf(colours: MapColours): StyleSpecification {
     sources['basemap'] = basemapSource(current);
     layers.push(...(basemapLayers(current.info.kind, current.info.layers, colours) as LayerSpecification[]));
   }
+  layers.push({
+    id: 'graticule',
+    type: 'line',
+    source: 'graticule',
+    paint: { 'line-color': colours.lines, 'line-width': 0.5, 'line-opacity': current === null ? 0.9 : 0.4 },
+  });
+  return { sources, layers };
+}
+
+function styleOf(colours: MapColours): StyleSpecification {
+  const { sources, layers } = baseStyle(colours);
+  sources['places'] = { type: 'geojson', data: EMPTY };
+  sources['density'] = { type: 'geojson', data: EMPTY };
+  sources['area'] = { type: 'geojson', data: EMPTY };
   layers.push(
-    {
-      id: 'graticule',
-      type: 'line',
-      source: 'graticule',
-      paint: { 'line-color': colours.lines, 'line-width': 0.5, 'line-opacity': current === null ? 0.9 : 0.4 },
-    },
     {
       id: 'density-fill',
       type: 'fill',
@@ -218,10 +232,18 @@ export interface MapController {
   destroy(): void;
 }
 
-export function createMap(container: HTMLElement, colours: MapColours, events: MapEvents): MapController {
+/**
+ * A map with the controls every map has: zoom buttons, a scale and the basemap's credit. `credit`
+ * shows the credit of the basemap chosen since, and `refreshBasemap` draws that basemap.
+ */
+function newMap(
+  container: HTMLElement,
+  style: StyleSpecification,
+  colours: MapColours,
+): { map: MapLibre; refreshBasemap: () => void } {
   const map = new MapLibre({
     container,
-    style: styleOf(colours),
+    style,
     center: [0, 20],
     zoom: 1,
     attributionControl: false,
@@ -242,6 +264,22 @@ export function createMap(container: HTMLElement, colours: MapColours, events: M
     }
   };
   credit();
+  const refreshBasemap = () => {
+    for (const layer of map.getStyle().layers.filter((l) => l.id.startsWith('basemap-'))) map.removeLayer(layer.id);
+    if (map.getSource('basemap') !== undefined) map.removeSource('basemap');
+    if (current === null) return;
+    map.addSource('basemap', basemapSource(current));
+    for (const layer of basemapLayers(current.info.kind, current.info.layers, colours)) {
+      map.addLayer(layer as LayerSpecification, 'graticule');
+    }
+    map.setPaintProperty('graticule', 'line-opacity', 0.4);
+    credit();
+  };
+  return { map, refreshBasemap };
+}
+
+export function createMap(container: HTMLElement, colours: MapColours, events: MapEvents): MapController {
+  const { map, refreshBasemap } = newMap(container, styleOf(colours), colours);
 
   let loaded = false;
   let pending: { places: PlacesWindow | null; fit: boolean } | null = null;
@@ -377,19 +415,282 @@ export function createMap(container: HTMLElement, colours: MapColours, events: M
       void areaSource()?.setData(EMPTY as never);
     },
     refreshBasemap() {
-      const apply = () => {
-        for (const layer of map.getStyle().layers.filter((l) => l.id.startsWith('basemap-'))) map.removeLayer(layer.id);
-        if (map.getSource('basemap') !== undefined) map.removeSource('basemap');
-        if (current === null) return;
-        map.addSource('basemap', basemapSource(current));
-        for (const layer of basemapLayers(current.info.kind, current.info.layers, colours)) {
-          map.addLayer(layer as LayerSpecification, 'graticule');
+      if (loaded) refreshBasemap();
+      else void map.once('load', refreshBasemap);
+    },
+    destroy() {
+      map.remove();
+    },
+  };
+}
+
+/** What the Attribution view's map draws (FR-MET-03, decision D-38). */
+export interface AttributionMapData {
+  measurements: Collection<MeasurementFeature>;
+  links: Collection<LinkFeature>;
+  equipment: Collection<EquipmentFeature>;
+}
+
+export interface AttributionMapEvents {
+  /** A measurement was clicked; its key is `datasetId:rowId`. */
+  pick(key: string): void;
+  /** What was set last is drawn. */
+  drawn(): void;
+}
+
+export interface AttributionMapController {
+  /** Draws the measurements, the lines to their candidates and the equipment; moves to `fit` when given. */
+  setData(d: AttributionMapData, fit: LonLatBox | null): void;
+  /**
+   * Marks the picked measurement, or none, with its lines, its circles and the sector upwind of it,
+   * and moves to `box` when given.
+   */
+  setPicked(key: string | null, around: Collection<PickedFeature>, box: LonLatBox | null): void;
+  /** Draws the basemap chosen since the map was made. */
+  refreshBasemap(): void;
+  destroy(): void;
+}
+
+const MEASURE_LAYERS = ['measure-attributed', 'measure-ambiguous', 'measure-unattributed'];
+/** No measurement's key, which every one has a colon in. */
+const NO_KEY = '';
+const EQUIPMENT_ICON = 'tw-equipment';
+
+const pickedFilter = (counted: boolean, key: string) =>
+  ['all', ['==', ['get', 'counted'], counted], ['==', ['get', 'key'], key]] as never;
+
+const PICKED_MARKS = ['picked-attributed', 'picked-ambiguous', 'picked-unattributed', 'picked-unattributed-dot'];
+
+/** A measurement of a status, and with a key, only the measurement of that key. */
+function statusFilter(status: string, key: string | null): never {
+  const of = ['==', ['get', 'status'], status];
+  return (key === null ? of : ['all', of, ['==', ['get', 'key'], key]]) as never;
+}
+
+/** The marks of the measurements by status, or with a key, of the one measurement of that key. */
+function measureLayers(
+  prefix: string,
+  colours: MapColours,
+  marks: AttributionColours,
+  key: string | null,
+): LayerSpecification[] {
+  return [
+    {
+      id: `${prefix}-attributed`,
+      type: 'circle',
+      source: 'measurements',
+      filter: statusFilter('attributed', key),
+      paint: {
+        'circle-color': marks.attributed,
+        'circle-radius': 5,
+        'circle-stroke-color': colours.background,
+        'circle-stroke-width': 1.5,
+      },
+    },
+    {
+      id: `${prefix}-ambiguous`,
+      type: 'circle',
+      source: 'measurements',
+      filter: statusFilter('ambiguous', key),
+      paint: {
+        'circle-color': colours.background,
+        'circle-radius': 4.5,
+        'circle-stroke-color': marks.ambiguous,
+        'circle-stroke-width': 2.5,
+      },
+    },
+    {
+      id: `${prefix}-unattributed`,
+      type: 'circle',
+      source: 'measurements',
+      filter: statusFilter('unattributed', key),
+      paint: {
+        'circle-color': colours.background,
+        'circle-radius': 5,
+        'circle-stroke-color': marks.unattributed,
+        'circle-stroke-width': 2,
+      },
+    },
+    {
+      id: `${prefix}-unattributed-dot`,
+      type: 'circle',
+      source: 'measurements',
+      filter: statusFilter('unattributed', key),
+      paint: { 'circle-color': marks.unattributed, 'circle-radius': 2 },
+    },
+  ];
+}
+
+function attributionStyle(colours: MapColours, marks: AttributionColours): StyleSpecification {
+  const { sources, layers } = baseStyle(colours);
+  for (const name of ['equipment', 'picked', 'links', 'measurements']) sources[name] = { type: 'geojson', data: EMPTY };
+  layers.push(
+    {
+      id: 'equipment-fill',
+      type: 'fill',
+      source: 'equipment',
+      filter: isType('Polygon', 'MultiPolygon') as never,
+      paint: { 'fill-color': marks.equipment, 'fill-opacity': 0.15 },
+    },
+    {
+      id: 'equipment-line',
+      type: 'line',
+      source: 'equipment',
+      filter: isType('LineString', 'MultiLineString', 'Polygon', 'MultiPolygon') as never,
+      paint: { 'line-color': marks.equipment, 'line-width': 1.5 },
+    },
+    {
+      id: 'upwind-fill',
+      type: 'fill',
+      source: 'picked',
+      filter: ['==', ['get', 'part'], 'upwind'],
+      paint: { 'fill-color': marks.upwind, 'fill-opacity': 0.12 },
+    },
+    {
+      id: 'upwind-line',
+      type: 'line',
+      source: 'picked',
+      filter: ['==', ['get', 'part'], 'upwind'],
+      paint: { 'line-color': marks.upwind, 'line-width': 1 },
+    },
+    {
+      id: 'picked-circles',
+      type: 'line',
+      source: 'picked',
+      filter: ['in', ['get', 'part'], ['literal', ['radius', 'near']]] as never,
+      paint: { 'line-color': marks.ruledOut, 'line-width': 1, 'line-dasharray': [4, 3] },
+    },
+    {
+      id: 'links-ruled-out',
+      type: 'line',
+      source: 'links',
+      filter: ['==', ['get', 'counted'], false],
+      paint: { 'line-color': marks.ruledOut, 'line-width': 1, 'line-dasharray': [2, 2] },
+    },
+    {
+      id: 'links-counted',
+      type: 'line',
+      source: 'links',
+      filter: ['==', ['get', 'counted'], true],
+      paint: { 'line-color': marks.counted, 'line-width': 1.25 },
+    },
+    {
+      id: 'links-picked-ruled-out',
+      type: 'line',
+      source: 'links',
+      filter: pickedFilter(false, NO_KEY),
+      paint: { 'line-color': marks.ruledOut, 'line-width': 2.5, 'line-dasharray': [2, 1.5] },
+    },
+    {
+      id: 'links-picked-counted',
+      type: 'line',
+      source: 'links',
+      filter: pickedFilter(true, NO_KEY),
+      paint: { 'line-color': marks.counted, 'line-width': 3 },
+    },
+    {
+      id: 'equipment-point',
+      type: 'symbol',
+      source: 'equipment',
+      filter: isType('Point', 'MultiPoint') as never,
+      layout: { 'icon-image': EQUIPMENT_ICON, 'icon-allow-overlap': true, 'icon-ignore-placement': true },
+    },
+    // What became of a measurement is told by its shape as well as its colour (WCAG 2.2 1.4.1): a
+    // disc when attributed, a ring when ambiguous, a ring round a dot when unattributed. The picked
+    // one is drawn again on top, so another at the same point does not hide it.
+    ...measureLayers('measure', colours, marks, null),
+    ...measureLayers('picked', colours, marks, NO_KEY),
+    {
+      id: 'measure-picked',
+      type: 'circle',
+      source: 'measurements',
+      filter: ['==', ['get', 'key'], NO_KEY],
+      paint: {
+        'circle-opacity': 0,
+        'circle-radius': 10,
+        'circle-stroke-color': marks.counted,
+        'circle-stroke-width': 2,
+      },
+    },
+  );
+  return { version: 8, sources, layers };
+}
+
+export function createAttributionMap(
+  container: HTMLElement,
+  colours: MapColours,
+  marks: AttributionColours,
+  events: AttributionMapEvents,
+): AttributionMapController {
+  const { map, refreshBasemap } = newMap(container, attributionStyle(colours, marks), colours);
+  // A point of equipment is a square, drawn at twice its size for sharp screens.
+  map.on('styleimagemissing', (e) => {
+    if (e.id === EQUIPMENT_ICON && !map.hasImage(EQUIPMENT_ICON)) {
+      map.addImage(EQUIPMENT_ICON, squareIcon(20, 3, marks.equipment, colours.background), { pixelRatio: 2 });
+    }
+  });
+  let loaded = false;
+  /** What waits for the map to load, applied in the order it was asked for. */
+  const waiting: (() => void)[] = [];
+  const whenLoaded = (apply: () => void) => {
+    if (loaded) apply();
+    else waiting.push(apply);
+  };
+  map.on('load', () => {
+    loaded = true;
+    for (const apply of waiting.splice(0)) apply();
+  });
+  const source = (name: string) => map.getSource(name) as GeoJSONSource | undefined;
+  const fitTo = (box: LonLatBox, maxZoom: number) =>
+    map.fitBounds(
+      [
+        [box[0], box[1]],
+        [box[2], box[3]],
+      ],
+      { padding: 40, maxZoom, duration: 0 },
+    );
+  const hits = (e: MapMouseEvent) =>
+    map.queryRenderedFeatures(
+      [
+        [e.point.x - 4, e.point.y - 4],
+        [e.point.x + 4, e.point.y + 4],
+      ],
+      { layers: MEASURE_LAYERS },
+    );
+  map.on('click', (e) => {
+    const key = hits(e)[0]?.properties['key'];
+    if (typeof key === 'string') events.pick(key);
+  });
+  map.on('mousemove', (e) => {
+    map.getCanvas().style.cursor = hits(e).length > 0 ? 'pointer' : '';
+  });
+
+  return {
+    setData(d, fit) {
+      whenLoaded(() => {
+        void source('equipment')?.setData(d.equipment as never);
+        void source('links')?.setData(d.links as never);
+        void source('measurements')?.setData(d.measurements as never);
+        if (fit !== null) fitTo(fit, 15);
+        void map.once('idle', () => events.drawn());
+      });
+    },
+    setPicked(key, around, box) {
+      whenLoaded(() => {
+        const k = key ?? NO_KEY;
+        map.setFilter('measure-picked', ['==', ['get', 'key'], k]);
+        for (const id of PICKED_MARKS) {
+          const status = id.replace(/^picked-/, '').replace(/-dot$/, '');
+          map.setFilter(id, statusFilter(status, k));
         }
-        map.setPaintProperty('graticule', 'line-opacity', 0.4);
-        credit();
-      };
-      if (loaded) apply();
-      else void map.once('load', apply);
+        map.setFilter('links-picked-counted', pickedFilter(true, k));
+        map.setFilter('links-picked-ruled-out', pickedFilter(false, k));
+        void source('picked')?.setData(around as never);
+        if (box !== null) fitTo(box, 17);
+      });
+    },
+    refreshBasemap() {
+      whenLoaded(refreshBasemap);
     },
     destroy() {
       map.remove();
