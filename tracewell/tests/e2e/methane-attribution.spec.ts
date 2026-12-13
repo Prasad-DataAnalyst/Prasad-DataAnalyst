@@ -7,7 +7,9 @@
  * equipment upwind of them, worked out by hand from their positions and winds; the map drawing them,
  * the equipment and a line to each candidate; the list by status, a page at a time; a plume's
  * candidates picked in the list and on the map; what became of each dataset's rows; and a change to
- * the project marked until it is attributed again.
+ * the project marked until it is attributed again. Last, Methane › Reconcile: the plumes naming no
+ * site left out without attribution settings, and with them counted at the site they are
+ * attributed to, the others left out saying why, and a site's rows saying which were attributed.
  */
 import type { Locator } from '@playwright/test';
 import { expect, test } from './fixtures';
@@ -367,4 +369,119 @@ test('plumes attributed to the equipment upwind, on the map and in the list, a p
   // Attributing records nothing: the log holds the role and settings decisions only.
   await page.getByRole('tab', { name: 'Log' }).click();
   await expect(page.locator('tr[data-action="project.attribution"]')).toHaveCount(2);
+});
+
+// North's seal and South's wellpad, as the operator's inventory gives them.
+const INVENTORY = ['Site,Source,Emission rate (kg/h)', 'North,K-101 seal,2.0', 'South,W7 pneumatic,0.5'].join('\n');
+
+/** A value and its range, as a cell of the reconciliation's sites shows them. */
+const ESTIMATE = (value: string) => new RegExp(`^${value.replace('.', '\\.')}\\s+[\\d.,-]+ to [\\d.,-]+$`);
+
+test('the plumes attributed to a site counted there by the reconciliation, and the others left out saying why', async ({
+  app,
+  page,
+}) => {
+  await app.open();
+  const role = page.getByTestId('tw-methane-role-dialog');
+  for (const [name, text, kind, reason] of [
+    ['equipment.csv', EQUIPMENT, 'locations', 'Equipment register'],
+    ['plumes.csv', PLUMES, 'measurements', 'Aerial survey of the plumes'],
+    ['inventory.csv', INVENTORY, 'inventory', 'Operator inventory for 2026'],
+  ] as const) {
+    await app.importText(name, text);
+    await app.menu('Methane', 'Dataset role…');
+    await role.getByTestId('tw-methane-role-kind').selectOption(kind);
+    if (kind === 'measurements') await role.getByTestId('tw-methane-role-technology').selectOption('aerial-lidar');
+    await role.getByTestId('tw-dialog-apply').click();
+    await app.giveReason(reason);
+    await expect(role).toBeHidden();
+  }
+  await app.menu('Methane', 'Reconciliation settings…');
+  const settings = page.getByTestId('tw-reconciliation-dialog');
+  await settings.getByTestId('tw-reconciliation-from').fill('2026-01-01');
+  await settings.getByTestId('tw-reconciliation-to').fill('2026-12-31');
+  await settings.getByTestId('tw-reconciliation-iterations').fill('1000');
+  await settings.getByTestId('tw-dialog-apply').click();
+  await app.giveReason('Calendar year 2026');
+  await expect(settings).toBeHidden();
+
+  // Without attribution settings, the plumes that name no site are left out, and the view says
+  // what would attribute them. Only the plume naming North is measured.
+  await app.menu('Methane', 'Reconcile');
+  const view = page.getByTestId('tw-reconcile-view');
+  await view.getByTestId('tw-reconcile-run').click();
+  await expect(page.getByTestId('tw-announcer')).toHaveText(/: finished\.$/);
+  const note = view.getByTestId('tw-reconcile-attribution');
+  await expect(note).toHaveText(
+    'Measurements that name no site are left out. With Methane › Attribution settings…, they are attributed to a site by their positions and the wind.',
+  );
+  const datasets = view.getByTestId('tw-reconcile-datasets').locator('tbody tr');
+  await expect(datasets.locator('th')).toHaveText(['plumes', 'inventory']);
+  await expect(datasets.nth(0).locator('td')).toHaveText([
+    'Measurements',
+    'Site-level measurements',
+    '9',
+    '1',
+    'no site: 8 rows',
+    '',
+  ]);
+  const sites = view.getByTestId('tw-reconcile-sites').locator('tbody tr');
+  await expect(sites.locator('th')).toHaveText(['North', 'South']);
+  await expect(sites.nth(1)).toHaveAttribute('data-status', 'not-measured');
+
+  // With the usual attribution settings, the three plumes attributed count at their sites: North's
+  // visit adds 4.0 and 1.2 kg/h to the 5.0 of the plume naming it, and South's wellpad gives 2.5.
+  await app.menu('Methane', 'Attribution settings…');
+  const attribution = page.getByTestId('tw-attribution-dialog');
+  await attribution.getByTestId('tw-dialog-apply').click();
+  await app.giveReason('The usual settings');
+  await expect(attribution).toBeHidden();
+  await page.getByRole('tab', { name: 'Reconciliation', exact: true }).click();
+  await expect(view.getByTestId('tw-reconcile-stale')).toBeVisible();
+  await view.getByTestId('tw-reconcile-run').click();
+  await expect(view.getByTestId('tw-reconcile-stale')).toHaveCount(0);
+  await expect(note).toHaveText(
+    'Measurements that name no site are attributed by their positions and the wind, as Methane › Attribute attributes them: within 200 m, 50 m whatever the wind, 45° either side of the wind. The locations datasets place 3 sites, assets and sources.',
+  );
+  await expect(datasets.nth(0).locator('td')).toHaveText([
+    'Measurements',
+    'Site-level measurements',
+    '9',
+    '4',
+    'no site, and ambiguous: candidates at two or more sites count: 2 rows; no site, and no candidate near or upwind to attribute it to: 2 rows; no site, and no position to attribute it by: 1 row',
+    'no site named, so the one its position and the wind attribute it to: 3 rows',
+  ]);
+  await expect(sites.nth(0)).toHaveAttribute('data-status', 'compared');
+  await expect(sites.nth(1)).toHaveAttribute('data-status', 'compared');
+  for (const [row, values] of [
+    [sites.nth(0), [ESTIMATE('2'), ESTIMATE('10.2'), ESTIMATE('8.2'), ESTIMATE('5.1')]],
+    [sites.nth(1), [ESTIMATE('0.5'), ESTIMATE('2.5'), ESTIMATE('2'), ESTIMATE('5')]],
+  ] as const) {
+    for (const [k, value] of values.entries()) {
+      await expect(row.locator('td').nth(k + 1)).toHaveText(value, { useInnerText: true });
+    }
+  }
+  await expect(sites.nth(0).locator('td').nth(6)).toHaveText('1');
+  await expect(sites.nth(0).locator('td').nth(7)).toHaveText('3');
+
+  // North's rows say which plumes were attributed to it, and each opens in the grid.
+  await sites.nth(0).getByRole('button', { name: 'Show the rows of North' }).click();
+  const detail = view.getByTestId('tw-reconcile-site');
+  await expect(detail).toHaveAttribute('data-site', 'North');
+  const visits = detail.getByTestId('tw-reconcile-site-visits').locator('tbody tr');
+  await expect(visits.locator('th')).toHaveText(['2026-03-02']);
+  await expect(visits.nth(0).locator('li > span:first-child')).toHaveText([
+    'a row naming no source: 4 kg/h, 1 row attributed by its position',
+    'a row naming no source: 1.2 kg/h, 1 row attributed by its position',
+    'a row naming no source: 5 kg/h',
+  ]);
+  await expect(visits.nth(0).getByRole('button')).toHaveText(['1', '4', '9']);
+  // South's wellpad is a source: the plume attributed to it joins its group.
+  await sites.nth(1).getByRole('button', { name: 'Show the rows of South' }).click();
+  await expect(detail).toHaveAttribute('data-site', 'South');
+  await expect(visits.nth(0).locator('li > span:first-child')).toHaveText([
+    'W7 pneumatic: 2.5 kg/h, 1 row attributed by its position',
+  ]);
+  await visits.nth(0).getByRole('button', { name: 'Go to row 2 of plumes' }).click();
+  await expect(page.getByRole('tab', { name: 'plumes', exact: true })).toHaveAttribute('aria-selected', 'true');
 });

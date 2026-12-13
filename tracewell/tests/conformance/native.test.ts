@@ -5023,7 +5023,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
           [],
           null,
         ],
-        ['walk', 'unused', 0, [], [], 'Measurements need a site, a rate and a time column to be reconciled.'],
+        ['walk', 'unused', 0, [], [], 'Measurements need a rate and a time column to be reconciled.'],
       ]);
       // North: visits of 1.0 + 4.0 + 0.7 + 1.5 and 1.5 + 1.5 kg/h, each non-detect at half the
       // threshold, operating half the year.
@@ -5179,6 +5179,295 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       );
       const [refused] = await both('refuses: too many draws', reconcile);
       expect((refused as unknown as { message: string }).message).toMatch(/^The reconciliation would draw /);
+    } finally {
+      stopNative(nat);
+      lite.close();
+    }
+  }, 120_000);
+
+  it('reconciles the measurements attributed to a site as the TypeScript engine does, to the bit', async () => {
+    const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
+    const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+    const both = async <T>(what: string, run: (e: EngineClient) => Promise<T>): Promise<[T, T]> => {
+      const [x, y] = [await settled(() => run(nat.client)), await settled(() => run(lite))];
+      expect(x, what).toEqual(y);
+      return [x as T, y as T];
+    };
+    const csv = (lines: string[]) => new TextEncoder().encode(`${lines.join('\n')}\n`);
+    // The plumes of the browser tests, then 600 more around North, South and the two units: winds
+    // from every direction or none, non-detects, rows naming North, rows with no position, and
+    // days into 2027, outside the period.
+    const plumes = [
+      'Site,Rate (kg/h),Detected at,Wind direction,Latitude,Longitude',
+      ',4.0,2026-03-02T10:00:00Z,0,57.0993,-2.1000',
+      ',2.5,2026-03-02T10:05:00Z,180,57.0993,-2.1000',
+      ',3.1,2026-03-02T10:10:00Z,,57.0993,-2.1000',
+      ',1.2,2026-03-02T10:15:00Z,90,57.1001,-2.1000',
+      ',6.0,2026-03-02T10:20:00Z,200,57.2000,-2.1000',
+      ',0.8,2026-03-02T10:25:00Z,90,57.0990,-2.1000',
+      ',2.2,2026-03-02T10:30:00Z,270,,',
+      ',1.9,2026-03-02T10:35:00Z,400,57.1000,-2.1001',
+      'North,5.0,2026-03-02T10:40:00Z,0,57.1000,-2.1000',
+    ];
+    for (let i = 0; i < 600; i++) {
+      const lat = 57.0985 + (((i * 7919) % 1000) / 1000) * 0.003;
+      const lon = -2.1 + ((((i * 104_729) % 1000) - 500) / 1000) * 0.006;
+      const at = new Date(Date.UTC(2026, 0, 1) + ((i * 37) % 400) * 86_400_000 + (i % 24) * 3_600_000);
+      const wind = i % 11 === 0 ? '' : String((i * 53) % 360);
+      const rate = i % 7 === 0 ? '0' : String(((i * 13) % 50) / 10);
+      const site = i % 41 === 0 ? 'North' : '';
+      const position = i % 59 === 0 ? ',' : `${lat.toFixed(6)},${lon.toFixed(6)}`;
+      plumes.push(`${site},${rate},${at.toISOString()},${wind},${position}`);
+    }
+    const files: [string, Uint8Array][] = [
+      [
+        'equipment.csv',
+        csv([
+          'Site,Asset,Source,Latitude,Longitude',
+          'North,Compressor,K-101 seal,57.1000,-2.1000',
+          'North,Tank farm,Tank T-1,57.1003,-2.1000',
+          ' South ,Wellpad,W7 pneumatic,57.0985,-2.1000',
+          'Ｕnit 7,,,57.1000,-2.0975',
+          '𝔘nit 7,,,57.1000,-2.0975',
+        ]),
+      ],
+      ['plumes.csv', csv(plumes)],
+      // A satellite names no site: detections north-west of North, out of the units' reach, near
+      // nothing, south of South, a non-detect, one in 2027 and one with no position.
+      [
+        'satellite.csv',
+        csv([
+          'Rate (kg/h),Overpass,Latitude,Longitude',
+          '300,2026-04-01,57.1010,-2.1010',
+          '250,2026-05-01,58.0000,-2.1000',
+          ',2026-05-01,57.1010,-2.1010',
+          '400,2026-06-01,57.0975,-2.1000',
+          '120,2027-02-01,57.1010,-2.1010',
+          '90,2026-07-01,,',
+        ]),
+      ],
+      // Grid coordinates whose system is not known: no row can be placed.
+      [
+        'grid.csv',
+        csv([
+          'Site,Easting,Northing,Rate (kg/h),Day',
+          ',651409.903,313177.270,1.0,2026-03-01',
+          'North,651500,313200,2.0,2026-03-01',
+        ]),
+      ],
+      [
+        'inventory.csv',
+        csv([
+          'Site,Source,Rate (kg/h)',
+          'North,K-101 seal,2.0',
+          'North,Tank T-1,1.0',
+          'South,W7 pneumatic,0.5',
+          'Ｕnit 7,Tank,0.3',
+          '𝔘nit 7,Tank,0.3',
+        ]),
+      ],
+    ];
+    const role = (datasetId: string, r: unknown) =>
+      ({ kind: 'set_methane_role', datasetId, role: r, reason: 'From the GIS team' }) as Decision;
+    const none = {
+      asset: null,
+      source: null,
+      rate: null,
+      uncertainty: null,
+      time: null,
+      hours: null,
+      wind: null,
+      technology: null,
+    };
+    const attribution = (settings: unknown, reason: string) =>
+      ({ kind: 'set_attribution', settings, reason }) as Decision;
+    const reconcile = async (e: EngineClient) => e.awaitJob<Reconciliation>(await e.reconcile());
+    const attribute = async (e: EngineClient) => e.awaitJob<Attribution>(await e.attribute());
+    const rowsOf = async (e: EngineClient, names: string[]) => {
+      const out: ReconciliationSiteRows[] = [];
+      for (const name of names) out.push(await e.getReconciliationSite(name));
+      return out;
+    };
+    try {
+      for (const e of [nat.client, lite]) await e.newProject({ name: 'Methane', profile: { ...PROFILE } });
+      const ids: string[] = [];
+      for (const [name, bytes] of files) {
+        const [id] = await both(`import ${name}`, async (e) => {
+          const ds = await e.awaitJob<DatasetSummary>(await e.importFile({ kind: 'bytes', bytes, name }));
+          return ds.id;
+        });
+        ids.push(id);
+      }
+      const [equipment, plumesId, satellite, grid, inventory] = ids as [string, string, string, string, string];
+      for (const [what, d] of [
+        ['equipment', role(equipment, { ...none, kind: 'locations', site: 'c0', asset: 'c1', source: 'c2' })],
+        [
+          'plumes',
+          role(plumesId, {
+            ...none,
+            kind: 'measurements',
+            site: 'c0',
+            rate: 'c1',
+            time: 'c2',
+            wind: 'c3',
+            technology: 'aerial-lidar',
+          }),
+        ],
+        [
+          'satellite',
+          role(satellite, {
+            ...none,
+            kind: 'measurements',
+            site: null,
+            rate: 'c0',
+            time: 'c1',
+            technology: 'satellite-point-source',
+          }),
+        ],
+        [
+          'grid',
+          role(grid, { ...none, kind: 'measurements', site: 'c0', rate: 'c3', time: 'c4', technology: 'aerial-lidar' }),
+        ],
+        ['inventory', role(inventory, { ...none, kind: 'inventory', site: 'c0', source: 'c1', rate: 'c2' })],
+        [
+          'settings',
+          {
+            kind: 'set_reconciliation',
+            settings: { from: '2026-01-01', to: '2026-12-31', inventoryUncertainty: 30, iterations: 1000, seed: 3 },
+            reason: 'The 2026 reporting year',
+          },
+        ],
+      ] as const) {
+        await both(what, async (e) => (await e.decide(d as Decision)).map(content));
+      }
+      // Without attribution settings, plumes naming no site are left out, and a dataset with no site
+      // column is not used.
+      const [before] = await both('the reconciliation without attribution settings', reconcile);
+      expect(before.attribution).toBeNull();
+      expect(before.datasets.map((d) => [d.name, d.use, d.problem])).toEqual([
+        ['plumes', 'measurements', null],
+        ['satellite', 'unused', 'Measurements with no site column need attribution settings to be reconciled.'],
+        ['grid', 'measurements', null],
+        ['inventory', 'inventory', null],
+      ]);
+      expect(before.datasets[0]?.skipped[0]).toEqual({ reason: 'no-site', rows: 8 + 600 - 15 });
+      await both('the attribution settings', async (e) =>
+        (await e.decide(attribution({ radius: 200, near: 50, windTolerance: 45 }, 'The aerial survey of 2026'))).map(
+          content,
+        ),
+      );
+      const [r] = await both('the reconciliation with attribution settings', reconcile);
+      expect(r.attribution).toEqual({ settings: { radius: 200, near: 50, windTolerance: 45 }, places: 5 });
+      expect(r.datasets.map((d) => [d.name, d.use])).toEqual([
+        ['plumes', 'measurements'],
+        ['satellite', 'screening'],
+        ['grid', 'measurements'],
+        ['inventory', 'inventory'],
+      ]);
+      expect(r.datasets[2]?.skipped).toEqual([{ reason: 'not-placed', rows: 1 }]);
+      // What the reconciliation left out by its attribution is what the attribution says of the
+      // same rows, in both engines.
+      const [a] = await both('the attribution', attribute);
+      for (const name of ['plumes', 'satellite', 'grid']) {
+        const of = r.datasets.find((d) => d.name === name);
+        const left = (reason: string) => of?.skipped.find((s) => s.reason === reason)?.rows ?? 0;
+        const by = a.datasets.find((d) => d.name === name);
+        expect([left('ambiguous'), left('unattributed'), left('not-placed')], name).toEqual([
+          by?.ambiguous,
+          by?.unattributed,
+          by?.noPosition,
+        ]);
+        const noted = of?.notes.find((n) => n.note === 'attributed')?.rows ?? 0;
+        expect(noted, name).toBeLessThanOrEqual(by?.attributed ?? 0);
+      }
+      const plumesUse = r.datasets[0];
+      expect(plumesUse?.skipped.map((s) => s.reason)).toEqual([
+        'ambiguous',
+        'unattributed',
+        'not-placed',
+        'outside-period',
+      ]);
+      expect(r.sites.map((s) => [s.site, s.status])).toEqual([
+        ['North', 'compared'],
+        ['South', 'compared'],
+        ['𝔘nit 7', 'not-measured'],
+        ['Ｕnit 7', 'not-measured'],
+      ]);
+      expect(r.sites[0]?.screening).toBe(1);
+      expect(r.sites[1]?.screening).toBe(1);
+      // Each site's rows, the same in both engines, add up to its result, and the rows attributed
+      // to the sites are those the datasets say were.
+      const [siteRows] = await both("the sites' rows", (e) =>
+        rowsOf(
+          e,
+          r.sites.map((s) => s.site),
+        ),
+      );
+      let groupsAttributed = 0;
+      let detectionsAttributed = 0;
+      for (const [i, s] of r.sites.entries()) {
+        const rows = siteRows[i] as ReconciliationSiteRows;
+        expect(rows.visitCount, s.site).toBe(s.visits);
+        expect(
+          rows.visits.reduce((n, v) => n + v.rows, 0),
+          s.site,
+        ).toBe(s.measurements);
+        if (s.measured !== null) {
+          const mean = rows.visits.reduce((sum, v) => sum + v.rate, 0) / rows.visits.length;
+          expect(mean * s.operatingFraction, s.site).toBe(s.measured.value);
+        }
+        for (const v of rows.visits) for (const g of v.groups) groupsAttributed += g.attributed;
+        detectionsAttributed += rows.detections.filter((d) => d.attributed).length;
+      }
+      const notes = (name: string) =>
+        r.datasets.find((d) => d.name === name)?.notes.find((n) => n.note === 'attributed')?.rows ?? 0;
+      expect(groupsAttributed).toBe(notes('plumes'));
+      expect(groupsAttributed).toBeGreaterThan(100);
+      // The satellite's non-detect is attributed and counted, but detects nothing.
+      expect(detectionsAttributed).toBe(notes('satellite') - 1);
+      expect(siteRows[0]?.detections.map((d) => [d.datasetId, d.rowId, d.rate, d.attributed])).toEqual([
+        [satellite, 0, 300, true],
+      ]);
+      expect(siteRows[1]?.detections.map((d) => [d.rowId, d.attributed])).toEqual([[3, true]]);
+      expect(siteRows[0]?.skipped.find((s) => s.datasetId === satellite)).toEqual({
+        datasetId: satellite,
+        reason: 'outside-period',
+        rows: 1,
+        rowIds: [4],
+      });
+      // South's wellpad is a source, so the plumes attributed to it join its group.
+      expect(
+        siteRows[1]?.visits.flatMap((v) => v.groups.filter((g) => g.attributed > 0).map((g) => g.source)),
+      ).toContain('W7 pneumatic');
+      // A Reviewer reconciles too, and a narrower radius and tolerance attribute fewer.
+      await both('a reviewer', async (e) => {
+        await e.setProfile({ id: 'r1', name: 'Rhea', role: 'Reviewer' });
+        const result = await settled(() => reconcile(e));
+        await e.setProfile({ ...PROFILE });
+        return result;
+      });
+      await both('narrower settings', async (e) =>
+        (await e.decide(attribution({ radius: 60, near: 20, windTolerance: 20 }, 'Tighter'))).map(content),
+      );
+      const [narrow] = await both('the reconciliation with narrower settings', reconcile);
+      expect(notes('plumes')).toBeGreaterThan(
+        narrow.datasets[0]?.notes.find((n) => n.note === 'attributed')?.rows ?? 0,
+      );
+      await both("the sites' rows with narrower settings", (e) => rowsOf(e, ['North', 'South']));
+      // An edit moves a plume, and its wind, onto the wellpad's line.
+      await both('edit', async (e) =>
+        (
+          await e.decide({
+            kind: 'edit_cell',
+            datasetId: plumesId,
+            rowId: 2,
+            columnId: 'c3',
+            value: { text: '180' },
+            reason: 'The wind log says south',
+          })
+        ).map(content),
+      );
+      await both('edited', reconcile);
     } finally {
       stopNative(nat);
       lite.close();

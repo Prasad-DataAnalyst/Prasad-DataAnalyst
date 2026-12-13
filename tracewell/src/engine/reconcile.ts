@@ -12,6 +12,10 @@
  * - Measurements by any other technology are screening: their detections in the period are counted
  *   per site and compared with nothing (FR-MET-13).
  * - Operating data give their sites their operating hours in the period.
+ * - With attribution settings, a measurement that names no site is attributed by its point and the
+ *   wind, as an attribution does it (attribution.ts, FR-MET-03, decision D-38): one attributed to a
+ *   site is read as if it named that site and, when the attribution goes as deep, that source; one
+ *   ambiguous, unattributed or with no position is left out, and says which.
  *
  * Asked for one site's rows (getReconciliationSite, FR-MET-08), the same reading also keeps what
  * each dataset gave that site and the rows of it left out, so the two always agree.
@@ -19,8 +23,10 @@
 import {
   NON_DETECT_SHARE,
   Reconciler,
+  attributeAt,
   nameOf,
   spreadOf,
+  windDirection,
   type InventoryRate,
   type MeasuredRate,
   type SiteRows,
@@ -57,8 +63,10 @@ import {
   type SiteSource,
   type SiteVisit,
   type SkipReason,
+  type UnattributedReason,
 } from '@tw/model';
 import { applyConversion, conversionMethod, getUnit } from '@tw/units';
+import { RowPoints, attributorOf, type Attributor } from './attribution';
 import { roleColumnsProblem } from './decisions';
 import type { DatasetState, ProjectState } from './state';
 import { workingView } from './views';
@@ -66,6 +74,9 @@ import { workingView } from './views';
 /** The order the reasons and notes are listed in. */
 const REASONS: readonly SkipReason[] = [
   'no-site',
+  'ambiguous',
+  'unattributed',
+  'not-placed',
   'no-time',
   'outside-period',
   'no-rate',
@@ -74,7 +85,7 @@ const REASONS: readonly SkipReason[] = [
   'no-hours',
   'hours-out-of-range',
 ];
-const NOTES: readonly RowNote[] = ['default-uncertainty', 'invalid-uncertainty', 'no-uncertainty'];
+const NOTES: readonly RowNote[] = ['attributed', 'default-uncertainty', 'invalid-uncertainty', 'no-uncertainty'];
 
 const NO_SPREAD: Spread = { sigma: 0, half: 0 };
 
@@ -84,8 +95,14 @@ interface Visit {
   groups: MeasuredRate[][];
   /** A source's group, by its name. */
   bySource: Map<string, number>;
-  /** The site's whose rows are asked for: each group's source and first rows. */
-  detail: { datasetId: DatasetId; technology: string; sources: (string | null)[]; rowIds: RowId[][] } | null;
+  /** The site's whose rows are asked for: each group's source, first rows and rows attributed. */
+  detail: {
+    datasetId: DatasetId;
+    technology: string;
+    sources: (string | null)[];
+    rowIds: RowId[][];
+    attributed: number[];
+  } | null;
 }
 
 interface SiteAcc {
@@ -156,7 +173,7 @@ class SiteDetail {
     firstRows(this.hours.rowIds, r);
   }
 
-  skip(datasetId: DatasetId, reason: Exclude<SkipReason, 'no-site'>, r: RowId): void {
+  skip(datasetId: DatasetId, reason: Exclude<SkipReason, UnattributedReason>, r: RowId): void {
     let s = this.skips.get(reason);
     if (s === undefined) {
       s = { datasetId, reason, rows: 0, rowIds: [] };
@@ -212,6 +229,7 @@ interface Gathered {
   hours: number;
   sites: Map<string, SiteAcc>;
   datasets: ReconciliationDataset[];
+  attribution: Reconciliation['attribution'];
 }
 
 /** Reads the rows; with `detail`, also keeps that site's rows in it. */
@@ -219,6 +237,8 @@ function gather(state: ProjectState, settings: ReconciliationSettings, detail: S
   const from = dayNumber(settings.from) ?? 0;
   const to = dayNumber(settings.to) ?? 0;
   const hours = periodHours(settings);
+  // The places measurements that name no site are attributed to, read before any dataset.
+  const attributor: Attributor | null = state.attribution === null ? null : attributorOf(state, state.attribution);
   const sites = new Map<string, SiteAcc>();
   const siteOf = (name: string): SiteAcc => {
     let s = sites.get(name);
@@ -274,8 +294,12 @@ function gather(state: ProjectState, settings: ReconciliationSettings, detail: S
       entry('unused', null, tx`An inventory needs a rate column to be reconciled.`);
       continue;
     }
-    if (role.kind === 'measurements' && (role.site === null || role.rate === null || role.time === null)) {
-      entry('unused', null, tx`Measurements need a site, a rate and a time column to be reconciled.`);
+    if (role.kind === 'measurements' && (role.rate === null || role.time === null)) {
+      entry('unused', null, tx`Measurements need a rate and a time column to be reconciled.`);
+      continue;
+    }
+    if (role.kind === 'measurements' && role.site === null && attributor === null) {
+      entry('unused', null, tx`Measurements with no site column need attribution settings to be reconciled.`);
       continue;
     }
     const value = (c: ColumnId | null, r: number): CellValue => (c === null ? null : view.value(r, c));
@@ -302,7 +326,7 @@ function gather(state: ProjectState, settings: ReconciliationSettings, detail: S
     }
 
     // A row of a site left out: the site's rows asked for keep it too.
-    const skip = (site: string, reason: Exclude<SkipReason, 'no-site'>, r: RowId) => {
+    const skip = (site: string, reason: Exclude<SkipReason, UnattributedReason>, r: RowId) => {
       tally.skip(reason);
       if (site === detail?.site) detail.skip(ds.id, reason, r);
     };
@@ -381,11 +405,30 @@ function gather(state: ProjectState, settings: ReconciliationSettings, detail: S
 
     const tech = technology as MethaneTechnology;
     const threshold = tech.detectionThreshold?.high ?? null;
+    const points = attributor === null ? null : new RowPoints(view);
     for (const r of view.rows()) {
-      const site = nameOf(value(role.site, r));
+      let site = nameOf(value(role.site, r));
+      // Whether the row named no site and is attributed to one, and the source it is attributed to.
+      let attributed = false;
+      let attributedSource: string | null = null;
       if (site === null) {
-        tally.skip('no-site');
-        continue;
+        if (attributor === null || points === null) {
+          tally.skip('no-site');
+          continue;
+        }
+        const point = points.at(r);
+        if (point === null) {
+          tally.skip('not-placed');
+          continue;
+        }
+        const a = attributeAt(point, windDirection(value(role.wind, r)), attributor.settings, attributor.index);
+        if (a.status !== 'attributed') {
+          tally.skip(a.status);
+          continue;
+        }
+        site = a.site as string;
+        attributed = true;
+        attributedSource = a.source;
       }
       const when = inPeriod(r);
       if (when !== true) {
@@ -403,9 +446,10 @@ function gather(state: ProjectState, settings: ReconciliationSettings, detail: S
           siteOf(site).screening++;
           if (site === detail?.site) {
             const day = dayText(dayOf(value(role.time, r)) as number);
-            detail.detection({ datasetId: ds.id, technology: tech.id, rowId: r, day, rate: x });
+            detail.detection({ datasetId: ds.id, technology: tech.id, rowId: r, day, rate: x, attributed });
           }
         }
+        if (attributed) tally.note('attributed');
         tally.counted++;
         continue;
       }
@@ -436,11 +480,11 @@ function gather(state: ProjectState, settings: ReconciliationSettings, detail: S
           day,
           groups: [],
           bySource: new Map(),
-          detail: keep ? { datasetId: ds.id, technology: tech.id, sources: [], rowIds: [] } : null,
+          detail: keep ? { datasetId: ds.id, technology: tech.id, sources: [], rowIds: [], attributed: [] } : null,
         };
         s.visits.set(key, visit);
       }
-      const source = tech.scale === 'source' ? nameOf(value(role.source, r)) : null;
+      const source = tech.scale !== 'source' ? null : attributed ? attributedSource : nameOf(value(role.source, r));
       // The group the row joins: a new one at the end, or one the visit has.
       let at: number;
       if (tech.scale === 'site') {
@@ -462,15 +506,19 @@ function gather(state: ProjectState, settings: ReconciliationSettings, detail: S
         if (at === visit.detail.sources.length) {
           visit.detail.sources.push(source);
           visit.detail.rowIds.push([]);
+          visit.detail.attributed.push(0);
         }
         firstRows(visit.detail.rowIds[at] as RowId[], r);
+        if (attributed) visit.detail.attributed[at] = (visit.detail.attributed[at] ?? 0) + 1;
       }
+      if (attributed) tally.note('attributed');
       tally.counted++;
     }
     detail?.done();
     entry(tech.siteLevel ? 'measurements' : 'screening', tally, null);
   }
-  return { settings, hours, sites, datasets };
+  const attribution = attributor === null ? null : { settings: { ...attributor.settings }, places: attributor.places };
+  return { settings, hours, sites, datasets, attribution };
 }
 
 /** The sites worth reporting, in UTF-16 code unit order of their names, with their rows. */
@@ -519,6 +567,7 @@ function siteVisit(v: Visit): SiteVisit {
       rate: groupRate,
       rows: g.length,
       nonDetects: missed,
+      attributed: d.attributed[i] ?? 0,
       rowIds: d.rowIds[i] ?? [],
     };
   });
@@ -588,7 +637,16 @@ export async function reconcile(
   }
   await onSite(sites.length, sites.length);
   const { sites: results, totals, adjustedTotals } = reconciler.finish();
-  return { settings, periodHours: g.hours, draws, sites: results, totals, adjustedTotals, datasets: g.datasets };
+  return {
+    settings,
+    periodHours: g.hours,
+    draws,
+    sites: results,
+    totals,
+    adjustedTotals,
+    datasets: g.datasets,
+    attribution: g.attribution,
+  };
 }
 
 export function noSettingsError(): EngineError {

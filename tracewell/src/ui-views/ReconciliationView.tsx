@@ -14,6 +14,7 @@ import type {
   Investigation,
   JobProgress,
   Reconciliation,
+  ReconciliationAttribution,
   ReconciliationDataset,
   ReconciliationSite,
   SiteStatus,
@@ -45,6 +46,7 @@ import {
   estimateText,
   figure,
   hoursFigure,
+  tenthFigure,
 } from './reconcile-format';
 import { openDialog, useViews, views } from './store';
 import { TID } from './testids';
@@ -272,7 +274,7 @@ function Result(p: {
       {p.details}
       <Investigations r={r} investigations={p.investigations} canChange={p.canChange} />
       {compared.length > 0 && totals !== null && <Sensitivity sites={compared} totals={totals} />}
-      <Datasets datasets={r.datasets} />
+      <Datasets datasets={r.datasets} attribution={r.attribution} />
     </>
   );
 }
@@ -546,11 +548,38 @@ function Sensitivity(p: {
   );
 }
 
-function Datasets(p: { datasets: readonly ReconciliationDataset[] }): React.JSX.Element {
+function Datasets(p: {
+  datasets: readonly ReconciliationDataset[];
+  attribution: ReconciliationAttribution | null;
+}): React.JSX.Element {
   const t = useT();
+  const a = p.attribution;
+  // Measurements left out for naming no site, which attribution settings would attribute.
+  const unnamed =
+    a === null && p.datasets.some((d) => d.kind === 'measurements' && d.skipped.some((s) => s.reason === 'no-site'));
   return (
     <section aria-label={t('Datasets read')}>
       <h3 className="tw-prop-subtitle">{t('Datasets read')}</h3>
+      {a !== null && (
+        <p className="tw-hint" data-testid={TID.reconcileAttribution}>
+          {t(
+            'Measurements that name no site are attributed by their positions and the wind, as Methane › Attribute attributes them: within {radius} m, {near} m whatever the wind, {tolerance}° either side of the wind. {places, plural, =0 {The locations datasets place no equipment.} one {The locations datasets place # site, asset or source.} other {The locations datasets place # sites, assets and sources.}}',
+            {
+              radius: tenthFigure(a.settings.radius),
+              near: tenthFigure(a.settings.near),
+              tolerance: tenthFigure(a.settings.windTolerance),
+              places: a.places,
+            },
+          )}
+        </p>
+      )}
+      {unnamed && (
+        <p className="tw-hint" data-testid={TID.reconcileAttribution}>
+          {t(
+            'Measurements that name no site are left out. With Methane › Attribution settings…, they are attributed to a site by their positions and the wind.',
+          )}
+        </p>
+      )}
       {p.datasets.length === 0 ? (
         <p className="tw-muted">
           {t(

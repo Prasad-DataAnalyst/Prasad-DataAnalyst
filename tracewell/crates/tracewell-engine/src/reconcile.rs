@@ -3,12 +3,15 @@
 //! reads, as engine/reconcile.ts reads them; and its arithmetic, as methane/reconcile.ts does it,
 //! operation for operation and in the same order, so both engines give the same bits. Asked for
 //! one site's rows (getReconciliationSite, FR-MET-08), the same reading keeps them as it goes.
+//! With attribution settings, a measurement that names no site is attributed as attribution.rs
+//! attributes it (FR-MET-03, SAD decision D-38), and counted at the site it is attributed to.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{Map, Value, json};
 
+use crate::attribution::{RowPoints, attribute_at, attributor_of, wind_direction};
 use crate::engine::{Dataset, Engine, role_columns_problem};
 use crate::error::{EngineError, Result, Text};
 use crate::import::quote_ident;
@@ -699,8 +702,11 @@ impl Reconciler {
 // The rows (engine/reconcile.ts)
 
 /// The order the reasons and notes are listed in.
-const REASONS: [&str; 8] = [
+const REASONS: [&str; 11] = [
     "no-site",
+    "ambiguous",
+    "unattributed",
+    "not-placed",
     "no-time",
     "outside-period",
     "no-rate",
@@ -709,7 +715,8 @@ const REASONS: [&str; 8] = [
     "no-hours",
     "hours-out-of-range",
 ];
-const NOTES: [&str; 3] = [
+const NOTES: [&str; 4] = [
+    "attributed",
     "default-uncertainty",
     "invalid-uncertainty",
     "no-uncertainty",
@@ -745,6 +752,8 @@ struct VisitDetail {
     technology: String,
     sources: Vec<Option<String>>,
     row_ids: Vec<Vec<u64>>,
+    /// Each group's rows that named no site and are attributed to this one.
+    attributed: Vec<u64>,
 }
 
 /// A dataset's rows of a site: how many, and the first.
@@ -925,13 +934,22 @@ fn convert(m: &Option<Method>, x: f64) -> f64 {
 }
 
 /// The parts of a role a dataset's rows are read for, in this order.
-const PARTS: [&str; 6] = ["site", "source", "rate", "uncertainty", "time", "hours"];
+const PARTS: [&str; 7] = [
+    "site",
+    "source",
+    "rate",
+    "uncertainty",
+    "time",
+    "hours",
+    "wind",
+];
 const SITE: usize = 0;
 const SOURCE: usize = 1;
 const RATE: usize = 2;
 const UNCERTAINTY: usize = 3;
 const TIME: usize = 4;
 const HOURS: usize = 5;
+const WIND: usize = 6;
 
 /// Calls `f` with each row's ID and cells of the role's parts, in row order: Null for a part the
 /// role leaves unset.
@@ -1007,6 +1025,8 @@ pub struct Gathered {
     datasets: Vec<Value>,
     /// The project's investigations when the rows were read.
     investigations: Vec<Value>,
+    /// The attribution settings and how many places they attributed to, or Null.
+    attribution: Value,
 }
 
 /// Why the project cannot be reconciled before any row is read (noSettingsError).
@@ -1038,6 +1058,12 @@ fn gather_keeping(
     let to = day_number(&settings["to"]).unwrap_or(0);
     let hours = period_hours(&settings);
     let default_uncertainty = settings["inventoryUncertainty"].as_f64().unwrap_or(0.0);
+    // The places measurements that name no site are attributed to, read before any dataset.
+    let mut attributor = attributor_of(engine, cancel, cancelled)?;
+    let attribution = attributor.as_ref().map_or(
+        Value::Null,
+        |a| json!({ "settings": a.settings, "places": a.places }),
+    );
     let mut sites: HashMap<String, SiteAcc> = HashMap::new();
     let mut datasets: Vec<Value> = Vec::new();
     for (index, ds) in p.datasets.iter().enumerate() {
@@ -1103,14 +1129,22 @@ fn gather_keeping(
             ));
             continue;
         }
-        if kind == "measurements"
-            && (role["site"].is_null() || role["rate"].is_null() || role["time"].is_null())
-        {
+        if kind == "measurements" && (role["rate"].is_null() || role["time"].is_null()) {
             datasets.push(entry(
                 "unused",
                 None,
                 Some(tx!(
-                    "Measurements need a site, a rate and a time column to be reconciled."
+                    "Measurements need a rate and a time column to be reconciled."
+                )),
+            ));
+            continue;
+        }
+        if kind == "measurements" && role["site"].is_null() && attributor.is_none() {
+            datasets.push(entry(
+                "unused",
+                None,
+                Some(tx!(
+                    "Measurements with no site column need attribution settings to be reconciled."
                 )),
             ));
             continue;
@@ -1257,9 +1291,29 @@ fn gather_keeping(
         let threshold = tech["detectionThreshold"]["high"].as_f64();
         let quantification = tech["quantificationUncertainty"].as_f64();
         let tech_id = tech["id"].as_str().unwrap_or_default();
+        let mut points = match attributor {
+            Some(_) => Some(RowPoints::read(engine, ds)?),
+            None => None,
+        };
         each_row(engine, ds, role, cancel, |rid, cells| {
-            let Some(site) = crate::methane::name_of(&cells[SITE]) else {
-                return tally.skip("no-site");
+            // The site the row names, or the one it is attributed to with the source, if any.
+            let (site, attributed_source, attributed) = match crate::methane::name_of(&cells[SITE])
+            {
+                Some(site) => (site, None, false),
+                None => {
+                    let (Some(a), Some(points)) = (attributor.as_mut(), points.as_mut()) else {
+                        return tally.skip("no-site");
+                    };
+                    let Some(at) = points.at(rid as i64) else {
+                        return tally.skip("not-placed");
+                    };
+                    let found =
+                        attribute_at(at, wind_direction(&cells[WIND]), &a.numbers, &mut a.index);
+                    if found.status != "attributed" {
+                        return tally.skip(found.status);
+                    }
+                    (found.site.unwrap_or_default(), found.source, true)
+                }
             };
             if let Some(reason) = out_of_period(cells) {
                 return skip(&mut tally, &mut detail, &site, reason, rid);
@@ -1278,10 +1332,14 @@ fn gather_keeping(
                                 "rowId": rid,
                                 "day": date_text(day_of(&cells[TIME]).unwrap_or(0)),
                                 "rate": x,
+                                "attributed": attributed,
                             }));
                         }
                     }
                     sites.entry(site).or_default().screening += 1;
+                }
+                if attributed {
+                    tally.note("attributed");
                 }
                 tally.counted += 1;
                 return;
@@ -1330,12 +1388,15 @@ fn gather_keeping(
                         technology: tech_id.to_string(),
                         sources: Vec::new(),
                         row_ids: Vec::new(),
+                        attributed: Vec::new(),
                     }),
                 });
-            let source = if by_source {
-                crate::methane::name_of(&cells[SOURCE])
-            } else {
+            let source = if !by_source {
                 None
+            } else if attributed {
+                attributed_source
+            } else {
+                crate::methane::name_of(&cells[SOURCE])
             };
             // The group the row joins: a new one at the end, or one the visit has.
             let at = if !by_source {
@@ -1362,8 +1423,15 @@ fn gather_keeping(
                 if at == d.sources.len() {
                     d.sources.push(source);
                     d.row_ids.push(Vec::new());
+                    d.attributed.push(0);
                 }
                 first_rows(&mut d.row_ids[at], rid);
+                if attributed {
+                    d.attributed[at] += 1;
+                }
+            }
+            if attributed {
+                tally.note("attributed");
             }
             tally.counted += 1;
         })?;
@@ -1386,6 +1454,7 @@ fn gather_keeping(
         sites,
         datasets,
         investigations,
+        attribution,
     })
 }
 
@@ -1420,6 +1489,7 @@ fn site_visit(day: i64, v: &Visit, d: &VisitDetail) -> Value {
                 "rate": group_rate,
                 "rows": g.len(),
                 "nonDetects": missed,
+                "attributed": d.attributed.get(i).copied().unwrap_or(0),
                 "rowIds": d.row_ids.get(i).cloned().unwrap_or_default(),
             })
         })
@@ -1477,6 +1547,7 @@ pub fn run(
         sites,
         datasets,
         investigations,
+        attribution,
     } = g;
     let mut names: Vec<String> = sites.keys().cloned().collect();
     names.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
@@ -1559,6 +1630,7 @@ pub fn run(
     out.insert("totals".into(), totals);
     out.insert("adjustedTotals".into(), adjusted_totals);
     out.insert("datasets".into(), Value::Array(datasets));
+    out.insert("attribution".into(), attribution);
     Ok(Value::Object(out))
 }
 

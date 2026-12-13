@@ -7,6 +7,7 @@
  * `set_investigation` decisions. The native engine (reconcile.rs) checks both with the same rules
  * and the same messages.
  */
+import type { AttributionSettings } from './attribution';
 import { tx, type EngineText, type Msg } from './errors';
 import type { DatasetId, RowId } from './ids';
 import type { MethaneRoleKind } from './methane';
@@ -229,9 +230,16 @@ export interface ReconciliationTotals {
   sensitivity: Sensitivity;
 }
 
-/** Why rows were left out of a reconciliation. */
+/**
+ * Why rows were left out of a reconciliation. A measurement that names no site is attributed when
+ * the project has attribution settings (decision D-38, protocol 0.34): it is left out when it is
+ * ambiguous, unattributed or has no position to attribute it by.
+ */
 export type SkipReason =
   | 'no-site'
+  | 'ambiguous'
+  | 'unattributed'
+  | 'not-placed'
   | 'no-time'
   | 'outside-period'
   | 'no-rate'
@@ -240,8 +248,21 @@ export type SkipReason =
   | 'no-hours'
   | 'hours-out-of-range';
 
-/** Rows counted with an assumption. */
-export type RowNote = 'default-uncertainty' | 'invalid-uncertainty' | 'no-uncertainty';
+/**
+ * Rows counted with an assumption: a measurement that named no site, counted at the site it is
+ * attributed to (protocol 0.34), or an uncertainty that is not the row's own.
+ */
+export type RowNote = 'attributed' | 'default-uncertainty' | 'invalid-uncertainty' | 'no-uncertainty';
+
+/** Why a row naming no site was left out: the reasons that belong to no site. */
+export type UnattributedReason = 'no-site' | 'ambiguous' | 'unattributed' | 'not-placed';
+
+/** The attribution a reconciliation worked to (protocol 0.34). */
+export interface ReconciliationAttribution {
+  settings: AttributionSettings;
+  /** How many sites, assets and sources the locations datasets place. */
+  places: number;
+}
 
 /** What a reconciliation made of a dataset with a methane role, locations aside. */
 export interface ReconciliationDataset {
@@ -273,6 +294,11 @@ export interface Reconciliation {
   /** After the investigations' adjustments; null unless one adjusts a site that was measured (protocol 0.31). */
   adjustedTotals: AdjustedTotals | null;
   datasets: ReconciliationDataset[];
+  /**
+   * The settings measurements that name no site were attributed by, and the places they were
+   * attributed to; null when the project has no attribution settings (protocol 0.34).
+   */
+  attribution: ReconciliationAttribution | null;
 }
 
 /** The most sources, visits or detections a site's rows list; the counts say how many there are. */
@@ -305,6 +331,8 @@ export interface SiteVisitGroup {
   rate: number;
   rows: number;
   nonDetects: number;
+  /** Its rows that named no site and are attributed to this one (protocol 0.34). */
+  attributed: number;
   /** Its first rows, at most MAX_SITE_ROW_IDS. */
   rowIds: RowId[];
 }
@@ -332,6 +360,8 @@ export interface SiteDetection {
   day: string;
   /** In kg/h. */
   rate: number;
+  /** Whether the row named no site and is attributed to this one (protocol 0.34). */
+  attributed: boolean;
 }
 
 /** One dataset's operating hours of a site in the period. */
@@ -346,7 +376,7 @@ export interface SiteOperations {
 /** One dataset's rows of a site left out for one reason. */
 export interface SiteSkipped {
   datasetId: DatasetId;
-  reason: Exclude<SkipReason, 'no-site'>;
+  reason: Exclude<SkipReason, UnattributedReason>;
   rows: number;
   /** Its first rows, at most MAX_SITE_ROW_IDS. */
   rowIds: RowId[];

@@ -213,6 +213,12 @@ map or in the list, to see its candidates: how far each is, its bearing, how far
 and whether it counts, while the map draws the radius, the near distance and the sector upwind of
 it. A later change to the project is marked until it is attributed again.
 
+Methane › Reconcile counts a measurement attributed to a site at that site, as if its row had named
+it, and the source too when it was attributed to one; one that is ambiguous, unattributed or has no
+position is left out, and the view says so. A site's rows say which of them were attributed by their
+positions. Without attribution settings, measurements that name no site are left out, and the view
+says the settings would attribute them.
+
 Data › Recipes… saves a dataset's checks, steps and export profile as a `.twr` recipe, which holds no
 data and can be shared. Run it on next month's file and the issues register shows only what is new
 or changed since the recipe was saved.

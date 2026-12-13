@@ -2,8 +2,9 @@
  * The reconcile job (FR-MET-04 to FR-MET-07, SAD decision D-36): refused without settings, run as a
  * job that records nothing and any role may run, cancelled between sites, never paused. A site's
  * rows (FR-MET-08) are read by the same rules: the sources, visits, detections, operating hours
- * and rows left out behind its result. The conformance tests hold the native engine to the same
- * results, row rules included.
+ * and rows left out behind its result. With attribution settings, a measurement that names no site
+ * counts at the site it is attributed to (decision D-38), and one that is not is left out, saying
+ * why. The conformance tests hold the native engine to the same results, row rules included.
  */
 import { describe, expect, it } from 'vitest';
 import type {
@@ -299,9 +300,9 @@ describe("a site's rows", () => {
           rows: 4,
           nonDetects: 0,
           groups: [
-            { source: 'K-101 seal', rate: 4, rows: 2, nonDetects: 0, rowIds: [0, 2] },
-            { source: 'Tank T-1', rate: 2, rows: 1, nonDetects: 0, rowIds: [1] },
-            { source: null, rate: 1, rows: 1, nonDetects: 0, rowIds: [3] },
+            { source: 'K-101 seal', rate: 4, rows: 2, nonDetects: 0, attributed: 0, rowIds: [0, 2] },
+            { source: 'Tank T-1', rate: 2, rows: 1, nonDetects: 0, attributed: 0, rowIds: [1] },
+            { source: null, rate: 1, rows: 1, nonDetects: 0, attributed: 0, rowIds: [3] },
           ],
         },
         {
@@ -311,7 +312,7 @@ describe("a site's rows", () => {
           rate: 1.5,
           rows: 1,
           nonDetects: 1,
-          groups: [{ source: 'K-101 seal', rate: 1.5, rows: 1, nonDetects: 1, rowIds: [4] }],
+          groups: [{ source: 'K-101 seal', rate: 1.5, rows: 1, nonDetects: 1, attributed: 0, rowIds: [4] }],
         },
         {
           datasetId: monitor,
@@ -320,12 +321,19 @@ describe("a site's rows", () => {
           rate: monitored,
           rows: 3,
           nonDetects: 1,
-          groups: [{ source: null, rate: monitored, rows: 3, nonDetects: 1, rowIds: [0, 1, 2] }],
+          groups: [{ source: null, rate: monitored, rows: 3, nonDetects: 1, attributed: 0, rowIds: [0, 1, 2] }],
         },
       ],
       visitCount: 3,
       detections: [
-        { datasetId: satellite, technology: 'satellite-point-source', rowId: 0, day: '2026-04-01', rate: 250 },
+        {
+          datasetId: satellite,
+          technology: 'satellite-point-source',
+          rowId: 0,
+          day: '2026-04-01',
+          rate: 250,
+          attributed: false,
+        },
       ],
       detectionCount: 1,
       operations: [{ datasetId: ops, hours: 5380, rows: 2, rowIds: [0, 1] }],
@@ -418,7 +426,196 @@ describe("a site's rows", () => {
       rate: 1,
       rows: 12,
       nonDetects: 0,
+      attributed: 0,
       rowIds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
     });
+  });
+});
+
+describe('measurements that name no site', () => {
+  // The equipment and the plumes of the browser tests (methane-attribution.spec.ts): with the wind
+  // from the north, the first plume counts at North; from the south, the second at South's wellpad,
+  // a source; with no wind, the third is ambiguous; the fourth is within 50 m of North's sources;
+  // the fifth and sixth have no candidate that counts; the seventh has no position; the eighth's
+  // wind of 400° is read as none, so it is ambiguous; the last names North.
+  async function plumesProject(attribution: boolean): Promise<{ engine: LocalEngine; ids: string[] }> {
+    const engine = await withProject();
+    const files: [string, string[]][] = [
+      [
+        'equipment.csv',
+        [
+          'Site,Asset,Source,Latitude,Longitude',
+          'North,Compressor,K-101 seal,57.1000,-2.1000',
+          'North,Tank farm,Tank T-1,57.1003,-2.1000',
+          'South,Wellpad,W7 pneumatic,57.0985,-2.1000',
+        ],
+      ],
+      [
+        'plumes.csv',
+        [
+          'Site,Rate (kg/h),Detected at,Wind direction,Latitude,Longitude',
+          ',4.0,2026-03-02T10:00:00Z,0,57.0993,-2.1000',
+          ',2.5,2026-03-02T10:05:00Z,180,57.0993,-2.1000',
+          ',3.1,2026-03-02T10:10:00Z,,57.0993,-2.1000',
+          ',1.2,2026-03-02T10:15:00Z,90,57.1001,-2.1000',
+          ',6.0,2026-03-02T10:20:00Z,200,57.2000,-2.1000',
+          ',0.8,2026-03-02T10:25:00Z,90,57.0990,-2.1000',
+          ',2.2,2026-03-02T10:30:00Z,270,,',
+          ',1.9,2026-03-02T10:35:00Z,400,57.1000,-2.1001',
+          'North,5.0,2026-03-02T10:40:00Z,0,57.1000,-2.1000',
+        ],
+      ],
+      // A satellite's detections name no site at all: 111 m north of the seal, near nothing, and a
+      // non-detect north of the seal.
+      [
+        'satellite.csv',
+        [
+          'Rate (kg/h),Overpass,Latitude,Longitude',
+          '300,2026-04-01,57.1010,-2.1000',
+          '250,2026-05-01,58.0000,-2.1000',
+          ',2026-05-01,57.1010,-2.1000',
+        ],
+      ],
+      ['inventory.csv', ['Site,Source,Rate (kg/h)', 'North,K-101 seal,2.0', 'South,W7 pneumatic,0.5']],
+    ];
+    const ids: string[] = [];
+    for (const [name, lines] of files) ids.push((await importText(engine, name, lines)).id);
+    const [equipment, plumes, satellite, inventory] = ids as [string, string, string, string];
+    const role = (datasetId: string, r: Pick<MethaneRole, 'kind' | 'site'> & Partial<MethaneRole>): Decision => ({
+      kind: 'set_methane_role',
+      datasetId,
+      role: { ...none, ...r },
+      reason: 'Per the operator',
+    });
+    const decisions: Decision[] = [
+      role(equipment, { kind: 'locations', site: 'c0', asset: 'c1', source: 'c2' }),
+      role(plumes, {
+        kind: 'measurements',
+        site: 'c0',
+        rate: 'c1',
+        time: 'c2',
+        wind: 'c3',
+        technology: 'aerial-lidar',
+      }),
+      role(satellite, {
+        kind: 'measurements',
+        site: null,
+        rate: 'c0',
+        time: 'c1',
+        technology: 'satellite-point-source',
+      }),
+      role(inventory, { kind: 'inventory', site: 'c0', source: 'c1', rate: 'c2' }),
+      {
+        kind: 'set_reconciliation',
+        settings: { from: '2026-01-01', to: '2026-12-31', inventoryUncertainty: 30, iterations: 1000, seed: 1 },
+        reason: 'The 2026 reporting year',
+      },
+    ];
+    if (attribution) {
+      decisions.push({
+        kind: 'set_attribution',
+        settings: { radius: 200, near: 50, windTolerance: 45 },
+        reason: 'The aerial survey of 2026',
+      });
+    }
+    for (const d of decisions) await engine.decide(d);
+    return { engine, ids };
+  }
+
+  it('are left out without attribution settings, and a dataset with no site column is not used', async () => {
+    const { engine } = await plumesProject(false);
+    const r = await awaitJob<Reconciliation>(engine, await engine.reconcile());
+    expect(r.attribution).toBeNull();
+    expect(r.datasets.map((d) => [d.name, d.use, d.counted, d.skipped, d.notes, d.problem])).toEqual([
+      ['plumes', 'measurements', 1, [{ reason: 'no-site', rows: 8 }], [], null],
+      [
+        'satellite',
+        'unused',
+        0,
+        [],
+        [],
+        'Measurements with no site column need attribution settings to be reconciled.',
+      ],
+      ['inventory', 'inventory', 3 - 1, [], [{ note: 'default-uncertainty', rows: 2 }], null],
+    ]);
+    expect(r.sites.map((s) => [s.site, s.status, s.measured?.value ?? null])).toEqual([
+      ['North', 'compared', 5],
+      ['South', 'not-measured', null],
+    ]);
+  });
+
+  it('count at the site they are attributed to, and say why the others are left out', async () => {
+    const { engine, ids } = await plumesProject(true);
+    const [, plumes, satellite] = ids as [string, string, string];
+    const r = await awaitJob<Reconciliation>(engine, await engine.reconcile());
+    expect(r.attribution).toEqual({ settings: { radius: 200, near: 50, windTolerance: 45 }, places: 3 });
+    expect(r.datasets.map((d) => [d.name, d.use, d.counted, d.skipped, d.notes])).toEqual([
+      [
+        'plumes',
+        'measurements',
+        4,
+        [
+          { reason: 'ambiguous', rows: 2 },
+          { reason: 'unattributed', rows: 2 },
+          { reason: 'not-placed', rows: 1 },
+        ],
+        [{ note: 'attributed', rows: 3 }],
+      ],
+      ['satellite', 'screening', 2, [{ reason: 'unattributed', rows: 1 }], [{ note: 'attributed', rows: 2 }]],
+      ['inventory', 'inventory', 2, [], [{ note: 'default-uncertainty', rows: 2 }]],
+    ]);
+    // North's visit adds the plumes attributed to it, each a group of its own, to the one naming
+    // it: 4.0 + 1.2 + 5.0 kg/h. South's is its wellpad's, a source.
+    const north = r.sites.find((s) => s.site === 'North');
+    expect(north).toMatchObject({ status: 'compared', visits: 1, measurements: 3, screening: 1 });
+    expect(north?.measured?.value).toBeCloseTo(10.2, 12);
+    const south = r.sites.find((s) => s.site === 'South');
+    expect(south).toMatchObject({ status: 'compared', visits: 1, measurements: 1, screening: 0 });
+    expect(south?.measured?.value).toBe(2.5);
+    // The rows behind each site say which rows were attributed to it.
+    const northRows = await engine.getReconciliationSite('North');
+    expect(northRows.visits[0]?.groups.map((g) => [g.source, g.rate, g.rows, g.attributed, g.rowIds])).toEqual([
+      [null, 4, 1, 1, [0]],
+      [null, 1.2, 1, 1, [3]],
+      [null, 5, 1, 0, [8]],
+    ]);
+    expect(northRows.detections).toEqual([
+      {
+        datasetId: satellite,
+        technology: 'satellite-point-source',
+        rowId: 0,
+        day: '2026-04-01',
+        rate: 300,
+        attributed: true,
+      },
+    ]);
+    const southRows = await engine.getReconciliationSite('South');
+    expect(southRows.visits.map((v) => [v.datasetId, v.rate, v.groups])).toEqual([
+      [plumes, 2.5, [{ source: 'W7 pneumatic', rate: 2.5, rows: 1, nonDetects: 0, attributed: 1, rowIds: [1] }]],
+    ]);
+  });
+
+  it('attributed to a site and then left out by its rules are among that site’s rows left out', async () => {
+    const { engine, ids } = await plumesProject(true);
+    const [, plumes] = ids as [string, string];
+    // The first plume, attributed to North, is moved out of the period.
+    await engine.decide({
+      kind: 'edit_cell',
+      datasetId: plumes,
+      rowId: 0,
+      columnId: 'c2',
+      value: { text: '2025-12-31T10:00:00Z' },
+      reason: 'Flown the year before',
+    });
+    const r = await awaitJob<Reconciliation>(engine, await engine.reconcile());
+    expect(r.datasets[0]?.skipped).toEqual([
+      { reason: 'ambiguous', rows: 2 },
+      { reason: 'unattributed', rows: 2 },
+      { reason: 'not-placed', rows: 1 },
+      { reason: 'outside-period', rows: 1 },
+    ]);
+    expect(r.datasets[0]?.notes).toEqual([{ note: 'attributed', rows: 2 }]);
+    const rows = await engine.getReconciliationSite('North');
+    expect(rows.skipped).toEqual([{ datasetId: plumes, reason: 'outside-period', rows: 1, rowIds: [0] }]);
   });
 });

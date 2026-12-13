@@ -1,9 +1,10 @@
 /**
  * The rows behind one site of Methane › Reconcile (FR-MET-08, SAD decision D-36): the inventory's
  * sources, each visit with the rates its own rate adds up, the screening detections, the operating
- * hours, and the rows that name the site but were left out, and why. The engine reads them by the
- * reconciliation's rules from the rows as they are now, and every row number opens its row in the
- * dataset's grid, at the cell the reconciliation read. The site's investigation, if one is
+ * hours, and the rows that name the site, or are attributed to it, but were left out, and why. Rows
+ * that named no site and are attributed to it (decision D-38) count with it, and are said to be.
+ * The engine reads them by the reconciliation's rules from the rows as they are now, and every row
+ * number opens its row in the dataset's grid, at the cell the reconciliation read. The site's investigation, if one is
  * recorded, comes first (FR-MET-09, decision D-37), with the button that records or changes it.
  */
 import { useEffect, useRef } from 'react';
@@ -106,13 +107,22 @@ function rowsText(rows: number, nonDetects: number, t: Translate): string {
 
 function groupText(v: SiteVisit, g: SiteVisitGroup, names: Names, t: Translate): string {
   const source = g.source ?? (names.wholeSite(v.technology) ? t('all its rows') : t('a row naming no source'));
+  const values = { source, rate: figure(g.rate), nonDetects: g.nonDetects, attributed: g.attributed };
+  // Rows that named no site and were attributed to this one are said to be (decision D-38).
+  if (g.attributed > 0) {
+    return g.nonDetects > 0
+      ? t(
+          '{source}: {rate} kg/h, {nonDetects, plural, one {# non-detect} other {# non-detects}}, {attributed, plural, one {# row attributed by its position} other {# rows attributed by their positions}}',
+          values,
+        )
+      : t(
+          '{source}: {rate} kg/h, {attributed, plural, one {# row attributed by its position} other {# rows attributed by their positions}}',
+          values,
+        );
+  }
   return g.nonDetects > 0
-    ? t('{source}: {rate} kg/h, {nonDetects, plural, one {# non-detect} other {# non-detects}}', {
-        source,
-        rate: figure(g.rate),
-        nonDetects: g.nonDetects,
-      })
-    : t('{source}: {rate} kg/h', { source, rate: figure(g.rate) });
+    ? t('{source}: {rate} kg/h, {nonDetects, plural, one {# non-detect} other {# non-detects}}', values)
+    : t('{source}: {rate} kg/h', values);
 }
 
 /** A part's heading, and a note when the engine gave the first of more than it lists. */
@@ -239,6 +249,7 @@ function Body(p: { rows: ReconciliationSiteRows; names: Names }): React.JSX.Elem
                   {t('Rate, kg/h')}
                 </th>
                 <th scope="col">{t('Row')}</th>
+                <th scope="col">{t('Site')}</th>
               </tr>
             </thead>
             <tbody>
@@ -259,6 +270,7 @@ function Body(p: { rows: ReconciliationSiteRows; names: Names }): React.JSX.Elem
                       names={names}
                     />
                   </td>
+                  <td>{d.attributed ? t('attributed by its position') : t('named by its row')}</td>
                 </tr>
               ))}
             </tbody>

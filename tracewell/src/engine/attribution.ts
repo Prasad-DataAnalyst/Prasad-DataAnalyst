@@ -4,7 +4,8 @@
  * every row of a measurements dataset that names no site is attributed by its point and the
  * direction the wind blew from, as @tw/methane works it out. Both are read from the working stage
  * (edits applied, excluded rows left out), datasets in the project's order and rows in row order.
- * Nothing is recorded. The native engine (attribution.rs) reads the same rows by the same rules.
+ * Nothing is recorded. The native engine (attribution.rs) reads the same rows by the same rules,
+ * and a reconciliation (reconcile.ts) attributes the measurements it reads by them too.
  *
  * - A locations row places what it names when it names a site and has a position: a source when
  *   it names one, else an asset when it names one, else its site.
@@ -13,7 +14,16 @@
  *   point without a finite longitude and latitude is no position.
  * - A wind direction that is not a number from 0 to 360 is read as none, and counted.
  */
-import { PlaceIndex, attributeAt, boxOfParts, nameOf, partsOf, windDirection, type Place } from '@tw/methane';
+import {
+  PlaceIndex,
+  attributeAt,
+  boxOfParts,
+  nameOf,
+  partsOf,
+  windDirection,
+  type LonLat,
+  type Place,
+} from '@tw/methane';
 import {
   EngineError,
   MAX_ATTRIBUTED_ROWS,
@@ -23,6 +33,7 @@ import {
   type AttributedRow,
   type Attribution,
   type AttributionDataset,
+  type AttributionSettings,
   type CellValue,
   type ColumnId,
   type Msg,
@@ -75,36 +86,34 @@ function cell(view: View, column: ColumnId | null, r: number): CellValue {
   return column === null ? null : view.value(r, column);
 }
 
+/** The places the project's locations datasets give, and what each of those datasets gave. */
+export interface PlacesRead {
+  places: Place[];
+  /** How many distinct sites, assets and sources they place. */
+  identities: number;
+  /** Each locations dataset's entry, by its position among the project's datasets. */
+  entries: Map<number, AttributionDataset>;
+}
+
 /**
- * The project's measurements that name no site, attributed as its settings say. `progress` is
- * called before each block of rows, with how many are done and how many there are; it may throw
- * to stop the work (a cancelled job).
+ * Reads the places of every dataset with a locations role, in the project's order, rows in row
+ * order: the order that decides between equally near rows.
  */
-export async function attribute(
-  state: ProjectState,
-  progress: (done: number, total: number) => Promise<void>,
-): Promise<Attribution> {
-  const settings = state.attribution;
-  if (settings === null) throw noAttributionSettingsError();
+export function readPlaces(state: ProjectState): PlacesRead {
   const entries = new Map<number, AttributionDataset>();
   const places: Place[] = [];
   const identities = new Map<string, number>();
-  const measurements: { ds: DatasetState; view: View; entry: AttributionDataset }[] = [];
   let index = -1;
   for (const ds of state.datasets.values()) {
     index++;
     const role = ds.methaneRole;
-    if (role === null || (role.kind !== 'locations' && role.kind !== 'measurements')) continue;
+    if (role === null || role.kind !== 'locations') continue;
     const view = workingView(ds);
-    const entry = blank(ds, role.kind, view.rowCount);
+    const entry = blank(ds, 'locations', view.rowCount);
     entries.set(index, entry);
     const problem = roleColumnsProblem(ds, role);
     if (problem !== null) {
       unusable(entry, problem);
-      continue;
-    }
-    if (role.kind === 'measurements') {
-      measurements.push({ ds, view, entry });
       continue;
     }
     const placing = walkPlaces(view, (r, g) => {
@@ -128,6 +137,80 @@ export async function attribute(
     entry.noPosition = entry.rows - entry.noName - entry.places;
     if (placing.unplaced !== null) unplaced(entry, placing.unplaced);
   }
+  return { places, identities: identities.size, entries };
+}
+
+/** The points of a view's placed rows, given row by row as the rows are read in order. */
+export class RowPoints {
+  private readonly ids: number[] = [];
+  private readonly points: LonLat[] = [];
+  private k = 0;
+  /** Why none of the view's rows is placed, if so. */
+  readonly unplaced: Unplaced | null;
+
+  constructor(view: View) {
+    const placing = walkPlaces(view, (r, g) => {
+      const p = pointOf(g);
+      if (p === null || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) return;
+      this.ids.push(r);
+      this.points.push([p[0], p[1]]);
+    });
+    this.unplaced = placing.unplaced;
+  }
+
+  /**
+   * The point of row `r`: its own for a point, else the centre of its box; null when it has none.
+   * Rows are asked for in row order, each once at most.
+   */
+  at(r: number): LonLat | null {
+    while (this.k < this.ids.length && (this.ids[this.k] as number) < r) this.k++;
+    if (this.k < this.ids.length && this.ids[this.k] === r) return this.points[this.k++] as LonLat;
+    return null;
+  }
+}
+
+/** What measurements that name no site are attributed by: the settings and the places, indexed. */
+export interface Attributor {
+  settings: AttributionSettings;
+  index: PlaceIndex;
+  /** How many distinct sites, assets and sources the places are. */
+  places: number;
+}
+
+/** The project's places, indexed for its attribution settings. */
+export function attributorOf(state: ProjectState, settings: AttributionSettings): Attributor {
+  const read = readPlaces(state);
+  return { settings, index: new PlaceIndex(read.places, settings.radius), places: read.identities };
+}
+
+/**
+ * The project's measurements that name no site, attributed as its settings say. `progress` is
+ * called before each block of rows, with how many are done and how many there are; it may throw
+ * to stop the work (a cancelled job).
+ */
+export async function attribute(
+  state: ProjectState,
+  progress: (done: number, total: number) => Promise<void>,
+): Promise<Attribution> {
+  const settings = state.attribution;
+  if (settings === null) throw noAttributionSettingsError();
+  const { places, identities, entries } = readPlaces(state);
+  const measurements: { ds: DatasetState; view: View; entry: AttributionDataset }[] = [];
+  let index = -1;
+  for (const ds of state.datasets.values()) {
+    index++;
+    const role = ds.methaneRole;
+    if (role === null || role.kind !== 'measurements') continue;
+    const view = workingView(ds);
+    const entry = blank(ds, 'measurements', view.rowCount);
+    entries.set(index, entry);
+    const problem = roleColumnsProblem(ds, role);
+    if (problem !== null) {
+      unusable(entry, problem);
+      continue;
+    }
+    measurements.push({ ds, view, entry });
+  }
 
   const placeIndex = new PlaceIndex(places, settings.radius);
   const counts = { rows: 0, attributed: 0, ambiguous: 0, unattributed: 0, notPlaced: 0 };
@@ -137,25 +220,12 @@ export async function attribute(
   for (const { ds, view, entry } of measurements) {
     const role = ds.methaneRole;
     if (role === null) continue;
-    // The points of the placed rows, which come in row order, as the rows do.
-    const ids: number[] = [];
-    const points: [number, number][] = [];
-    const placing = walkPlaces(view, (r, g) => {
-      const p = pointOf(g);
-      if (p === null || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) return;
-      ids.push(r);
-      points.push(p);
-    });
-    if (placing.unplaced !== null) unplaced(entry, placing.unplaced);
-    let k = 0;
+    const points = new RowPoints(view);
+    if (points.unplaced !== null) unplaced(entry, points.unplaced);
     for (const r of view.rows()) {
       if (done % ATTRIBUTE_BLOCK === 0) await progress(done, total);
       done++;
-      let at: [number, number] | null = null;
-      if (k < ids.length && ids[k] === r) {
-        at = points[k] as [number, number];
-        k++;
-      }
+      const at = points.at(r);
       if (nameOf(cell(view, role.site, r)) !== null) {
         entry.named++;
         continue;
@@ -219,7 +289,7 @@ export async function attribute(
   await progress(done, total);
   return {
     settings: { ...settings },
-    places: identities.size,
+    places: identities,
     datasets: [...entries.entries()].sort((a, b) => a[0] - b[0]).map(([, e]) => e),
     counts,
     rows,

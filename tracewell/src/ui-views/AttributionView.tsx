@@ -19,7 +19,6 @@ import type {
   PlacesWindow,
 } from '@tw/model';
 import {
-  currentLocale,
   engineText,
   formatCount,
   formatList,
@@ -45,6 +44,7 @@ import { attempt, useProject } from './hooks';
 import type { AttributionMapController } from './map-lib';
 import { DETAIL_LIMIT, boundsOf, themeColours, type LonLatBox } from './map-style';
 import { ROLE_KIND_TEXT } from './MethaneDialogs';
+import { tenthFigure } from './reconcile-format';
 import { openDialog, useViews, views } from './store';
 import { TID } from './testids';
 
@@ -97,11 +97,6 @@ function progressText(p: JobProgress | null, t: Translate): string {
   });
 }
 
-/** Metres and degrees to the tenth, as the language in use writes numbers. */
-function tenth(n: number): string {
-  return new Intl.NumberFormat(currentLocale().formats, { maximumFractionDigits: 1 }).format(n);
-}
-
 export function AttributionView(p: CentreViewProps): React.JSX.Element {
   const t = useT();
   const { engine } = p;
@@ -125,9 +120,9 @@ export function AttributionView(p: CentreViewProps): React.JSX.Element {
             : t(
                 'within {radius} m, {near} m whatever the wind, {tolerance}° either side of the wind; nothing is recorded',
                 {
-                  radius: tenth(settings.radius),
-                  near: tenth(settings.near),
-                  tolerance: tenth(settings.windTolerance),
+                  radius: tenthFigure(settings.radius),
+                  near: tenthFigure(settings.near),
+                  tolerance: tenthFigure(settings.windTolerance),
                 },
               )}
         </span>
@@ -341,10 +336,15 @@ function Summary(p: { r: Attribution }): React.JSX.Element {
         {t(
           'A candidate within {near} m counts whatever the wind. One farther out, up to {radius} m, counts when the measurement gives no wind or when it lies within {tolerance}° either side of the direction the wind blew from. A measurement is attributed when the candidates that count belong to one site; when they belong to two or more it is ambiguous, flagged and never given to the nearest.',
           {
-            near: tenth(r.settings.near),
-            radius: tenth(r.settings.radius),
-            tolerance: tenth(r.settings.windTolerance),
+            near: tenthFigure(r.settings.near),
+            radius: tenthFigure(r.settings.radius),
+            tolerance: tenthFigure(r.settings.windTolerance),
           },
+        )}
+      </p>
+      <p className="tw-hint">
+        {t(
+          'Methane › Reconcile counts a measurement attributed to a site at that site, and leaves out the others, saying why.',
         )}
       </p>
     </section>
@@ -575,7 +575,7 @@ function Picked(p: {
     heading.current?.focus({ preventScroll: true });
   }, [p.nonce]);
   const title = t('Row {row} of {dataset}', { row: formatCount(row.rowId + 1), dataset: p.dataset });
-  const radius = tenth(r.settings.radius);
+  const radius = tenthFigure(r.settings.radius);
   return (
     <section
       className="tw-attribute-picked"
@@ -611,9 +611,9 @@ function Picked(p: {
             : t(
                 'The wind blew from {direction}°, so a candidate beyond {near} m counts only within {tolerance}° either side of that direction.',
                 {
-                  direction: tenth(row.windFrom),
-                  near: tenth(r.settings.near),
-                  tolerance: tenth(r.settings.windTolerance),
+                  direction: tenthFigure(row.windFrom),
+                  near: tenthFigure(r.settings.near),
+                  tolerance: tenthFigure(r.settings.windTolerance),
                 },
               )}{' '}
           {t(
@@ -654,9 +654,9 @@ function Picked(p: {
                     <th scope="row">{c.site}</th>
                     <td>{c.asset ?? ''}</td>
                     <td>{c.source ?? ''}</td>
-                    <td className="tw-num">{tenth(c.distance)}</td>
-                    <td className="tw-num">{c.bearing === null ? '' : tenth(c.bearing)}</td>
-                    <td className="tw-num">{c.offWind === null ? '' : tenth(c.offWind)}</td>
+                    <td className="tw-num">{tenthFigure(c.distance)}</td>
+                    <td className="tw-num">{c.bearing === null ? '' : tenthFigure(c.bearing)}</td>
+                    <td className="tw-num">{c.offWind === null ? '' : tenthFigure(c.offWind)}</td>
                     <td>{t(WIND_TEXT[c.wind])}</td>
                     <td>
                       <button
@@ -787,7 +787,7 @@ function Rows(p: {
                         <td>{x.status === 'ambiguous' ? countedSites(x, t) : (x.site ?? '')}</td>
                         <td>{x.asset ?? ''}</td>
                         <td>{x.source ?? ''}</td>
-                        <td className="tw-num">{x.windFrom === null ? '' : tenth(x.windFrom)}</td>
+                        <td className="tw-num">{x.windFrom === null ? '' : tenthFigure(x.windFrom)}</td>
                         <td className="tw-num">
                           {x.status === 'not-placed'
                             ? ''
@@ -796,7 +796,7 @@ function Rows(p: {
                                 count: formatCount(x.candidateCount),
                               })}
                         </td>
-                        <td className="tw-num">{nearest === undefined ? '' : tenth(nearest.distance)}</td>
+                        <td className="tw-num">{nearest === undefined ? '' : tenthFigure(nearest.distance)}</td>
                       </tr>
                     );
                   })}

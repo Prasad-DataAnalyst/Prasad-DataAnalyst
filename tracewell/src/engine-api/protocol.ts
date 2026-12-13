@@ -64,7 +64,7 @@ import type {
 } from '@tw/model';
 
 /** Semantic version of this protocol; a major mismatch between UI and engine is refused (SAD section 4.2). */
-export const PROTOCOL_VERSION = '0.33.0';
+export const PROTOCOL_VERSION = '0.34.0';
 
 /** What an engine is and can do; the UI adapts to the capabilities rather than assuming them. */
 export interface EngineInfo {
@@ -132,14 +132,16 @@ export interface EngineApi {
    * Reconciles the project's methane inventory with its measurements, as its reconciliation
    * settings say (FR-MET-04 to FR-MET-07, SAD decision D-36); nothing is recorded. Result:
    * Reconciliation. Protocol 0.29; each site's and the totals' figures after the investigations'
-   * adjustments (FR-MET-09, SAD decision D-37) 0.31.
+   * adjustments (FR-MET-09, SAD decision D-37) 0.31; measurements that name no site counted at the
+   * site they are attributed to, when the project has attribution settings (FR-MET-03, SAD decision
+   * D-38), 0.34.
    */
   reconcile(): Promise<JobHandle>;
   /**
    * The rows behind one site of the project's reconciliation, read from the rows as they are now by
    * the reconciliation's rules: the inventory's sources, the visits and their groups, detections,
    * operating hours and the rows left out, with their row IDs (FR-MET-08, SAD decision D-36); a
-   * site no row names has none. Protocol 0.30.
+   * site no row names has none. Protocol 0.30; the rows attributed to the site 0.34.
    */
   getReconciliationSite(site: string): Promise<ReconciliationSiteRows>;
   /**

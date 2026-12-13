@@ -23,6 +23,9 @@ export const AGREEMENT_TEXT: Readonly<Record<Agreement, string>> = {
 /** Why rows were left out. */
 export const SKIP_TEXT: Readonly<Record<SkipReason, string>> = {
   'no-site': msg('no site'),
+  ambiguous: msg('no site, and ambiguous: candidates at two or more sites count'),
+  unattributed: msg('no site, and no candidate near or upwind to attribute it to'),
+  'not-placed': msg('no site, and no position to attribute it by'),
   'no-time': msg('no time'),
   'outside-period': msg('outside the period'),
   'no-rate': msg('no rate'),
@@ -34,6 +37,7 @@ export const SKIP_TEXT: Readonly<Record<SkipReason, string>> = {
 
 /** What was assumed of rows counted. */
 export const NOTE_TEXT: Readonly<Record<RowNote, string>> = {
+  attributed: msg('no site named, so the one its position and the wind attribute it to'),
   'default-uncertainty': msg('no uncertainty stated, so the settings’ one'),
   'invalid-uncertainty': msg('an uncertainty that is not 0 to 1000%, so the default'),
   'no-uncertainty': msg('no uncertainty, stated or the technology’s, so no spread'),
@@ -64,6 +68,11 @@ export function figure(n: number): string {
 
 /** Hours to the tenth, as the locale writes them: a site's hours are read as recorded. */
 export function hoursFigure(n: number): string {
+  return tenthFigure(n);
+}
+
+/** Metres and degrees to the tenth, as the locale writes them. */
+export function tenthFigure(n: number): string {
   return new Intl.NumberFormat(currentLocale().formats, { maximumFractionDigits: 1 }).format(n);
 }
 

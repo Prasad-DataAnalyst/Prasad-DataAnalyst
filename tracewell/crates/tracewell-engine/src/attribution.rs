@@ -800,12 +800,13 @@ impl Entry {
 }
 
 /// Calls `f` with each row's ID and the cells of `columns`, in row order: Null for a column that
-/// is None.
+/// is None. A cancel stops the work with the error `cancelled` gives.
 fn each_row(
     engine: &Engine,
     ds: &Dataset,
     columns: &[Option<&str>],
     cancel: &AtomicBool,
+    cancelled: fn() -> EngineError,
     mut f: impl FnMut(i64, &[Value]),
 ) -> Result<()> {
     let picked: Vec<Option<(&str, Kind)>> = columns
@@ -876,69 +877,41 @@ fn role_column<'a>(role: &'a Value, part: &str) -> Option<&'a str> {
     role[part].as_str()
 }
 
-/// Reads the places of every locations dataset and the rows of every measurements dataset, in
-/// project order, from their working stage (attribute, before its loop).
-pub fn gather(engine: &Engine, cancel: &AtomicBool) -> Result<Gathered> {
+/// The places the project's locations datasets give, and what each of those datasets gave
+/// (PlacesRead): each entry with its index among the project's datasets.
+pub struct PlacesRead {
+    pub places: Vec<Place>,
+    /// How many distinct sites, assets and sources they place.
+    pub identities: usize,
+    entries: Vec<(usize, Entry)>,
+}
+
+/// Reads the places of every dataset with a locations role, in the project's order, rows in row
+/// order: the order that decides between equally near rows (readPlaces). A cancel stops the work
+/// with the error `cancelled` gives.
+pub fn read_places(
+    engine: &Engine,
+    cancel: &AtomicBool,
+    cancelled: fn() -> EngineError,
+) -> Result<PlacesRead> {
     let p = engine.project()?;
-    let settings = p.attribution.clone();
-    if settings.is_null() {
-        return Err(no_settings());
-    }
     let mut places: Vec<Place> = Vec::new();
     let mut identities: HashMap<(String, Option<String>, Option<String>), usize> = HashMap::new();
-    let mut entries: Vec<Entry> = Vec::new();
-    let mut measurements: Vec<(usize, Vec<Measured>)> = Vec::new();
-    for ds in &p.datasets {
+    let mut entries: Vec<(usize, Entry)> = Vec::new();
+    for (index, ds) in p.datasets.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
             return Err(cancelled());
         }
         let Some(role) = &ds.methane_role else {
             continue;
         };
-        let kind = match role["kind"].as_str() {
-            Some("locations") => "locations",
-            Some("measurements") => "measurements",
-            _ => continue,
-        };
-        let mut entry = Entry::new(ds, kind);
-        if let Some(problem) = role_columns_problem(ds, role) {
-            entry.unusable(problem);
-            entries.push(entry);
+        if role["kind"].as_str() != Some("locations") {
             continue;
         }
-        let q = json!({ "datasetId": ds.id, "stage": "working" });
-        if kind == "measurements" {
-            let mut rows: Vec<Measured> = Vec::new();
-            each_row(
-                engine,
-                ds,
-                &[role_column(role, "site"), role_column(role, "wind")],
-                cancel,
-                |rid, cells| {
-                    rows.push(Measured {
-                        rid,
-                        named: name_of(&cells[0]).is_some(),
-                        wind: cells[1].clone(),
-                        at: None,
-                    });
-                },
-            )?;
-            // The points of the placed rows, which come in row order, as the rows do.
-            let mut k = 0;
-            let (_, _, placing) = engine.walk_places(&q, &mut |rid, g| {
-                while k < rows.len() && rows[k].rid < rid {
-                    k += 1;
-                }
-                if k < rows.len() && rows[k].rid == rid {
-                    rows[k].at = crate::geo::wgs84_point(&g)
-                        .filter(|(x, y)| x.is_finite() && y.is_finite())
-                        .map(|(x, y)| [x, y]);
-                }
-                Ok(())
-            })?;
-            entry.unplaced(&placing);
-            entries.push(entry);
-            measurements.push((entries.len() - 1, rows));
+        let mut entry = Entry::new(ds, "locations");
+        if let Some(problem) = role_columns_problem(ds, role) {
+            entry.unusable(problem);
+            entries.push((index, entry));
             continue;
         }
         let mut names: Vec<Named> = Vec::new();
@@ -951,6 +924,7 @@ pub fn gather(engine: &Engine, cancel: &AtomicBool) -> Result<Gathered> {
                 role_column(role, "source"),
             ],
             cancel,
+            cancelled,
             |rid, cells| {
                 names.push((
                     rid,
@@ -963,6 +937,7 @@ pub fn gather(engine: &Engine, cancel: &AtomicBool) -> Result<Gathered> {
         entry.no_name = names.iter().filter(|n| n.1.is_none()).count() as u64;
         let mut k = 0;
         let mut walked = 0u64;
+        let q = json!({ "datasetId": ds.id, "stage": "working" });
         let (_, _, placing) = engine.walk_places(&q, &mut |rid, g| {
             walked += 1;
             if walked.is_multiple_of(65_536) && cancel.load(Ordering::Relaxed) {
@@ -996,13 +971,153 @@ pub fn gather(engine: &Engine, cancel: &AtomicBool) -> Result<Gathered> {
         })?;
         entry.no_position = entry.rows.saturating_sub(entry.no_name + entry.places);
         entry.unplaced(&placing);
-        entries.push(entry);
+        entries.push((index, entry));
     }
-    Ok(Gathered {
-        settings,
+    Ok(PlacesRead {
         places,
         identities: identities.len(),
         entries,
+    })
+}
+
+/// The points of a dataset's placed rows, given row by row as the rows are read in order
+/// (RowPoints): a point's own position, else the centre of its box; none without a finite
+/// longitude and latitude.
+pub struct RowPoints {
+    points: Vec<(i64, LonLat)>,
+    k: usize,
+    /// The map's answer for the dataset, which says why none of its rows is placed, if so.
+    pub placing: Value,
+}
+
+impl RowPoints {
+    pub fn read(engine: &Engine, ds: &Dataset) -> Result<RowPoints> {
+        let q = json!({ "datasetId": ds.id, "stage": "working" });
+        let mut points: Vec<(i64, LonLat)> = Vec::new();
+        let (_, _, placing) = engine.walk_places(&q, &mut |rid, g| {
+            if let Some((x, y)) =
+                crate::geo::wgs84_point(&g).filter(|(x, y)| x.is_finite() && y.is_finite())
+            {
+                points.push((rid, [x, y]));
+            }
+            Ok(())
+        })?;
+        Ok(RowPoints {
+            points,
+            k: 0,
+            placing,
+        })
+    }
+
+    /// The point of row `rid`, or None; rows are asked for in row order, each once at most.
+    pub fn at(&mut self, rid: i64) -> Option<LonLat> {
+        while self.k < self.points.len() && self.points[self.k].0 < rid {
+            self.k += 1;
+        }
+        let (r, at) = *self.points.get(self.k)?;
+        if r != rid {
+            return None;
+        }
+        self.k += 1;
+        Some(at)
+    }
+}
+
+/// What measurements that name no site are attributed by: the settings and the places, indexed
+/// (Attributor).
+pub struct Attributor {
+    pub settings: Value,
+    pub numbers: Settings,
+    pub index: PlaceIndex,
+    /// How many distinct sites, assets and sources the places are.
+    pub places: usize,
+}
+
+/// The project's places, indexed for its attribution settings, or None without settings
+/// (attributorOf). A cancel stops the work with the error `cancelled` gives.
+pub fn attributor_of(
+    engine: &Engine,
+    cancel: &AtomicBool,
+    cancelled: fn() -> EngineError,
+) -> Result<Option<Attributor>> {
+    let settings = engine.project()?.attribution.clone();
+    if settings.is_null() {
+        return Ok(None);
+    }
+    let read = read_places(engine, cancel, cancelled)?;
+    let numbers = Settings::of(&settings);
+    Ok(Some(Attributor {
+        settings,
+        numbers,
+        index: PlaceIndex::new(read.places, numbers.radius),
+        places: read.identities,
+    }))
+}
+
+/// Reads the places of every locations dataset and the rows of every measurements dataset, in
+/// project order, from their working stage (attribute, before its loop).
+pub fn gather(engine: &Engine, cancel: &AtomicBool) -> Result<Gathered> {
+    let p = engine.project()?;
+    let settings = p.attribution.clone();
+    if settings.is_null() {
+        return Err(no_settings());
+    }
+    let read = read_places(engine, cancel, cancelled)?;
+    let mut entries = read.entries;
+    let mut measured: Vec<(usize, Vec<Measured>)> = Vec::new();
+    for (index, ds) in p.datasets.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(cancelled());
+        }
+        let Some(role) = &ds.methane_role else {
+            continue;
+        };
+        if role["kind"].as_str() != Some("measurements") {
+            continue;
+        }
+        let mut entry = Entry::new(ds, "measurements");
+        if let Some(problem) = role_columns_problem(ds, role) {
+            entry.unusable(problem);
+            entries.push((index, entry));
+            continue;
+        }
+        let mut points = RowPoints::read(engine, ds)?;
+        let mut rows: Vec<Measured> = Vec::new();
+        each_row(
+            engine,
+            ds,
+            &[role_column(role, "site"), role_column(role, "wind")],
+            cancel,
+            cancelled,
+            |rid, cells| {
+                rows.push(Measured {
+                    rid,
+                    named: name_of(&cells[0]).is_some(),
+                    wind: cells[1].clone(),
+                    at: points.at(rid),
+                });
+            },
+        )?;
+        entry.unplaced(&points.placing);
+        entries.push((index, entry));
+        measured.push((index, rows));
+    }
+    // The datasets' entries in the project's order, each measurements dataset's rows by its entry.
+    entries.sort_by_key(|(index, _)| *index);
+    let measurements = measured
+        .into_iter()
+        .filter_map(|(index, rows)| {
+            entries
+                .iter()
+                .position(|(i, _)| *i == index)
+                .map(|e| (e, rows))
+        })
+        .collect();
+    Ok(Gathered {
+        settings,
+        places: read.places,
+        identities: read.identities,
+        entries: entries.into_iter().map(|(_, e)| e).collect(),
         measurements,
     })
 }
