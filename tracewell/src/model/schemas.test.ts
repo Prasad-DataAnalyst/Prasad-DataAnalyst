@@ -361,6 +361,72 @@ describe('package paths', () => {
   });
 });
 
+describe('coverage checks (decision D-39)', () => {
+  const [pack] = validSamples('rulePack') as { rules: object[] }[];
+  const withCheck = (check: unknown): unknown => ({
+    ...(pack as object),
+    rules: [{ ...(pack?.rules[0] as object), appliesTo: { dataset: true }, check }],
+  });
+  const sizes = (n: number) => Array.from({ length: n }, (_, i) => ({ sites: i + 1, percent: 10 }));
+
+  it.each([
+    {
+      kind: 'site_sampling',
+      minimums: [
+        { sites: 9, percent: 10 },
+        { sites: 100, percent: 10 },
+        { sites: 1000, percent: 5 },
+      ],
+    },
+    { kind: 'site_sampling', minimums: [{ sites: 1, percent: 0 }] },
+    { kind: 'site_sampling', minimums: [{ sites: 50, percent: 100 }] },
+    { kind: 'site_sampling', minimums: [{ sites: 7, percent: 12.5 }] },
+    { kind: 'site_sampling', minimums: sizes(10) },
+    { kind: 'site_follow_up', minVisits: 2 },
+    { kind: 'site_follow_up', minVisits: 1000 },
+    { kind: 'site_threshold' },
+    { kind: 'site_screening' },
+  ])('accepts %j', (check) => {
+    expect(schemas.rulePack.safeParse(withCheck(check)).success).toBe(true);
+  });
+
+  it.each([
+    { kind: 'site_sampling' },
+    { kind: 'site_sampling', minimums: [] },
+    { kind: 'site_sampling', minimums: sizes(11) },
+    {
+      kind: 'site_sampling',
+      minimums: [
+        { sites: 100, percent: 10 },
+        { sites: 9, percent: 10 },
+      ],
+    },
+    {
+      kind: 'site_sampling',
+      minimums: [
+        { sites: 9, percent: 10 },
+        { sites: 9, percent: 5 },
+      ],
+    },
+    { kind: 'site_sampling', minimums: [{ sites: 0, percent: 10 }] },
+    { kind: 'site_sampling', minimums: [{ sites: 9.5, percent: 10 }] },
+    { kind: 'site_sampling', minimums: [{ sites: 9, percent: 101 }] },
+    { kind: 'site_sampling', minimums: [{ sites: 9, percent: -1 }] },
+    { kind: 'site_sampling', minimums: [{ sites: 9, percent: '10' }] },
+    { kind: 'site_sampling', minimums: [{ sites: 9 }] },
+    { kind: 'site_sampling', minimums: [{ sites: 9, percent: 10, share: 1 }] },
+    { kind: 'site_sampling', minimums: { sites: 9, percent: 10 } },
+    { kind: 'site_follow_up' },
+    { kind: 'site_follow_up', minVisits: 1 },
+    { kind: 'site_follow_up', minVisits: 2.5 },
+    { kind: 'site_follow_up', minVisits: 1001 },
+    { kind: 'site_threshold', factor: 2 },
+    { kind: 'site_screening', minVisits: 2 },
+  ])('rejects %j', (check) => {
+    expect(schemas.rulePack.safeParse(withCheck(check)).success).toBe(false);
+  });
+});
+
 describe('versions and unit codes', () => {
   const [pack] = validSamples('rulePack');
   const [registry] = validSamples('unitRegistry') as unknown as { version: string; units: { code: string }[] }[];

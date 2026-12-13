@@ -7,6 +7,8 @@
  * A site picked in the sites' table or the gap chart shows the rows behind it (ReconciliationSite).
  * The sites that call for an investigation are listed with what each investigation found and the
  * site's gap after the adjustment it makes (FR-MET-09, decision D-37), which an Analyst records.
+ * The coverage rules of the rule-packs, the built-in OGMP 2.0 pack's first, say where the sites fall
+ * short of what they expect (FR-MET-11, decision D-39).
  */
 import type { EngineClient } from '@tw/engine-api';
 import type {
@@ -15,6 +17,7 @@ import type {
   JobProgress,
   Reconciliation,
   ReconciliationAttribution,
+  ReconciliationCoverage,
   ReconciliationDataset,
   ReconciliationSite,
   SiteStatus,
@@ -30,7 +33,7 @@ import {
   type CentreViewProps,
   type Translate,
 } from '@tw/ui-shell';
-import { ErrorNote } from './common';
+import { ErrorNote, SeverityBadge } from './common';
 import { attempt, useProject } from './hooks';
 import { investigationLines } from './investigations';
 import { ROLE_KIND_TEXT } from './MethaneDialogs';
@@ -273,6 +276,7 @@ function Result(p: {
       <Sites sites={r.sites} picked={p.picked} onPick={p.onPick} />
       {p.details}
       <Investigations r={r} investigations={p.investigations} canChange={p.canChange} />
+      <Coverage coverage={r.coverage} onPick={p.onPick} />
       {compared.length > 0 && totals !== null && <Sensitivity sites={compared} totals={totals} />}
       <Datasets datasets={r.datasets} attribution={r.attribution} />
     </>
@@ -480,6 +484,90 @@ function Investigations(p: {
           </table>
         </Scroller>
       )}
+    </section>
+  );
+}
+
+/**
+ * The coverage rules the reconciliation checked over its sites (FR-MET-11, decision D-39): the
+ * built-in OGMP 2.0 pack's, then those of the installed packs that hold any, each with its
+ * severity, what it found or that it found nothing, why it asks, and where it comes from. A finding
+ * about a site shows that site's rows, as its name in the sites' table does.
+ */
+function Coverage(p: { coverage: ReconciliationCoverage; onPick: (site: string) => void }): React.JSX.Element {
+  const t = useT();
+  const { packs, checks } = p.coverage;
+  const short = checks.filter((c) => c.findingCount > 0).length;
+  return (
+    <section aria-label={t('Coverage')} data-testid={TID.reconcileCoverage}>
+      <h3 className="tw-prop-subtitle">{t('Coverage')}</h3>
+      <p data-testid={TID.reconcileCoverageSummary}>
+        {t(
+          '{count, plural, =0 {The sites meet every coverage rule.} one {# coverage rule finds the sites short of what it expects.} other {# coverage rules find the sites short of what they expect.}}',
+          { count: short },
+        )}
+      </p>
+      <p className="tw-hint">
+        {t(
+          'The coverage rules come from the rule-packs {packs}. They look at the sites as reconciled, before any investigation’s adjustment.',
+          { packs: packs.map((x) => `${x.id} ${x.version}`).join(', ') },
+        )}
+      </p>
+      <ul className="tw-coverage">
+        {checks.map((c) => (
+          <li key={`${c.packId} ${c.ruleId}`} data-rule={c.ruleId} data-findings={c.findingCount}>
+            <div className="tw-coverage-head">
+              <SeverityBadge severity={c.severity} />
+              <strong>{engineText(c.title, c.titleText, t)}</strong>
+              <span className="tw-mono tw-muted">{c.ruleId}</span>
+            </div>
+            {c.findingCount === 0 ? (
+              <p className="tw-muted">{t('Nothing found.')}</p>
+            ) : (
+              <ul className="tw-coverage-findings">
+                {c.findings.map((f, i) => {
+                  const site = f.site;
+                  return (
+                    <li key={`${site ?? ''} ${i}`}>
+                      {engineText(f.message, f.messageText, t)}
+                      {site !== null && (
+                        <>
+                          {' '}
+                          <button
+                            type="button"
+                            className="tw-link"
+                            aria-label={t('Show the rows of {site}', { site })}
+                            onClick={() => p.onPick(site)}
+                          >
+                            {t('Show the rows')}
+                          </button>
+                        </>
+                      )}
+                    </li>
+                  );
+                })}
+                {c.findingCount > c.findings.length && (
+                  <li className="tw-muted">
+                    {t('{count, plural, one {# more is not listed.} other {# more are not listed.}}', {
+                      count: c.findingCount - c.findings.length,
+                    })}
+                  </li>
+                )}
+              </ul>
+            )}
+            <p className="tw-muted">{engineText(c.explanation, c.explanationText, t)}</p>
+            <p className="tw-muted">
+              {t('{source} Rule {rule} {ruleVersion} of the pack {pack} {packVersion}.', {
+                source: engineText(c.source, c.sourceText, t),
+                rule: c.ruleId,
+                ruleVersion: c.ruleVersion,
+                pack: c.packId,
+                packVersion: c.packVersion,
+              })}
+            </p>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

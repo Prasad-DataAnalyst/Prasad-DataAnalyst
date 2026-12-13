@@ -107,7 +107,7 @@ import {
 import { supportedCrs } from '@tw/geo';
 import { TECHNOLOGY_LIBRARY } from '@tw/methane';
 import { suggestedFileName } from '@tw/project';
-import { BUILTIN_PACK_JSON, GENERIC_DQ, SYSTEM_RULES, rulePackRef, verifyRulePackFile } from '@tw/rules';
+import { BUILTIN_PACK_JSON, GENERIC_DQ, OGMP_COVERAGE, SYSTEM_RULES, rulePackRef, verifyRulePackFile } from '@tw/rules';
 import {
   conversionFor,
   crsTransformationOf,
@@ -1112,7 +1112,11 @@ export class LocalEngine implements EngineImpl {
     return this.exclusive(async () => {
       const state = this.writable();
       const bytes = await this.readAll(file);
-      const v = await verifyRulePackFile(bytes, this.o.policy, state.installedPacks, [GENERIC_DQ, SYSTEM_RULES]);
+      const v = await verifyRulePackFile(bytes, this.o.policy, state.installedPacks, [
+        GENERIC_DQ,
+        SYSTEM_RULES,
+        OGMP_COVERAGE,
+      ]);
       const previous = state.installedPacks.find((i) => i.info.id === v.pack.id)?.info ?? null;
       const entry = await this.commitDraft(state, {
         action: 'rulepack.install',

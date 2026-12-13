@@ -36,6 +36,7 @@ function reconciliation(sites: ReconciliationSite[]): Reconciliation {
     adjustedTotals: null,
     datasets: [],
     attribution: null,
+    coverage: { packs: [], checks: [] },
   };
 }
 

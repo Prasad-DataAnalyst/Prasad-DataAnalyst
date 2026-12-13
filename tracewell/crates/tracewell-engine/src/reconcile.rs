@@ -12,11 +12,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde_json::{Map, Value, json};
 
 use crate::attribution::{RowPoints, attribute_at, attributor_of, wind_direction};
+use crate::coverage::{CoverageSite, coverage_of};
 use crate::engine::{Dataset, Engine, role_columns_problem};
 use crate::error::{EngineError, Result, Text};
 use crate::import::quote_ident;
 use crate::montecarlo::{Draws, Spread, range95, spread_of};
 use crate::parse::Kind;
+use crate::rules::PackSet;
 use crate::steps::{Method, conversion_method};
 use crate::time::{date_text, days_from_civil};
 use crate::tx;
@@ -1027,6 +1029,8 @@ pub struct Gathered {
     investigations: Vec<Value>,
     /// The attribution settings and how many places they attributed to, or Null.
     attribution: Value,
+    /// The project's installed packs, whose coverage rules the reconciliation checks (D-39).
+    packs: PackSet,
 }
 
 /// Why the project cannot be reconciled before any row is read (noSettingsError).
@@ -1455,6 +1459,7 @@ fn gather_keeping(
         datasets,
         investigations,
         attribution,
+        packs: p.packs.clone(),
     })
 }
 
@@ -1548,6 +1553,7 @@ pub fn run(
         datasets,
         investigations,
         attribution,
+        packs,
     } = g;
     let mut names: Vec<String> = sites.keys().cloned().collect();
     names.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
@@ -1622,6 +1628,17 @@ pub fn run(
     }
     progress(total, total);
     let (results, totals, adjusted_totals) = reconciler.finish();
+    let coverage = coverage_of(
+        &packs,
+        &results
+            .iter()
+            .zip(&rows_of)
+            .map(|(result, s)| CoverageSite {
+                result,
+                lowest_threshold: lowest_threshold(s),
+            })
+            .collect::<Vec<_>>(),
+    );
     let mut out = Map::new();
     out.insert("settings".into(), settings);
     out.insert("periodHours".into(), json!(hours));
@@ -1631,7 +1648,24 @@ pub fn run(
     out.insert("adjustedTotals".into(), adjusted_totals);
     out.insert("datasets".into(), Value::Array(datasets));
     out.insert("attribution".into(), attribution);
+    out.insert("coverage".into(), coverage);
     Ok(Value::Object(out))
+}
+
+/// The lowest detection threshold among a site's site-level non-detects, in kg/h, or None when it
+/// has none (lowestThreshold).
+fn lowest_threshold(s: &SiteRows) -> Option<f64> {
+    let mut lowest: Option<f64> = None;
+    for v in &s.visits {
+        for group in v {
+            for m in group {
+                if !m.detected && lowest.is_none_or(|l| m.rate < l) {
+                    lowest = Some(m.rate);
+                }
+            }
+        }
+    }
+    lowest
 }
 
 #[cfg(test)]

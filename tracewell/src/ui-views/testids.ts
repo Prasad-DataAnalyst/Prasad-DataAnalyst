@@ -224,6 +224,8 @@ export const TID = {
   reconcileInvestigations: 'tw-reconcile-investigations',
   reconcileInvestigationsSummary: 'tw-reconcile-investigations-summary',
   reconcileInvestigate: 'tw-reconcile-investigate',
+  reconcileCoverage: 'tw-reconcile-coverage',
+  reconcileCoverageSummary: 'tw-reconcile-coverage-summary',
   attributeView: 'tw-attribute-view',
   attributeRun: 'tw-attribute-run',
   attributeSettings: 'tw-attribute-settings',

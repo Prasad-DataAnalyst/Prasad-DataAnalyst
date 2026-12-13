@@ -1,7 +1,15 @@
 // Public entry point of the rules module, imported elsewhere as '@tw/rules': the built-in rule
 // packs, pack loading, the check primitives, the runner, issue identity and message rendering.
 
-export { BUILTIN_PACK_JSON, GENERIC_DQ, SYSTEM_RULES, findRule, parseRulePack, rulePackRef } from './packs';
+export {
+  BUILTIN_PACK_JSON,
+  GENERIC_DQ,
+  OGMP_COVERAGE,
+  SYSTEM_RULES,
+  findRule,
+  parseRulePack,
+  rulePackRef,
+} from './packs';
 export type { RuleContext, RuleNote } from './context';
 export type { CheckFn } from './checks';
 export { CHECKS } from './checks';

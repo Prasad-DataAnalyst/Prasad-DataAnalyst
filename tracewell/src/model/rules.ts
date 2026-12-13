@@ -38,9 +38,33 @@ export type CheckSpec =
   | { kind: 'crs_wgs84' }
   | { kind: 'geometry_present' }
   | { kind: 'import_note'; code: ImportNoteCode | 'TW-IMP-005' | 'TW-IMP-006' }
-  | { kind: 'system' };
+  | { kind: 'system' }
+  // The coverage of a reconciliation's sites (FR-MET-11, SAD decision D-39), which a
+  // reconciliation checks, not a check run (protocol 0.35).
+  | { kind: 'site_sampling'; minimums: SamplingMinimum[] }
+  | { kind: 'site_follow_up'; minVisits: number }
+  | { kind: 'site_threshold' }
+  | { kind: 'site_screening' };
 
 export type CheckKind = CheckSpec['kind'];
+
+/**
+ * The least share of a population of sites a sampling plan measures: `percent` of a population of
+ * up to `sites` sites. A rule lists them by increasing size; a larger population than the last
+ * asks for none.
+ */
+export interface SamplingMinimum {
+  sites: number;
+  percent: number;
+}
+
+/** The check primitives that look at a reconciliation's sites rather than a dataset's rows. */
+export const COVERAGE_KINDS = ['site_sampling', 'site_follow_up', 'site_threshold', 'site_screening'] as const;
+export type CoverageKind = (typeof COVERAGE_KINDS)[number];
+
+export function isCoverageKind(kind: CheckKind): kind is CoverageKind {
+  return (COVERAGE_KINDS as readonly CheckKind[]).includes(kind);
+}
 
 export interface RuleDef {
   id: string;

@@ -26,6 +26,7 @@ mod canonical;
 mod checks;
 mod compare;
 mod conventions;
+mod coverage;
 mod csv;
 mod detect;
 mod digest;

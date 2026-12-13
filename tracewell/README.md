@@ -189,6 +189,15 @@ that rate's uncertainty. The investigations are saved in the project with a reas
 is logged. The next reconciliation shows every investigated site, and the totals, both as the
 register has them and after the adjustments, so the difference is what the investigations explain.
 
+Below the investigations, the Reconciliation tab checks the sites against what OGMP 2.0 expects of
+their coverage (SAD decision D-39), by the rules of a built-in rule-pack that cites the OGMP
+guidance on uncertainty and reconciliation: whether enough of the inventory's sites were measured to
+reach the least share its sampling matrix gives, whether a site whose gap's range lies above or
+below zero was measured on more than one visit, whether a site measured only by non-detects was
+measured by a technology sensitive enough to test its inventory, and whether a site was detected by
+screening alone. An installed rule-pack can add coverage rules of its own, asking for a larger share
+or more visits. A finding about a site shows that site's rows.
+
 Methane › Attribution settings… records how measurements that name no site, such as plumes an
 aircraft or a satellite detected, are to be attributed to the equipment near them (SAD decision
 D-38): the radius within which a site, asset or source is a candidate, the near distance within

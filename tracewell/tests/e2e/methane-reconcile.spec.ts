@@ -8,7 +8,8 @@
  * dataset's rows; and a change to the project marked until the reconciliation is run again. Then
  * the sites that call for an investigation, each investigation recorded, refused, changed and
  * removed, the sites and the totals after the adjustments, the log, and a saved project reopened
- * (FR-MET-09, decision D-37).
+ * (FR-MET-09, decision D-37). The coverage rules of the built-in OGMP pack say where the sites fall
+ * short of what OGMP 2.0 expects, a finding about a site showing its rows (FR-MET-11, decision D-39).
  *
  * Every value below is worked out by hand from the rows; the ranges come from the draws, which the
  * engine tests and the parity test check, so here they are only checked to be shown.
@@ -209,6 +210,41 @@ test('the inventory beside the measurements, site by site with 95% ranges, the o
     '',
   ]);
   await expect(datasets.nth(2).locator('td')).toHaveText(['Operating data', 'Operating hours', '1', '1', '', '']);
+
+  // The coverage OGMP 2.0 expects (FR-MET-11, decision D-39), from the built-in pack's rules: three
+  // of the four sites in the inventory measured is enough, but Central, measured far above its
+  // inventory on a single visit, wants another. The finding shows Central's rows.
+  const coverage = view.getByTestId('tw-reconcile-coverage');
+  await expect(view.getByTestId('tw-reconcile-coverage-summary')).toHaveText(
+    '1 coverage rule finds the sites short of what it expects.',
+  );
+  await expect(coverage).toContainText('The coverage rules come from the rule-packs tracewell.ogmp 0.1.0.');
+  const rules = coverage.locator('.tw-coverage > li');
+  await expect(rules.locator('.tw-coverage-head .tw-mono')).toHaveText([
+    'TW-OGMP-001',
+    'TW-OGMP-002',
+    'TW-OGMP-003',
+    'TW-OGMP-004',
+  ]);
+  await expect(rules.locator('.tw-sev')).toHaveText(['Warning', 'Note', 'Warning', 'Note']);
+  await expect(rules.locator('.tw-coverage-head strong')).toHaveText([
+    'Fewer sites measured than the sampling matrix starts at',
+    'A gap outside its range, measured on few visits',
+    'Non-detects that cannot test the inventory',
+    'Detected by screening only',
+  ]);
+  for (const k of [0, 2, 3]) await expect(rules.nth(k).getByText('Nothing found.')).toBeVisible();
+  await expect(rules.nth(1).locator('.tw-coverage-findings li')).toHaveText([
+    "Central: the gap's 95% range does not include zero, and the site was measured on fewer than 2 visits in the period. Show the rows",
+  ]);
+  await expect(rules.nth(1)).toContainText(
+    'OGMP 2.0 U&R guidance (2022), section 4: Level 5 reporting, and the sampling of populations. Rule TW-OGMP-002 0.1.0 of the pack tracewell.ogmp 0.1.0.',
+  );
+  await rules.nth(1).getByRole('button', { name: 'Show the rows of Central' }).click();
+  await expect(view.getByTestId('tw-reconcile-site')).toHaveAttribute('data-site', 'Central');
+  await expect(view.getByRole('heading', { name: 'Rows of Central' })).toBeFocused();
+  await view.getByTestId('tw-reconcile-site-close').click();
+  await expect(view.getByTestId('tw-reconcile-site')).toHaveCount(0);
 
   // North's rows, from its name in the table: its sources, its visits and the rates each adds up,
   // its operating hours and the row left out. They take the focus.

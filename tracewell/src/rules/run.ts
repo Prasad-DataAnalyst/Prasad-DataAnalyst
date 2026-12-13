@@ -1,6 +1,7 @@
 /**
  * The rule runner: selects columns, runs each rule's check over the working view, honours cancel
- * and reports progress. Rules of kind 'system' are raised by the engine itself and skipped here.
+ * and reports progress. Rules of kind 'system' are raised by the engine itself, and coverage
+ * rules are checked by a reconciliation (SAD decision D-39), so both are skipped here.
  */
 import {
   EngineError,
@@ -9,6 +10,7 @@ import {
   type IssueDraft,
   type JsonValue,
   type RulePack,
+  isCoverageKind,
   textOf,
   tx,
 } from '@tw/model';
@@ -33,7 +35,9 @@ export async function runRules(
   only?: { columns?: ColumnId[] },
 ): Promise<IssueDraft[]> {
   const rules = packs.flatMap((pack) =>
-    pack.rules.filter((r) => r.check.kind !== 'system').map((rule) => ({ pack, rule })),
+    pack.rules
+      .filter((r) => r.check.kind !== 'system' && !isCoverageKind(r.check.kind))
+      .map((rule) => ({ pack, rule })),
   );
   const out: IssueDraft[] = [];
   let done = 0;

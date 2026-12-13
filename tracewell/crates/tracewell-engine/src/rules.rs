@@ -9,6 +9,17 @@ use std::sync::{Arc, OnceLock};
 
 pub const GENERIC_DQ_JSON: &str = include_str!("../../../src/rules/packs/generic-dq-0.1.0.json");
 pub const SYSTEM_JSON: &str = include_str!("../../../src/rules/packs/system-0.1.0.json");
+/// The coverage OGMP 2.0 expects (FR-MET-11, SAD decision D-39): rules a reconciliation checks
+/// over its sites, which check runs do not run.
+pub const OGMP_JSON: &str = include_str!("../../../src/rules/packs/ogmp-0.1.0.json");
+
+/// The check primitives that look at a reconciliation's sites rather than a dataset's rows.
+pub const COVERAGE_KINDS: [&str; 4] = [
+    "site_sampling",
+    "site_follow_up",
+    "site_threshold",
+    "site_screening",
+];
 
 pub struct Rule {
     pub id: String,
@@ -26,6 +37,11 @@ pub struct Rule {
 impl Rule {
     pub fn kind(&self) -> &str {
         self.check["kind"].as_str().unwrap_or("")
+    }
+
+    /// Whether the rule is about a reconciliation's sites (decision D-39).
+    pub fn is_coverage(&self) -> bool {
+        COVERAGE_KINDS.contains(&self.kind())
     }
 }
 
@@ -87,6 +103,12 @@ pub fn pack_json(id: &str) -> Option<&'static str> {
 pub fn check_packs() -> &'static [Pack] {
     static PACKS: OnceLock<Vec<Pack>> = OnceLock::new();
     PACKS.get_or_init(|| vec![Pack::parse(GENERIC_DQ_JSON), Pack::parse(SYSTEM_JSON)])
+}
+
+/// The built-in pack of the coverage OGMP 2.0 expects.
+pub fn ogmp_pack() -> &'static Pack {
+    static PACK: OnceLock<Pack> = OnceLock::new();
+    PACK.get_or_init(|| Pack::parse(OGMP_JSON))
 }
 
 pub fn find_rule(rule_id: &str) -> Option<(&'static Pack, &'static Rule)> {

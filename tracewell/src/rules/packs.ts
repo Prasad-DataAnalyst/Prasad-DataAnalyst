@@ -5,6 +5,7 @@
 import { sha256Hex } from '@tw/io';
 import { EngineError, schemas, type RuleDef, type RulePack, type RulePackRef, tx } from '@tw/model';
 import genericText from './packs/generic-dq-0.1.0.json?raw';
+import ogmpText from './packs/ogmp-0.1.0.json?raw';
 import systemText from './packs/system-0.1.0.json?raw';
 
 export function parseRulePack(json: unknown): RulePack {
@@ -24,10 +25,12 @@ export function rulePackRef(pack: RulePack, jsonText: string): RulePackRef {
   return { id: pack.id, version: pack.version, sha256: sha256Hex(jsonText) };
 }
 
-export const BUILTIN_PACK_JSON: Record<'tracewell.generic-dq' | 'tracewell.system', string> = Object.freeze({
-  'tracewell.generic-dq': genericText,
-  'tracewell.system': systemText,
-});
+export const BUILTIN_PACK_JSON: Record<'tracewell.generic-dq' | 'tracewell.system' | 'tracewell.ogmp', string> =
+  Object.freeze({
+    'tracewell.generic-dq': genericText,
+    'tracewell.system': systemText,
+    'tracewell.ogmp': ogmpText,
+  });
 
 function deepFreeze<T>(v: T): T {
   if (typeof v === 'object' && v !== null && !Object.isFrozen(v)) {
@@ -39,6 +42,11 @@ function deepFreeze<T>(v: T): T {
 
 export const GENERIC_DQ: RulePack = deepFreeze(parseRulePack(JSON.parse(genericText)));
 export const SYSTEM_RULES: RulePack = deepFreeze(parseRulePack(JSON.parse(systemText)));
+/**
+ * The coverage expected by OGMP 2.0 (FR-MET-11, FR-RUL-05, SAD decision D-39): coverage rules only,
+ * which a reconciliation checks over its sites; check runs do not run it.
+ */
+export const OGMP_COVERAGE: RulePack = deepFreeze(parseRulePack(JSON.parse(ogmpText)));
 
 export function findRule(packs: RulePack[], ruleId: string): { pack: RulePack; rule: RuleDef } | undefined {
   for (const pack of packs) {

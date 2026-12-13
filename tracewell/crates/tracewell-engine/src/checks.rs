@@ -121,14 +121,15 @@ impl Rerun {
     }
 }
 
-/// The rules a check run runs, in order: every rule of the check packs but the system rules.
+/// The rules a check run runs, in order: every rule of the check packs but the system rules and
+/// the coverage rules, which a reconciliation checks (decision D-39).
 fn run_rules(packs: &PackSet) -> Vec<(&Pack, &Rule)> {
     packs
         .iter()
         .flat_map(|p| {
             p.rules
                 .iter()
-                .filter(|r| r.kind() != "system")
+                .filter(|r| r.kind() != "system" && !r.is_coverage())
                 .map(move |r| (p, r))
         })
         .collect()
@@ -1458,7 +1459,9 @@ impl CheckCtx<'_> {
             "import_note" => self.import_note(rule, pack)?,
             "geometry_valid" => self.geometry_valid(rule, pack, cols)?,
             "geometry_present" => self.geometry_present(rule, pack, cols)?,
-            "system" => vec![],
+            "system" | "site_sampling" | "site_follow_up" | "site_threshold" | "site_screening" => {
+                vec![]
+            }
             other => {
                 return Err(EngineError::unsupported(format!("the check {other}")));
             }
@@ -1591,6 +1594,34 @@ pub fn summarize(drafts: &[Draft]) -> (Value, Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_check_run_skips_the_coverage_rules_a_reconciliation_checks() {
+        // A pack of the OGMP pack's coverage rules and one rule a check run runs (decision D-39).
+        let mut json: Value = serde_json::from_str(crate::rules::OGMP_JSON).unwrap();
+        json["id"] = json!("acme.mixed");
+        let mut dataset_rule: Value = serde_json::from_str(crate::rules::GENERIC_DQ_JSON).unwrap();
+        dataset_rule = dataset_rule["rules"][0].take();
+        dataset_rule["id"] = json!("ACME-001");
+        json["rules"].as_array_mut().unwrap().push(dataset_rule);
+        let mut packs = PackSet::default();
+        packs.install(crate::rules::Installed::new(
+            json!({ "id": "acme.mixed", "sha256": "0".repeat(64) }),
+            json,
+        ));
+        let ids: Vec<&str> = run_rules(&packs)
+            .into_iter()
+            .filter(|(p, _)| p.id == "acme.mixed")
+            .map(|(_, r)| r.id.as_str())
+            .collect();
+        assert_eq!(ids, ["ACME-001"]);
+        assert!(
+            crate::rules::ogmp_pack()
+                .rules
+                .iter()
+                .all(crate::rules::Rule::is_coverage)
+        );
+    }
 
     #[test]
     fn recognises_below_detection_limit_text() {

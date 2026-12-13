@@ -1,0 +1,87 @@
+{
+  "id": "tracewell.ogmp",
+  "version": "0.1.0",
+  "title": "OGMP 2.0 coverage",
+  "source": "OGMP 2.0 guidance document Reconciliation and Uncertainty (U&R) in methane emissions estimates, final draft for the Steering Committee of 28 March 2022, approved; OGMP 2.0 Technical Clarification: Use of Site-level Technology and Acceptable L4 Methods, approved February 2026.",
+  "rules": [
+    {
+      "id": "TW-OGMP-001",
+      "version": "0.1.0",
+      "title": "Fewer sites measured than the sampling matrix starts at",
+      "category": "completeness",
+      "severity": "warning",
+      "appliesTo": {
+        "dataset": true
+      },
+      "check": {
+        "kind": "site_sampling",
+        "minimums": [
+          {
+            "sites": 9,
+            "percent": 10
+          },
+          {
+            "sites": 100,
+            "percent": 10
+          },
+          {
+            "sites": 1000,
+            "percent": 5
+          }
+        ]
+      },
+      "message": "Sites measured at site level in the period: {measured} of the {count} in the inventory, fewer than the {needed} that {minimum}% of them makes.",
+      "explanation": "OGMP 2.0 sets no fixed share of sites to measure, but its sampling matrix gives a starting point by the size of a population of similar sites: 10–20% of fewer than 10 simple sites of low materiality, 10–15% of 10 to 100, 5–10% of more than 100 and under 5% of more than 1,000. Complex sites, such as compressor stations and processing plants, and sites with a high share of the emissions need more, up to all of them. This rule takes the inventory's sites as one population and asks for the least the matrix gives, so falling short means the sampling is below every box of the matrix.",
+      "source": "OGMP 2.0 U&R guidance (2022), section 4, Matrix 1."
+    },
+    {
+      "id": "TW-OGMP-002",
+      "version": "0.1.0",
+      "title": "A gap outside its range, measured on few visits",
+      "category": "completeness",
+      "severity": "note",
+      "appliesTo": {
+        "dataset": true
+      },
+      "check": {
+        "kind": "site_follow_up",
+        "minVisits": 2
+      },
+      "message": "{site}: the gap's 95% range does not include zero, and the site was measured on fewer than {minVisits} visits in the period.",
+      "explanation": "With only a few measurements, one of them can weigh too much in the estimate, and as emissions are skewed, a small sample is likely to miss the highest and read low. OGMP 2.0 makes sites whose site-level measurements and source-level inventory differ widely candidates for analysis that can lead to more frequent follow-up measurement.",
+      "source": "OGMP 2.0 U&R guidance (2022), section 4: Level 5 reporting, and the sampling of populations."
+    },
+    {
+      "id": "TW-OGMP-003",
+      "version": "0.1.0",
+      "title": "Non-detects that cannot test the inventory",
+      "category": "completeness",
+      "severity": "warning",
+      "appliesTo": {
+        "dataset": true
+      },
+      "check": {
+        "kind": "site_threshold"
+      },
+      "message": "{site}: every site-level measurement in the period is a non-detect, and the lowest detection threshold among them, {threshold} kg/h, is above the site's inventory.",
+      "explanation": "A non-detect says only that the site emitted less than the technology's detection threshold. When that threshold is above the inventory, the measurements agree with any inventory below it, so they can neither confirm the inventory nor find what it misses. OGMP 2.0 expects site-level technology with a detection threshold appropriate to the type of facility.",
+      "source": "OGMP 2.0 Technical Clarification (February 2026), on the use of site-level technology; U&R guidance (2022), section 4."
+    },
+    {
+      "id": "TW-OGMP-004",
+      "version": "0.1.0",
+      "title": "Detected by screening only",
+      "category": "completeness",
+      "severity": "note",
+      "appliesTo": {
+        "dataset": true
+      },
+      "check": {
+        "kind": "site_screening"
+      },
+      "message": "{site} has detections by screening in the period, but no site-level measurement.",
+      "explanation": "A detection by a technology the project's library does not count as a site-level measurement, such as a satellite's, can call for an investigation, but it does not measure the site for the reconciliation. OGMP 2.0 accepts satellite data as a site-level measurement only where its resolution and detection limit are sufficient.",
+      "source": "OGMP 2.0 U&R guidance (2022), section 4."
+    }
+  ]
+}

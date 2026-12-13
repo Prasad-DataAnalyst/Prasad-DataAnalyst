@@ -1067,6 +1067,30 @@
   align-items: baseline;
   gap: 0 6px;
 }
+/* Coverage (FR-MET-11, decision D-39): a rule a part, its severity, title and ID on a line, then
+   what it found, why it asks and where it comes from. */
+.tw-coverage {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tw-coverage > li {
+  padding: 6px 0;
+  border-top: 1px solid var(--tw-border);
+}
+.tw-coverage > li p {
+  margin: 4px 0;
+}
+.tw-coverage-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.tw-coverage-findings {
+  margin: 4px 0;
+  padding-inline-start: 1.4em;
+}
 /* Attribution (FR-MET-03, decision D-38): the map at a height of its own among the view's parts,
    its legend above it. What became of a measurement is a status: its colour is a status colour, and
    its shape says it too, as the map draws it: a disc, a ring, a ring round a dot. */

@@ -600,6 +600,8 @@ const importNote: CheckFn = (rule, pack, _columns, ctx) => {
 };
 
 const systemOnly: CheckFn = () => [];
+/** A coverage rule looks at a reconciliation's sites, so a check run finds nothing by it (D-39). */
+const coverageOnly: CheckFn = () => [];
 
 export const CHECKS: Record<CheckKind, CheckFn> = {
   not_null: notNull,
@@ -626,4 +628,8 @@ export const CHECKS: Record<CheckKind, CheckFn> = {
   geometry_present: geometryPresent,
   import_note: importNote,
   system: systemOnly,
+  site_sampling: coverageOnly,
+  site_follow_up: coverageOnly,
+  site_threshold: coverageOnly,
+  site_screening: coverageOnly,
 };

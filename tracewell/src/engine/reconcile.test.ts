@@ -105,6 +105,21 @@ describe('the reconcile job', () => {
     expect(await awaitJob<Reconciliation>(engine, await engine.reconcile())).toEqual(r);
   });
 
+  it("checks the OGMP pack's coverage rules over the sites as reconciled (FR-MET-11, decision D-39)", async () => {
+    const engine = await methaneProject(12);
+    const r = await awaitJob<Reconciliation>(engine, await engine.reconcile());
+    expect(r.coverage.packs.map((p) => p.id)).toEqual(['tracewell.ogmp']);
+    const found = (ruleId: string) => r.coverage.checks.find((c) => c.ruleId === ruleId)?.findings.map((f) => f.site);
+    // Every site in the inventory was measured, none only by non-detects, and none only screened.
+    expect(found('TW-OGMP-001')).toEqual([]);
+    expect(found('TW-OGMP-003')).toEqual([]);
+    expect(found('TW-OGMP-004')).toEqual([]);
+    // Each was measured on one visit: those whose gap is significant want another.
+    const significant = r.sites.filter((s) => s.agreement !== 'agree').map((s) => s.site);
+    expect(significant.length).toBeGreaterThan(0);
+    expect(found('TW-OGMP-002')).toEqual(significant);
+  });
+
   it('stops between sites when cancelled, and cannot be paused', async () => {
     const engine = await methaneProject(200, 20_000);
     const handle = await engine.reconcile();
@@ -151,6 +166,8 @@ describe('the reconcile job', () => {
     // The results before the adjustments are those of the run without them.
     expect(r.sites.map((s) => ({ ...s, adjusted: null }))).toEqual(before.sites);
     expect(r.totals).toEqual(before.totals);
+    // Coverage looks at the sites as reconciled, before any adjustment (decision D-39).
+    expect(r.coverage).toEqual(before.coverage);
     const adjusted = r.sites[1]?.adjusted;
     expect(adjusted?.adjustment).toBe(-0.5);
     expect(adjusted?.uncertainty).toBe(20);

@@ -67,6 +67,7 @@ import {
 } from '@tw/model';
 import { applyConversion, conversionMethod, getUnit } from '@tw/units';
 import { RowPoints, attributorOf, type Attributor } from './attribution';
+import { coverageOf } from './coverage';
 import { roleColumnsProblem } from './decisions';
 import type { DatasetState, ProjectState } from './state';
 import { workingView } from './views';
@@ -603,6 +604,17 @@ export function reconciliationSite(state: ProjectState, site: string): Reconcili
   return siteRowsOf(gather(state, settings, detail), detail);
 }
 
+/** The lowest detection threshold among a site's site-level non-detects, in kg/h, or null when it has none. */
+function lowestThreshold(s: SiteRows): number | null {
+  let lowest: number | null = null;
+  for (const v of s.visits) {
+    for (const group of v) {
+      for (const m of group) if (!m.detected && (lowest === null || m.rate < lowest)) lowest = m.rate;
+    }
+  }
+  return lowest;
+}
+
 /**
  * The project's reconciliation, as its settings say. `onSite` is called before each site, with how
  * many are done and how many there are; it may throw to stop the work (a cancelled job).
@@ -646,6 +658,10 @@ export async function reconcile(
     adjustedTotals,
     datasets: g.datasets,
     attribution: g.attribution,
+    coverage: coverageOf(
+      state,
+      results.map((result, i) => ({ result, lowestThreshold: lowestThreshold(sites[i] as SiteRows) })),
+    ),
   };
 }
 

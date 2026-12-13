@@ -5035,6 +5035,15 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       });
       expect(north?.agreement).toBe('lower');
       expect(r.totals?.sites).toBe(4);
+      // The coverage OGMP 2.0 expects (FR-MET-11, decision D-39): four of the seven sites in the
+      // inventory measured; West, lower on its one visit, wants another; Pad 12 was only screened.
+      expect(r.coverage.packs.map((p) => p.id)).toEqual(['tracewell.ogmp']);
+      expect(r.coverage.checks.map((c) => [c.ruleId, c.findings.map((f) => f.site)])).toEqual([
+        ['TW-OGMP-001', []],
+        ['TW-OGMP-002', ['West']],
+        ['TW-OGMP-003', []],
+        ['TW-OGMP-004', ['Pad 12']],
+      ]);
       // Each site's rows (FR-MET-08), the same in both engines, and the rows behind its result:
       // its counts, and its measured rate to the bit.
       const rowsOf = async (e: EngineClient, names: string[]) => {
@@ -5182,6 +5191,204 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
     } finally {
       stopNative(nat);
       lite.close();
+    }
+  }, 120_000);
+
+  it('checks the coverage rules of the OGMP pack and of installed packs over a reconciliation as the TypeScript engine does', async () => {
+    const acme = publisherKey();
+    const policyText = JSON.stringify({
+      format: 'tracewell-policy',
+      formatVersion: '0.1',
+      trustedKeys: [{ name: 'ACME', publicKey: acme.publicKey }],
+    });
+    const dir = mkdtempSync(join(tmpdir(), 'tw-policy-'));
+    const policyPath = join(dir, 'tracewell-policy.json');
+    writeFileSync(policyPath, policyText);
+    const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad', '--policy', policyPath]);
+    const lite = engineWithPolicy(parsePolicy(policyText));
+    const both = async <T>(what: string, run: (e: EngineClient) => Promise<T>): Promise<[T, T]> => {
+      const [x, y] = [await settled(() => run(nat.client)), await settled(() => run(lite))];
+      expect(x, what).toEqual(y);
+      return [x as T, y as T];
+    };
+    const csv = (lines: string[]) => new TextEncoder().encode(`${lines.join('\n')}\n`);
+    const files: [string, Uint8Array][] = [
+      [
+        'inventory.csv',
+        csv([
+          'Site,Source,Rate (kg/h)',
+          'Alpha,Tank,1.0',
+          'Bravo,Tank,0.5',
+          'Charlie,Tank,2.0',
+          'Delta,Tank,3.0',
+          'Golf,Tank,1.0',
+        ]),
+      ],
+      [
+        'survey.csv',
+        csv([
+          'Site,Source,Rate (kg/h),Day',
+          'Alpha,Tank,9.0,2026-03-01',
+          'Bravo,Tank,,2026-03-01',
+          'Bravo,Tank,0,2026-06-01',
+          'Golf,Tank,1.1,2026-03-01',
+          'Golf,Tank,0.9,2026-06-01',
+          'Golf,Tank,1.0,2026-09-01',
+          'Echo,Tank,4.0,2026-03-01',
+        ]),
+      ],
+      ['satellite.csv', csv(['Site,Rate (t/d),Overpass', 'Foxtrot,9.6,2026-07-01', 'Alpha,7.2,2026-07-02'])],
+    ];
+    const role = (datasetId: string, r: unknown) =>
+      ({ kind: 'set_methane_role', datasetId, role: r, reason: 'Per the operator inventory' }) as Decision;
+    const none = { asset: null, source: null, rate: null, uncertainty: null, time: null, hours: null, wind: null };
+    const file = (text: string) => ({
+      kind: 'bytes' as const,
+      bytes: new TextEncoder().encode(text),
+      name: 'pack.twrules',
+    });
+    const rule = (id: string, check: unknown, message: string) => ({
+      id,
+      version: '1.0.0',
+      title: `Coverage ${id}`,
+      category: 'completeness',
+      severity: 'error',
+      appliesTo: { dataset: true },
+      check,
+      message,
+      explanation: 'What the operator standard MR-7 asks for.',
+      source: 'MR-7 section 2',
+    });
+    const coverage = {
+      id: 'acme.coverage',
+      version: '1.0.0',
+      title: 'ACME coverage',
+      source: 'ACME internal standard MR-7',
+      rules: [
+        rule(
+          'ACME-C1',
+          { kind: 'site_sampling', minimums: [{ sites: 10, percent: 100 }] },
+          '{measured} of {count} measured; {needed} wanted ({minimum}%).',
+        ),
+        rule('ACME-C2', { kind: 'site_follow_up', minVisits: 3 }, '{site}: {visits} visits, {minVisits} wanted.'),
+        rule('ACME-C3', { kind: 'site_threshold' }, '{site}: nothing seen above {threshold} kg/h.'),
+        rule('ACME-C4', { kind: 'site_screening' }, '{site}: {count} screening detections alone.'),
+        { ...PACK.rules[0], id: 'ACME-C5' },
+      ],
+    };
+    const reconcile = async (e: EngineClient) => e.awaitJob<Reconciliation>(await e.reconcile());
+    try {
+      for (const e of [nat.client, lite]) await e.newProject({ name: 'Coverage', profile: { ...PROFILE } });
+      const ids: string[] = [];
+      for (const [name, bytes] of files) {
+        const [id] = await both(`import ${name}`, async (e) => {
+          const ds = await e.awaitJob<DatasetSummary>(await e.importFile({ kind: 'bytes', bytes, name }));
+          return ds.id;
+        });
+        ids.push(id);
+      }
+      const [inv, survey, satellite] = ids as [string, string, string];
+      for (const [what, d] of [
+        [
+          'inventory',
+          role(inv, { ...none, kind: 'inventory', site: 'c0', source: 'c1', rate: 'c2', technology: null }),
+        ],
+        [
+          'survey',
+          role(survey, {
+            ...none,
+            kind: 'measurements',
+            site: 'c0',
+            source: 'c1',
+            rate: 'c2',
+            time: 'c3',
+            technology: 'aerial-lidar',
+          }),
+        ],
+        [
+          'satellite',
+          role(satellite, {
+            ...none,
+            kind: 'measurements',
+            site: 'c0',
+            rate: 'c1',
+            time: 'c2',
+            technology: 'satellite-point-source',
+          }),
+        ],
+        [
+          'settings',
+          {
+            kind: 'set_reconciliation',
+            settings: { from: '2026-01-01', to: '2026-12-31', inventoryUncertainty: 30, iterations: 1000, seed: 3 },
+            reason: 'The 2026 reporting year',
+          },
+        ],
+      ] as const) {
+        await both(what, async (e) => (await e.decide(d as Decision)).map(content));
+      }
+      const [r] = await both('with the OGMP pack', reconcile);
+      expect(r.sites.map((s) => [s.site, s.status, s.agreement, s.visits])).toEqual([
+        ['Alpha', 'compared', 'higher', 1],
+        ['Bravo', 'compared', 'agree', 2],
+        ['Charlie', 'not-measured', null, 0],
+        ['Delta', 'not-measured', null, 0],
+        ['Echo', 'not-in-inventory', null, 1],
+        ['Foxtrot', 'screening-only', null, 0],
+        ['Golf', 'compared', 'agree', 3],
+      ]);
+      expect(r.coverage.checks.map((c) => [c.ruleId, c.findings.map((f) => f.message)])).toEqual([
+        ['TW-OGMP-001', []],
+        [
+          'TW-OGMP-002',
+          [
+            "Alpha: the gap's 95% range does not include zero, and the site was measured on fewer than 2 visits in the period.",
+          ],
+        ],
+        [
+          'TW-OGMP-003',
+          [
+            "Bravo: every site-level measurement in the period is a non-detect, and the lowest detection threshold among them, 3 kg/h, is above the site's inventory.",
+          ],
+        ],
+        ['TW-OGMP-004', ['Foxtrot has detections by screening in the period, but no site-level measurement.']],
+      ]);
+      // An installed pack's coverage rules come after the OGMP pack's; a pack with none adds none.
+      const install = async (e: EngineClient, pack: unknown, reason = 'Methane reporting standard MR-7') =>
+        (await e.installRulePack(file(signPack(pack, acme.privateKey, 'ACME Ltd')), reason)).map(content);
+      await both('install a pack with coverage rules', (e) => install(e, coverage));
+      await both('install a pack with none', (e) => install(e, PACK));
+      const [installed] = await both('with the installed packs', reconcile);
+      expect(installed.coverage.packs.map((p) => [p.id, p.version])).toEqual([
+        ['tracewell.ogmp', '0.1.0'],
+        ['acme.coverage', '1.0.0'],
+      ]);
+      expect(installed.coverage.checks.slice(4).map((c) => [c.ruleId, c.findings.map((f) => f.message)])).toEqual([
+        ['ACME-C1', ['3 of 5 measured; 5 wanted (100%).']],
+        ['ACME-C2', ['Alpha: 1 visits, 3 wanted.']],
+        ['ACME-C3', ['Bravo: nothing seen above 3 kg/h.']],
+        ['ACME-C4', ['Foxtrot: 1 screening detections alone.']],
+      ]);
+      expect(installed.sites).toEqual(r.sites);
+      // A newer version takes the pack's place at the end of the install order.
+      const newer = { ...coverage, version: '1.1.0', rules: coverage.rules.slice(1, 2) };
+      await both('upgrade the pack', (e) => install(e, newer, 'MR-7, 2026 revision'));
+      const [upgraded] = await both('with the upgraded pack', reconcile);
+      expect(upgraded.coverage.packs.map((p) => [p.id, p.version])).toEqual([
+        ['tracewell.ogmp', '0.1.0'],
+        ['acme.coverage', '1.1.0'],
+      ]);
+      expect(upgraded.coverage.checks.map((c) => c.ruleId)).toEqual([
+        'TW-OGMP-001',
+        'TW-OGMP-002',
+        'TW-OGMP-003',
+        'TW-OGMP-004',
+        'ACME-C2',
+      ]);
+    } finally {
+      stopNative(nat);
+      lite.close();
+      rmSync(dir, { recursive: true, force: true });
     }
   }, 120_000);
 
@@ -6944,9 +7151,50 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
           'a window that is not whole',
           signed({ ...PACK, rules: [{ ...rule, check: { kind: 'spike', window: 1.5, k: 3 } }] }),
         ],
+        [
+          'a sampling plan whose sizes are out of order',
+          signed({
+            ...PACK,
+            rules: [
+              {
+                ...rule,
+                appliesTo: { dataset: true },
+                check: {
+                  kind: 'site_sampling',
+                  minimums: [
+                    { sites: 100, percent: 10 },
+                    { sites: 9, percent: 10 },
+                  ],
+                },
+              },
+            ],
+          }),
+        ],
+        [
+          'a sampling plan of more than all the sites',
+          signed({
+            ...PACK,
+            rules: [
+              {
+                ...rule,
+                appliesTo: { dataset: true },
+                check: { kind: 'site_sampling', minimums: [{ sites: 9, percent: 101 }] },
+              },
+            ],
+          }),
+        ],
+        [
+          'a follow-up after a single visit',
+          signed({
+            ...PACK,
+            rules: [{ ...rule, appliesTo: { dataset: true }, check: { kind: 'site_follow_up', minVisits: 1 } }],
+          }),
+        ],
         ['a member the format does not have', signed({ ...PACK, extra: true })],
         ['a repeated rule', signed({ ...PACK, rules: [rule, rule] })],
         ['a built-in pack ID', signed({ ...PACK, id: 'tracewell.system' })],
+        ['the ID of the built-in OGMP pack', signed({ ...PACK, id: 'tracewell.ogmp' })],
+        ['a rule ID of the built-in OGMP pack', signed({ ...PACK, rules: [{ ...rule, id: 'TW-OGMP-003' }] })],
         ['a version the policy does not allow', signed({ ...PACK, id: 'acme.locked' })],
         ['a publisher the policy does not trust', signed(PACK, publisherKey().privateKey)],
         ['a pack changed after signing', JSON.stringify({ ...envelope, pack: { ...PACK, title: 'Changed' } })],

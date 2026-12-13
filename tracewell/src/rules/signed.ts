@@ -24,7 +24,7 @@ import { sha256Hex } from '@tw/io';
 export const RULEPACK_FILE_MAX_BYTES = 1 << 20;
 
 /** The packs built into Tracewell, which no file replaces. */
-const BUILTIN_PACK_IDS = new Set(['tracewell.generic-dq', 'tracewell.system']);
+const BUILTIN_PACK_IDS = new Set(['tracewell.generic-dq', 'tracewell.system', 'tracewell.ogmp']);
 
 const NO_POLICY: RulePackPolicy = Object.freeze({ trustedKeys: [], lockedVersions: {} });
 

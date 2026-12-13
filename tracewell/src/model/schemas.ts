@@ -139,7 +139,10 @@ const RULE_CATEGORIES = members<RuleCategory>()([
 const IMPORT_NOTE_CODES = members<ImportNoteCode>()(['TW-IMP-001', 'TW-IMP-002', 'TW-IMP-003', 'TW-IMP-004']);
 
 /** Check primitives that take no parameters. */
-type SimpleCheckKind = Exclude<CheckSpec, { kind: 'ts_gap' | 'flatline' | 'spike' | 'import_note' }>['kind'];
+type SimpleCheckKind = Exclude<
+  CheckSpec,
+  { kind: 'ts_gap' | 'flatline' | 'spike' | 'import_note' | 'site_sampling' | 'site_follow_up' }
+>['kind'];
 const SIMPLE_CHECK_KINDS = members<SimpleCheckKind>()([
   'not_null',
   'duplicate_rows',
@@ -161,6 +164,8 @@ const SIMPLE_CHECK_KINDS = members<SimpleCheckKind>()([
   'crs_wgs84',
   'geometry_present',
   'system',
+  'site_threshold',
+  'site_screening',
 ]);
 
 const RESAMPLE_INTERVALS = members<ResampleInterval>()(['hour', 'day', 'week', 'month', 'quarter', 'year']);
@@ -507,12 +512,24 @@ const columnSelector = z.union([
     .refine((s) => Object.keys(s).length > 0, 'Name at least one filter, or use { all: true } for every column.'),
 ]);
 
+/** A sampling plan's least shares, by increasing size of the population (decision D-39). */
+const samplingMinimums = z
+  .array(z.strictObject({ sites: z.int().min(1), percent: z.number().min(0).max(100) }))
+  .min(1)
+  .max(10)
+  .refine(
+    (m) => m.every((x, i) => i === 0 || (m[i - 1] as { sites: number }).sites < x.sites),
+    'List the sizes of population in increasing order, each once.',
+  );
+
 const checkSpec = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.enum(SIMPLE_CHECK_KINDS) }),
   z.strictObject({ kind: z.literal('ts_gap'), factor: positive }),
   z.strictObject({ kind: z.literal('flatline'), minRun: z.int().min(2) }),
   z.strictObject({ kind: z.literal('spike'), window: z.int().min(1), k: positive }),
   z.strictObject({ kind: z.literal('import_note'), code: z.enum([...IMPORT_NOTE_CODES, 'TW-IMP-005', 'TW-IMP-006']) }),
+  z.strictObject({ kind: z.literal('site_sampling'), minimums: samplingMinimums }),
+  z.strictObject({ kind: z.literal('site_follow_up'), minVisits: z.int().min(2).max(1000) }),
 ]);
 
 const ruleDef = z.strictObject({

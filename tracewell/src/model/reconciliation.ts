@@ -11,6 +11,7 @@ import type { AttributionSettings } from './attribution';
 import { tx, type EngineText, type Msg } from './errors';
 import type { DatasetId, RowId } from './ids';
 import type { MethaneRoleKind } from './methane';
+import type { RulePackRef, Severity } from './rules';
 import { isDateText } from './values';
 
 export interface ReconciliationSettings {
@@ -299,6 +300,50 @@ export interface Reconciliation {
    * attributed to; null when the project has no attribution settings (protocol 0.34).
    */
   attribution: ReconciliationAttribution | null;
+  /**
+   * The sites' coverage against the expectations of the rule-packs' coverage rules (FR-MET-11;
+   * decision D-39; protocol 0.35).
+   */
+  coverage: ReconciliationCoverage;
+}
+
+/** The most findings a coverage check lists; its count says how many there are. */
+export const MAX_COVERAGE_FINDINGS = 1000;
+
+/**
+ * The coverage rules a reconciliation checked over its sites (decision D-39): the built-in OGMP
+ * pack's, then those of each installed pack, in install order.
+ */
+export interface ReconciliationCoverage {
+  /** The packs whose coverage rules were checked: the OGMP pack, then the installed packs that hold any. */
+  packs: RulePackRef[];
+  /** One for each coverage rule, in the packs' order and then the rules'. */
+  checks: CoverageCheck[];
+}
+
+/** A coverage rule as a reconciliation checked it: the rule's texts, each with its template, and what it found. */
+export interface CoverageCheck {
+  packId: string;
+  packVersion: string;
+  ruleId: string;
+  ruleVersion: string;
+  severity: Severity;
+  title: string;
+  titleText: EngineText;
+  explanation: string;
+  explanationText: EngineText;
+  source: string;
+  sourceText: EngineText;
+  /** The first MAX_COVERAGE_FINDINGS findings, by site in the sites' order; none when the sites meet the rule. */
+  findings: CoverageFinding[];
+  findingCount: number;
+}
+
+/** What a coverage rule found: about one site, or about the inventory's sites together (site null). */
+export interface CoverageFinding {
+  site: string | null;
+  message: string;
+  messageText: EngineText;
 }
 
 /** The most sources, visits or detections a site's rows list; the counts say how many there are. */

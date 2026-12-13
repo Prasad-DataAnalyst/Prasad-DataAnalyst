@@ -7,7 +7,7 @@
 
 use crate::canonical::{array_index, canonical_json, sha256_hex, stringify};
 use crate::error::{EngineError, Result};
-use crate::rules::{PackSet, base64_decode, check_packs};
+use crate::rules::{PackSet, base64_decode, check_packs, ogmp_pack};
 use crate::tx;
 use crate::units::is_js_space;
 use ed25519_dalek::{Signature, VerifyingKey};
@@ -21,7 +21,7 @@ use std::sync::OnceLock;
 pub const RULEPACK_FILE_MAX_BYTES: usize = 1 << 20;
 
 /// The packs built into Tracewell, which no file replaces.
-const BUILTIN_PACK_IDS: [&str; 2] = ["tracewell.generic-dq", "tracewell.system"];
+const BUILTIN_PACK_IDS: [&str; 3] = ["tracewell.generic-dq", "tracewell.system", "tracewell.ogmp"];
 
 const FIX_FILE: &str =
     "Get the rule-pack file again from its publisher, made with the Tracewell signing tool.";
@@ -79,7 +79,7 @@ const RULE_CATEGORIES: [&str; 10] = [
     "export",
 ];
 /// Check primitives that take no parameters.
-const SIMPLE_CHECK_KINDS: [&str; 20] = [
+const SIMPLE_CHECK_KINDS: [&str; 22] = [
     "not_null",
     "duplicate_rows",
     "duplicate_key",
@@ -100,6 +100,8 @@ const SIMPLE_CHECK_KINDS: [&str; 20] = [
     "crs_wgs84",
     "geometry_present",
     "system",
+    "site_threshold",
+    "site_screening",
 ];
 const IMPORT_NOTE_CODES: [&str; 6] = [
     "TW-IMP-001",
@@ -290,6 +292,27 @@ fn positive(v: Option<&Value>) -> bool {
         .is_some_and(|f| f.is_finite() && f > 0.0)
 }
 
+/// A sampling plan's least shares (decision D-39): 1 to 10 of them, each a whole number of sites
+/// of at least 1 and a percent from 0 to 100, by strictly increasing number of sites.
+fn minimums_ok(v: Option<&Value>) -> bool {
+    let Some(a) = v.and_then(Value::as_array) else {
+        return false;
+    };
+    let entry = |m: &Value| {
+        m.as_object().is_some_and(|o| {
+            exactly(o, &["sites", "percent"], &[])
+                && int_at_least(o.get("sites"), 1.0)
+                && o.get("percent")
+                    .and_then(Value::as_f64)
+                    .is_some_and(|p| (0.0..=100.0).contains(&p))
+        })
+    };
+    (1..=10).contains(&a.len())
+        && a.iter().all(entry)
+        && a.windows(2)
+            .all(|w| w[0]["sites"].as_f64() < w[1]["sites"].as_f64())
+}
+
 /// A column selector: the dataset, or at least one filter, none of them an empty list.
 fn selector_ok(v: &Value) -> bool {
     let Some(o) = v.as_object() else {
@@ -328,6 +351,16 @@ fn check_ok(v: &Value) -> bool {
         }
         Some("import_note") => {
             exactly(o, &["kind", "code"], &[]) && one_of(o.get("code"), &IMPORT_NOTE_CODES)
+        }
+        Some("site_sampling") => {
+            exactly(o, &["kind", "minimums"], &[]) && minimums_ok(o.get("minimums"))
+        }
+        Some("site_follow_up") => {
+            exactly(o, &["kind", "minVisits"], &[])
+                && int_at_least(o.get("minVisits"), 2.0)
+                && o.get("minVisits")
+                    .and_then(Value::as_f64)
+                    .is_some_and(|f| f <= 1000.0)
         }
         Some(kind) => SIMPLE_CHECK_KINDS.contains(&kind) && exactly(o, &["kind"], &[]),
         None => false,
@@ -512,6 +545,7 @@ pub fn verify(bytes: &[u8], policy: &Policy, packs: &PackSet) -> Result<Verified
     }
     let others: Vec<(&str, Vec<&str>)> = check_packs()
         .iter()
+        .chain([ogmp_pack()])
         .map(|p| {
             (
                 p.id.as_str(),
@@ -723,6 +757,65 @@ mod tests {
         ));
         assert!(!with(
             &|p| p["rules"][0]["check"] = json!({ "kind": "no_such_check" })
+        ));
+        // The coverage checks of decision D-39, as schemas.test.ts accepts and rejects them.
+        let sizes = |n: u64| {
+            json!(
+                (1..=n)
+                    .map(|i| json!({ "sites": i, "percent": 10 }))
+                    .collect::<Vec<_>>()
+            )
+        };
+        let check = |c: Value| {
+            let mut p = pack();
+            p["rules"][0]["appliesTo"] = json!({ "dataset": true });
+            p["rules"][0]["check"] = c;
+            pack_valid(&p)
+        };
+        for good in [
+            json!({ "kind": "site_sampling", "minimums": [
+                { "sites": 9, "percent": 10 }, { "sites": 100, "percent": 10 }, { "sites": 1000, "percent": 5 }
+            ] }),
+            json!({ "kind": "site_sampling", "minimums": [{ "sites": 1, "percent": 0 }] }),
+            json!({ "kind": "site_sampling", "minimums": [{ "sites": 50, "percent": 100 }] }),
+            json!({ "kind": "site_sampling", "minimums": [{ "sites": 7, "percent": 12.5 }] }),
+            json!({ "kind": "site_sampling", "minimums": sizes(10) }),
+            json!({ "kind": "site_follow_up", "minVisits": 2 }),
+            json!({ "kind": "site_follow_up", "minVisits": 1000 }),
+            json!({ "kind": "site_threshold" }),
+            json!({ "kind": "site_screening" }),
+        ] {
+            assert!(check(good.clone()), "accepts {good}");
+        }
+        for bad in [
+            json!({ "kind": "site_sampling" }),
+            json!({ "kind": "site_sampling", "minimums": [] }),
+            json!({ "kind": "site_sampling", "minimums": sizes(11) }),
+            json!({ "kind": "site_sampling", "minimums": [
+                { "sites": 100, "percent": 10 }, { "sites": 9, "percent": 10 }
+            ] }),
+            json!({ "kind": "site_sampling", "minimums": [
+                { "sites": 9, "percent": 10 }, { "sites": 9, "percent": 5 }
+            ] }),
+            json!({ "kind": "site_sampling", "minimums": [{ "sites": 0, "percent": 10 }] }),
+            json!({ "kind": "site_sampling", "minimums": [{ "sites": 9.5, "percent": 10 }] }),
+            json!({ "kind": "site_sampling", "minimums": [{ "sites": 9, "percent": 101 }] }),
+            json!({ "kind": "site_sampling", "minimums": [{ "sites": 9, "percent": -1 }] }),
+            json!({ "kind": "site_sampling", "minimums": [{ "sites": 9, "percent": "10" }] }),
+            json!({ "kind": "site_sampling", "minimums": [{ "sites": 9 }] }),
+            json!({ "kind": "site_sampling", "minimums": [{ "sites": 9, "percent": 10, "share": 1 }] }),
+            json!({ "kind": "site_sampling", "minimums": { "sites": 9, "percent": 10 } }),
+            json!({ "kind": "site_follow_up" }),
+            json!({ "kind": "site_follow_up", "minVisits": 1 }),
+            json!({ "kind": "site_follow_up", "minVisits": 2.5 }),
+            json!({ "kind": "site_follow_up", "minVisits": 1001 }),
+            json!({ "kind": "site_threshold", "factor": 2 }),
+            json!({ "kind": "site_screening", "minVisits": 2 }),
+        ] {
+            assert!(!check(bad.clone()), "rejects {bad}");
+        }
+        assert!(pack_valid(
+            &serde_json::from_str(crate::rules::OGMP_JSON).unwrap()
         ));
         assert!(!with(&|p| p["version"] = json!("1.0")));
         assert!(!with(&|p| p["version"] = json!("01.0.0")));

@@ -64,7 +64,7 @@ import type {
 } from '@tw/model';
 
 /** Semantic version of this protocol; a major mismatch between UI and engine is refused (SAD section 4.2). */
-export const PROTOCOL_VERSION = '0.34.0';
+export const PROTOCOL_VERSION = '0.35.0';
 
 /** What an engine is and can do; the UI adapts to the capabilities rather than assuming them. */
 export interface EngineInfo {
@@ -134,7 +134,8 @@ export interface EngineApi {
    * Reconciliation. Protocol 0.29; each site's and the totals' figures after the investigations'
    * adjustments (FR-MET-09, SAD decision D-37) 0.31; measurements that name no site counted at the
    * site they are attributed to, when the project has attribution settings (FR-MET-03, SAD decision
-   * D-38), 0.34.
+   * D-38), 0.34; the sites' coverage against the coverage rules of the built-in OGMP pack and of the
+   * installed packs (FR-MET-11, SAD decision D-39), 0.35.
    */
   reconcile(): Promise<JobHandle>;
   /**
