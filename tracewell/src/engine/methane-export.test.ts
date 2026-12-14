@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import { readPdf } from '@tw/formats-pdf';
 import { openWorkbook } from '@tw/formats-xlsx';
-import { readZip, sha256Hex } from '@tw/io';
+import { checksumsFile, readZip, sha256Hex, writeZip } from '@tw/io';
 import {
   canonicalJson,
   schemas,
@@ -324,5 +324,199 @@ describe('the OGMP 2.0 reconciliation workbook', () => {
       'project.investigation',
     ]);
     expect((await engine.getProject()).exports.map((e) => e.profile)).toEqual(['ogmp-workbook']);
+  });
+});
+
+describe('the verifier evidence package', () => {
+  const pdfChecks = ['RB-OPEN', 'RB-PDF-STRUCTURE', 'RB-PDF-TEXT', 'RB-PDF-CONTENT'];
+  const xlsxChecks = ['RB-OPEN', 'RB-XLSX-STRUCTURE', 'RB-XLSX-TYPES', 'RB-XLSX-VALUES'];
+  const csvChecks = ['RB-OPEN', 'RB-CSV-ENCODING', 'RB-HEADER', 'RB-ROWS', 'RB-VALUES'];
+  const rowsFiles = ['rows/d1-inventory.csv', 'rows/d2-survey.csv', 'rows/d3-satellite.csv'];
+  const dataChecks = (at: string) => [
+    ...pdfChecks.map((id) => `${id} ${at}reconciliation.pdf`),
+    ...xlsxChecks.map((id) => `${id} ${at}ogmp-reconciliation.xlsx`),
+    `RB-JSON-CONTENT ${at}reconciliation.json`,
+    `RB-JSON-CONTENT ${at}technologies.json`,
+    ...rowsFiles.flatMap((f) => csvChecks.map((id) => `${id} ${at}${f}`)),
+  ];
+
+  it('holds every row read with what the reconciliation made of it, its JSON and the source files', async () => {
+    const engine = await methaneProject();
+    const reconciliation = await awaitJob<Reconciliation>(engine, await engine.reconcile());
+    const r = await exported(engine, 'verifier-package');
+    expect(r.validation.checks.filter((c) => !c.ok)).toEqual([]);
+    expect(r.validation.checks.map((c) => `${c.id} ${c.file ?? ''}`)).toEqual([
+      ...dataChecks(''),
+      'RB-PKG-CHECKSUMS ',
+      'RB-PKG-CONTENTS ',
+      ...dataChecks('package:'),
+    ]);
+    const m = r.manifest;
+    expect(m.output).toBe('verifier-package');
+    expect(schemas.methaneExportManifest.safeParse(m).error?.issues ?? []).toEqual([]);
+    const sources = m.datasets.map((d) => d.source as NonNullable<(typeof d)['source']>);
+    expect(m.files.map((f) => [f.path, f.role])).toEqual([
+      ['reconciliation.pdf', 'report'],
+      ['ogmp-reconciliation.xlsx', 'workbook'],
+      ['reconciliation.json', 'reconciliation'],
+      ['technologies.json', 'technologies'],
+      ...rowsFiles.map((f) => [f, 'rows']),
+      ...sources.map((s) => [`originals/${s.fileId}/${s.name}`, 'original']),
+      ['README.txt', 'readme'],
+      ['audit.jsonl', 'audit'],
+    ]);
+
+    const zip = readZip(r.bytes as Uint8Array);
+    // The reconciliation's canonical JSON, whose SHA-256 the manifest, report and workbook give.
+    expect(zip.readText('reconciliation.json')).toBe(canonicalJson(reconciliation as unknown as JsonValue));
+    expect(sha256Hex(zip.read('reconciliation.json'))).toBe(m.reconciliation.sha256);
+    expect(sha256Hex(zip.read('technologies.json'))).toBe(m.technologies.sha256);
+    // Each source file byte for byte, in a folder named after its SHA-256.
+    for (const s of sources) expect(sha256Hex(zip.read(`originals/${s.fileId}/${s.name}`))).toBe(s.fileId);
+    expect(zip.readText(`originals/${sources[2]?.fileId ?? ''}/satellite.csv`)).toBe(
+      'Site,Rate (kg/h),Day\nWest,250,2026-04-01\n',
+    );
+
+    // Every row of each dataset, what the reconciliation made of it, then the row as it is.
+    const lines = (path: string) => zip.readText(path).split('\r\n');
+    const head = 'Row ID,Outcome,For site,Counted as,On day,For source,Rate read [kg/h],Uncertainty used [%],Why';
+    expect(lines('rows/d1-inventory.csv')).toEqual([
+      `${head},Site,Source,Rate [kg/h]`,
+      '0,counted,North,inventory rate,,Tank,2,30,"no uncertainty stated, so the settings\' one",North,Tank,2',
+      '1,counted,North,inventory rate,,Seal,1.5,30,"no uncertainty stated, so the settings\' one",North,Seal,1.5',
+      '2,counted,South,inventory rate,,Tank,1,30,"no uncertainty stated, so the settings\' one",South,Tank,1',
+      '3,counted,West,inventory rate,,Flare,4,30,"no uncertainty stated, so the settings\' one",West,Flare,4',
+      '',
+    ]);
+    expect(lines('rows/d2-survey.csv')).toEqual([
+      `${head},Site,Source,Rate [kg/h],Day`,
+      '0,counted,North,detection,2026-03-02,Tank,6,87,,North,Tank,6,2026-03-02',
+      '1,counted,North,detection,2026-03-02,Seal,2,87,,North,Seal,2,2026-03-02',
+      '2,counted,South,detection,2026-06-10,Tank,1.2,87,,South,Tank,1.2,2026-06-10',
+      '3,counted,Pad 9,detection,2026-06-11,,2,87,,Pad 9,,2,2026-06-11',
+      '4,left out,South,,,,,,outside the period,South,Tank,1,2027-01-01',
+      '',
+    ]);
+    expect(lines('rows/d3-satellite.csv')).toEqual([
+      `${head},Site,Rate [kg/h],Day`,
+      '0,counted,West,screening detection,2026-04-01,,250,,,West,250,2026-04-01',
+      '',
+    ]);
+
+    const readme = zip.readText('README.txt');
+    expect(readme).toContain('Tracewell methane export: verifier-package');
+    expect(readme).toContain(
+      "  Each file in rows/ holds every row of a dataset's working stage, in the order the reconciliation",
+    );
+    expect(readme).toContain(
+      '  5. originals/ holds each source file byte for byte, in a folder named after its SHA-256.',
+    );
+    for (const f of m.files.filter((x) => x.role !== 'readme')) {
+      expect(readme).toContain(`  ${f.path}  ${f.size} bytes  SHA-256 ${f.sha256}`);
+    }
+    expect((await engine.getProject()).exports.map((e) => e.profile)).toEqual(['verifier-package']);
+  });
+
+  it('says why a row is left out or not used, and what was assumed of it', async () => {
+    const engine = await withProject();
+    const ops = await importText(engine, 'operations.csv', [
+      'Site,Hours,Day',
+      'North,700,2026-02-01',
+      ',10,2026-02-02',
+      'North,,2026-02-03',
+      'North,9000,2026-02-04',
+      '=cmd,5,2026-02-05',
+    ]);
+    const odd = await importText(engine, 'odd.csv', ['Site,Rate (kg/h),Day', 'North,1,2026-02-01']);
+    await engine.decide({
+      kind: 'set_methane_role',
+      datasetId: ops.id,
+      role: { ...none, kind: 'operations', site: 'c0', hours: 'c1', time: 'c2' },
+      reason: 'Operating hours',
+    });
+    // Measurements with no rate column cannot be used.
+    await engine.decide({
+      kind: 'set_methane_role',
+      datasetId: odd.id,
+      role: { ...none, kind: 'measurements', site: 'c0', time: 'c2', technology: 'aerial-lidar' },
+      reason: 'A survey',
+    });
+    await engine.decide({
+      kind: 'set_reconciliation',
+      settings: { from: '2026-01-01', to: '2026-12-31', inventoryUncertainty: 30, iterations: 100, seed: 1 },
+      reason: 'The 2026 reporting year',
+    });
+    const r = await exported(engine, 'verifier-package');
+    expect(r.validation.checks.filter((c) => !c.ok)).toEqual([]);
+    const zip = readZip(r.bytes as Uint8Array);
+    const lines = (path: string) => zip.readText(path).split('\r\n');
+    expect(lines('rows/d1-operations.csv').slice(1)).toEqual([
+      '0,counted,North,operating hours,2026-02-01,,700,,,North,700,2026-02-01',
+      '1,left out,,,,,,,no site,,10,2026-02-02',
+      '2,left out,North,,,,,,no operating hours,North,,2026-02-03',
+      "3,left out,North,,,,,,operating hours below zero or above the period's,North,9000,2026-02-04",
+      // A spreadsheet would run the site's name as a formula, so it is written with an apostrophe.
+      "4,counted,'=cmd,operating hours,2026-02-05,,5,,,'=cmd,5,2026-02-05",
+      '',
+    ]);
+    expect(lines('rows/d1-operations.csv')[0]).toContain(',Hours read [h],');
+    expect(lines('rows/d2-odd.csv').slice(1)).toEqual([
+      '0,not used,,,,,,,Measurements need a rate and a time column to be reconciled.,North,1,2026-02-01',
+      '',
+    ]);
+  });
+
+  it('fails the JSON check for a file that is not the canonical JSON written', () => {
+    const json = { b: [1, 2.5], a: 'x' } as JsonValue;
+    const text = canonicalJson(json);
+    const bytes = new TextEncoder().encode(text);
+    const sha256 = sha256Hex(bytes);
+    expect(readBack.json(bytes, 'x.json', { json, sha256 })).toEqual([
+      {
+        id: 'RB-JSON-CONTENT',
+        ok: true,
+        detail: 'The file parses as the canonical JSON written, with the SHA-256 the manifest gives.',
+        file: 'x.json',
+      },
+    ]);
+    const spaced = new TextEncoder().encode(JSON.stringify(json, null, 1));
+    expect(readBack.json(spaced, 'x.json', { json, sha256 })[0]?.detail).toBe(
+      'The file differs from the JSON written: it is not written as canonical JSON; its SHA-256 is not the one the manifest gives.',
+    );
+    const changed = new TextEncoder().encode(canonicalJson({ a: 'y', b: [1, 2.5] }));
+    expect(readBack.json(changed, 'x.json', { json, sha256 })[0]?.detail).toBe(
+      'The file differs from the JSON written: it does not hold the values written; its SHA-256 is not the one the manifest gives.',
+    );
+    expect(readBack.json(new TextEncoder().encode('{"a":'), 'x.json', { json, sha256 })[0]).toMatchObject({
+      id: 'RB-JSON-CONTENT',
+      ok: false,
+    });
+  });
+
+  it('fails the contents check for a source file that is not the original', async () => {
+    const engine = await methaneProject();
+    const r = await exported(engine, 'verifier-package');
+    const zip = readZip(r.bytes as Uint8Array);
+    const original = r.manifest.files.find((f) => f.role === 'original')?.path as string;
+    // The original swapped and the checksums written again: only the folder's SHA-256 tells.
+    const entries = zip
+      .paths()
+      .filter((p) => p !== 'CHECKSUMS.sha256')
+      .map((path) => ({
+        path,
+        data: path === original ? new TextEncoder().encode('Site\nElsewhere\n') : zip.read(path),
+      }));
+    const sums = checksumsFile(entries.map((e) => ({ path: e.path, sha256: sha256Hex(e.data) })));
+    const forged = writeZip([...entries, { path: 'CHECKSUMS.sha256', data: new TextEncoder().encode(sums) }], {
+      sort: true,
+    });
+    const checks = readBack.methanePackage(forged, r.manifest);
+    expect(checks.map((c) => [c.id, c.ok])).toEqual([
+      ['RB-PKG-CHECKSUMS', true],
+      ['RB-PKG-CONTENTS', false],
+    ]);
+    expect(checks[1]?.detail).toBe(
+      `Package contents problems: ${original} is not byte for byte the source file its folder names.`,
+    );
   });
 });

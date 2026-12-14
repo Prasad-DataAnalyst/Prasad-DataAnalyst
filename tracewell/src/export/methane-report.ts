@@ -15,6 +15,7 @@ import {
   type AuditEntry,
   type AuditSeq,
   type Estimate,
+  type FileId,
   type Investigation,
   type InvestigationCause,
   type InvestigationTrigger,
@@ -33,6 +34,7 @@ import {
 } from '@tw/model';
 import { sha256Hex } from '@tw/io';
 import { decimalText } from './decimal';
+import type { MethaneRowsInput } from './methane-rows';
 
 /** What a methane output is made from: the reconciliation worked out again, and the project around it. */
 export interface MethaneExportInput {
@@ -55,6 +57,19 @@ export interface MethaneExportInput {
   library: { version: string; sha256: Sha256Hex };
   audit: readonly AuditEntry[];
   auditHead: { seq: AuditSeq; hash: Sha256Hex };
+  /** What only the verifier package holds; null for the other outputs. */
+  evidence: MethaneEvidence | null;
+}
+
+/**
+ * The verifier package's evidence (protocol 0.38): each dataset's rows with what the
+ * reconciliation made of them, and the source files.
+ */
+export interface MethaneEvidence {
+  /** The reconciliation's datasets, in its order: each one's working stage and its rows' outcomes. */
+  rows: MethaneRowsInput[];
+  /** The source files the datasets were imported from, by file ID: their path in the package and their bytes. */
+  originals: ReadonlyMap<FileId, { path: string; bytes: Uint8Array }>;
 }
 
 /** What the package's files say alike: the digests, the open warnings and the sites to investigate. */

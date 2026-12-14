@@ -1,8 +1,8 @@
 /**
  * The methane outputs' export in Methane › Reconcile (FR-MET-12, SAD decision D-40): the
- * reconciliation report or the OGMP 2.0 workbook. The engine works the reconciliation out again
- * from the rows, writes the output, reads it back and packages it with a README, the manifest, the
- * audit log and checksums. The view starts the job, shows its progress and its read-back checks,
+ * reconciliation report, the OGMP 2.0 workbook or the verifier evidence package. The engine works
+ * the reconciliation out again from the rows, writes the output, reads it back and packages it with
+ * a README, the manifest, the audit log and checksums. The view starts the job, shows its progress and its read-back checks,
  * and offers the package only when every check passed. Only an Analyst exports; the export is
  * recorded in the project's log.
  */
@@ -19,6 +19,7 @@ import { TID } from './testids';
 const OUTPUTS: Record<MethaneOutputId, { title: string; job: string }> = {
   'reconciliation-report': { title: msg('Reconciliation report'), job: msg('Export the reconciliation report') },
   'ogmp-workbook': { title: msg('OGMP workbook'), job: msg('Export the OGMP workbook') },
+  'verifier-package': { title: msg('Verifier package'), job: msg('Export the verifier package') },
 };
 
 /** Starts the export of a methane output and keeps its job for the view. */

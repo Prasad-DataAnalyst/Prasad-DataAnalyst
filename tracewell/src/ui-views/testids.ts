@@ -228,6 +228,7 @@ export const TID = {
   reconcileCoverageSummary: 'tw-reconcile-coverage-summary',
   reconcileExport: 'tw-reconcile-export',
   reconcileExportWorkbook: 'tw-reconcile-export-workbook',
+  reconcileExportVerifier: 'tw-reconcile-export-verifier',
   reconcileExportStatus: 'tw-reconcile-export-status',
   reconcileExportSave: 'tw-reconcile-export-save',
   attributeView: 'tw-attribute-view',

@@ -173,6 +173,14 @@ export function ReconciliationView(p: CentreViewProps): React.JSX.Element {
         >
           {exportingOutput === 'ogmp-workbook' ? t('Exporting…') : t('Export workbook')}
         </button>
+        <button
+          type="button"
+          data-testid={TID.reconcileExportVerifier}
+          disabled={settings === null || !canChange || exporting}
+          onClick={() => void startMethaneExport(engine, t, 'verifier-package')}
+        >
+          {exportingOutput === 'verifier-package' ? t('Exporting…') : t('Export verifier package')}
+        </button>
       </div>
       {settings === null && (
         <p className="tw-empty">

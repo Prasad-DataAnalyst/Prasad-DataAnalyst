@@ -3,31 +3,38 @@
 //! back, packaged with a README, the manifest, the audit log and checksums, re-opened and
 //! verified, and offered only when every check passes. The texts are the TypeScript engine's, and
 //! every rate is written by decimal_text, so both engines give the same report; the workbook's
-//! sheets are methane_workbook.rs's.
+//! sheets are methane_workbook.rs's, and the verifier package's rows files methane_rows.rs's.
 
 use crate::canonical::{canonical_json, canonical_number, decimal_text, sha256_hex};
-use crate::error::{Result, Text};
+use crate::error::{EngineError, Result, Text};
 use crate::export::{
     RETURN_BYTES_MAX, cancelled, check, checksums_check, entry_bytes, file_sha256, safe_base,
     scopeguard, sorted_paths, text,
 };
+use crate::methane_rows::{COUNTED_AS, RowsFile, RowsInput, write_rows_files};
 use crate::methane_workbook::{
     METHANE_WORKBOOK_FILE, WorkbookSheet, read_workbook_sheets, workbook_sheets, write_workbook,
 };
 use crate::pdf::{CONTENT_WIDTH, Column, Doc, Font, Info, Section, Table};
+use crate::project::{OriginalSource, hash_source};
 use crate::report::Report;
 use crate::tx;
-use crate::zip::{ZipWriter, read_entries};
+use crate::zip::{ZipWriter, read_entries, read_entry};
+use duckdb::Connection;
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The methane outputs this engine builds (model/export.ts MethaneOutputId).
-pub const METHANE_OUTPUTS: [&str; 2] = ["reconciliation-report", "ogmp-workbook"];
+pub const METHANE_OUTPUTS: [&str; 3] =
+    ["reconciliation-report", "ogmp-workbook", "verifier-package"];
 
 /// The report's file in the package (METHANE_REPORT_FILE).
 pub const METHANE_REPORT_FILE: &str = "reconciliation.pdf";
+/// The verifier package's canonical JSON of the reconciliation and of the project's technologies.
+pub const METHANE_RECONCILIATION_FILE: &str = "reconciliation.json";
+pub const METHANE_TECHNOLOGIES_FILE: &str = "technologies.json";
 
 /// Whose checksums the report names (methane.ts METHANE_CHECKSUMS).
 const METHANE_CHECKSUMS: &str = "the reconciliation's, the technologies', the built-in library's, the rule packs' and the source files'";
@@ -59,6 +66,18 @@ pub struct MethaneInput {
     pub audit_head: Value,
     pub workdir: PathBuf,
     pub target: Option<PathBuf>,
+    /// What the verifier package holds beside the outputs; None for the other outputs.
+    pub evidence: Option<Evidence>,
+}
+
+/// The rows behind a verifier package, and the source files (MethaneEvidence): each dataset's
+/// working view and row log, read on a connection of the export's own, and each original by file
+/// ID, with its path in the package.
+pub struct Evidence {
+    pub conn: Connection,
+    pub threads: usize,
+    pub rows: Vec<RowsInput>,
+    pub originals: HashMap<String, (String, OriginalSource)>,
 }
 
 /// A built package: the job's result, the bytes to hand back, and the record the project lists.
@@ -1021,6 +1040,7 @@ fn render_readme(m: &Value, input: &MethaneInput, facts: &Facts) -> String {
     let source_files = sources(datasets);
     let packs = list(&m["rulePacks"]);
     let w = &m["openWarnings"];
+    let verifier = m["output"] == "verifier-package";
     let mut lines: Vec<String> = vec![
         format!("Tracewell methane export: {}", text(&m["output"])),
         format!(
@@ -1110,8 +1130,12 @@ fn render_readme(m: &Value, input: &MethaneInput, facts: &Facts) -> String {
             text(&f["fileId"])
         )
     }));
+    lines.push(String::new());
+    if verifier {
+        lines.extend(rows_readme());
+        lines.push(String::new());
+    }
     lines.extend([
-        String::new(),
         "TECHNOLOGIES".into(),
         format!(
             "  {} in the project's library, SHA-256 of their canonical JSON {}",
@@ -1222,21 +1246,110 @@ fn render_readme(m: &Value, input: &MethaneInput, facts: &Facts) -> String {
             "  3. manifest.json records the SHA-256 of the reconciliation's canonical JSON, of each dataset's source file",
             "     and of the technologies; audit.jsonl holds the project's full history, each entry linked to the one",
             "     before it by its SHA-256 hash.",
-            "",
         ]
         .map(String::from),
     );
+    if verifier {
+        lines.extend([
+            format!("  4. {METHANE_RECONCILIATION_FILE} and {METHANE_TECHNOLOGIES_FILE} are that canonical JSON: their SHA-256 is the one"),
+            "     the manifest, the report and the workbook give.".into(),
+            "  5. originals/ holds each source file byte for byte, in a folder named after its SHA-256.".into(),
+        ]);
+    }
+    lines.push(String::new());
     lines.join("\n")
 }
 
-/// RB-PKG-CHECKSUMS and RB-PKG-CONTENTS of a methane package (readMethanePackage); the output
-/// inside, `file`, is extracted to `output_to` while it is checked.
-fn verify_package(
-    zip: &Path,
-    manifest: &Value,
-    file: &str,
-    output_to: &Path,
-) -> Result<Vec<Value>> {
+/// What the verifier package's README says of its rows files (ROWS_README).
+fn rows_readme() -> Vec<String> {
+    let counted: Vec<&str> = COUNTED_AS.iter().map(|(_, t)| *t).collect();
+    let mut out: Vec<String> = [
+        "ROWS",
+        "  Each file in rows/ holds every row of a dataset's working stage, in the order the reconciliation",
+        "  read them: what the reconciliation made of the row, then the row's own columns.",
+        "    Row ID                the row's ID in the project",
+        "    Outcome               counted; left out; or not used, when the dataset could not be used",
+        "    For site              the site it counted for, or was left out of",
+    ]
+    .map(String::from)
+    .to_vec();
+    out.push(format!("    Counted as            {}", counted.join(", ")));
+    out.extend(
+        [
+            "    On day                the UTC day it counted on",
+            "    For source            the inventory's source, or the source a measurement by source is grouped by",
+            "    Rate read [kg/h]      the rate read, in kg/h; a non-detect's is its technology's detection",
+            "                          threshold, which the reconciliation counts at half",
+            "    Hours read [h]        in place of the rate for operating data: the operating hours read",
+            "    Uncertainty used [%]  the 95% uncertainty drawn for the rate",
+            "    Why                   why it was left out, what was assumed of it, or why its dataset is not used",
+            "  Rows excluded in the project are not among them: audit.jsonl records each exclusion and why.",
+            "  Text that a spreadsheet would run as a formula starts with an apostrophe.",
+        ]
+        .map(String::from),
+    );
+    out
+}
+
+/// RB-JSON-CONTENT (readJsonFile): a JSON file of the verifier package parses as the canonical
+/// JSON written, `written`, and its SHA-256 is the one the manifest gives.
+fn read_json(bytes: &[u8], file: &str, written: &str, sha256: &str) -> Vec<Value> {
+    let text = match std::str::from_utf8(bytes) {
+        Ok(t) => t,
+        Err(e) => {
+            return vec![check(
+                "RB-JSON-CONTENT",
+                false,
+                format!("The file is not valid UTF-8: {e}"),
+                Some(file),
+            )];
+        }
+    };
+    let read: Value = match serde_json::from_str(text) {
+        Ok(v) => v,
+        Err(e) => {
+            return vec![check(
+                "RB-JSON-CONTENT",
+                false,
+                format!("The file does not parse as JSON: {e}"),
+                Some(file),
+            )];
+        }
+    };
+    let mut problems: Vec<&str> = Vec::new();
+    if canonical_json(&read) != written {
+        problems.push("it does not hold the values written");
+    } else if text != written {
+        problems.push("it is not written as canonical JSON");
+    }
+    if sha256_hex(bytes) != sha256 {
+        problems.push("its SHA-256 is not the one the manifest gives");
+    }
+    vec![if problems.is_empty() {
+        check(
+            "RB-JSON-CONTENT",
+            true,
+            "The file parses as the canonical JSON written, with the SHA-256 the manifest gives."
+                .into(),
+            Some(file),
+        )
+    } else {
+        check(
+            "RB-JSON-CONTENT",
+            false,
+            format!(
+                "The file differs from the JSON written: {}.",
+                problems.join("; ")
+            ),
+            Some(file),
+        )
+    }]
+}
+
+/// RB-PKG-CHECKSUMS and RB-PKG-CONTENTS of a methane package (readMethanePackage); each file of
+/// `data` is extracted to its path while it is checked, for the inside read-back. A source file
+/// the verifier package holds must be the original byte for byte: its SHA-256 names its folder.
+fn verify_package(zip: &Path, manifest: &Value, data: &[(String, PathBuf)]) -> Result<Vec<Value>> {
     let entries = match read_entries(zip) {
         Ok(e) => e,
         Err(e) => {
@@ -1249,8 +1362,7 @@ fn verify_package(
         }
     };
     let find = |name: &str| entries.iter().find(|e| e.name == name);
-    let data = [(file.to_string(), output_to.to_path_buf())];
-    let mut checks = vec![checksums_check(zip, &entries, &data)?];
+    let mut checks = vec![checksums_check(zip, &entries, data)?];
     let mut contents: Vec<String> = Vec::new();
     match find("manifest.json").map(|e| entry_bytes(zip, e)) {
         Some(Ok(bytes)) => {
@@ -1301,12 +1413,31 @@ fn verify_package(
         Some(Err(e)) => contents.push(format!("README.txt cannot be read: {}", e.message)),
         None => contents.push("README.txt cannot be read: it is missing".into()),
     }
+    let mut originals = 0;
     for f in list(&manifest["files"]) {
-        if find(&text(&f["path"])).is_none() {
-            contents.push(format!("{} is missing", text(&f["path"])));
+        let path = text(&f["path"]);
+        match find(&path) {
+            None => contents.push(format!("{path} is missing")),
+            Some(e) if f["role"] == "original" => {
+                originals += 1;
+                let folder = path.split('/').nth(1).unwrap_or_default();
+                if !read_entry(zip, e, &mut |_| Ok(())).is_ok_and(|sha| sha == folder) {
+                    contents.push(format!(
+                        "{path} is not byte for byte the source file its folder names"
+                    ));
+                }
+            }
+            Some(_) => {}
         }
     }
-    checks.push(if contents.is_empty() {
+    checks.push(if !contents.is_empty() {
+        check(
+            "RB-PKG-CONTENTS",
+            false,
+            format!("Package contents problems: {}.", contents.join("; ")),
+            None,
+        )
+    } else if originals == 0 {
         check(
             "RB-PKG-CONTENTS",
             true,
@@ -1316,8 +1447,8 @@ fn verify_package(
     } else {
         check(
             "RB-PKG-CONTENTS",
-            false,
-            format!("Package contents problems: {}.", contents.join("; ")),
+            true,
+            "The manifest validates, the README gives the reconciliation's SHA-256, every source file's, the rule packs and the open warnings, and every source file is in the package byte for byte.".into(),
             None,
         )
     });
@@ -1328,54 +1459,208 @@ fn file_entry(path: &str, bytes: &[u8], role: &str) -> Value {
     json!({ "path": path, "size": bytes.len(), "sha256": sha256_hex(bytes), "role": role })
 }
 
-/// How an output is read back: by the report's layout, or by the sheets written.
+/// Where a file of the output is: in memory, written in the export's folder, or a source file of
+/// the project, copied as it is.
+enum Bytes {
+    Memory(Vec<u8>),
+    Disk(PathBuf),
+    Original(OriginalSource),
+}
+
+/// How a file of the output is read back: by the report's layout, the sheets written, the
+/// canonical JSON written and the SHA-256 the manifest gives it, or the rows written. A source
+/// file is checked in the package (RB-PKG-CONTENTS).
 enum Reader {
     Report(Report),
     Workbook(Vec<WorkbookSheet>),
+    Json(String, String),
+    Rows(RowsFile),
+    Original,
 }
 
-/// The output as written (Written): its file in the package, its role, its bytes and its reader.
+/// A file of the output as written (Written): its path in the package, its role, where its bytes
+/// are, their size and SHA-256, and how it is read back.
 struct Written {
-    file: &'static str,
+    file: String,
     role: &'static str,
-    bytes: Vec<u8>,
+    bytes: Bytes,
+    size: u64,
+    sha256: String,
     reader: Reader,
 }
 
 impl Written {
-    /// Reads the output back from a file of its bytes.
-    fn read(&self, path: &Path, file: &str) -> Vec<Value> {
-        match &self.reader {
-            Reader::Report(report) => crate::report::read_back(path, file, report),
-            Reader::Workbook(sheets) => read_workbook_sheets(path, file, sheets),
+    fn memory(file: &str, role: &'static str, bytes: Vec<u8>, reader: Reader) -> Written {
+        Written {
+            file: file.into(),
+            role,
+            size: bytes.len() as u64,
+            sha256: sha256_hex(&bytes),
+            bytes: Bytes::Memory(bytes),
+            reader,
         }
+    }
+
+    fn disk(file: &str, role: &'static str, path: PathBuf, reader: Reader) -> Result<Written> {
+        let (sha256, size) = file_sha256(&path)?;
+        Ok(Written {
+            file: file.into(),
+            role,
+            bytes: Bytes::Disk(path),
+            size,
+            sha256,
+            reader,
+        })
+    }
+
+    /// Reads the file back: from `at`, a copy taken from the package, or else as it was written.
+    fn read(&self, at: Option<&Path>, file: &str, threads: usize) -> Result<Vec<Value>> {
+        let path = at.or(match &self.bytes {
+            Bytes::Disk(p) => Some(p.as_path()),
+            _ => None,
+        });
+        let memory = match &self.bytes {
+            Bytes::Memory(b) if at.is_none() => Some(b),
+            _ => None,
+        };
+        Ok(match (&self.reader, path, memory) {
+            (Reader::Report(report), _, Some(b)) => {
+                crate::report::read_back_bytes(Ok(b.clone()), file, report)
+            }
+            (Reader::Report(report), Some(p), None) => crate::report::read_back(p, file, report),
+            (Reader::Workbook(sheets), Some(p), _) => read_workbook_sheets(p, file, sheets),
+            (Reader::Json(json, sha256), _, Some(b)) => read_json(b, file, json, sha256),
+            (Reader::Json(json, sha256), Some(p), None) => {
+                read_json(&std::fs::read(p)?, file, json, sha256)
+            }
+            (Reader::Rows(rows), Some(p), _) => rows.read_back(p, file, threads)?,
+            _ => Vec::new(),
+        })
+    }
+
+    fn entry(&self) -> Value {
+        json!({ "path": self.file, "size": self.size, "sha256": self.sha256, "role": self.role })
+    }
+
+    /// Adds the file to the package; one that changed since it was written is not packaged.
+    fn package(&self, zip: &mut ZipWriter) -> Result<()> {
+        let mut none = |_: u64| {};
+        let sha256 = match &self.bytes {
+            Bytes::Memory(b) => return zip.add_bytes(&self.file, b),
+            Bytes::Disk(p) | Bytes::Original(OriginalSource::File(p)) => {
+                zip.add_file(&self.file, p, &mut none)?
+            }
+            Bytes::Original(OriginalSource::Entry {
+                archive,
+                offset,
+                size,
+            }) => zip.add_range(&self.file, archive, *offset, *size, &mut none)?,
+        };
+        if sha256 != self.sha256 {
+            return Err(EngineError::internal(tx!(
+                "{} changed while it was packaged.",
+                self.file
+            )));
+        }
+        Ok(())
     }
 }
 
-/// Writes the output the export asks for (writeOutput); the workbook is written in `dir`.
-fn write_output(input: &MethaneInput, facts: &Facts, dir: &Path) -> Result<Written> {
-    if input.output == "ogmp-workbook" {
-        let sheets = workbook_sheets(input, facts);
-        let path = dir.join(METHANE_WORKBOOK_FILE);
-        write_workbook(input, &sheets, dir, &path)?;
-        return Ok(Written {
-            file: METHANE_WORKBOOK_FILE,
-            role: "workbook",
-            bytes: std::fs::read(&path)?,
-            reader: Reader::Workbook(sheets),
-        });
-    }
+fn write_report(input: &MethaneInput, facts: &Facts) -> Written {
     let report = Report {
         layout: crate::pdf::layout_report(&report_doc(input, facts)),
         checksums: report_checksums(input, facts),
         named: METHANE_CHECKSUMS,
     };
-    Ok(Written {
-        file: METHANE_REPORT_FILE,
-        role: "report",
-        bytes: crate::pdf::write_pdf(&report.layout),
-        reader: Reader::Report(report),
-    })
+    let bytes = crate::pdf::write_pdf(&report.layout);
+    Written::memory(METHANE_REPORT_FILE, "report", bytes, Reader::Report(report))
+}
+
+/// The workbook, written in `dir`.
+fn write_book(input: &MethaneInput, facts: &Facts, dir: &Path) -> Result<Written> {
+    let sheets = workbook_sheets(input, facts);
+    let path = dir.join(METHANE_WORKBOOK_FILE);
+    write_workbook(input, &sheets, dir, &path)?;
+    Written::disk(
+        METHANE_WORKBOOK_FILE,
+        "workbook",
+        path,
+        Reader::Workbook(sheets),
+    )
+}
+
+/// A JSON file of the verifier package: `written`, a canonical JSON whose SHA-256 is `sha256`.
+fn write_json(file: &str, role: &'static str, written: String, sha256: &str) -> Written {
+    let bytes = written.clone().into_bytes();
+    Written::memory(file, role, bytes, Reader::Json(written, sha256.into()))
+}
+
+/// The files of the output asked for, in the order the manifest lists them (writeOutput); the
+/// workbook and the rows files are written in `dir`.
+fn write_output(
+    input: &MethaneInput,
+    facts: &Facts,
+    dir: &Path,
+    cancel: &AtomicBool,
+) -> Result<Vec<Written>> {
+    match input.output.as_str() {
+        "reconciliation-report" => return Ok(vec![write_report(input, facts)]),
+        "ogmp-workbook" => return Ok(vec![write_book(input, facts, dir)?]),
+        _ => {}
+    }
+    let Some(evidence) = &input.evidence else {
+        return Err(EngineError::new(
+            "INTERNAL",
+            tx!("The verifier package was asked for without the rows behind it."),
+            tx!("Report this problem; the export was not written."),
+        ));
+    };
+    let r = &input.reconciliation;
+    let technologies = Value::Array(input.technologies.clone());
+    let mut out = vec![
+        write_report(input, facts),
+        write_book(input, facts, dir)?,
+        write_json(
+            METHANE_RECONCILIATION_FILE,
+            "reconciliation",
+            canonical_json(r),
+            &facts.reconciliation_sha256,
+        ),
+        write_json(
+            METHANE_TECHNOLOGIES_FILE,
+            "technologies",
+            canonical_json(&technologies),
+            &facts.technologies_sha256,
+        ),
+    ];
+    let rows = write_rows_files(
+        &evidence.conn,
+        list(&r["datasets"]),
+        &evidence.rows,
+        dir,
+        cancel,
+    )?;
+    for f in rows {
+        let (path, file) = (f.path.clone(), f.file.clone());
+        out.push(Written::disk(&path, "rows", file, Reader::Rows(f))?);
+    }
+    for source in sources(&input.datasets) {
+        if let Some((path, original)) = evidence.originals.get(&text(&source["fileId"])) {
+            let size = match original {
+                OriginalSource::File(p) => std::fs::metadata(p)?.len(),
+                OriginalSource::Entry { size, .. } => *size,
+            };
+            out.push(Written {
+                file: path.clone(),
+                role: "original",
+                bytes: Bytes::Original(original.clone()),
+                size,
+                sha256: hash_source(original)?,
+                reader: Reader::Original,
+            });
+        }
+    }
+    Ok(out)
 }
 
 /// Builds, reads back, packages and verifies one methane output (buildMethaneExport). Progress
@@ -1398,18 +1683,17 @@ pub fn build(
     let tmp = input.workdir.join(format!("export-{}", input.export_id));
     std::fs::create_dir_all(&tmp)?;
     let cleanup = scopeguard(tmp.clone());
+    let threads = input.evidence.as_ref().map_or(1, |e| e.threads);
 
     step(tx!("Writing"), 1, progress)?;
     let facts = facts(input);
-    let output = write_output(input, &facts, &tmp)?;
+    let output = write_output(input, &facts, &tmp, cancel)?;
 
     step(tx!("Reading back"), 2, progress)?;
-    let data_checks = match &output.reader {
-        Reader::Report(report) => {
-            crate::report::read_back_bytes(Ok(output.bytes.clone()), output.file, report)
-        }
-        Reader::Workbook(_) => output.read(&tmp.join(output.file), output.file),
-    };
+    let mut data_checks: Vec<Value> = Vec::new();
+    for f in &output {
+        data_checks.extend(f.read(None, &f.file, threads)?);
+    }
 
     let r = &input.reconciliation;
     let audit_text: String = input
@@ -1452,55 +1736,87 @@ pub fn build(
         "auditHead": input.audit_head,
         "files": [],
     });
-    let output_file = file_entry(output.file, &output.bytes, output.role);
+    let output_files: Vec<Value> = output.iter().map(Written::entry).collect();
     let audit_file = file_entry("audit.jsonl", audit_text.as_bytes(), "audit");
     // The README lists the files beside it, so it is rendered from a manifest that lists them.
-    manifest["files"] = json!([output_file, audit_file]);
+    let mut files = output_files.clone();
+    files.push(audit_file.clone());
+    manifest["files"] = Value::Array(files);
     let readme = render_readme(&manifest, input, &facts);
-    manifest["files"] = json!([
-        output_file,
-        file_entry("README.txt", readme.as_bytes(), "readme"),
-        audit_file
-    ]);
+    let mut files = output_files;
+    files.push(file_entry("README.txt", readme.as_bytes(), "readme"));
+    files.push(audit_file);
+    manifest["files"] = Value::Array(files);
     let manifest_text = format!("{}\n", canonical_json(&manifest));
 
     step(tx!("Packaging"), 3, progress)?;
-    let entries: Vec<(String, Vec<u8>)> = vec![
-        (output.file.into(), output.bytes.clone()),
-        ("README.txt".into(), readme.into_bytes()),
-        ("manifest.json".into(), manifest_text.into_bytes()),
-        ("audit.jsonl".into(), audit_text.into_bytes()),
-    ];
+    /// A package entry: bytes in memory, or a file of the output.
+    enum Item<'a> {
+        Bytes(&'a [u8]),
+        Output(&'a Written),
+    }
+    let mut items: Vec<(String, Item)> = output
+        .iter()
+        .map(|f| (f.file.clone(), Item::Output(f)))
+        .collect();
+    items.push(("README.txt".into(), Item::Bytes(readme.as_bytes())));
+    items.push((
+        "manifest.json".into(),
+        Item::Bytes(manifest_text.as_bytes()),
+    ));
+    items.push(("audit.jsonl".into(), Item::Bytes(audit_text.as_bytes())));
     let checksums: String = sorted_paths(
-        entries
+        items
             .iter()
-            .map(|(p, b)| (p.clone(), sha256_hex(b)))
+            .map(|(p, item)| {
+                let sha256 = match item {
+                    Item::Bytes(b) => sha256_hex(b),
+                    Item::Output(f) => f.sha256.clone(),
+                };
+                (p.clone(), sha256)
+            })
             .collect(),
     )
     .iter()
     .map(|(p, s)| format!("{s}  {p}\n"))
     .collect();
+    items.push(("CHECKSUMS.sha256".into(), Item::Bytes(checksums.as_bytes())));
     let package_name = format!("{}-{}.zip", safe_base(&input.base_name), input.export_id);
     let package_path = match &input.target {
         Some(p) => p.clone(),
         None => tmp.join(&package_name),
     };
     let mut zip = ZipWriter::create(&package_path)?;
-    let mut all = entries;
-    all.push(("CHECKSUMS.sha256".into(), checksums.into_bytes()));
-    for (path, bytes) in sorted_paths(all) {
-        zip.add_bytes(&path, &bytes)?;
+    for (path, item) in sorted_paths(items) {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(cancelled());
+        }
+        match item {
+            Item::Bytes(b) => zip.add_bytes(&path, b)?,
+            Item::Output(f) => f.package(&mut zip)?,
+        }
     }
     zip.finish()?;
 
     step(tx!("Verifying the package"), 4, progress)?;
-    let inside_path = tmp.join(format!("inside-{}", output.file));
-    let package_checks = verify_package(&package_path, &manifest, output.file, &inside_path)?;
-    let inside = if inside_path.exists() {
-        output.read(&inside_path, &format!("package:{}", output.file))
-    } else {
-        Vec::new()
-    };
+    // Every file but the source files is read back again from a copy taken from the package.
+    let reread: Vec<(&Written, PathBuf)> = output
+        .iter()
+        .filter(|f| !matches!(f.reader, Reader::Original))
+        .enumerate()
+        .map(|(k, f)| (f, tmp.join(format!("inside-{k}"))))
+        .collect();
+    let data: Vec<(String, PathBuf)> = reread
+        .iter()
+        .map(|(f, at)| (f.file.clone(), at.clone()))
+        .collect();
+    let package_checks = verify_package(&package_path, &manifest, &data)?;
+    let mut inside: Vec<Value> = Vec::new();
+    for (f, at) in &reread {
+        if at.exists() {
+            inside.extend(f.read(Some(at), &format!("package:{}", f.file), threads)?);
+        }
+    }
     let mut checks = list(&manifest["validation"]["checks"]).to_vec();
     checks.extend(package_checks);
     checks.extend(inside);

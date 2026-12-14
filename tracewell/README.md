@@ -217,6 +217,15 @@ rule-pack's SHA-256, the datasets with their source files' SHA-256 and the rows 
 technologies and the decisions behind the result. Every cell of the workbook is read back and
 compared with the value written before the package is offered.
 
+Export verifier package delivers what a verifier needs to check the reconciliation without
+Tracewell: the report and the workbook; the reconciliation and the project's technologies as
+canonical JSON, whose SHA-256 the manifest, the report and the workbook give; for each dataset the
+reconciliation read, a CSV file of every row in the order it was read, with what the reconciliation
+made of it (counted, for which site, day and source, with the rate and uncertainty used; left out,
+and why; or not used, and why the dataset could not be used), then the row's own columns; and each
+dataset's source file, byte for byte, in a folder named after its SHA-256. Every file is read back
+before the package is offered, and each source file is checked against the name of its folder.
+
 Methane › Attribution settings… records how measurements that name no site, such as plumes an
 aircraft or a satellite detected, are to be attributed to the equipment near them (SAD decision
 D-38): the radius within which a site, asset or source is a candidate, the near distance within

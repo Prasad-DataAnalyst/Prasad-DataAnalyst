@@ -7,8 +7,12 @@ reconciliation's SHA-256, the technologies', the built-in library's, each rule p
 source file's in the text. A workbook, ogmp-reconciliation.xlsx, is read with openpyxl: its sheets,
 each one's frozen header, filter and merged cells, whether every number is stored as a number and
 every day as a date, its document properties, the summary's items, the sites and the visits, and
-whether its cells give the same checksums."""
+whether its cells give the same checksums. A verifier package's evidence is read too: the
+reconciliation's and the technologies' JSON, whose SHA-256 must be the manifest's; each dataset's
+rows file, read with the csv module, every record as wide as its header; and each source file, whose
+SHA-256 must name its folder and be the file ID the manifest gives the dataset's source."""
 
+import csv
 import datetime
 import hashlib
 import io
@@ -169,6 +173,50 @@ def workbook_facts(data, manifest):
     }
 
 
+def evidence_facts(files, manifest):
+    problems = []
+    for name, sha in (("reconciliation.json", manifest["reconciliation"]["sha256"]),
+                      ("technologies.json", manifest["technologies"]["sha256"])):
+        data = files.get(name)
+        if data is None:
+            problems.append(f"{name} is missing")
+            continue
+        if hashlib.sha256(data).hexdigest() != sha:
+            problems.append(f"{name} does not have the SHA-256 the manifest gives")
+        try:
+            json.loads(data.decode("utf-8"))
+        except ValueError as e:
+            problems.append(f"{name} does not parse as JSON: {e}")
+    rows = {}
+    for d in manifest["datasets"]:
+        path = next((f["path"] for f in manifest["files"]
+                     if f["role"] == "rows" and f["path"].startswith(f"rows/{d['id']}-")), None)
+        if path is None or path not in files:
+            problems.append(f"the rows of {d['name']} are missing")
+            continue
+        text = files[path].decode("utf-8")
+        if text.startswith("\ufeff"):
+            problems.append(f"{path} starts with a byte-order mark")
+        table = list(csv.reader(io.StringIO(text, newline="")))
+        header, body = table[0], table[1:]
+        if any(len(r) != len(header) for r in body):
+            problems.append(f"{path} has records of another width than its header")
+        if len(body) != d["rows"]:
+            problems.append(f"{path} holds {len(body)} rows, not the {d['rows']} the manifest gives")
+        rows[d["name"]] = {"header": header[:9], "rows": [r[:9] for r in body[:20]]}
+    sources = sorted({d["source"]["fileId"] for d in manifest["datasets"] if d["source"] is not None})
+    originals = []
+    for name, data in files.items():
+        if name.startswith("originals/"):
+            folder = name.split("/")[1]
+            if hashlib.sha256(data).hexdigest() != folder:
+                problems.append(f"{name} is not the file its folder names")
+            originals.append(folder)
+    if sorted(originals) != sources:
+        problems.append("the package does not hold each source file once")
+    return {"problems": problems, "rows": rows, "originals": len(originals)}
+
+
 def main(path):
     files, manifest = open_package(path)
     problems = checksum_problems(files, manifest)
@@ -190,6 +238,8 @@ def main(path):
         facts.update(report_facts(files["reconciliation.pdf"], manifest))
     if "ogmp-reconciliation.xlsx" in files:
         facts["workbook"] = workbook_facts(files["ogmp-reconciliation.xlsx"], manifest)
+    if manifest.get("output") == "verifier-package":
+        facts["evidence"] = evidence_facts(files, manifest)
     emit(facts)
 
 

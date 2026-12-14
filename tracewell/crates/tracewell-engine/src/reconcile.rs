@@ -7,6 +7,9 @@
 //! attributes it (FR-MET-03, SAD decision D-38), and counted at the site it is attributed to.
 
 use std::collections::{BTreeMap, HashMap};
+use std::fs::File;
+use std::io::{BufWriter, Write};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{Map, Value, json};
@@ -858,21 +861,135 @@ struct SiteAcc {
     screening: u64,
 }
 
-/// What one dataset made of its rows.
+/// How a row the reconciliation counted was counted (MethaneRowOutcome), for the row log.
+struct Counted<'a> {
+    how: &'static str,
+    site: &'a str,
+    /// Days since 1970-01-01; None for a row read with no time.
+    day: Option<i64>,
+    source: Option<&'a str>,
+    value: f64,
+    uncertainty: Option<f64>,
+}
+
+/// What the reconciliation made of each row it read, by dataset, in the order it read them
+/// (RowLog), for the verifier package. Each dataset's rows go to a file of their own as they are
+/// read, one JSON array a line, so a dataset of any size is logged in little memory: [row,
+/// "left-out", reason, site] or [row, "counted", how, site, day, source, value, uncertainty,
+/// notes]. A dataset it could not use has none.
+pub struct RowLog {
+    dir: PathBuf,
+    /// The datasets logged, in the order read, with their files.
+    pub datasets: Vec<(String, PathBuf)>,
+    out: Option<BufWriter<File>>,
+    error: Option<std::io::Error>,
+}
+
+impl RowLog {
+    /// A log whose files are written in `dir`, which must exist.
+    pub fn new(dir: PathBuf) -> RowLog {
+        RowLog {
+            dir,
+            datasets: Vec::new(),
+            out: None,
+            error: None,
+        }
+    }
+
+    /// Starts a dataset's rows.
+    fn start(&mut self, dataset_id: &str) -> Result<()> {
+        if let Some(mut out) = self.out.take() {
+            out.flush()?;
+        }
+        let path = self.dir.join(format!("rows-{}.jsonl", self.datasets.len()));
+        self.out = Some(BufWriter::with_capacity(1 << 16, File::create(&path)?));
+        self.datasets.push((dataset_id.to_string(), path));
+        Ok(())
+    }
+
+    fn left(&mut self, rid: u64, reason: &'static str, site: Option<&str>) {
+        self.write(&json!([rid, "left-out", reason, site]));
+    }
+
+    fn counted(&mut self, rid: u64, c: &Counted, notes: &[&str]) {
+        self.write(&json!([
+            rid,
+            "counted",
+            c.how,
+            c.site,
+            c.day,
+            c.source,
+            c.value,
+            c.uncertainty,
+            notes
+        ]));
+    }
+
+    fn write(&mut self, v: &Value) {
+        if self.error.is_some() {
+            return;
+        }
+        if let Some(out) = self.out.as_mut() {
+            let written = serde_json::to_writer(&mut *out, v)
+                .map_err(std::io::Error::from)
+                .and_then(|()| out.write_all(b"\n"));
+            if let Err(e) = written {
+                self.error = Some(e);
+            }
+        }
+    }
+
+    /// Ends the log: every file written, or the first error met.
+    pub fn finish(&mut self) -> Result<()> {
+        if let Some(mut out) = self.out.take() {
+            out.flush()?;
+        }
+        match self.error.take() {
+            Some(e) => Err(e.into()),
+            None => Ok(()),
+        }
+    }
+}
+
+/// What one dataset made of its rows, and, with a row log, what it made of each.
 #[derive(Default)]
-struct Tally {
+struct Tally<'l> {
     counted: u64,
     skips: HashMap<&'static str, u64>,
     marks: HashMap<&'static str, u64>,
+    /// The notes of the row being read, kept when the rows are logged.
+    row: Vec<&'static str>,
+    log: Option<&'l mut RowLog>,
 }
 
-impl Tally {
-    fn skip(&mut self, reason: &'static str) {
+impl Tally<'_> {
+    /// A row left out, and why; `site` is the one it names or is attributed to.
+    fn skip(&mut self, rid: u64, reason: &'static str, site: Option<&str>) {
         *self.skips.entry(reason).or_default() += 1;
+        if let Some(log) = self.log.as_deref_mut() {
+            log.left(rid, reason, site);
+        }
     }
 
     fn note(&mut self, note: &'static str) {
         *self.marks.entry(note).or_default() += 1;
+        if self.log.is_some() {
+            self.row.push(note);
+        }
+    }
+
+    /// A row counted, and how; its notes are those noted since the last row, in NOTES' order.
+    fn count(&mut self, rid: u64, c: Counted) {
+        self.counted += 1;
+        if let Some(log) = self.log.as_deref_mut() {
+            let notes: Vec<&str> = NOTES
+                .iter()
+                .copied()
+                .filter(|n| self.row.contains(n))
+                .collect();
+            log.counted(rid, &c, &notes);
+            self.row.clear();
+        }
     }
 
     fn skipped(&self) -> Value {
@@ -1041,9 +1158,10 @@ pub fn no_settings() -> EngineError {
     )
 }
 
-/// Reads the rows of every dataset with a methane role, locations aside, in project order (gather).
-pub fn gather(engine: &Engine, cancel: &AtomicBool) -> Result<Gathered> {
-    gather_keeping(engine, cancel, None)
+/// Reads the rows of every dataset with a methane role, locations aside, in project order (gather);
+/// with `log`, what it made of every row is kept there too.
+pub fn gather(engine: &Engine, cancel: &AtomicBool, log: Option<&mut RowLog>) -> Result<Gathered> {
+    gather_keeping(engine, cancel, None, log)
 }
 
 /// A visit the reconciliation counted: one dataset's site-level measurements of a site on one UTC
@@ -1109,11 +1227,13 @@ pub fn counted_visits(engine: &Engine, g: &Gathered) -> Result<Vec<CountedVisit>
     Ok(out)
 }
 
-/// Reads the rows (gather); with `detail`, also keeps that site's rows in it.
+/// Reads the rows (gather); with `detail`, also keeps that site's rows in it, and with `log`, what
+/// it made of every row.
 fn gather_keeping(
     engine: &Engine,
     cancel: &AtomicBool,
     mut detail: Option<&mut SiteDetail>,
+    mut log: Option<&mut RowLog>,
 ) -> Result<Gathered> {
     let p = engine.project()?;
     let settings = p.reconciliation.clone();
@@ -1216,7 +1336,6 @@ fn gather_keeping(
             ));
             continue;
         }
-        let mut tally = Tally::default();
         let timed = !role["time"].is_null();
         // In the period: None, or the reason the row's time puts it out.
         let out_of_period = |cells: &[Value]| -> Option<&'static str> {
@@ -1248,6 +1367,13 @@ fn gather_keeping(
                 continue;
             }
         };
+        if let Some(l) = log.as_deref_mut() {
+            l.start(&ds.id)?;
+        }
+        let mut tally = Tally {
+            log: log.as_deref_mut(),
+            ..Tally::default()
+        };
 
         // The site's rows asked for, when the row is one of them.
         let keep = |detail: &mut Option<&mut SiteDetail>, site: &str| -> bool {
@@ -1259,7 +1385,7 @@ fn gather_keeping(
                     site: &str,
                     reason: &'static str,
                     rid: u64| {
-            tally.skip(reason);
+            tally.skip(rid, reason, Some(site));
             if let Some(d) = detail.as_deref_mut().filter(|d| d.site == site) {
                 d.skip(reason, rid);
             }
@@ -1268,7 +1394,7 @@ fn gather_keeping(
         if kind == "inventory" {
             each_row(engine, ds, role, cancel, |rid, cells| {
                 let Some(site) = crate::methane::name_of(&cells[SITE]) else {
-                    return tally.skip("no-site");
+                    return tally.skip(rid, "no-site", None);
                 };
                 let Some(v) = cells[RATE].as_f64() else {
                     return skip(&mut tally, &mut detail, &site, "no-rate", rid);
@@ -1292,18 +1418,30 @@ fn gather_keeping(
                         (default_uncertainty, Some("invalid-uncertainty"))
                     }
                 };
+                let source = crate::methane::name_of(&cells[SOURCE]);
                 if keep(&mut detail, &site) {
                     if let Some(d) = detail.as_deref_mut() {
                         d.source(json!({
                             "datasetId": ds.id,
                             "rowId": rid,
-                            "source": crate::methane::name_of(&cells[SOURCE]),
+                            "source": source,
                             "rate": x,
                             "uncertainty": u,
                             "note": note,
                         }));
                     }
                 }
+                tally.count(
+                    rid,
+                    Counted {
+                        how: "inventory",
+                        site: &site,
+                        day: None,
+                        source: source.as_deref(),
+                        value: x,
+                        uncertainty: Some(u),
+                    },
+                );
                 sites
                     .entry(site)
                     .or_default()
@@ -1312,7 +1450,6 @@ fn gather_keeping(
                         rate: x,
                         spread: spread_of(u),
                     });
-                tally.counted += 1;
             })?;
             if let Some(d) = detail.as_deref_mut() {
                 d.done(&ds.id);
@@ -1324,7 +1461,7 @@ fn gather_keeping(
         if kind == "operations" {
             each_row(engine, ds, role, cancel, |rid, cells| {
                 let Some(site) = crate::methane::name_of(&cells[SITE]) else {
-                    return tally.skip("no-site");
+                    return tally.skip(rid, "no-site", None);
                 };
                 if let Some(reason) = out_of_period(cells) {
                     return skip(&mut tally, &mut detail, &site, reason, rid);
@@ -1341,9 +1478,19 @@ fn gather_keeping(
                         d.operating(rid, x);
                     }
                 }
+                tally.count(
+                    rid,
+                    Counted {
+                        how: "operations",
+                        site: &site,
+                        day: if timed { day_of(&cells[TIME]) } else { None },
+                        source: None,
+                        value: x,
+                        uncertainty: None,
+                    },
+                );
                 let s = sites.entry(site).or_default();
                 s.hours = Some(s.hours.unwrap_or(0.0) + x);
-                tally.counted += 1;
             })?;
             if let Some(d) = detail.as_deref_mut() {
                 d.done(&ds.id);
@@ -1369,15 +1516,15 @@ fn gather_keeping(
                 Some(site) => (site, None, false),
                 None => {
                     let (Some(a), Some(points)) = (attributor.as_mut(), points.as_mut()) else {
-                        return tally.skip("no-site");
+                        return tally.skip(rid, "no-site", None);
                     };
                     let Some(at) = points.at(rid as i64) else {
-                        return tally.skip("not-placed");
+                        return tally.skip(rid, "not-placed", None);
                     };
                     let found =
                         attribute_at(at, wind_direction(&cells[WIND]), &a.numbers, &mut a.index);
                     if found.status != "attributed" {
-                        return tally.skip(found.status);
+                        return tally.skip(rid, found.status, None);
                     }
                     (found.site.unwrap_or_default(), found.source, true)
                 }
@@ -1390,6 +1537,24 @@ fn gather_keeping(
                 return skip(&mut tally, &mut detail, &site, "rate-out-of-range", rid);
             }
             if !site_level {
+                if attributed {
+                    tally.note("attributed");
+                }
+                tally.count(
+                    rid,
+                    Counted {
+                        how: if x > 0.0 {
+                            "screening-detection"
+                        } else {
+                            "screening-non-detect"
+                        },
+                        site: &site,
+                        day: day_of(&cells[TIME]),
+                        source: None,
+                        value: x,
+                        uncertainty: None,
+                    },
+                );
                 if x > 0.0 {
                     if keep(&mut detail, &site) {
                         if let Some(d) = detail.as_deref_mut() {
@@ -1405,12 +1570,10 @@ fn gather_keeping(
                     }
                     sites.entry(site).or_default().screening += 1;
                 }
-                if attributed {
-                    tally.note("attributed");
-                }
-                tally.counted += 1;
                 return;
             }
+            // The uncertainty drawn for a detection; a non-detect has none.
+            let mut drawn: Option<f64> = None;
             let row = if x == 0.0 {
                 let Some(threshold) = threshold else {
                     return skip(&mut tally, &mut detail, &site, "no-threshold", rid);
@@ -1434,6 +1597,7 @@ fn gather_keeping(
                         quantification.unwrap_or(0.0)
                     }
                 };
+                drawn = Some(u);
                 MeasuredRate {
                     detected: true,
                     rate: x,
@@ -1442,6 +1606,31 @@ fn gather_keeping(
             };
             let day = day_of(&cells[TIME]).unwrap_or(0);
             let kept = keep(&mut detail, &site);
+            let source = if !by_source {
+                None
+            } else if attributed {
+                attributed_source
+            } else {
+                crate::methane::name_of(&cells[SOURCE])
+            };
+            if attributed {
+                tally.note("attributed");
+            }
+            tally.count(
+                rid,
+                Counted {
+                    how: if row.detected {
+                        "detection"
+                    } else {
+                        "non-detect"
+                    },
+                    site: &site,
+                    day: Some(day),
+                    source: source.as_deref(),
+                    value: row.rate,
+                    uncertainty: drawn,
+                },
+            );
             let visit = sites
                 .entry(site)
                 .or_default()
@@ -1458,13 +1647,6 @@ fn gather_keeping(
                         attributed: Vec::new(),
                     }),
                 });
-            let source = if !by_source {
-                None
-            } else if attributed {
-                attributed_source
-            } else {
-                crate::methane::name_of(&cells[SOURCE])
-            };
             // The group the row joins: a new one at the end, or one the visit has.
             let at = if !by_source {
                 if visit.groups.is_empty() {
@@ -1497,10 +1679,6 @@ fn gather_keeping(
                     d.attributed[at] += 1;
                 }
             }
-            if attributed {
-                tally.note("attributed");
-            }
-            tally.counted += 1;
         })?;
         if let Some(d) = detail.as_deref_mut() {
             d.done(&ds.id);
@@ -1578,7 +1756,7 @@ fn site_visit(day: i64, v: &Visit, d: &VisitDetail) -> Value {
 /// no row names has none.
 pub fn site_rows(engine: &Engine, site: &str) -> Result<Value> {
     let mut detail = SiteDetail::new(site);
-    let g = gather_keeping(engine, &AtomicBool::new(false), Some(&mut detail))?;
+    let g = gather_keeping(engine, &AtomicBool::new(false), Some(&mut detail), None)?;
     let mut visits: Vec<Value> = Vec::new();
     let mut visit_count = 0;
     if let Some(s) = g.sites.get(site) {

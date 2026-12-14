@@ -5243,6 +5243,44 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       expect(readme(wx).replace(/^ {2}ogmp-reconciliation\.xlsx .*$/m, '')).toBe(
         readme(wy).replace(/^ {2}ogmp-reconciliation\.xlsx .*$/m, ''),
       );
+      // The verifier package (protocol 0.38): the same files from both engines, apart from the
+      // times in the report, the workbook, the README and the audit log, and the reference engine
+      // verifies the native one.
+      const exportVerifier = async (e: EngineClient) =>
+        e.awaitJob<MethaneExportResult>(await e.exportMethane({ output: 'verifier-package' }));
+      const sameEvidence = (a: MethaneExportResult, b: MethaneExportResult) => {
+        expect(
+          a.validation.checks.filter((c) => !c.ok),
+          'native verifier checks',
+        ).toEqual([]);
+        expect([a.ok, b.ok]).toEqual([true, true]);
+        expect(a.validation).toEqual(b.validation);
+        expect(clockless(a.manifest)).toEqual(clockless(b.manifest));
+        expect(readBack.methanePackage(a.bytes as Uint8Array, a.manifest).filter((c) => !c.ok)).toEqual([]);
+        const evidence = (r: MethaneExportResult) =>
+          r.manifest.files
+            .filter((f) => !['report', 'workbook', 'readme', 'audit'].includes(f.role))
+            .map((f) => [f.path, f.sha256]);
+        expect(evidence(a)).toEqual(evidence(b));
+        const text = (r: MethaneExportResult) => readme(r).replace(/^ {2}ogmp-reconciliation\.xlsx .*$/m, '');
+        expect(text(a)).toBe(text(b));
+      };
+      const [vx, vy] = [await exportVerifier(nat.client), await exportVerifier(lite)];
+      sameEvidence(vx, vy);
+      expect(vx.manifest.files.map((f) => f.role)).toEqual([
+        'report',
+        'workbook',
+        'reconciliation',
+        'technologies',
+        ...vx.manifest.datasets.map(() => 'rows'),
+        ...[...new Set(vx.manifest.datasets.flatMap((d) => (d.source === null ? [] : [d.source.fileId])))].map(
+          () => 'original',
+        ),
+        'readme',
+        'audit',
+      ]);
+      expect(zipOf(vx).readText('reconciliation.json')).toBe(canonicalJson(adjusted as unknown as JsonValue));
+      expect(vx.validation.checks.filter((c) => c.id === 'RB-JSON-CONTENT')).toHaveLength(4);
       expect(adjusted.sites.map((s) => ({ ...s, adjusted: null }))).toEqual(r.sites);
       expect(adjusted.totals).toEqual(r.totals);
       expect(adjusted.sites.filter((s) => s.adjusted !== null).map((s) => [s.site, s.adjusted?.adjustment])).toEqual([
@@ -5317,6 +5355,19 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
         problem: 'Column Leak is in kg, which is not a mass per unit of time.',
       });
       expect(unfit.sites.find((s) => s.site === 'West')?.status).toBe('not-measured');
+      // Edited, excluded and unused rows: each rows file holds the working stage as the
+      // reconciliation read it, and why a dataset is not used.
+      const [ux, uy] = [await exportVerifier(nat.client), await exportVerifier(lite)];
+      sameEvidence(ux, uy);
+      const rowsFile = (r: MethaneExportResult, id: string) =>
+        zipOf(r)
+          .readText(r.manifest.files.find((f) => f.role === 'rows' && f.path.startsWith(`rows/${id}-`))?.path ?? '')
+          .split('\r\n')
+          .slice(1, -1);
+      expect(rowsFile(ux, ogi).map((l) => l.split(',')[1])).toEqual(rowsFile(ux, ogi).map(() => 'not used'));
+      expect(rowsFile(ux, ogi)[0]).toContain('Column Leak is in kg, which is not a mass per unit of time.');
+      expect(rowsFile(ux, survey).filter((l) => l.startsWith('2,'))).toEqual([]);
+      expect(rowsFile(ux, inv).find((l) => l.startsWith('7,'))).toContain(',East,');
       // Too many draws: the rows times the draws.
       await both('many draws', async (e) =>
         (await e.decide(set({ ...settings, iterations: 100_000 }, 'More'))).map(content),

@@ -680,7 +680,7 @@ fn csv_field(field: &str, out: &mut Vec<u8>) {
 /// One CSV record with CRLF, as the TypeScript writer writes it: a lone empty field is quoted so
 /// the line is not blank, and a leading U+FEFF in the first record is quoted so it is not taken
 /// for a byte-order mark.
-fn csv_record(fields: &[String], first: bool, out: &mut Vec<u8>) {
+pub(crate) fn csv_record(fields: &[String], first: bool, out: &mut Vec<u8>) {
     if fields.len() == 1 && fields[0].is_empty() {
         out.extend_from_slice(b"\"\"\r\n");
         return;
@@ -718,7 +718,7 @@ fn formula_start(text: &str) -> bool {
 }
 
 /// One more apostrophe in front of formula text (values.ts neutralizeFormula).
-fn neutralize_formula(text: String) -> String {
+pub(crate) fn neutralize_formula(text: String) -> String {
     if formula_start(&text) {
         format!("'{text}")
     } else {
@@ -1263,7 +1263,7 @@ pub(crate) fn retype_text(text: &str, kind: Kind) -> Option<Cell> {
 }
 
 /// Reads a CSV file back: RB-OPEN, RB-CSV-ENCODING, RB-HEADER, RB-ROWS and RB-VALUES (readCsv).
-fn read_back_csv(
+pub(crate) fn read_back_csv(
     path: &Path,
     expected: &Expected,
     file: &str,

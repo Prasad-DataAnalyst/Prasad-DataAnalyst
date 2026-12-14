@@ -1063,10 +1063,57 @@ function readPackage(zip: Uint8Array, manifest: ExportManifest): ValidationCheck
   return checks;
 }
 
+// ---------------------------------------------------------------------------------------------
+// JSON
+
+/** The canonical JSON of a parsed value, or null for one canonical JSON cannot write. */
+function canonicalOf(v: unknown): string | null {
+  try {
+    return canonicalJson(v as JsonValue);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * RB-JSON-CONTENT (SAD decision D-40): a JSON file of the verifier package parses as the canonical
+ * JSON written, and its SHA-256 is the one the manifest gives.
+ */
+function readJsonFile(bytes: Uint8Array, file: string, o: { json: JsonValue; sha256: string }): ValidationCheck[] {
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch (e) {
+    return [check('RB-JSON-CONTENT', false, `The file is not valid UTF-8: ${messageOf(e)}`, file)];
+  }
+  let read: unknown;
+  try {
+    read = JSON.parse(text);
+  } catch (e) {
+    return [check('RB-JSON-CONTENT', false, `The file does not parse as JSON: ${messageOf(e)}`, file)];
+  }
+  const written = canonicalJson(o.json);
+  const problems: string[] = [];
+  if (canonicalOf(read) !== written) problems.push('it does not hold the values written');
+  else if (text !== written) problems.push('it is not written as canonical JSON');
+  if (sha256Hex(bytes) !== o.sha256) problems.push('its SHA-256 is not the one the manifest gives');
+  return [
+    problems.length === 0
+      ? check(
+          'RB-JSON-CONTENT',
+          true,
+          'The file parses as the canonical JSON written, with the SHA-256 the manifest gives.',
+          file,
+        )
+      : check('RB-JSON-CONTENT', false, `The file differs from the JSON written: ${problems.join('; ')}.`, file),
+  ];
+}
+
 /**
  * Reads a methane output's package back (SAD decision D-40): its checksums, a manifest that
  * validates and is the one written, a README that names the reconciliation's SHA-256, every source
- * file's, every rule-pack and the open warnings, and every file the manifest lists.
+ * file's, every rule-pack and the open warnings, and every file the manifest lists; a source file
+ * the verifier package holds must be the original byte for byte, its SHA-256 the name of its folder.
  */
 function readMethanePackage(zip: Uint8Array, manifest: MethaneExportManifest): ValidationCheck[] {
   let reader;
@@ -1105,13 +1152,24 @@ function readMethanePackage(zip: Uint8Array, manifest: MethaneExportManifest): V
   } catch (e) {
     contents.push(`README.txt cannot be read: ${messageOf(e)}`);
   }
-  for (const f of manifest.files) if (!reader.has(f.path)) contents.push(`${f.path} is missing`);
+  let originals = 0;
+  for (const f of manifest.files) {
+    if (!reader.has(f.path)) contents.push(`${f.path} is missing`);
+    else if (f.role === 'original') {
+      originals++;
+      if (sha256Hex(reader.read(f.path)) !== f.path.split('/')[1]) {
+        contents.push(`${f.path} is not byte for byte the source file its folder names`);
+      }
+    }
+  }
   checks.push(
     contents.length === 0
       ? check(
           'RB-PKG-CONTENTS',
           true,
-          "The manifest validates and the README gives the reconciliation's SHA-256, every source file's, the rule packs and the open warnings.",
+          originals === 0
+            ? "The manifest validates and the README gives the reconciliation's SHA-256, every source file's, the rule packs and the open warnings."
+            : "The manifest validates, the README gives the reconciliation's SHA-256, every source file's, the rule packs and the open warnings, and every source file is in the package byte for byte.",
         )
       : check('RB-PKG-CONTENTS', false, `Package contents problems: ${contents.join('; ')}.`),
   );
@@ -1414,6 +1472,7 @@ export const readBack: {
   geopackage(bytes: Uint8Array, expected: ExpectedShape, file: string, o: GeoPackageReadOptions): ValidationCheck[];
   pdf(bytes: Uint8Array, file: string, o: PdfReadOptions): ValidationCheck[];
   workbook(bytes: Uint8Array, file: string, sheets: readonly ExpectedSheet[]): ValidationCheck[];
+  json(bytes: Uint8Array, file: string, o: { json: JsonValue; sha256: string }): ValidationCheck[];
   package(zip: Uint8Array, manifest: ExportManifest): ValidationCheck[];
   methanePackage(zip: Uint8Array, manifest: MethaneExportManifest): ValidationCheck[];
 } = Object.freeze({
@@ -1427,6 +1486,7 @@ export const readBack: {
   geopackage: readGeoPackageFile,
   pdf: readPdfFile,
   workbook: readWorkbookSheets,
+  json: readJsonFile,
   package: readPackage,
   methanePackage: readMethanePackage,
 });

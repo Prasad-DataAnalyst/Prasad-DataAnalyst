@@ -5,10 +5,10 @@
 import type { Assumption } from './detection';
 import type { EngineText } from './errors';
 import type { FileTarget } from './formats';
-import type { AuditSeq, ColumnId, DatasetId, FileId, IsoUtc, ProjectId, Sha256Hex } from './ids';
+import type { AuditSeq, ColumnId, DatasetId, FileId, IsoUtc, ProjectId, RowId, Sha256Hex } from './ids';
 import type { Conventions } from './conventions';
 import type { MethaneRoleKind } from './methane';
-import type { ReconciliationDataset, ReconciliationSettings } from './reconciliation';
+import type { ReconciliationDataset, ReconciliationSettings, RowNote, SkipReason } from './reconciliation';
 import type { SignOff } from './review';
 import type { RulePackRef } from './rules';
 import type { Step } from './steps';
@@ -85,6 +85,7 @@ export interface ValidationCheck {
     | 'RB-PDF-STRUCTURE'
     | 'RB-PDF-TEXT'
     | 'RB-PDF-CONTENT'
+    | 'RB-JSON-CONTENT'
     | 'RB-PKG-CHECKSUMS'
     | 'RB-PKG-CONTENTS';
   ok: boolean;
@@ -188,9 +189,10 @@ export interface ExportRecord {
 /**
  * The outputs of the project's methane reconciliation, each delivered as a package that is read
  * back and verified before it is offered, as a dataset's export is. Protocol 0.36: the
- * reconciliation report; protocol 0.37: the OGMP 2.0 reconciliation workbook.
+ * reconciliation report; protocol 0.37: the OGMP 2.0 reconciliation workbook; protocol 0.38: the
+ * verifier evidence package.
  */
-export type MethaneOutputId = 'reconciliation-report' | 'ogmp-workbook';
+export type MethaneOutputId = 'reconciliation-report' | 'ogmp-workbook' | 'verifier-package';
 
 export interface MethaneExportRequest {
   output: MethaneOutputId;
@@ -230,6 +232,42 @@ export interface MethaneExportVisit {
   nonDetects: number;
 }
 
+/** How a row the reconciliation counted was counted (protocol 0.38). */
+export type MethaneCountedAs =
+  'inventory' | 'operations' | 'detection' | 'non-detect' | 'screening-detection' | 'screening-non-detect';
+
+/**
+ * What the reconciliation made of one row of a dataset it read, for the verifier package
+ * (protocol 0.38): left out and why, or counted towards a site, with what was read and assumed.
+ */
+export type MethaneRowOutcome =
+  | {
+      row: RowId;
+      outcome: 'left-out';
+      reason: SkipReason;
+      /** The site the row names or is attributed to; null when it has none. */
+      site: string | null;
+    }
+  | {
+      row: RowId;
+      outcome: 'counted';
+      as: MethaneCountedAs;
+      site: string;
+      /** The UTC day it counted on, YYYY-MM-DD; null for a row read with no time. */
+      day: string | null;
+      /** The inventory's source, or the source a measurement by source is grouped by. */
+      source: string | null;
+      /**
+       * In kg/h, or in hours for operating data. A non-detect's is its technology's detection
+       * threshold, which the reconciliation counts at half.
+       */
+      value: number;
+      /** The 95% uncertainty in percent applied to the rate; null where none is drawn. */
+      uncertainty: number | null;
+      /** What was assumed of it, in the order the reconciliation lists notes. */
+      notes: RowNote[];
+    };
+
 export interface MethaneExportManifest {
   format: 'tracewell-methane-export';
   formatVersion: '0.1';
@@ -265,7 +303,16 @@ export interface MethaneExportManifest {
    * reconciliation could not use, and the sites that call for an investigation and have none.
    */
   openWarnings: { findings: number; datasets: number; sites: number };
-  files: { path: string; size: number; sha256: Sha256Hex; role: 'report' | 'workbook' | 'readme' | 'audit' }[];
+  /**
+   * The verifier package (protocol 0.38) adds the reconciliation's and the technologies' canonical
+   * JSON, each dataset's rows with what the reconciliation made of them, and the source files.
+   */
+  files: {
+    path: string;
+    size: number;
+    sha256: Sha256Hex;
+    role: 'report' | 'workbook' | 'reconciliation' | 'technologies' | 'rows' | 'original' | 'readme' | 'audit';
+  }[];
   validation: ValidationReport;
   auditHead: { seq: AuditSeq; hash: Sha256Hex };
 }

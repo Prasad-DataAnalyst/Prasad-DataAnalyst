@@ -50,6 +50,7 @@ import {
   type DatasetId,
   type Investigation,
   type MethaneExportVisit,
+  type MethaneRowOutcome,
   type MethaneTechnology,
   type Msg,
   type Reconciliation,
@@ -120,6 +121,10 @@ class Tally {
   counted = 0;
   private readonly skips = new Map<SkipReason, number>();
   private readonly marks = new Map<RowNote, number>();
+  /** The notes of the row being read, kept when the rows are logged. */
+  private row: RowNote[] = [];
+
+  constructor(private readonly logged: boolean) {}
 
   skip(reason: SkipReason): void {
     this.skips.set(reason, (this.skips.get(reason) ?? 0) + 1);
@@ -127,6 +132,14 @@ class Tally {
 
   note(note: RowNote): void {
     this.marks.set(note, (this.marks.get(note) ?? 0) + 1);
+    if (this.logged) this.row.push(note);
+  }
+
+  /** The notes of the row just counted, in the order of NOTES; the next row starts with none. */
+  rowNotes(): RowNote[] {
+    const notes = NOTES.filter((n) => this.row.includes(n));
+    this.row = [];
+    return notes;
   }
 
   skipped(): ReconciliationDataset['skipped'] {
@@ -135,6 +148,29 @@ class Tally {
 
   notes(): ReconciliationDataset['notes'] {
     return NOTES.filter((n) => this.marks.has(n)).map((note) => ({ note, rows: this.marks.get(note) ?? 0 }));
+  }
+}
+
+/**
+ * What the reconciliation made of each row it read, by dataset, in the order it read them, for
+ * the verifier package (decision D-40). A dataset it could not use has none.
+ */
+export class RowLog {
+  readonly datasets = new Map<DatasetId, MethaneRowOutcome[]>();
+  private rows: MethaneRowOutcome[] = [];
+
+  /** Starts a dataset's rows. */
+  start(id: DatasetId): void {
+    this.rows = [];
+    this.datasets.set(id, this.rows);
+  }
+
+  left(row: RowId, reason: SkipReason, site: string | null): void {
+    this.rows.push({ row, outcome: 'left-out', reason, site });
+  }
+
+  counted(row: RowId, c: Omit<Extract<MethaneRowOutcome, { outcome: 'counted' }>, 'row' | 'outcome'>): void {
+    this.rows.push({ row, outcome: 'counted', ...c });
   }
 }
 
@@ -234,8 +270,16 @@ interface Gathered {
   attribution: Reconciliation['attribution'];
 }
 
-/** Reads the rows; with `detail`, also keeps that site's rows in it. */
-function gather(state: ProjectState, settings: ReconciliationSettings, detail: SiteDetail | null = null): Gathered {
+/**
+ * Reads the rows; with `detail`, also keeps that site's rows in it, and with `log`, what it made
+ * of every row.
+ */
+function gather(
+  state: ProjectState,
+  settings: ReconciliationSettings,
+  detail: SiteDetail | null = null,
+  log: RowLog | null = null,
+): Gathered {
   const from = dayNumber(settings.from) ?? 0;
   const to = dayNumber(settings.to) ?? 0;
   const hours = periodHours(settings);
@@ -305,7 +349,7 @@ function gather(state: ProjectState, settings: ReconciliationSettings, detail: S
       continue;
     }
     const value = (c: ColumnId | null, r: number): CellValue => (c === null ? null : view.value(r, c));
-    const tally = new Tally();
+    const tally = new Tally(log !== null);
     // In the period: true, or the reason the row's time puts it out.
     const inPeriod = (r: number): true | 'no-time' | 'outside-period' => {
       if (role.time === null) return true;
@@ -326,18 +370,25 @@ function gather(state: ProjectState, settings: ReconciliationSettings, detail: S
       unusable(EngineError.from(e));
       continue;
     }
+    log?.start(ds.id);
 
     // A row of a site left out: the site's rows asked for keep it too.
     const skip = (site: string, reason: Exclude<SkipReason, UnattributedReason>, r: RowId) => {
       tally.skip(reason);
+      log?.left(r, reason, site);
       if (site === detail?.site) detail.skip(ds.id, reason, r);
+    };
+    // A row with no site, or none to attribute it to.
+    const unplaced = (reason: SkipReason, r: RowId) => {
+      tally.skip(reason);
+      log?.left(r, reason, null);
     };
 
     if (role.kind === 'inventory') {
       for (const r of view.rows()) {
         const site = nameOf(value(role.site, r));
         if (site === null) {
-          tally.skip('no-site');
+          unplaced('no-site', r);
           continue;
         }
         const v = numberOf(value(role.rate, r));
@@ -354,19 +405,22 @@ function gather(state: ProjectState, settings: ReconciliationSettings, detail: S
         if (u === null) tally.note('default-uncertainty');
         else if (u === 'invalid') tally.note('invalid-uncertainty');
         const uncertainty = typeof u === 'number' ? u : settings.inventoryUncertainty;
+        const source = nameOf(value(role.source, r));
         siteOf(site).inventory.push({ rate: x, spread: spreadOf(uncertainty) });
         if (site === detail?.site) {
           const note = u === null ? 'default-uncertainty' : u === 'invalid' ? 'invalid-uncertainty' : null;
-          detail.source({
-            datasetId: ds.id,
-            rowId: r,
-            source: nameOf(value(role.source, r)),
-            rate: x,
-            uncertainty,
-            note,
-          });
+          detail.source({ datasetId: ds.id, rowId: r, source, rate: x, uncertainty, note });
         }
         tally.counted++;
+        log?.counted(r, {
+          as: 'inventory',
+          site,
+          day: null,
+          source,
+          value: x,
+          uncertainty,
+          notes: tally.rowNotes(),
+        });
       }
       detail?.done();
       entry('inventory', tally, null);
@@ -377,7 +431,7 @@ function gather(state: ProjectState, settings: ReconciliationSettings, detail: S
       for (const r of view.rows()) {
         const site = nameOf(value(role.site, r));
         if (site === null) {
-          tally.skip('no-site');
+          unplaced('no-site', r);
           continue;
         }
         const when = inPeriod(r);
@@ -399,6 +453,15 @@ function gather(state: ProjectState, settings: ReconciliationSettings, detail: S
         s.hours = (s.hours ?? 0) + x;
         if (site === detail?.site) detail.operating(ds.id, r, x);
         tally.counted++;
+        log?.counted(r, {
+          as: 'operations',
+          site,
+          day: role.time === null ? null : dayText(dayOf(value(role.time, r)) as number),
+          source: null,
+          value: x,
+          uncertainty: null,
+          notes: tally.rowNotes(),
+        });
       }
       detail?.done();
       entry('operations', tally, null);
@@ -415,17 +478,17 @@ function gather(state: ProjectState, settings: ReconciliationSettings, detail: S
       let attributedSource: string | null = null;
       if (site === null) {
         if (attributor === null || points === null) {
-          tally.skip('no-site');
+          unplaced('no-site', r);
           continue;
         }
         const point = points.at(r);
         if (point === null) {
-          tally.skip('not-placed');
+          unplaced('not-placed', r);
           continue;
         }
         const a = attributeAt(point, windDirection(value(role.wind, r)), attributor.settings, attributor.index);
         if (a.status !== 'attributed') {
-          tally.skip(a.status);
+          unplaced(a.status, r);
           continue;
         }
         site = a.site as string;
@@ -453,9 +516,20 @@ function gather(state: ProjectState, settings: ReconciliationSettings, detail: S
         }
         if (attributed) tally.note('attributed');
         tally.counted++;
+        log?.counted(r, {
+          as: x > 0 ? 'screening-detection' : 'screening-non-detect',
+          site,
+          day: dayText(dayOf(value(role.time, r)) as number),
+          source: null,
+          value: x,
+          uncertainty: null,
+          notes: tally.rowNotes(),
+        });
         continue;
       }
       let row: MeasuredRate;
+      // The uncertainty drawn for a detection; a non-detect has none.
+      let uncertainty: number | null = null;
       if (x === 0) {
         if (threshold === null) {
           skip(site, 'no-threshold', r);
@@ -469,6 +543,7 @@ function gather(state: ProjectState, settings: ReconciliationSettings, detail: S
           if (tech.quantificationUncertainty === null && u === null) tally.note('no-uncertainty');
           u = tech.quantificationUncertainty ?? 0;
         }
+        uncertainty = u;
         row = { detected: true, rate: x, spread: spreadOf(u) };
       }
       const s = siteOf(site);
@@ -515,6 +590,15 @@ function gather(state: ProjectState, settings: ReconciliationSettings, detail: S
       }
       if (attributed) tally.note('attributed');
       tally.counted++;
+      log?.counted(r, {
+        as: row.detected ? 'detection' : 'non-detect',
+        site,
+        day: dayText(day),
+        source,
+        value: row.rate,
+        uncertainty,
+        notes: tally.rowNotes(),
+      });
     }
     detail?.done();
     entry(tech.siteLevel ? 'measurements' : 'screening', tally, null);
@@ -629,13 +713,15 @@ export async function reconcile(
 
 /**
  * The project's reconciliation and every visit it counted, for the methane outputs (decision
- * D-40): the visits in the order of its sites, then of the datasets and the days.
+ * D-40): the visits in the order of its sites, then of the datasets and the days. With `log`, what
+ * it made of every row it read is kept there too.
  */
 export async function reconcileForExport(
   state: ProjectState,
   onSite: (done: number, total: number) => Promise<void>,
+  log: RowLog | null = null,
 ): Promise<{ reconciliation: Reconciliation; visits: MethaneExportVisit[] }> {
-  const { result, g } = await reconciled(state, onSite);
+  const { result, g } = await reconciled(state, onSite, log);
   return { reconciliation: result, visits: countedVisits(state, g, result.sites) };
 }
 
@@ -682,10 +768,11 @@ function countedVisits(
 async function reconciled(
   state: ProjectState,
   onSite: (done: number, total: number) => Promise<void>,
+  log: RowLog | null = null,
 ): Promise<{ result: Reconciliation; g: Gathered }> {
   const settings = state.reconciliation;
   if (settings === null) throw noSettingsError();
-  const g = gather(state, settings);
+  const g = gather(state, settings, null, log);
   const sites = siteRows(g, state.investigations);
   // An adjustment is drawn as a row is, so it counts as one.
   let rows = 0;

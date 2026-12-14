@@ -32,12 +32,16 @@ import {
   type MethaneExportInput,
   type MethaneFacts,
 } from './methane-report';
+import { COUNTED_AS_TEXT, methaneRowsFiles } from './methane-rows';
 import { METHANE_WORKBOOK_FILE, methaneWorkbook, methaneWorkbookSheets } from './methane-workbook';
 import { DEFAULT_WRITERS, type ExportWriters } from './writers';
 import { safeBase } from './names';
 
 /** The report's file in the package. */
 export const METHANE_REPORT_FILE = 'reconciliation.pdf';
+/** The verifier package's canonical JSON of the reconciliation and of the project's technologies. */
+export const METHANE_RECONCILIATION_FILE = 'reconciliation.json';
+export const METHANE_TECHNOLOGIES_FILE = 'technologies.json';
 
 const encoder = new TextEncoder();
 
@@ -69,6 +73,7 @@ export function renderMethaneReadme(m: MethaneExportManifest, input: MethaneExpo
   const sites = facts.uninvestigated.map(
     (u) => `  ${u.site} calls for an investigation and has none: ${u.triggers.map((t) => TRIGGER_TEXT[t]).join('; ')}`,
   );
+  const verifier = m.output === 'verifier-package';
   const lines = [
     `Tracewell methane export: ${m.output}`,
     `Project: ${m.project.name} (${m.project.id})`,
@@ -100,6 +105,7 @@ export function renderMethaneReadme(m: MethaneExportManifest, input: MethaneExpo
       ? ['  none']
       : methaneSources(m.datasets).map((f) => `  ${f.name}  ${f.size} bytes  SHA-256 ${f.fileId}`)),
     '',
+    ...(verifier ? [...ROWS_README, ''] : []),
     'TECHNOLOGIES',
     `  ${m.technologies.count} in the project's library, SHA-256 of their canonical JSON ${m.technologies.sha256}`,
     `  Built-in library ${m.technologies.library.version}, SHA-256 ${m.technologies.library.sha256}`,
@@ -125,33 +131,56 @@ export function renderMethaneReadme(m: MethaneExportManifest, input: MethaneExpo
     "  3. manifest.json records the SHA-256 of the reconciliation's canonical JSON, of each dataset's source file",
     "     and of the technologies; audit.jsonl holds the project's full history, each entry linked to the one",
     '     before it by its SHA-256 hash.',
+    ...(verifier
+      ? [
+          `  4. ${METHANE_RECONCILIATION_FILE} and ${METHANE_TECHNOLOGIES_FILE} are that canonical JSON: their SHA-256 is the one`,
+          '     the manifest, the report and the workbook give.',
+          '  5. originals/ holds each source file byte for byte, in a folder named after its SHA-256.',
+        ]
+      : []),
     '',
   ];
   return lines.join('\n');
 }
 
+/** What the verifier package's README says of its rows files. */
+const ROWS_README = [
+  'ROWS',
+  "  Each file in rows/ holds every row of a dataset's working stage, in the order the reconciliation",
+  "  read them: what the reconciliation made of the row, then the row's own columns.",
+  "    Row ID                the row's ID in the project",
+  '    Outcome               counted; left out; or not used, when the dataset could not be used',
+  '    For site              the site it counted for, or was left out of',
+  `    Counted as            ${Object.values(COUNTED_AS_TEXT).join(', ')}`,
+  '    On day                the UTC day it counted on',
+  "    For source            the inventory's source, or the source a measurement by source is grouped by",
+  "    Rate read [kg/h]      the rate read, in kg/h; a non-detect's is its technology's detection",
+  '                          threshold, which the reconciliation counts at half',
+  '    Hours read [h]        in place of the rate for operating data: the operating hours read',
+  '    Uncertainty used [%]  the 95% uncertainty drawn for the rate',
+  '    Why                   why it was left out, what was assumed of it, or why its dataset is not used',
+  '  Rows excluded in the project are not among them: audit.jsonl records each exclusion and why.',
+  '  Text that a spreadsheet would run as a formula starts with an apostrophe.',
+];
+
 /** Whose checksums the report names (RB-PDF-CONTENT). */
 const METHANE_CHECKSUMS =
   "the reconciliation's, the technologies', the built-in library's, the rule packs' and the source files'";
 
-/** The output as written, with how to read it back: by the layout or the sheets written. */
+/**
+ * A file of the output as written, with how to read it back: by the layout, the sheets, the JSON
+ * or the rows written. A source file is copied as it is, stored rather than compressed, and is
+ * checked in the package (RB-PKG-CONTENTS).
+ */
 interface Written {
   file: string;
-  role: 'report' | 'workbook';
+  role: MethaneExportManifest['files'][number]['role'];
   bytes: Uint8Array;
+  store?: true;
   read(bytes: Uint8Array, file: string): ValidationCheck[];
 }
 
-function writeOutput(input: MethaneExportInput, facts: MethaneFacts, writers: ExportWriters): Written {
-  if (input.output === 'ogmp-workbook') {
-    const sheets = methaneWorkbookSheets(input, facts);
-    return {
-      file: METHANE_WORKBOOK_FILE,
-      role: 'workbook',
-      bytes: writers.xlsx(methaneWorkbook(input, sheets)),
-      read: (bytes, file) => readBack.workbook(bytes, file, sheets),
-    };
-  }
+function writeReport(input: MethaneExportInput, facts: MethaneFacts, writers: ExportWriters): Written {
   const layout = layoutReport(methaneReportDoc(input, facts));
   const checksums = methaneReportChecksums(input, facts);
   return {
@@ -160,6 +189,66 @@ function writeOutput(input: MethaneExportInput, facts: MethaneFacts, writers: Ex
     bytes: writers.pdf(layout),
     read: (bytes, file) => readBack.pdf(bytes, file, { layout, checksums, named: METHANE_CHECKSUMS }),
   };
+}
+
+function writeWorkbook(input: MethaneExportInput, facts: MethaneFacts, writers: ExportWriters): Written {
+  const sheets = methaneWorkbookSheets(input, facts);
+  return {
+    file: METHANE_WORKBOOK_FILE,
+    role: 'workbook',
+    bytes: writers.xlsx(methaneWorkbook(input, sheets)),
+    read: (bytes, file) => readBack.workbook(bytes, file, sheets),
+  };
+}
+
+/** A JSON file of the verifier package: the canonical JSON of `json`, whose SHA-256 is `sha256`. */
+function writeJson(file: string, role: Written['role'], json: JsonValue, sha256: string): Written {
+  return {
+    file,
+    role,
+    bytes: encoder.encode(canonicalJson(json)),
+    read: (bytes, name) => readBack.json(bytes, name, { json, sha256 }),
+  };
+}
+
+/** The files of the output asked for, in the order the manifest lists them. */
+function writeOutput(input: MethaneExportInput, facts: MethaneFacts, writers: ExportWriters): Written[] {
+  if (input.output === 'reconciliation-report') return [writeReport(input, facts, writers)];
+  if (input.output === 'ogmp-workbook') return [writeWorkbook(input, facts, writers)];
+  const evidence = input.evidence;
+  if (evidence === null) {
+    throw new EngineError(
+      'INTERNAL',
+      tx`The verifier package was asked for without the rows behind it.`,
+      tx`Report this problem; the export was not written.`,
+    );
+  }
+  const r = input.reconciliation;
+  const rows = methaneRowsFiles(r.datasets, evidence.rows).map((f): Written => ({
+    file: f.path,
+    role: 'rows',
+    bytes: writers.csv(f.header, f.rows()),
+    read: (bytes, file) => readBack.csv(bytes, f.shape, file, { neutralized: true }),
+  }));
+  const originals = methaneSources(input.datasets).flatMap((source): Written[] => {
+    const original = evidence.originals.get(source.fileId);
+    return original === undefined
+      ? []
+      : [{ file: original.path, role: 'original', bytes: original.bytes, store: true, read: () => [] }];
+  });
+  return [
+    writeReport(input, facts, writers),
+    writeWorkbook(input, facts, writers),
+    writeJson(METHANE_RECONCILIATION_FILE, 'reconciliation', r as unknown as JsonValue, facts.reconciliationSha256),
+    writeJson(
+      METHANE_TECHNOLOGIES_FILE,
+      'technologies',
+      input.technologies as unknown as JsonValue,
+      facts.technologiesSha256,
+    ),
+    ...rows,
+    ...originals,
+  ];
 }
 
 /**
@@ -182,7 +271,7 @@ export async function buildMethaneExport(
   const facts = methaneFacts(input);
   const output = writeOutput(input, facts, writers);
   await step(tx`Reading back`, 2);
-  const dataChecks = output.read(output.bytes, output.file);
+  const dataChecks = output.flatMap((f) => f.read(f.bytes, f.file));
 
   const r = input.reconciliation;
   const auditBytes = encoder.encode(input.audit.map((e) => `${canonicalJson(e as unknown as JsonValue)}\n`).join(''));
@@ -217,13 +306,15 @@ export async function buildMethaneExport(
     validation: { ok: dataChecks.length > 0 && dataChecks.every((c) => c.ok), checks: dataChecks },
     auditHead: { ...input.auditHead },
   };
-  const outputFile = entry(output.file, output.bytes, output.role);
+  const outputFiles = output.map((f) => entry(f.file, f.bytes, f.role));
   const auditFile = entry('audit.jsonl', auditBytes, 'audit');
   // The README lists the files beside it, so it is rendered from a manifest that lists them.
-  const readmeBytes = encoder.encode(renderMethaneReadme({ ...base, files: [outputFile, auditFile] }, input, facts));
+  const readmeBytes = encoder.encode(
+    renderMethaneReadme({ ...base, files: [...outputFiles, auditFile] }, input, facts),
+  );
   const manifest: MethaneExportManifest = {
     ...base,
-    files: [outputFile, entry('README.txt', readmeBytes, 'readme'), auditFile],
+    files: [...outputFiles, entry('README.txt', readmeBytes, 'readme'), auditFile],
   };
   const checked = schemas.methaneExportManifest.safeParse(manifest);
   if (!checked.success) {
@@ -237,7 +328,9 @@ export async function buildMethaneExport(
 
   await step(tx`Packaging`, 3);
   const entries: ZipEntryInput[] = [
-    { path: output.file, data: output.bytes },
+    ...output.map((f): ZipEntryInput =>
+      f.store ? { path: f.file, data: f.bytes, store: true } : { path: f.file, data: f.bytes },
+    ),
     { path: 'README.txt', data: readmeBytes },
     { path: 'manifest.json', data: manifestBytes },
     { path: 'audit.jsonl', data: auditBytes },
@@ -248,7 +341,9 @@ export async function buildMethaneExport(
   await step(tx`Verifying the package`, 4);
   const packageChecks = readBack.methanePackage(zip, manifest);
   const reopened = readZip(zip);
-  const inside = reopened.has(output.file) ? output.read(reopened.read(output.file), `package:${output.file}`) : [];
+  const inside = output.flatMap((f) =>
+    reopened.has(f.file) ? f.read(reopened.read(f.file), `package:${f.file}`) : [],
+  );
   const checks = [...dataChecks, ...packageChecks, ...inside];
   const ok = checks.every((c) => c.ok);
   ctx.onProgress({ ...phaseFields(tx`Done`), done: 5, total: 5, unit: 'items' });

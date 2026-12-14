@@ -259,6 +259,7 @@ const VALIDATION_CHECK_IDS = members<ValidationCheck['id']>()([
   'RB-PDF-STRUCTURE',
   'RB-PDF-TEXT',
   'RB-PDF-CONTENT',
+  'RB-JSON-CONTENT',
   'RB-PKG-CHECKSUMS',
   'RB-PKG-CONTENTS',
 ]);
@@ -269,10 +270,14 @@ const EXPORT_FILE_ROLES = members<ExportManifest['files'][number]['role']>()([
   'issues',
   'manifest',
 ]);
-const METHANE_OUTPUT_IDS = members<MethaneOutputId>()(['reconciliation-report', 'ogmp-workbook']);
+const METHANE_OUTPUT_IDS = members<MethaneOutputId>()(['reconciliation-report', 'ogmp-workbook', 'verifier-package']);
 const METHANE_FILE_ROLES = members<MethaneExportManifest['files'][number]['role']>()([
   'report',
   'workbook',
+  'reconciliation',
+  'technologies',
+  'rows',
+  'original',
   'readme',
   'audit',
 ]);

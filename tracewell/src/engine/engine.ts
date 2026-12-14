@@ -118,7 +118,7 @@ import {
 } from '@tw/model';
 import { supportedCrs } from '@tw/geo';
 import { TECHNOLOGY_LIBRARY } from '@tw/methane';
-import { suggestedFileName } from '@tw/project';
+import { originalPath, suggestedFileName } from '@tw/project';
 import { BUILTIN_PACK_JSON, GENERIC_DQ, OGMP_COVERAGE, SYSTEM_RULES, rulePackRef, verifyRulePackFile } from '@tw/rules';
 import {
   conversionFor,
@@ -165,7 +165,7 @@ import { compareDatasets } from './compare';
 import { seriesWindow } from './series';
 import { emptyProject, type DatasetState, type ProjectState } from './state';
 import { methaneHierarchyOf } from './methane';
-import { noSettingsError, reconcile, reconcileForExport, reconciliationSite } from './reconcile';
+import { RowLog, noSettingsError, reconcile, reconcileForExport, reconciliationSite } from './reconcile';
 import { attribute, noAttributionSettingsError } from './attribution';
 import { joinSource, outputView, viewFor, workingView } from './views';
 import { columnStats, invalid, requireBox, requireCount, requireStage, rowWindow } from './windows';
@@ -177,7 +177,11 @@ const DEFAULT_PROGRESS_INTERVAL_MS = 100;
 /** A reconciliation lets a cancel through after every this many sites. */
 const RECONCILE_YIELD = 8;
 /** The outputs of the methane reconciliation an export makes (SAD decision D-40). */
-const METHANE_OUTPUTS: readonly unknown[] = ['reconciliation-report', 'ogmp-workbook'] satisfies MethaneOutputId[];
+const METHANE_OUTPUTS: readonly unknown[] = [
+  'reconciliation-report',
+  'ogmp-workbook',
+  'verifier-package',
+] satisfies MethaneOutputId[];
 const FORMATS: SourceFormat[] = [
   'csv',
   'tsv',
@@ -1388,7 +1392,7 @@ export class LocalEngine implements EngineImpl {
     if (!METHANE_OUTPUTS.includes(req?.output)) {
       throw invalid(
         tx`The methane output ${String(req?.output)} does not exist.`,
-        tx`Choose the reconciliation report or the OGMP workbook.`,
+        tx`Choose the reconciliation report, the OGMP workbook or the verifier package.`,
       );
     }
     if (state.reconciliation === null) throw noSettingsError();
@@ -1401,11 +1405,17 @@ export class LocalEngine implements EngineImpl {
         const at = this.o.clock.now().toISOString();
         ctx.progress({ ...phaseFields(tx`Reconciling`), done: 0, total: 5, unit: 'items' });
         await ctx.pausePoint();
-        const { reconciliation, visits } = await reconcileForExport(state, async (done) => {
-          // A pause point lets a cancel through, at the cost of a task: every few sites.
-          if (done % RECONCILE_YIELD === 0) await ctx.pausePoint();
-          else ctx.checkCancelled();
-        });
+        // The verifier package holds every row read and what the reconciliation made of it.
+        const log = req.output === 'verifier-package' ? new RowLog() : null;
+        const { reconciliation, visits } = await reconcileForExport(
+          state,
+          async (done) => {
+            // A pause point lets a cancel through, at the cost of a task: every few sites.
+            if (done % RECONCILE_YIELD === 0) await ctx.pausePoint();
+            else ctx.checkCancelled();
+          },
+          log,
+        );
         const input: MethaneExportInput = {
           exportId,
           baseName: req.baseName?.trim() || state.name,
@@ -1435,6 +1445,22 @@ export class LocalEngine implements EngineImpl {
           library: { version: TECHNOLOGY_LIBRARY.version, sha256: TECHNOLOGY_LIBRARY.sha256 },
           audit: state.log.entries(),
           auditHead: state.log.head,
+          evidence:
+            log === null
+              ? null
+              : {
+                  rows: reconciliation.datasets.map((d) => ({
+                    datasetId: d.datasetId,
+                    view: workingView(state.datasets.get(d.datasetId) as DatasetState),
+                    outcomes: log.datasets.get(d.datasetId) ?? null,
+                  })),
+                  originals: new Map(
+                    [...state.originals.values()].map((o) => [
+                      o.info.fileId,
+                      { path: originalPath(o.info), bytes: o.bytes },
+                    ]),
+                  ),
+                },
         };
         const result: MethaneExportResult = await buildMethaneExport(input, {
           signal: ctx.signal,

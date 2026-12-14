@@ -1,11 +1,12 @@
 /**
- * The reconciliation report and the OGMP 2.0 workbook (FR-MET-12, SAD decision D-40), in both
- * editions: an Analyst exports each from Methane › Reconcile; the engine works the reconciliation
- * out again, writes the output, reads it back and packages it, and the view shows each read-back
- * check before it offers the package. An independent oracle then reads each package: its
- * checksums, its manifest's files, its audit log linked entry to entry, the report read by two PDF
- * readers that both find its checksums, and the workbook read by openpyxl, its numbers stored as
- * numbers and its days as dates. Each export is logged; a Reviewer cannot export.
+ * The reconciliation report, the OGMP 2.0 workbook and the verifier package (FR-MET-12, SAD
+ * decision D-40), in both editions: an Analyst exports each from Methane › Reconcile; the engine
+ * works the reconciliation out again, writes the output, reads it back and packages it, and the
+ * view shows each read-back check before it offers the package. An independent oracle then reads
+ * each package: its checksums, its manifest's files, its audit log linked entry to entry, the
+ * report read by two PDF readers that both find its checksums, the workbook read by openpyxl, its
+ * numbers stored as numbers and its days as dates, and the verifier package's JSON, rows read by
+ * the csv module and source files byte for byte. Each export is logged; a Reviewer cannot export.
  */
 import { expect, test } from './fixtures';
 import { runOracle } from './oracle';
@@ -20,7 +21,7 @@ const SURVEY = [
   'Pad 9,Vent,5.0,2026-03-02T12:00:00Z',
 ].join('\n');
 
-test('the reconciliation report and the OGMP workbook are read back, checked and offered as packages that independent readers verify', async ({
+test('the reconciliation report, the OGMP workbook and the verifier package are read back, checked and offered as packages that independent readers verify', async ({
   app,
   page,
 }) => {
@@ -45,6 +46,7 @@ test('the reconciliation report and the OGMP workbook are read back, checked and
   const view = page.getByTestId('tw-reconcile-view');
   await expect(view.getByTestId('tw-reconcile-export')).toBeDisabled();
   await expect(view.getByTestId('tw-reconcile-export-workbook')).toBeDisabled();
+  await expect(view.getByTestId('tw-reconcile-export-verifier')).toBeDisabled();
   await view.getByTestId('tw-reconcile-settings').click();
   const settings = page.getByTestId('tw-reconciliation-dialog');
   await settings.getByTestId('tw-reconciliation-from').fill('2026-01-01');
@@ -193,9 +195,81 @@ test('the reconciliation report and the OGMP workbook are read back, checked and
   // The reconciliation's, the technologies', the library's, the pack's and both sources' checksums.
   expect(w.missing).toEqual([]);
 
+  // The verifier package: the report and the workbook, the reconciliation and the technologies as
+  // canonical JSON, every row read with what the reconciliation made of it, and the source files.
+  await view.getByTestId('tw-reconcile-export-verifier').click();
+  await expect(status).toHaveAttribute('data-output', 'verifier-package');
+  await expect(status).toHaveAttribute('data-state', 'validated', { timeout: 60_000 });
+  await expect(status.getByRole('heading', { name: 'Verifier package' })).toBeVisible();
+  // Report 4, workbook 4, JSON 2 and rows 2 × 5, the package's 2, and all but those again inside.
+  await expect(checks).toHaveCount(42);
+  for (const ok of await checks.evaluateAll((items) => items.map((i) => i.getAttribute('data-ok'))))
+    expect(ok).toBe('true');
+  await expect(status.getByTestId('tw-check-RB-JSON-CONTENT').first()).toContainText(
+    'The JSON reads back as written, with its checksum',
+  );
+  const verifierDownload = page.waitForEvent('download');
+  await status.getByTestId('tw-reconcile-export-save').click();
+  const vd = await verifierDownload;
+  const verifierPath = test.info().outputPath(`verifier-${vd.suggestedFilename()}`);
+  await vd.saveAs(verifierPath);
+  const evidence = runOracle('check_methane.py', [verifierPath]) as {
+    ok: boolean;
+    problems: string[];
+    entries: string[];
+    output: string;
+    missing: string[];
+    workbook: { problems: string[]; missing: string[] };
+    evidence: { problems: string[]; rows: Record<string, { header: string[]; rows: string[][] }>; originals: number };
+  };
+  expect(evidence.problems).toEqual([]);
+  expect(evidence.ok).toBe(true);
+  expect(evidence.output).toBe('verifier-package');
+  expect(evidence.entries.filter((e) => !/^(originals|rows)\//.test(e))).toEqual([
+    'CHECKSUMS.sha256',
+    'README.txt',
+    'audit.jsonl',
+    'manifest.json',
+    'ogmp-reconciliation.xlsx',
+    'reconciliation.json',
+    'reconciliation.pdf',
+    'technologies.json',
+  ]);
+  expect(
+    evidence.entries
+      .filter((e) => e.startsWith('originals/'))
+      .map((e) => e.replace(/^originals\/[0-9a-f]{64}\//, ''))
+      .sort(),
+  ).toEqual(['inventory.csv', 'survey.csv']);
+  expect(evidence.missing).toEqual([]);
+  expect(evidence.workbook.problems).toEqual([]);
+  const e = evidence.evidence;
+  expect(e.problems).toEqual([]);
+  expect(e.originals).toBe(2);
+  expect(e.rows['inventory']?.header).toEqual([
+    'Row ID',
+    'Outcome',
+    'For site',
+    'Counted as',
+    'On day',
+    'For source',
+    'Rate read [kg/h]',
+    'Uncertainty used [%]',
+    'Why',
+  ]);
+  expect(e.rows['inventory']?.rows.map((r) => r.slice(0, 7))).toEqual([
+    ['0', 'counted', 'North', 'inventory rate', '', 'K-101 seal', '2'],
+    ['1', 'counted', 'South', 'inventory rate', '', 'W7 pneumatic', '0.5'],
+  ]);
+  expect(e.rows['survey']?.rows.map((r) => r.slice(0, 7))).toEqual([
+    ['0', 'counted', 'North', 'detection', '2026-03-02', 'K-101 seal', '40'],
+    ['1', 'counted', 'South', 'detection', '2026-03-02', 'W7 pneumatic', '0.6'],
+    ['2', 'counted', 'Pad 9', 'detection', '2026-03-02', 'Vent', '5'],
+  ]);
+
   // Each export is logged.
   await page.getByRole('tab', { name: 'Log' }).click();
-  await expect(page.locator('tr[data-action="export.create"]')).toHaveCount(2);
+  await expect(page.locator('tr[data-action="export.create"]')).toHaveCount(3);
 
   // A Reviewer cannot export.
   await app.menu('File', 'Switch profile…');
@@ -208,4 +282,5 @@ test('the reconciliation report and the OGMP workbook are read back, checked and
   await app.menu('Methane', 'Reconcile');
   await expect(view.getByTestId('tw-reconcile-export')).toBeDisabled();
   await expect(view.getByTestId('tw-reconcile-export-workbook')).toBeDisabled();
+  await expect(view.getByTestId('tw-reconcile-export-verifier')).toBeDisabled();
 });

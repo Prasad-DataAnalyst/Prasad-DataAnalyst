@@ -26,6 +26,7 @@ const CHECK_LABELS: Record<string, string> = {
   'RB-PDF-STRUCTURE': msg('A4 pages in the standard fonts, with the document properties'),
   'RB-PDF-TEXT': msg('Every line reads back as laid out'),
   'RB-PDF-CONTENT': msg('The report names every checksum'),
+  'RB-JSON-CONTENT': msg('The JSON reads back as written, with its checksum'),
   'RB-PKG-CHECKSUMS': msg('Package checksums verify'),
   'RB-PKG-CONTENTS': msg('Package contents complete'),
 };

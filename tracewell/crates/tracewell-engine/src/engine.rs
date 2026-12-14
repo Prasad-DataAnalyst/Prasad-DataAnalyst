@@ -6982,7 +6982,7 @@ pub fn reconcile(shared: &Arc<Shared>) -> Result<Value> {
             .engine
             .lock()
             .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))
-            .and_then(|engine| crate::reconcile::gather(&engine, &cancel));
+            .and_then(|engine| crate::reconcile::gather(&engine, &cancel, None));
         let mut last: Option<Instant> = None;
         let mut progress = |done: usize, total: usize| {
             if last.is_some_and(|t| t.elapsed().as_millis() < 100) && done < total {
@@ -7434,7 +7434,9 @@ pub fn export_data(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
 /// Exports the project's methane reconciliation as a validated package (exportMethane, FR-MET-12,
 /// SAD decision D-40): an Analyst's export, worked out again from the rows when it is made. The
 /// rows are read while the job holds the engine; the draws and the package are made without it, so
-/// a cancel or a pause gets through. Result: MethaneExportResult. Protocol 0.36.
+/// a cancel or a pause gets through. The verifier package's rows files are written from the
+/// working views after the reconciliation, so a project that changed in between is not exported.
+/// Result: MethaneExportResult. Protocols 0.36 to 0.38.
 pub fn export_methane(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
     let mut engine = shared
         .engine
@@ -7452,7 +7454,7 @@ pub fn export_methane(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
         };
         return Err(EngineError::invalid(
             tx!("The methane output {} does not exist.", shown),
-            tx!("Choose the reconciliation report or the OGMP workbook."),
+            tx!("Choose the reconciliation report, the OGMP workbook or the verifier package."),
         ));
     }
     if engine.project()?.reconciliation.is_null() {
@@ -7507,11 +7509,29 @@ pub fn export_methane(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
                 tx!("Export again from the open project."),
             )
         };
+        let changed = || {
+            EngineError::new(
+                "CANCELLED",
+                tx!("The project changed while the verifier package was being made."),
+                tx!("Export the verifier package again."),
+            )
+        };
         let mut target_written = false;
         let outcome = (|| -> Result<Value> {
             progress(&tx!("Reconciling"), 0);
+            // The verifier package holds every row read and what the reconciliation made of it,
+            // logged as the rows are read, in a folder of the export's own.
+            let verifier = output == "verifier-package";
+            let log_dir = workdir.join(format!("rows-{export_id}"));
+            let _logs = if verifier {
+                std::fs::create_dir_all(&log_dir)?;
+                Some(crate::export::scopeguard(log_dir.clone()))
+            } else {
+                None
+            };
+            let mut log = verifier.then(|| crate::reconcile::RowLog::new(log_dir.clone()));
             // What the export describes, read with the rows, under one hold of the engine.
-            let (gathered, mut input, roles) = {
+            let (gathered, mut input, roles, head) = {
                 let engine = shared
                     .engine
                     .lock()
@@ -7519,7 +7539,7 @@ pub fn export_methane(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
                 if engine.project.as_ref().map(|p| p.id.as_str()) != Some(project_id.as_str()) {
                     return Err(closed());
                 }
-                let gathered = crate::reconcile::gather(&engine, &cancel)?;
+                let gathered = crate::reconcile::gather(&engine, &cancel, log.as_mut())?;
                 let visits = crate::reconcile::counted_visits(&engine, &gathered)?;
                 let p = engine.project()?;
                 // Each dataset's technology and source file, which the manifest names.
@@ -7543,6 +7563,13 @@ pub fn export_methane(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
                     .collect();
                 let (seq, hash) = p.log.head();
                 let library = crate::methane::library();
+                let evidence = match log.as_mut() {
+                    None => None,
+                    Some(l) => {
+                        l.finish()?;
+                        Some(methane_evidence(&engine, p, l)?)
+                    }
+                };
                 let input = crate::methane_export::MethaneInput {
                     export_id: export_id.clone(),
                     base_name: base_name.clone().unwrap_or_else(|| p.name.clone()),
@@ -7561,8 +7588,9 @@ pub fn export_methane(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
                     audit_head: json!({ "seq": seq, "hash": hash }),
                     workdir: workdir.clone(),
                     target: target.clone(),
+                    evidence,
                 };
-                (gathered, input, roles)
+                (gathered, input, roles, (seq, hash))
             };
             let site_shared = shared.clone();
             let site_job = job_id.clone();
@@ -7606,6 +7634,9 @@ pub fn export_methane(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
                 if engine.project.as_ref().map(|p| p.id.as_str()) != Some(project_id.as_str()) {
                     return Err(closed());
                 }
+                if verifier && engine.project()?.log.head() != head {
+                    return Err(changed());
+                }
                 let mut entry = draft("export.create", json!({}));
                 entry.insert(
                     "new".into(),
@@ -7638,6 +7669,47 @@ pub fn export_methane(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
         );
     });
     Ok(json!({ "jobId": job, "kind": "export" }))
+}
+
+/// The rows behind a verifier package and the project's source files (MethaneEvidence): each
+/// dataset with a methane role, its working view, columns and rows, and the file the reconciliation
+/// logged its rows in; each original by file ID, with its path in the package.
+fn methane_evidence(
+    engine: &Engine,
+    p: &Project,
+    log: &crate::reconcile::RowLog,
+) -> Result<crate::methane_export::Evidence> {
+    let mut rows = Vec::new();
+    for d in p.datasets.iter().filter(|d| d.methane_role.is_some()) {
+        rows.push(crate::methane_rows::RowsInput {
+            dataset_id: d.id.clone(),
+            view: quote_ident(&d.view),
+            columns: out_columns(&d.stages()?.working),
+            rows: d.visible_rows(),
+            log: log
+                .datasets
+                .iter()
+                .find(|(id, _)| *id == d.id)
+                .map(|(_, path)| path.clone()),
+        });
+    }
+    let mut originals = HashMap::new();
+    for o in &p.originals {
+        let id = o["fileId"].as_str().unwrap_or_default();
+        let source = p.original_paths.get(id).ok_or_else(|| {
+            EngineError::internal(tx!(
+                "An original file of the project has no known location."
+            ))
+        })?;
+        let path = crate::project::original_path(id, o["name"].as_str().unwrap_or_default());
+        originals.insert(id.to_string(), (path, source.clone()));
+    }
+    Ok(crate::methane_export::Evidence {
+        conn: engine.conn.try_clone()?,
+        threads: engine.threads,
+        rows,
+        originals,
+    })
 }
 
 /// The rule packs the project's check runs used, in the order they were first used.
