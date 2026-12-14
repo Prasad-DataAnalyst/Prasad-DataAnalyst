@@ -20,7 +20,13 @@ import {
 import type { AttributionSettings } from './attribution';
 import type { Confidence } from './detection';
 import type { OverridableProperty, Decision } from './decisions';
-import type { ExportManifest, ExportProfileId, ValidationCheck } from './export';
+import type {
+  ExportManifest,
+  ExportProfileId,
+  MethaneExportManifest,
+  MethaneOutputId,
+  ValidationCheck,
+} from './export';
 import type { ImportNoteCode } from './formats';
 import type { BBox, JsonValue } from './ids';
 import { isJsonValue, MAX_JSON_DEPTH, withinDepth } from './json';
@@ -43,6 +49,7 @@ import {
   INVESTIGATION_CAUSES,
   type Investigation,
   type InvestigationCause,
+  type ReconciliationDataset,
   type ReconciliationSettings,
 } from './reconciliation';
 import type { CheckSpec, RuleCategory, RulePack, Severity } from './rules';
@@ -260,6 +267,15 @@ const EXPORT_FILE_ROLES = members<ExportManifest['files'][number]['role']>()([
   'audit',
   'issues',
   'manifest',
+]);
+const METHANE_OUTPUT_IDS = members<MethaneOutputId>()(['reconciliation-report']);
+const METHANE_FILE_ROLES = members<MethaneExportManifest['files'][number]['role']>()(['report', 'readme', 'audit']);
+const RECONCILIATION_USES = members<ReconciliationDataset['use']>()([
+  'inventory',
+  'measurements',
+  'screening',
+  'operations',
+  'unused',
 ]);
 
 // ---------------------------------------------------------------------------------------------
@@ -888,6 +904,51 @@ const exportManifest = z
     requireUnique<{ id: string }>('columns', (c) => c.id)(m.dataset.columns, ctx);
   });
 
+/** The manifest of an output of the methane reconciliation (FR-MET-12, SAD decision D-40). */
+const methaneExportManifest = z
+  .strictObject({
+    format: z.literal('tracewell-methane-export'),
+    formatVersion: z.literal('0.1'),
+    exportId,
+    createdAt: isoUtc,
+    appVersion: nonEmpty,
+    owner: nonEmpty,
+    output: z.enum(METHANE_OUTPUT_IDS),
+    project: z.strictObject({ id: projectId, name: nonEmpty }),
+    reconciliation: z.strictObject({
+      settings: reconciliationSettings,
+      periodHours: count,
+      draws: count,
+      sites: count,
+      compared: count,
+      investigations: count,
+      sha256,
+    }),
+    datasets: z.array(
+      z.strictObject({
+        id: datasetId,
+        name: nonEmpty,
+        kind: z.enum(METHANE_ROLE_KINDS as [MethaneRoleKind, ...MethaneRoleKind[]]),
+        technology: nonEmpty.nullable(),
+        use: z.enum(RECONCILIATION_USES),
+        rows: count,
+        counted: count,
+        source: z.strictObject(originalFileShape).nullable(),
+      }),
+    ),
+    technologies: z.strictObject({ library: registryRef, count, sha256 }),
+    rulePacks: z.array(rulePackRef),
+    openWarnings: z.strictObject({ findings: count, datasets: count, sites: count }),
+    files: z.array(z.strictObject({ path: packagePath, size: count, sha256, role: z.enum(METHANE_FILE_ROLES) })),
+    validation: validationReport,
+    auditHead,
+  })
+  .superRefine((m, ctx) => {
+    requireUnique<{ id: string; version: string }>('rulePacks', packKey)(m.rulePacks, ctx);
+    requireUnique<{ id: string }>('datasets', (d) => d.id)(m.datasets, ctx);
+    requireUnique<{ path: string }>('files', (f) => f.path)(m.files, ctx);
+  });
+
 // ---------------------------------------------------------------------------------------------
 // Unit registry
 
@@ -988,6 +1049,7 @@ type _SchemaProofs = [
   Proof<Same<z.output<typeof decision>, Decision>>,
   Proof<Same<z.output<typeof projectManifest>, ProjectManifest>>,
   Proof<Same<z.output<typeof exportManifest>, ExportManifest>>,
+  Proof<Same<z.output<typeof methaneExportManifest>, MethaneExportManifest>>,
   Proof<Same<z.output<typeof unitRegistry>, { version: string; units: UnitDef[] }>>,
   Proof<Same<z.output<typeof mappingTemplate>, MappingTemplate>>,
   Proof<Same<z.output<typeof recipe>, Recipe>>,
@@ -1014,6 +1076,7 @@ export const schemas: {
   decision: z.ZodType<Decision>;
   projectManifest: z.ZodType<ProjectManifest>;
   exportManifest: z.ZodType<ExportManifest>;
+  methaneExportManifest: z.ZodType<MethaneExportManifest>;
   unitRegistry: z.ZodType<{ version: string; units: UnitDef[] }>;
   mappingTemplate: z.ZodType<MappingTemplate>;
   recipe: z.ZodType<Recipe>;
@@ -1024,6 +1087,7 @@ export const schemas: {
   decision: bounded(decision),
   projectManifest: bounded(projectManifest),
   exportManifest: bounded(exportManifest),
+  methaneExportManifest: bounded(methaneExportManifest),
   unitRegistry: bounded(unitRegistry),
   mappingTemplate: bounded(mappingTemplate),
   recipe: bounded(recipe),

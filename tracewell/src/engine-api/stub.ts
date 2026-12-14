@@ -33,6 +33,7 @@ import {
   type ExportProfileId,
   type ExportProfileStatus,
   type ExportRequest,
+  type MethaneExportRequest,
   type FileInput,
   type FileTarget,
   type FormatOptions,
@@ -432,6 +433,16 @@ class StubEngine implements EngineImpl {
       'INVALID_INPUT',
       tx`The stub engine does not attribute methane measurements.`,
       tx`Use the Lite or the desktop engine to attribute measurements to equipment.`,
+    );
+  }
+
+  /** Nor does it export the reconciliation's outputs. */
+  async exportMethane(_req: MethaneExportRequest): Promise<JobHandle> {
+    this.notWhilePaused();
+    throw new EngineError(
+      'INVALID_INPUT',
+      tx`The stub engine does not reconcile methane data.`,
+      tx`Use the Lite or the desktop engine to reconcile methane data.`,
     );
   }
 

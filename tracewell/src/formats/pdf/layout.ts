@@ -42,6 +42,11 @@ export interface PdfReportDoc {
   subtitle: string[];
   /** Paragraphs between the subtitle and the first section. */
   notes: string[];
+  /**
+   * The files that hold the exact text of characters the fonts lack, which the note the report
+   * then opens with names; a dataset's export package's when left out.
+   */
+  exactText?: string;
   /** Printed at the foot of every page, beside its number. */
   footer: string;
   sections: PdfSection[];
@@ -100,11 +105,14 @@ function cellStyle(font: PdfFont): Style {
   return { font, size: font === 'mono' ? 7 : 8, drop: 8_000, lead: CELL_LEAD, ink: 'black' };
 }
 
-/** The note the report opens with when some characters could not be shown. */
-export function lostNote(lost: number): string {
+/** The files of a dataset's export package that hold the exact text of a report. */
+const DATASET_EXACT_TEXT = 'manifest.json, issues.csv and audit.jsonl in the package';
+
+/** The note the report opens with when some characters could not be shown, naming where the exact text is. */
+export function lostNote(lost: number, exactText: string = DATASET_EXACT_TEXT): string {
   return (
     `${lost} character${lost === 1 ? ' is' : 's are'} outside the character set of the standard PDF fonts ` +
-    `and shown as ?. manifest.json, issues.csv and audit.jsonl in the package hold the exact text.`
+    `and shown as ?. ${exactText} hold the exact text.`
   );
 }
 
@@ -133,7 +141,7 @@ export function layoutReport(doc: PdfReportDoc): PdfLayout {
             empty: fit(s.table.empty),
           },
   }));
-  const opening = lost > 0 ? [lostNote(lost), ...notes] : notes;
+  const opening = lost > 0 ? [lostNote(lost, doc.exactText), ...notes] : notes;
 
   const pages: PdfPage[] = [];
   let items: PdfItem[] = [];

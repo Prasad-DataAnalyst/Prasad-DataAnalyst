@@ -494,7 +494,7 @@ pub(crate) fn check(id: &str, ok: bool, detail: String, file: Option<&str>) -> V
     Value::Object(m)
 }
 
-fn cancelled() -> EngineError {
+pub(crate) fn cancelled() -> EngineError {
     EngineError::new(
         "CANCELLED",
         tx!("The export was cancelled."),
@@ -506,7 +506,7 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn file_sha256(path: &Path) -> Result<(String, u64)> {
+pub(crate) fn file_sha256(path: &Path) -> Result<(String, u64)> {
     let mut f = File::open(path)?;
     let mut h = Sha256::new();
     let mut buf = vec![0u8; READ_BYTES];
@@ -2432,13 +2432,13 @@ fn issues_csv(issues: &[Value]) -> Vec<u8> {
 }
 
 /// Paths in Unicode code point order (paths.ts comparePaths).
-fn sorted_paths<T>(mut items: Vec<(String, T)>) -> Vec<(String, T)> {
+pub(crate) fn sorted_paths<T>(mut items: Vec<(String, T)>) -> Vec<(String, T)> {
     items.sort_by(|a, b| a.0.chars().cmp(b.0.chars()));
     items
 }
 
-/// A file name that every file system accepts (build.ts safeBase).
-fn safe_base(name: &str) -> String {
+/// A file name that every file system accepts (export/names.ts safeBase).
+pub(crate) fn safe_base(name: &str) -> String {
     let replaced: String = name
         .chars()
         .map(|c| {
@@ -2471,29 +2471,27 @@ fn safe_base(name: &str) -> String {
 // ---------------------------------------------------------------------------------------------
 // Package verification
 
-fn verify_package(zip: &Path, manifest: &Value, data: &[(String, PathBuf)]) -> Result<Vec<Value>> {
-    let entries = match read_entries(zip) {
-        Ok(e) => e,
-        Err(e) => {
-            return Ok(vec![check(
-                "RB-PKG-CHECKSUMS",
-                false,
-                format!("The package does not open: {}", e.message),
-                None,
-            )]);
-        }
-    };
+/// An entry of a package read whole: the small files, the manifest and the README.
+pub(crate) fn entry_bytes(zip: &Path, e: &Entry) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    read_entry(zip, e, &mut |b| {
+        out.extend_from_slice(b);
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+/// RB-PKG-CHECKSUMS: every entry of the package matches CHECKSUMS.sha256, and every entry but it
+/// is listed there (checksumsCheck). The entries named in `data` are extracted while they are
+/// checked, for the inside read-back.
+pub(crate) fn checksums_check(
+    zip: &Path,
+    entries: &[Entry],
+    data: &[(String, PathBuf)],
+) -> Result<Value> {
     let find = |name: &str| entries.iter().find(|e| e.name == name);
-    let small = |e: &Entry| -> Result<Vec<u8>> {
-        let mut out = Vec::new();
-        read_entry(zip, e, &mut |b| {
-            out.extend_from_slice(b);
-            Ok(())
-        })?;
-        Ok(out)
-    };
     let mut problems: Vec<String> = Vec::new();
-    match find("CHECKSUMS.sha256").map(small) {
+    match find("CHECKSUMS.sha256").map(|e| entry_bytes(zip, e)) {
         Some(Ok(bytes)) => {
             let sums: Vec<(String, String)> = String::from_utf8_lossy(&bytes)
                 .lines()
@@ -2507,7 +2505,6 @@ fn verify_package(zip: &Path, manifest: &Value, data: &[(String, PathBuf)]) -> R
                 match find(path) {
                     None => problems.push(format!("{path} is listed but missing")),
                     Some(e) => {
-                        // Data files are extracted while they are checked, for the inside read-back.
                         let actual = match data.iter().find(|(p, _)| p == path) {
                             Some((_, to)) => {
                                 let mut out = BufWriter::with_capacity(1 << 20, File::create(to)?);
@@ -2527,7 +2524,7 @@ fn verify_package(zip: &Path, manifest: &Value, data: &[(String, PathBuf)]) -> R
                     }
                 }
             }
-            for e in &entries {
+            for e in entries {
                 if e.name != "CHECKSUMS.sha256" && !sums.iter().any(|(_, p)| *p == e.name) {
                     problems.push(format!("{} is not listed", e.name));
                 }
@@ -2536,7 +2533,7 @@ fn verify_package(zip: &Path, manifest: &Value, data: &[(String, PathBuf)]) -> R
         Some(Err(e)) => problems.push(format!("CHECKSUMS.sha256 cannot be read: {}", e.message)),
         None => problems.push("CHECKSUMS.sha256 cannot be read: it is missing".into()),
     }
-    let mut checks = vec![if problems.is_empty() {
+    Ok(if problems.is_empty() {
         check(
             "RB-PKG-CHECKSUMS",
             true,
@@ -2550,7 +2547,25 @@ fn verify_package(zip: &Path, manifest: &Value, data: &[(String, PathBuf)]) -> R
             format!("Checksum problems: {}.", problems.join("; ")),
             None,
         )
-    }];
+    })
+}
+
+fn verify_package(zip: &Path, manifest: &Value, data: &[(String, PathBuf)]) -> Result<Vec<Value>> {
+    let entries = match read_entries(zip) {
+        Ok(e) => e,
+        Err(e) => {
+            return Ok(vec![check(
+                "RB-PKG-CHECKSUMS",
+                false,
+                format!("The package does not open: {}", e.message),
+                None,
+            )]);
+        }
+    };
+    let find = |name: &str| entries.iter().find(|e| e.name == name);
+    let small = |e: &Entry| entry_bytes(zip, e);
+    // Data files are extracted while they are checked, for the inside read-back.
+    let mut checks = vec![checksums_check(zip, &entries, data)?];
     let mut contents: Vec<String> = Vec::new();
     match find("manifest.json").map(small) {
         Some(Ok(bytes)) => {
@@ -3021,7 +3036,7 @@ pub(crate) fn registry_version() -> String {
 }
 
 /// Deletes the export's work folder when the job ends, however it ends.
-struct TempDir(PathBuf);
+pub(crate) struct TempDir(PathBuf);
 
 impl Drop for TempDir {
     fn drop(&mut self) {
@@ -3029,7 +3044,7 @@ impl Drop for TempDir {
     }
 }
 
-fn scopeguard(dir: PathBuf) -> TempDir {
+pub(crate) fn scopeguard(dir: PathBuf) -> TempDir {
     TempDir(dir)
 }
 

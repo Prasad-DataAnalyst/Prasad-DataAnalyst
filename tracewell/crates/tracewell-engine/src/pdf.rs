@@ -293,6 +293,9 @@ pub struct Doc {
     pub subtitle: Vec<String>,
     /// Paragraphs between the subtitle and the first section.
     pub notes: Vec<String>,
+    /// The files that hold the exact text of characters the fonts lack, which the note the report
+    /// then opens with names; a dataset's export package's when None (PdfReportDoc.exactText).
+    pub exact_text: Option<String>,
     /// Printed at the foot of every page, beside its number.
     pub footer: String,
     pub sections: Vec<Section>,
@@ -349,6 +352,7 @@ impl Doc {
             title: s(&v["title"])?,
             subtitle: list(&v["subtitle"])?,
             notes: list(&v["notes"])?,
+            exact_text: v.get("exactText").and_then(s),
             footer: s(&v["footer"])?,
             sections,
             info: Info {
@@ -457,12 +461,17 @@ fn cell_style(font: Font) -> Style {
     }
 }
 
-/// The note the report opens with when some characters could not be shown (lostNote).
-pub fn lost_note(lost: usize) -> String {
+/// The files of a dataset's export package that hold the exact text of a report.
+const DATASET_EXACT_TEXT: &str = "manifest.json, issues.csv and audit.jsonl in the package";
+
+/// The note the report opens with when some characters could not be shown, naming where the exact
+/// text is (lostNote).
+pub fn lost_note(lost: usize, exact_text: Option<&str>) -> String {
     format!(
         "{lost} character{} outside the character set of the standard PDF fonts and shown as ?. \
-         manifest.json, issues.csv and audit.jsonl in the package hold the exact text.",
-        if lost == 1 { " is" } else { "s are" }
+         {} hold the exact text.",
+        if lost == 1 { " is" } else { "s are" },
+        exact_text.unwrap_or(DATASET_EXACT_TEXT)
     )
 }
 
@@ -577,7 +586,9 @@ pub fn layout_report(doc: &Doc) -> Layout {
         })
         .collect();
     let opening: Vec<String> = if lost > 0 {
-        std::iter::once(lost_note(lost)).chain(notes).collect()
+        std::iter::once(lost_note(lost, doc.exact_text.as_deref()))
+            .chain(notes)
+            .collect()
     } else {
         notes
     };

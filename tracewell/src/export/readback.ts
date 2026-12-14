@@ -32,8 +32,9 @@ import {
   type PdfReadText,
 } from '@tw/formats-pdf';
 import { openWorkbook, type XlsxSheet } from '@tw/formats-xlsx';
-import { parseChecksumsFile, readZip, sha256Hex } from '@tw/io';
+import { parseChecksumsFile, readZip, sha256Hex, type ZipReader } from '@tw/io';
 import {
+  canonicalJson,
   isDateCell,
   isDateTimeCell,
   schemas,
@@ -42,6 +43,8 @@ import {
   type ExportColumn,
   type ExportManifest,
   type Geometry,
+  type JsonValue,
+  type MethaneExportManifest,
   type RawField,
   type ValidationCheck,
 } from '@tw/model';
@@ -858,14 +861,8 @@ function readFlatGeobufFile(
 // ---------------------------------------------------------------------------------------------
 // Package
 
-function readPackage(zip: Uint8Array, manifest: ExportManifest): ValidationCheck[] {
-  let reader;
-  try {
-    reader = readZip(zip);
-  } catch (e) {
-    return [check('RB-PKG-CHECKSUMS', false, `The package does not open: ${messageOf(e)}`)];
-  }
-  const checks: ValidationCheck[] = [];
+/** RB-PKG-CHECKSUMS: every entry is listed in CHECKSUMS.sha256 and matches its checksum. */
+function checksumsCheck(reader: ZipReader): ValidationCheck {
   const problems: string[] = [];
   try {
     const sums = parseChecksumsFile(reader.readText('CHECKSUMS.sha256'));
@@ -878,11 +875,19 @@ function readPackage(zip: Uint8Array, manifest: ExportManifest): ValidationCheck
   } catch (e) {
     problems.push(`CHECKSUMS.sha256 cannot be read: ${messageOf(e)}`);
   }
-  checks.push(
-    problems.length === 0
-      ? check('RB-PKG-CHECKSUMS', true, 'Every package entry matches CHECKSUMS.sha256 (sha256sum -c compatible).')
-      : check('RB-PKG-CHECKSUMS', false, `Checksum problems: ${problems.join('; ')}.`),
-  );
+  return problems.length === 0
+    ? check('RB-PKG-CHECKSUMS', true, 'Every package entry matches CHECKSUMS.sha256 (sha256sum -c compatible).')
+    : check('RB-PKG-CHECKSUMS', false, `Checksum problems: ${problems.join('; ')}.`);
+}
+
+function readPackage(zip: Uint8Array, manifest: ExportManifest): ValidationCheck[] {
+  let reader;
+  try {
+    reader = readZip(zip);
+  } catch (e) {
+    return [check('RB-PKG-CHECKSUMS', false, `The package does not open: ${messageOf(e)}`)];
+  }
+  const checks: ValidationCheck[] = [checksumsCheck(reader)];
 
   const contents: string[] = [];
   try {
@@ -909,6 +914,61 @@ function readPackage(zip: Uint8Array, manifest: ExportManifest): ValidationCheck
           'RB-PKG-CONTENTS',
           true,
           'The manifest validates and the README lists every source with its checksum, the rule packs and the open warnings.',
+        )
+      : check('RB-PKG-CONTENTS', false, `Package contents problems: ${contents.join('; ')}.`),
+  );
+  return checks;
+}
+
+/**
+ * Reads a methane output's package back (SAD decision D-40): its checksums, a manifest that
+ * validates and is the one written, a README that names the reconciliation's SHA-256, every source
+ * file's, every rule-pack and the open warnings, and every file the manifest lists.
+ */
+function readMethanePackage(zip: Uint8Array, manifest: MethaneExportManifest): ValidationCheck[] {
+  let reader;
+  try {
+    reader = readZip(zip);
+  } catch (e) {
+    return [check('RB-PKG-CHECKSUMS', false, `The package does not open: ${messageOf(e)}`)];
+  }
+  const checks: ValidationCheck[] = [checksumsCheck(reader)];
+  const contents: string[] = [];
+  try {
+    const read: unknown = JSON.parse(reader.readText('manifest.json'));
+    const parsed = schemas.methaneExportManifest.safeParse(read);
+    if (!parsed.success) {
+      contents.push(`manifest.json does not validate (${parsed.error.issues[0]?.message ?? 'invalid'})`);
+    } else if (canonicalJson(read as JsonValue) !== canonicalJson(manifest as unknown as JsonValue)) {
+      contents.push('manifest.json does not validate (it differs from the manifest written)');
+    }
+  } catch (e) {
+    contents.push(`manifest.json cannot be read: ${messageOf(e)}`);
+  }
+  try {
+    const readme = reader.readText('README.txt');
+    if (!readme.includes(manifest.reconciliation.sha256)) {
+      contents.push("the README does not give the reconciliation's SHA-256");
+    }
+    for (const d of manifest.datasets) {
+      if (d.source !== null && !readme.includes(d.source.fileId)) {
+        contents.push(`the README does not list ${d.source.name} and its SHA-256`);
+      }
+    }
+    for (const r of manifest.rulePacks) {
+      if (!readme.includes(`${r.id} ${r.version}`)) contents.push(`the README does not list the rule pack ${r.id}`);
+    }
+    if (!readme.includes('OPEN WARNINGS')) contents.push('the README does not list the open warnings');
+  } catch (e) {
+    contents.push(`README.txt cannot be read: ${messageOf(e)}`);
+  }
+  for (const f of manifest.files) if (!reader.has(f.path)) contents.push(`${f.path} is missing`);
+  checks.push(
+    contents.length === 0
+      ? check(
+          'RB-PKG-CONTENTS',
+          true,
+          "The manifest validates and the README gives the reconciliation's SHA-256, every source file's, the rule packs and the open warnings.",
         )
       : check('RB-PKG-CONTENTS', false, `Package contents problems: ${contents.join('; ')}.`),
   );
@@ -1091,7 +1151,12 @@ export interface PdfReadOptions {
   layout: PdfLayout;
   /** Checksums the report must name, each a line of its own: the data's, the sources', the rule packs' and the columns'. */
   checksums: string[];
+  /** Whose checksums they are, as RB-PDF-CONTENT says when all are named; a dataset report's by default. */
+  named?: string;
 }
+
+/** Whose checksums a dataset's report names (RB-PDF-CONTENT). */
+export const DATASET_CHECKSUMS = "the data's, the sources', the rule packs' and the columns'";
 
 /**
  * Reads report.pdf back (SAD decision D-25): it opens as a PDF with a sound cross-reference table
@@ -1182,7 +1247,7 @@ function readPdfFile(bytes: Uint8Array, file: string, o: PdfReadOptions): Valida
       'RB-PDF-CONTENT',
       missing.length === 0,
       missing.length === 0
-        ? `The report names all ${o.checksums.length} checksums: the data's, the sources', the rule packs' and the columns'.`
+        ? `The report names all ${o.checksums.length} checksums: ${o.named ?? DATASET_CHECKSUMS}.`
         : `${missing.length} of the ${o.checksums.length} checksums are missing from the report, the first ${missing[0] ?? ''}.`,
       file,
     ),
@@ -1206,6 +1271,7 @@ export const readBack: {
   geopackage(bytes: Uint8Array, expected: ExpectedShape, file: string, o: GeoPackageReadOptions): ValidationCheck[];
   pdf(bytes: Uint8Array, file: string, o: PdfReadOptions): ValidationCheck[];
   package(zip: Uint8Array, manifest: ExportManifest): ValidationCheck[];
+  methanePackage(zip: Uint8Array, manifest: MethaneExportManifest): ValidationCheck[];
 } = Object.freeze({
   csv: readCsv,
   parquet: readParquetFile,
@@ -1217,4 +1283,5 @@ export const readBack: {
   geopackage: readGeoPackageFile,
   pdf: readPdfFile,
   package: readPackage,
+  methanePackage: readMethanePackage,
 });

@@ -60,11 +60,12 @@ import type {
   SeriesRequest,
   SeriesWindow,
   MethaneHierarchy,
+  MethaneExportRequest,
   ReconciliationSiteRows,
 } from '@tw/model';
 
 /** Semantic version of this protocol; a major mismatch between UI and engine is refused (SAD section 4.2). */
-export const PROTOCOL_VERSION = '0.35.0';
+export const PROTOCOL_VERSION = '0.36.0';
 
 /** What an engine is and can do; the UI adapts to the capabilities rather than assuming them. */
 export interface EngineInfo {
@@ -189,6 +190,14 @@ export interface EngineApi {
   listExportProfiles(datasetId: DatasetId): Promise<ExportProfileStatus[]>;
   /** Result: ExportResult. */
   exportData(req: ExportRequest): Promise<JobHandle>;
+  /**
+   * Exports an output of the project's methane reconciliation as a validated package (FR-MET-12,
+   * SAD decision D-40): the reconciliation is worked out again from the project's rows as its
+   * settings say, the output is written and read back, and the package, with its README, manifest,
+   * audit log and checksums, is re-opened and verified before it is offered and recorded. Analysts
+   * only. Result: MethaneExportResult. Protocol 0.36: the reconciliation report.
+   */
+  exportMethane(req: MethaneExportRequest): Promise<JobHandle>;
   cancelJob(jobId: JobId): Promise<void>;
   /**
    * Asks a running job to pause at its next pause point, where it reports progress (NFR-05, SAD
@@ -315,6 +324,7 @@ export const ENGINE_METHODS = [
   'compareDatasets',
   'listExportProfiles',
   'exportData',
+  'exportMethane',
   'cancelJob',
   'pauseJob',
   'resumeJob',
@@ -357,6 +367,7 @@ export const HELD_WHILE_PAUSED = [
   'reconcile',
   'attribute',
   'exportData',
+  'exportMethane',
   'applyRecipe',
   'recoverProject',
 ] as const satisfies readonly (keyof EngineApi)[];

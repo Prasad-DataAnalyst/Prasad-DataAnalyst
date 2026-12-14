@@ -1,0 +1,168 @@
+[
+  {
+    "why": "unknown output",
+    "base": 0,
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/output",
+        "value": "pdf"
+      }
+    ]
+  },
+  {
+    "why": "a dataset export's format",
+    "base": 0,
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/format",
+        "value": "tracewell-export"
+      }
+    ]
+  },
+  {
+    "why": "unknown role kind",
+    "base": 0,
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/datasets/0/kind",
+        "value": "plumes"
+      }
+    ]
+  },
+  {
+    "why": "unknown use",
+    "base": 0,
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/datasets/1/use",
+        "value": "ignored"
+      }
+    ]
+  },
+  {
+    "why": "duplicate dataset IDs",
+    "base": 0,
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/datasets/1/id",
+        "value": "d1"
+      }
+    ]
+  },
+  {
+    "why": "a dataset export's file role",
+    "base": 0,
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/files/0/role",
+        "value": "data"
+      }
+    ]
+  },
+  {
+    "why": "duplicate file paths",
+    "base": 0,
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/files/1/path",
+        "value": "reconciliation.pdf"
+      }
+    ]
+  },
+  {
+    "why": "validation ok while a check failed",
+    "base": 0,
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/validation/checks/0/ok",
+        "value": false
+      }
+    ]
+  },
+  {
+    "why": "no SHA-256 of the reconciliation",
+    "base": 0,
+    "patch": [
+      {
+        "op": "remove",
+        "path": "/reconciliation/sha256"
+      }
+    ]
+  },
+  {
+    "why": "settings with an unknown member",
+    "base": 0,
+    "patch": [
+      {
+        "op": "add",
+        "path": "/reconciliation/settings/days",
+        "value": 365
+      }
+    ]
+  },
+  {
+    "why": "a negative count of findings",
+    "base": 0,
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/openWarnings/findings",
+        "value": -1
+      }
+    ]
+  },
+  {
+    "why": "a source whose file ID is not a SHA-256",
+    "base": 0,
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/datasets/0/source/fileId",
+        "value": "f1"
+      }
+    ]
+  },
+  {
+    "why": "a package path outside the package",
+    "base": 0,
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/files/2/path",
+        "value": "../audit.jsonl"
+      }
+    ]
+  },
+  {
+    "why": "an unknown member",
+    "base": 0,
+    "patch": [
+      {
+        "op": "add",
+        "path": "/dataset",
+        "value": {
+          "id": "d1"
+        }
+      }
+    ]
+  },
+  {
+    "why": "an empty technology",
+    "base": 0,
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/datasets/1/technology",
+        "value": ""
+      }
+    ]
+  }
+]

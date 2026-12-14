@@ -19,6 +19,7 @@ export type OracleScript =
   | 'check_flatgeobuf.py'
   | 'check_geopackage.py'
   | 'check_pdf.py'
+  | 'check_methane.py'
   | 'check_package.py'
   | 'canonical.py';
 

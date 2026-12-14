@@ -83,6 +83,7 @@ import type {
   JsonValue,
   LogicalType,
   MappingTemplate,
+  MethaneExportManifest,
   OriginalFileInfo,
   OverridableProperty,
   Page,
@@ -232,6 +233,7 @@ type _PublicTypes = [
   JsonValue,
   LogicalType,
   MappingTemplate,
+  MethaneExportManifest,
   OriginalFileInfo,
   OverridableProperty,
   ParquetOptions,
@@ -482,6 +484,7 @@ describe('model public API', () => {
       decision: z.ZodType<Decision>;
       projectManifest: z.ZodType<ProjectManifest>;
       exportManifest: z.ZodType<ExportManifest>;
+      methaneExportManifest: z.ZodType<MethaneExportManifest>;
       unitRegistry: z.ZodType<{ version: string; units: UnitDef[] }>;
       mappingTemplate: z.ZodType<MappingTemplate>;
       recipe: z.ZodType<Recipe>;

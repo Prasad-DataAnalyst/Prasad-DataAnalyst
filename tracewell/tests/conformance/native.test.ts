@@ -77,6 +77,9 @@ import {
   type ReconciliationSiteRows,
   type Attribution,
   type EngineError,
+  type MethaneExportResult,
+  type ExportRecord,
+  schemas,
 } from '@tw/model';
 import { parsePolicy } from '@tw/rules';
 import { columnDigest } from '@tw/table';
@@ -4886,6 +4889,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
         string,
       ];
       await both('refuses: no settings', (e) => e.reconcile());
+      await both('refuses to export: no settings', (e) => e.exportMethane({ output: 'reconciliation-report' }));
       const lidar = (await lite.getProject()).methane.technologies.find((t) => t.id === 'aerial-lidar');
       const handheld = {
         ...lidar,
@@ -5108,6 +5112,74 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       const [adjusted] = await both('the reconciliation after investigations', reconcile);
       // Four adjustments are drawn: none for an adjustment of zero or a site no row names.
       expect(adjusted.draws).toBe(r.draws + 4 * settings.iterations);
+      // The reconciliation report (FR-MET-12, D-40): the same package from both engines, apart
+      // from what each engine's clock put in it, and the reference engine verifies the native one.
+      await both('refuses: an output that does not exist', (e) =>
+        e.exportMethane({ output: 'workbook' as 'reconciliation-report' }),
+      );
+      await both('a reviewer may not export', async (e) => {
+        await e.setProfile({ id: 'r1', name: 'Rhea', role: 'Reviewer' });
+        const result = await settled(() => e.exportMethane({ output: 'reconciliation-report' }));
+        await e.setProfile({ ...PROFILE });
+        return result;
+      });
+      const exportMethane = async (e: EngineClient) =>
+        e.awaitJob<MethaneExportResult>(await e.exportMethane({ output: 'reconciliation-report' }));
+      const [x, y] = [await exportMethane(nat.client), await exportMethane(lite)];
+      expect(
+        x.validation.checks.filter((c) => !c.ok),
+        'native checks',
+      ).toEqual([]);
+      expect([x.ok, y.ok]).toEqual([true, true]);
+      expect(x.validation).toEqual(y.validation);
+      expect(x.manifest.reconciliation.sha256).toBe(sha256Hex(canonicalJson(adjusted as unknown as JsonValue)));
+      expect(schemas.methaneExportManifest.safeParse(x.manifest).error?.issues ?? []).toEqual([]);
+      expect(readBack.methanePackage(x.bytes as Uint8Array, x.manifest).filter((c) => !c.ok)).toEqual([]);
+      const time = /\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d{3}Z)?/g;
+      const clockless = (m: MethaneExportResult['manifest']) => ({
+        ...m,
+        createdAt: '<time>',
+        auditHead: { seq: m.auditHead.seq },
+        files: m.files.map((f) => ({ path: f.path, role: f.role })),
+      });
+      expect(clockless(x.manifest)).toEqual(clockless(y.manifest));
+      expect(x.manifest.datasets.map((d) => [d.name, d.technology, d.use])).toEqual([
+        ['inventory', null, 'inventory'],
+        ['inventory-tonnes', null, 'inventory'],
+        ['survey', 'aerial-lidar', 'measurements'],
+        ['monitor', 'continuous-point-sensors', 'measurements'],
+        ['satellite', 'satellite-point-source', 'screening'],
+        ['ogi', 'handheld-ogi', 'measurements'],
+        ['operations', null, 'operations'],
+        ['walk', 'aerial-lidar', 'unused'],
+      ]);
+      const zipOf = (r: MethaneExportResult) => readZip(r.bytes as Uint8Array);
+      const lines = (r: MethaneExportResult) =>
+        readPdf(zipOf(r).read('reconciliation.pdf')).pages.map((p) =>
+          p.texts.map((t) => ({ ...t, text: t.text.replace(time, '<time>') })),
+        );
+      expect(lines(x)).toEqual(lines(y));
+      const readme = (r: MethaneExportResult) =>
+        zipOf(r)
+          .readText('README.txt')
+          .replace(time, '<time>')
+          .replace(/^ {2}(reconciliation\.pdf|audit\.jsonl) .*$/gm, '  $1');
+      expect(readme(x)).toBe(readme(y));
+      // Characters the report's fonts lack are shown as ?, and it says where the exact text is.
+      expect(
+        lines(x)
+          .flat()
+          .map((t) => t.text),
+      ).toContain('?nit 7');
+      // Recorded alike, as an export of no dataset.
+      const clocklessRecord = (r: ExportRecord) => ({ ...r, packageSha256: '', createdAt: '' });
+      await both('the export entry', async (e) =>
+        (await e.listAudit({ limit: 1, order: 'desc' })).items.map((entry) => {
+          const { record } = entry.payload as unknown as { record: ExportRecord };
+          return { ...content(entry), payload: { record: clocklessRecord(record) } };
+        }),
+      );
+      await both('the export record', async (e) => (await e.getProject()).exports.map(clocklessRecord));
       expect(adjusted.sites.map((s) => ({ ...s, adjusted: null }))).toEqual(r.sites);
       expect(adjusted.totals).toEqual(r.totals);
       expect(adjusted.sites.filter((s) => s.adjusted !== null).map((s) => [s.site, s.adjusted?.adjustment])).toEqual([
@@ -8440,6 +8512,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
         reconcile: (e) => e.reconcile(),
         attribute: (e) => e.attribute(),
         exportData: (e) => e.exportData({ datasetId: 'd1', profile: 'csv' }),
+        exportMethane: (e) => e.exportMethane({ output: 'reconciliation-report' }),
         applyRecipe: (e) => e.applyRecipe('d1', file, 'Not a recipe.'),
         recoverProject: (e) => e.recoverProject(),
       };

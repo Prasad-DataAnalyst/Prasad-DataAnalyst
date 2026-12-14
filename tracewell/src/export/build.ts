@@ -44,6 +44,7 @@ import {
   type ExportLimits,
   type ExportPlan,
 } from './plan';
+import { safeBase } from './names';
 import { headerFor } from './profiles';
 import { readBack, type ShapefileParts } from './readback';
 import { issuesCsv, renderReadme } from './readme';
@@ -116,19 +117,6 @@ const encoder = new TextEncoder();
 
 function cancelled(): EngineError {
   return new EngineError('CANCELLED', tx`The export was cancelled.`, tx`Start the export again when you are ready.`);
-}
-
-// Characters file systems refuse, plus control characters.
-// eslint-disable-next-line no-control-regex
-const UNSAFE_NAME = /[<>:"/\\|?*\u0000-\u001f]/g;
-
-function safeBase(name: string): string {
-  const cleaned = name
-    .replace(UNSAFE_NAME, '_')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/^\.+|\.+$/g, '');
-  return cleaned === '' ? 'export' : cleaned.slice(0, 80);
 }
 
 function openIssues(issues: Issue[]): ExportManifest['openIssues'] {

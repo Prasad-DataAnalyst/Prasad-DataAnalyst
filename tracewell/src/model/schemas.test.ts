@@ -19,6 +19,7 @@ const FIXTURE_STEMS: Record<SchemaName, string> = {
   decision: 'decision',
   projectManifest: 'project-manifest',
   exportManifest: 'export-manifest',
+  methaneExportManifest: 'methane-export-manifest',
   unitRegistry: 'unit-registry',
   mappingTemplate: 'mapping-template',
   recipe: 'recipe',

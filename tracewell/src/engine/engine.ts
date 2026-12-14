@@ -6,7 +6,15 @@
  */
 import { AuditLog } from '@tw/audit';
 import { PROTOCOL_VERSION, type EngineEvent, type EngineImpl, type EngineInfo } from '@tw/engine-api';
-import { buildExport, EXPORT_PROFILES, planExport, profileStatuses, type ExportInput } from '@tw/export';
+import {
+  buildExport,
+  buildMethaneExport,
+  EXPORT_PROFILES,
+  planExport,
+  profileStatuses,
+  type ExportInput,
+  type MethaneExportInput,
+} from '@tw/export';
 import { applyTemplate, creditTemplate, importSource, matchTemplate, previewSource, templateColumns } from '@tw/ingest';
 import { blobSource, bytesSource, sha256Hex } from '@tw/io';
 import {
@@ -55,6 +63,10 @@ import {
   type ExportRecord,
   type ExportRequest,
   type ExportResult,
+  type MethaneExportDataset,
+  type MethaneExportRequest,
+  type MethaneExportResult,
+  type MethaneOutputId,
   type FileInput,
   type FileTarget,
   type FormatOptions,
@@ -164,6 +176,8 @@ const DEFAULT_MEMORY_BUDGET = 1_500_000_000;
 const DEFAULT_PROGRESS_INTERVAL_MS = 100;
 /** A reconciliation lets a cancel through after every this many sites. */
 const RECONCILE_YIELD = 8;
+/** The outputs of the methane reconciliation an export makes (SAD decision D-40). */
+const METHANE_OUTPUTS: readonly unknown[] = ['reconciliation-report'] satisfies MethaneOutputId[];
 const FORMATS: SourceFormat[] = [
   'csv',
   'tsv',
@@ -1354,6 +1368,106 @@ export class LocalEngine implements EngineImpl {
           this.log(
             'error',
             `The export of ${current.dataset.schema.name} failed read-back (TW-EXP-001): ${failed.join('; ')}`,
+          );
+        }
+        return result;
+      }),
+    );
+  }
+
+  /**
+   * Exports an output of the project's methane reconciliation (FR-MET-12, SAD decision D-40): the
+   * reconciliation is worked out again, then written, read back, packaged and verified as a
+   * dataset's export is, and recorded as an export that names no dataset. Analysts only.
+   * Result: MethaneExportResult. Protocol 0.36.
+   */
+  async exportMethane(req: MethaneExportRequest): Promise<JobHandle> {
+    this.notWhilePaused();
+    this.allow('export');
+    const state = this.writable();
+    if (!METHANE_OUTPUTS.includes(req?.output)) {
+      throw invalid(
+        tx`The methane output ${String(req?.output)} does not exist.`,
+        tx`Choose the reconciliation report.`,
+      );
+    }
+    if (state.reconciliation === null) throw noSettingsError();
+    this.requireTarget(req.target);
+    return this.jobs.start('export', (ctx) =>
+      this.exclusive(async () => {
+        const state = this.writable();
+        // In the order the native engine draws them, so seeded runs give the same IDs and times.
+        const exportId = this.o.ids.newExportId();
+        const at = this.o.clock.now().toISOString();
+        ctx.progress({ ...phaseFields(tx`Reconciling`), done: 0, total: 5, unit: 'items' });
+        await ctx.pausePoint();
+        const reconciliation = await reconcile(state, async (done) => {
+          // A pause point lets a cancel through, at the cost of a task: every few sites.
+          if (done % RECONCILE_YIELD === 0) await ctx.pausePoint();
+          else ctx.checkCancelled();
+        });
+        const input: MethaneExportInput = {
+          exportId,
+          baseName: req.baseName?.trim() || state.name,
+          output: req.output,
+          at,
+          appVersion: this.o.appVersion,
+          owner: this.o.owner,
+          project: { id: state.id, name: state.name },
+          reconciliation,
+          investigations: state.investigations.map((i) => ({ ...i })),
+          datasets: reconciliation.datasets.map((d): MethaneExportDataset => {
+            const ds = state.datasets.get(d.datasetId);
+            const original = ds === undefined ? undefined : state.originals.get(ds.fileId);
+            return {
+              id: d.datasetId,
+              name: d.name,
+              kind: d.kind,
+              technology: ds?.methaneRole?.technology ?? null,
+              use: d.use,
+              rows: d.rows,
+              counted: d.counted,
+              source: original === undefined ? null : { ...original.info },
+            };
+          }),
+          technologies: structuredClone(state.technologies),
+          library: { version: TECHNOLOGY_LIBRARY.version, sha256: TECHNOLOGY_LIBRARY.sha256 },
+          audit: state.log.entries(),
+          auditHead: state.log.head,
+        };
+        const result: MethaneExportResult = await buildMethaneExport(input, {
+          signal: ctx.signal,
+          onProgress: (p) => ctx.progress(p),
+          pausePoint: () => ctx.pausePoint(),
+        });
+        ctx.checkCancelled();
+        if (result.ok && result.packageSha256 !== null) {
+          const record: ExportRecord = {
+            exportId: result.exportId,
+            profile: req.output,
+            packageName: result.packageName,
+            packageSha256: result.packageSha256,
+            createdAt: at,
+            ok: true,
+          };
+          await this.commit(state, {
+            action: 'export.create',
+            target: {},
+            new: { packageName: result.packageName },
+            payload: asJson({ record }),
+          });
+          if (req.target?.kind === 'path' && result.bytes !== undefined) {
+            await this.fs().writeFile(req.target.path, result.bytes);
+            delete result.bytes;
+            result.path = req.target.path;
+          }
+          this.changed(['project', 'exports', 'audit']);
+          this.log('info', `Exported the methane reconciliation as ${result.packageName}.`);
+        } else {
+          const failed = result.validation.checks.filter((c) => !c.ok).map((c) => `${c.id}: ${c.detail}`);
+          this.log(
+            'error',
+            `The export of the methane reconciliation failed read-back (TW-EXP-001): ${failed.join('; ')}`,
           );
         }
         return result;

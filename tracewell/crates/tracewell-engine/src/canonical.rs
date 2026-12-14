@@ -67,6 +67,76 @@ fn scientific(x: f64) -> String {
     format!("{sign}{body}")
 }
 
+/// Adds one to a string of decimal digits, which may grow by a digit (decimal.ts increment).
+fn increment(digits: &str) -> String {
+    let mut out: Vec<u8> = digits.bytes().collect();
+    for i in (0..out.len()).rev() {
+        if out[i] != b'9' {
+            out[i] += 1;
+            return String::from_utf8(out).expect("decimal digits");
+        }
+        out[i] = b'0';
+    }
+    format!("1{}", String::from_utf8(out).expect("decimal digits"))
+}
+
+/// `x` with `places` digits after the point, rounded half away from zero as its shortest decimal
+/// form reads (decimalText, SAD decision D-40): 1.2345 is 1.235 to three places, though the double
+/// nearest it lies below. Both engines write the shortest form alike, so they round alike. A value
+/// that rounds to zero is written without a sign.
+pub fn decimal_text(x: f64, places: usize) -> String {
+    assert!(x.is_finite(), "decimal_text: a number that is not finite");
+    let text = canonical_number(x.abs());
+    let (mantissa, exponent) = match text.split_once('e') {
+        Some((m, e)) => (m, e.parse::<i64>().expect("exponent")),
+        None => (text.as_str(), 0),
+    };
+    let point = mantissa.find('.');
+    let mut digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    // The value is 0.<digits> times ten to the power `whole`: `whole` digits lie before the point.
+    let mut whole = point.unwrap_or(mantissa.len()) as i64 + exponent;
+    while digits.len() > 1 && digits.starts_with('0') {
+        digits.remove(0);
+        whole -= 1;
+    }
+    let kept = whole + places as i64;
+    if kept < 0 {
+        digits.clear();
+    } else if kept as usize >= digits.len() {
+        while digits.len() < kept as usize {
+            digits.push('0');
+        }
+    } else {
+        let up = digits.as_bytes()[kept as usize] >= b'5';
+        digits.truncate(kept as usize);
+        if up {
+            let next = increment(&digits);
+            if next.len() > digits.len() {
+                whole += 1;
+            }
+            digits = next;
+        }
+    }
+    let zero = digits.bytes().all(|b| b == b'0');
+    let (integer, fraction) = if zero {
+        ("0".to_string(), "0".repeat(places))
+    } else if whole > 0 {
+        let w = whole as usize;
+        (digits[..w].to_string(), digits[w..].to_string())
+    } else {
+        (
+            "0".to_string(),
+            format!("{}{digits}", "0".repeat((-whole) as usize)),
+        )
+    };
+    let sign = if x < 0.0 && !zero { "-" } else { "" };
+    if places > 0 {
+        format!("{sign}{integer}.{fraction}")
+    } else {
+        format!("{sign}{integer}")
+    }
+}
+
 /// A JSON string literal exactly as JavaScript's JSON.stringify writes it.
 pub fn json_string(s: &str, out: &mut String) {
     out.push('"');
@@ -262,6 +332,44 @@ pub fn in_order(v: Value, order: &[&str]) -> Value {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn decimal_text_rounds_the_shortest_form_as_decimal_ts_does() {
+        // The cases of decimal.test.ts, so both engines are held to the same text.
+        let cases: [(f64, usize, &str); 29] = [
+            (0.0, 3, "0.000"),
+            (-0.0, 3, "0.000"),
+            (1.0, 3, "1.000"),
+            (1.2345, 3, "1.235"),
+            (1.2344, 3, "1.234"),
+            (0.0005, 3, "0.001"),
+            (0.00049, 3, "0.000"),
+            (-0.0004, 3, "0.000"),
+            (-0.0005, 3, "-0.001"),
+            (999.9995, 3, "1000.000"),
+            (9.9995, 3, "10.000"),
+            (1e-7, 3, "0.000"),
+            (5e-7, 6, "0.000001"),
+            (4.9e-7, 6, "0.000000"),
+            (1.5e21, 3, "1500000000000000000000.000"),
+            (123456.789, 0, "123457"),
+            (0.5, 0, "1"),
+            (0.4, 0, "0"),
+            (-2.5, 0, "-3"),
+            (12.3, 3, "12.300"),
+            (0.1 + 0.2, 3, "0.300"),
+            (8760.0, 1, "8760.0"),
+            (-1234.5678, 2, "-1234.57"),
+            (0.095, 2, "0.10"),
+            (2.675, 2, "2.68"),
+            (1.0005, 3, "1.001"),
+            (9.995, 2, "10.00"),
+            (0.000123456, 5, "0.00012"),
+            (0.000125, 5, "0.00013"),
+        ];
+        for (x, places, text) in cases {
+            assert_eq!(decimal_text(x, places), text, "{x} to {places} places");
+        }
+    }
 
     #[test]
     fn the_fixed_notation_fast_path_agrees_with_the_general_form() {

@@ -7431,6 +7431,213 @@ pub fn export_data(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
     Ok(json!({ "jobId": job, "kind": "export" }))
 }
 
+/// Exports the project's methane reconciliation as a validated package (exportMethane, FR-MET-12,
+/// SAD decision D-40): an Analyst's export, worked out again from the rows when it is made. The
+/// rows are read while the job holds the engine; the draws and the package are made without it, so
+/// a cancel or a pause gets through. Result: MethaneExportResult. Protocol 0.36.
+pub fn export_methane(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
+    let mut engine = shared
+        .engine
+        .lock()
+        .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
+    engine.allow("export")?;
+    let project_id = engine.writable()?.id.clone();
+    let output = req["output"].as_str().unwrap_or_default().to_string();
+    if !crate::methane_export::METHANE_OUTPUTS.contains(&output.as_str()) {
+        // As JavaScript's String() writes the member the request gave.
+        let shown = match req.get("output") {
+            None => "undefined".to_string(),
+            Some(Value::String(s)) => s.clone(),
+            Some(v) => crate::canonical::stringify(v),
+        };
+        return Err(EngineError::invalid(
+            tx!("The methane output {} does not exist.", shown),
+            tx!("Choose the reconciliation report."),
+        ));
+    }
+    if engine.project()?.reconciliation.is_null() {
+        return Err(crate::reconcile::no_settings());
+    }
+    let target = target_path(&req["target"])?;
+    let base_name = req["baseName"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    // In the order the TypeScript engine draws them, so seeded runs give the same IDs and times.
+    let export_id = engine.ids.new_export_id();
+    let at = engine.clock.now_iso();
+    let app_version = engine.version.clone();
+    let owner = engine.owner.clone();
+    let workdir = engine.workdir.join(&project_id);
+    let (job, cancel) = engine.start_job("export");
+    let pause = engine.pause_of(&job);
+    drop(engine);
+
+    let shared = shared.clone();
+    let job_id = job.clone();
+    std::thread::spawn(move || {
+        let progress_shared = shared.clone();
+        let progress_job = job_id.clone();
+        let progress_cancel = cancel.clone();
+        let progress_pause = pause.clone();
+        let mut progress = move |phase: &Text, done: u64| {
+            if !pause_point(
+                &progress_shared,
+                &progress_job,
+                &progress_pause,
+                &progress_cancel,
+            ) {
+                return;
+            }
+            let p = job_progress(phase, done, Some(5), "items");
+            if let Ok(mut e) = progress_shared.engine.lock() {
+                e.jobs.insert(
+                    progress_job.clone(),
+                    json!({ "state": "running", "progress": p }),
+                );
+            }
+            progress_shared
+                .event(json!({ "type": "job.progress", "jobId": progress_job, "progress": p }));
+        };
+        let closed = || {
+            EngineError::new(
+                "CANCELLED",
+                tx!("The project was closed before the export finished."),
+                tx!("Export again from the open project."),
+            )
+        };
+        let mut target_written = false;
+        let outcome = (|| -> Result<Value> {
+            progress(&tx!("Reconciling"), 0);
+            // What the export describes, read with the rows, under one hold of the engine.
+            let (gathered, mut input, roles) = {
+                let engine = shared
+                    .engine
+                    .lock()
+                    .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
+                if engine.project.as_ref().map(|p| p.id.as_str()) != Some(project_id.as_str()) {
+                    return Err(closed());
+                }
+                let gathered = crate::reconcile::gather(&engine, &cancel)?;
+                let p = engine.project()?;
+                // Each dataset's technology and source file, which the manifest names.
+                let roles: HashMap<String, (Value, Value)> = p
+                    .datasets
+                    .iter()
+                    .map(|ds| {
+                        let technology = ds
+                            .methane_role
+                            .as_ref()
+                            .and_then(|r| r["technology"].as_str())
+                            .map_or(Value::Null, |t| json!(t));
+                        let source = p
+                            .originals
+                            .iter()
+                            .find(|o| o["fileId"] == ds.spec["fileId"])
+                            .cloned()
+                            .unwrap_or(Value::Null);
+                        (ds.id.clone(), (technology, source))
+                    })
+                    .collect();
+                let (seq, hash) = p.log.head();
+                let library = crate::methane::library();
+                let input = crate::methane_export::MethaneInput {
+                    export_id: export_id.clone(),
+                    base_name: base_name.clone().unwrap_or_else(|| p.name.clone()),
+                    output: output.clone(),
+                    at: at.clone(),
+                    app_version: app_version.clone(),
+                    owner: owner.clone(),
+                    project: json!({ "id": p.id, "name": p.name }),
+                    reconciliation: Value::Null,
+                    investigations: p.investigations.clone(),
+                    datasets: Vec::new(),
+                    technologies: p.technologies.clone(),
+                    library: json!({ "version": library.version, "sha256": library.sha256 }),
+                    audit: p.log.entries().to_vec(),
+                    audit_head: json!({ "seq": seq, "hash": hash }),
+                    workdir: workdir.clone(),
+                    target: target.clone(),
+                };
+                (gathered, input, roles)
+            };
+            let site_shared = shared.clone();
+            let site_job = job_id.clone();
+            let site_cancel = cancel.clone();
+            let mut at_site = |_: usize, _: usize| {
+                pause_point(&site_shared, &site_job, &pause, &site_cancel);
+            };
+            let reconciliation = crate::reconcile::run(gathered, &cancel, &mut at_site)?;
+            input.datasets = reconciliation["datasets"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|d| {
+                    let (technology, source) = roles
+                        .get(d["datasetId"].as_str().unwrap_or_default())
+                        .cloned()
+                        .unwrap_or((Value::Null, Value::Null));
+                    json!({
+                        "id": d["datasetId"],
+                        "name": d["name"],
+                        "kind": d["kind"],
+                        "technology": technology,
+                        "use": d["use"],
+                        "rows": d["rows"],
+                        "counted": d["counted"],
+                        "source": source,
+                    })
+                })
+                .collect();
+            input.reconciliation = reconciliation;
+            target_written = input.target.is_some();
+            let out = crate::methane_export::build(&input, &cancel, &mut progress)?;
+            if cancel.load(Ordering::Relaxed) {
+                return Err(crate::export::cancelled());
+            }
+            let mut engine = shared
+                .engine
+                .lock()
+                .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
+            if let Some(record) = out.record {
+                if engine.project.as_ref().map(|p| p.id.as_str()) != Some(project_id.as_str()) {
+                    return Err(closed());
+                }
+                let mut entry = draft("export.create", json!({}));
+                entry.insert(
+                    "new".into(),
+                    json!({ "packageName": out.result["packageName"] }),
+                );
+                entry.insert("payload".into(), json!({ "record": record }));
+                // The project lists the record as the log holds it.
+                let record = engine.append(entry, None)?["payload"]["record"].clone();
+                if let Some(p) = engine.project.as_mut() {
+                    p.exports.push(record);
+                }
+            }
+            if let Some(bytes) = out.bytes {
+                engine.job_bytes.insert(job_id.clone(), bytes);
+            }
+            Ok(out.result)
+        })();
+        if outcome.is_err()
+            && target_written
+            && let Some(t) = &target
+        {
+            let _ = std::fs::remove_file(t);
+        }
+        finish_job(
+            &shared,
+            &job_id,
+            outcome,
+            &["project", "exports", "audit"],
+            "",
+        );
+    });
+    Ok(json!({ "jobId": job, "kind": "export" }))
+}
+
 /// The rule packs the project's check runs used, in the order they were first used.
 fn rule_packs_of(log: &AuditLog) -> Vec<Value> {
     let mut packs: Vec<Value> = Vec::new();

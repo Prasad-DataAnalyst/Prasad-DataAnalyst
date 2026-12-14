@@ -7,6 +7,8 @@ import type { EngineText } from './errors';
 import type { FileTarget } from './formats';
 import type { AuditSeq, ColumnId, DatasetId, FileId, IsoUtc, ProjectId, Sha256Hex } from './ids';
 import type { Conventions } from './conventions';
+import type { MethaneRoleKind } from './methane';
+import type { ReconciliationDataset, ReconciliationSettings } from './reconciliation';
 import type { SignOff } from './review';
 import type { RulePackRef } from './rules';
 import type { Step } from './steps';
@@ -164,12 +166,103 @@ export interface ExportResult {
   validation: ValidationReport;
 }
 
+/**
+ * An export as the project lists it: a dataset's, or one of the outputs of the project's methane
+ * reconciliation, which names no dataset (protocol 0.36).
+ */
 export interface ExportRecord {
   exportId: string;
-  profile: ExportProfileId;
-  datasetId: DatasetId;
+  profile: ExportProfileId | MethaneOutputId;
+  /** The dataset exported; absent for an output of the methane reconciliation. */
+  datasetId?: DatasetId;
   packageName: string;
   packageSha256: Sha256Hex;
   createdAt: IsoUtc;
   ok: boolean;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Methane outputs (FR-MET-12, SAD decision D-40)
+
+/**
+ * The outputs of the project's methane reconciliation, each delivered as a package that is read
+ * back and verified before it is offered, as a dataset's export is. Protocol 0.36: the
+ * reconciliation report.
+ */
+export type MethaneOutputId = 'reconciliation-report';
+
+export interface MethaneExportRequest {
+  output: MethaneOutputId;
+  /** The package's name, before its export ID; the project's name when left out. */
+  baseName?: string;
+  target?: FileTarget;
+}
+
+/** A dataset the reconciliation read, as a methane export records it. */
+export interface MethaneExportDataset {
+  id: DatasetId;
+  name: string;
+  kind: MethaneRoleKind;
+  /** The technology its measurements were made with; null for the other roles. */
+  technology: string | null;
+  use: ReconciliationDataset['use'];
+  /** The rows of its working stage, and those the reconciliation counted. */
+  rows: number;
+  counted: number;
+  /** The file it was imported from, whose SHA-256 is its file ID; null when the project does not hold it. */
+  source: OriginalFileInfo | null;
+}
+
+export interface MethaneExportManifest {
+  format: 'tracewell-methane-export';
+  formatVersion: '0.1';
+  exportId: string;
+  createdAt: IsoUtc;
+  appVersion: string;
+  owner: string;
+  output: MethaneOutputId;
+  project: { id: ProjectId; name: string };
+  /** The reconciliation the package holds, worked out again when the export was made. */
+  reconciliation: {
+    settings: ReconciliationSettings;
+    periodHours: number;
+    draws: number;
+    sites: number;
+    /** The sites whose inventory was compared with their measurements. */
+    compared: number;
+    investigations: number;
+    /** The SHA-256 of the reconciliation's canonical JSON (SAD section 9.4), the same in either engine. */
+    sha256: Sha256Hex;
+  };
+  /** The datasets it read, in the project's order. */
+  datasets: MethaneExportDataset[];
+  /**
+   * The technologies it used: the built-in library the project started from, by version and the
+   * SHA-256 of its file, and the SHA-256 of the canonical JSON of the project's technologies.
+   */
+  technologies: { library: { version: string; sha256: Sha256Hex }; count: number; sha256: Sha256Hex };
+  /** The rule-packs whose coverage rules were checked. */
+  rulePacks: RulePackRef[];
+  /**
+   * What the package's reader should know of: the coverage rules' findings, the datasets the
+   * reconciliation could not use, and the sites that call for an investigation and have none.
+   */
+  openWarnings: { findings: number; datasets: number; sites: number };
+  files: { path: string; size: number; sha256: Sha256Hex; role: 'report' | 'readme' | 'audit' }[];
+  validation: ValidationReport;
+  auditHead: { seq: AuditSeq; hash: Sha256Hex };
+}
+
+export interface MethaneExportResult {
+  exportId: string;
+  ok: boolean;
+  packageName: string;
+  /** null when validation failed and no package is offered. */
+  packageSha256: Sha256Hex | null;
+  size: number;
+  bytes?: Uint8Array;
+  /** Where the package was written, when the request named a file or it was too large to hand back. */
+  path?: string;
+  manifest: MethaneExportManifest;
+  validation: ValidationReport;
 }

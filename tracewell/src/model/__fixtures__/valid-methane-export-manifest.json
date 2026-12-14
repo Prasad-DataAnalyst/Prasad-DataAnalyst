@@ -1,0 +1,209 @@
+[
+  {
+    "format": "tracewell-methane-export",
+    "formatVersion": "0.1",
+    "exportId": "e_4f2a9c10",
+    "createdAt": "2026-12-01T09:30:00.000Z",
+    "appVersion": "0.1.0",
+    "owner": "Prasad",
+    "output": "reconciliation-report",
+    "project": {
+      "id": "p_0123456789abcdef",
+      "name": "Permian methane"
+    },
+    "reconciliation": {
+      "settings": {
+        "from": "2026-01-01",
+        "to": "2026-12-31",
+        "inventoryUncertainty": 30,
+        "iterations": 2000,
+        "seed": 7
+      },
+      "periodHours": 8760,
+      "draws": 26000,
+      "sites": 4,
+      "compared": 2,
+      "investigations": 1,
+      "sha256": "5d2a4a2f1f9b0c3e8e7a6d5c4b3a29180f7e6d5c4b3a2918f0e1d2c3b4a59687"
+    },
+    "datasets": [
+      {
+        "id": "d1",
+        "name": "inventory",
+        "kind": "inventory",
+        "technology": null,
+        "use": "inventory",
+        "rows": 12,
+        "counted": 10,
+        "source": {
+          "fileId": "97b6be72e491a3472daf248fbd71035de929518372905aa9619add9a49145451",
+          "name": "inventory.csv",
+          "size": 412,
+          "mediaType": "text/csv",
+          "addedSeq": 2
+        }
+      },
+      {
+        "id": "d2",
+        "name": "survey",
+        "kind": "measurements",
+        "technology": "aerial-lidar",
+        "use": "measurements",
+        "rows": 13,
+        "counted": 9,
+        "source": null
+      }
+    ],
+    "technologies": {
+      "library": {
+        "version": "2026.1",
+        "sha256": "1f3870be274f6c49b3e31a0c6728957f0f6b5a6c7d8e9f00112233445566778a"
+      },
+      "count": 9,
+      "sha256": "2b1d8e0f3a4c5b6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f"
+    },
+    "rulePacks": [
+      {
+        "id": "tracewell.ogmp",
+        "version": "0.1.0",
+        "sha256": "880d43b08d7cbaaf6dd27060d6f61b62fffac655f62f1860d1dd65958d333803"
+      }
+    ],
+    "openWarnings": {
+      "findings": 2,
+      "datasets": 0,
+      "sites": 1
+    },
+    "files": [
+      {
+        "path": "reconciliation.pdf",
+        "size": 10240,
+        "sha256": "aa3c1f0e9d8b7a6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c",
+        "role": "report"
+      },
+      {
+        "path": "README.txt",
+        "size": 2048,
+        "sha256": "bb3c1f0e9d8b7a6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c",
+        "role": "readme"
+      },
+      {
+        "path": "audit.jsonl",
+        "size": 4096,
+        "sha256": "cc3c1f0e9d8b7a6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c",
+        "role": "audit"
+      }
+    ],
+    "validation": {
+      "ok": true,
+      "checks": [
+        {
+          "id": "RB-OPEN",
+          "ok": true,
+          "detail": "The file opens as a PDF 1.7 document of 3 pages.",
+          "file": "reconciliation.pdf"
+        },
+        {
+          "id": "RB-PDF-STRUCTURE",
+          "ok": true,
+          "detail": "3 A4 pages in the standard fonts.",
+          "file": "reconciliation.pdf"
+        },
+        {
+          "id": "RB-PDF-TEXT",
+          "ok": true,
+          "detail": "All 120 lines read back as laid out.",
+          "file": "reconciliation.pdf"
+        },
+        {
+          "id": "RB-PDF-CONTENT",
+          "ok": true,
+          "detail": "The report names all 4 checksums.",
+          "file": "reconciliation.pdf"
+        }
+      ]
+    },
+    "auditHead": {
+      "seq": 14,
+      "hash": "dd3c1f0e9d8b7a6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c"
+    }
+  },
+  {
+    "format": "tracewell-methane-export",
+    "formatVersion": "0.1",
+    "exportId": "e_4f2a9c10",
+    "createdAt": "2026-12-01T09:30:00.000Z",
+    "appVersion": "0.1.0",
+    "owner": "Prasad",
+    "output": "reconciliation-report",
+    "project": {
+      "id": "p_0123456789abcdef",
+      "name": "Permian methane"
+    },
+    "reconciliation": {
+      "settings": {
+        "from": "2026-01-01",
+        "to": "2026-12-31",
+        "inventoryUncertainty": 30,
+        "iterations": 2000,
+        "seed": 7
+      },
+      "periodHours": 8760,
+      "draws": 0,
+      "sites": 0,
+      "compared": 0,
+      "investigations": 0,
+      "sha256": "5d2a4a2f1f9b0c3e8e7a6d5c4b3a29180f7e6d5c4b3a2918f0e1d2c3b4a59687"
+    },
+    "datasets": [],
+    "technologies": {
+      "library": {
+        "version": "2026.1",
+        "sha256": "1f3870be274f6c49b3e31a0c6728957f0f6b5a6c7d8e9f00112233445566778a"
+      },
+      "count": 9,
+      "sha256": "2b1d8e0f3a4c5b6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f"
+    },
+    "rulePacks": [],
+    "openWarnings": {
+      "findings": 0,
+      "datasets": 0,
+      "sites": 0
+    },
+    "files": [
+      {
+        "path": "reconciliation.pdf",
+        "size": 10240,
+        "sha256": "aa3c1f0e9d8b7a6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c",
+        "role": "report"
+      },
+      {
+        "path": "README.txt",
+        "size": 2048,
+        "sha256": "bb3c1f0e9d8b7a6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c",
+        "role": "readme"
+      },
+      {
+        "path": "audit.jsonl",
+        "size": 4096,
+        "sha256": "cc3c1f0e9d8b7a6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c",
+        "role": "audit"
+      }
+    ],
+    "validation": {
+      "ok": false,
+      "checks": [
+        {
+          "id": "RB-PDF-TEXT",
+          "ok": false,
+          "detail": "A line differs from the layout.",
+          "file": "reconciliation.pdf"
+        }
+      ]
+    },
+    "auditHead": {
+      "seq": 14,
+      "hash": "dd3c1f0e9d8b7a6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c"
+    }
+  }
+]

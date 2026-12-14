@@ -23,6 +23,7 @@ import {
   type ExportProfileId,
   type ExportProfileStatus,
   type ExportRequest,
+  type MethaneExportRequest,
   type FileInput,
   type FileTarget,
   type FormatOptions,
@@ -230,6 +231,10 @@ export class EngineClient implements EngineApi {
 
   exportData(req: ExportRequest): Promise<JobHandle> {
     return this.invoke('exportData', req);
+  }
+
+  exportMethane(req: MethaneExportRequest): Promise<JobHandle> {
+    return this.invoke('exportMethane', req);
   }
 
   cancelJob(jobId: JobId): Promise<void> {

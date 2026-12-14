@@ -13,3 +13,7 @@ export { expectedShape } from './shape';
 export type { GeoJsonReadOptions } from './readback';
 export { readBack } from './readback';
 export { issuesCsv, renderReadme } from './readme';
+export type { MethaneExportInput } from './methane-report';
+export { buildMethaneExport, METHANE_REPORT_FILE, renderMethaneReadme } from './methane';
+export { methaneDecisions, methaneReportDoc, methaneFacts } from './methane-report';
+export { decimalText } from './decimal';

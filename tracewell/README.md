@@ -198,6 +198,16 @@ measured by a technology sensitive enough to test its inventory, and whether a s
 screening alone. An installed rule-pack can add coverage rules of its own, asking for a larger share
 or more visits. A finding about a site shows that site's rows.
 
+Export report, on the Reconciliation tab, delivers the reconciliation as a PDF report in a validated
+package (SAD decision D-40). The export reconciles the project again from its rows, so the report
+says what the project gives when it is made. The report gives the totals and each site with their
+95% ranges, the investigations and the sites still to investigate, the coverage findings, the
+datasets with the rows left out and why, the technologies and the decisions behind the result. The
+package adds a README that lists the open warnings, a manifest with the SHA-256 of the
+reconciliation, the source files and the technologies, the audit log and a checksum of each file.
+As with every export, the report is read back line by line and the package is opened again and
+checked before it is offered. Only an Analyst may export.
+
 Methane › Attribution settings… records how measurements that name no site, such as plumes an
 aircraft or a satellite detected, are to be attributed to the equipment near them (SAD decision
 D-38): the radius within which a site, asset or source is a candidate, the near distance within

@@ -5,7 +5,7 @@
  */
 import { useState } from 'react';
 import type { EngineClient } from '@tw/engine-api';
-import type { DatasetId, ExportProfileId, ExportProfileStatus, ExportResult } from '@tw/model';
+import type { DatasetId, ExportProfileId, ExportProfileStatus, ExportResult, ValidationCheck } from '@tw/model';
 import { engineText, msg, useJob, useT, useWorkbench, type CentreViewProps, type Translate } from '@tw/ui-shell';
 import { ErrorNote, Progress, downloadBytes, formatBytes } from './common';
 import { attempt, datasetFor, useEngineQuery, useProject } from './hooks';
@@ -22,6 +22,9 @@ const CHECK_LABELS: Record<string, string> = {
   'RB-XLSX-STRUCTURE': msg('Workbook structure (sheets, frozen header, filter)'),
   'RB-GEOJSON-STRUCTURE': msg('Valid GeoJSON in WGS84'),
   'RB-PARQUET-TYPES': msg('Parquet column types are right (numbers, dates, timestamps)'),
+  'RB-PDF-STRUCTURE': msg('A4 pages in the standard fonts, with the document properties'),
+  'RB-PDF-TEXT': msg('Every line reads back as laid out'),
+  'RB-PDF-CONTENT': msg('The report names every checksum'),
   'RB-PKG-CHECKSUMS': msg('Package checksums verify'),
   'RB-PKG-CONTENTS': msg('Package contents complete'),
 };
@@ -199,6 +202,32 @@ function ExportCard(p: {
   );
 }
 
+/** The read-back checks of a package, each passed or failed, with what it found. */
+export function ReadBackChecks(p: { checks: readonly ValidationCheck[] }): React.JSX.Element {
+  const t = useT();
+  return (
+    <ul className="tw-checklist" data-testid={TID.validation} aria-label={t('Read-back checks')}>
+      {p.checks.map((c, i) => (
+        <li
+          key={`${c.id}-${c.file ?? ''}-${i}`}
+          className={c.ok ? 'tw-check-ok' : 'tw-check-fail'}
+          data-testid={TID.validationCheck(c.id)}
+          data-ok={c.ok}
+        >
+          <span className="tw-check-icon" aria-hidden="true">
+            {c.ok ? '✓' : '✗'}
+          </span>
+          <span>
+            <strong>{checkLabel(c.id, t)}</strong> <span className="tw-mono tw-muted">{c.id}</span>
+            {c.file !== undefined && <span className="tw-muted"> · {c.file}</span>}
+            <div className="tw-muted">{c.detail}</div>
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function ExportOutcome(p: { result: ExportResult }): React.JSX.Element {
   const t = useT();
   const r = p.result;
@@ -208,25 +237,7 @@ function ExportOutcome(p: { result: ExportResult }): React.JSX.Element {
       <div className={`tw-outcome-head ${r.ok ? 'tw-ok' : 'tw-fail'}`} role="status">
         {r.ok ? t('✓ Validated') : t('✗ Validation failed (TW-EXP-001): no package is offered')}
       </div>
-      <ul className="tw-checklist" data-testid={TID.validation} aria-label={t('Read-back checks')}>
-        {r.validation.checks.map((c, i) => (
-          <li
-            key={`${c.id}-${c.file ?? ''}-${i}`}
-            className={c.ok ? 'tw-check-ok' : 'tw-check-fail'}
-            data-testid={TID.validationCheck(c.id)}
-            data-ok={c.ok}
-          >
-            <span className="tw-check-icon" aria-hidden="true">
-              {c.ok ? '✓' : '✗'}
-            </span>
-            <span>
-              <strong>{checkLabel(c.id, t)}</strong> <span className="tw-mono tw-muted">{c.id}</span>
-              {c.file !== undefined && <span className="tw-muted"> · {c.file}</span>}
-              <div className="tw-muted">{c.detail}</div>
-            </span>
-          </li>
-        ))}
-      </ul>
+      <ReadBackChecks checks={r.validation.checks} />
       {r.ok && (
         <>
           <dl className="tw-kv">

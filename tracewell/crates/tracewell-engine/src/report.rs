@@ -15,7 +15,12 @@ use std::path::Path;
 pub struct Report {
     pub layout: Layout,
     pub checksums: Vec<String>,
+    /// Whose checksums they are, as RB-PDF-CONTENT says when all are named (PdfReadOptions.named).
+    pub named: &'static str,
 }
+
+/// Whose checksums a dataset's report names (readback.ts DATASET_CHECKSUMS).
+pub const DATASET_CHECKSUMS: &str = "the data's, the sources', the rule packs' and the columns'";
 
 /// A whole number as JavaScript writes it: 20, not 20.0.
 fn int(v: &Value) -> String {
@@ -116,6 +121,7 @@ pub fn report_doc(input: &ExportInput, exported: &[String], view_digest: &str) -
             ),
         ],
         notes: Vec::new(),
+        exact_text: None,
         footer: format!("Tracewell export {}", input.export_id),
         sections: vec![
             Section {
@@ -303,14 +309,22 @@ pub fn report(input: &ExportInput, exported: &[String], view_digest: &str) -> Re
     Report {
         layout: crate::pdf::layout_report(&report_doc(input, exported, view_digest)),
         checksums,
+        named: DATASET_CHECKSUMS,
     }
 }
 
-/// Reads report.pdf back (readPdfFile): RB-OPEN, RB-PDF-STRUCTURE, RB-PDF-TEXT, RB-PDF-CONTENT.
+/// Reads report.pdf back from its file (readPdfFile).
 pub fn read_back(path: &Path, file: &str, report: &Report) -> Vec<Value> {
-    let read = std::fs::read(path)
-        .map_err(|e| e.to_string())
-        .and_then(|bytes| crate::pdf::read_pdf(&bytes));
+    read_back_bytes(std::fs::read(path).map_err(|e| e.to_string()), file, report)
+}
+
+/// Reads a report back (readPdfFile): RB-OPEN, RB-PDF-STRUCTURE, RB-PDF-TEXT, RB-PDF-CONTENT.
+pub fn read_back_bytes(
+    bytes: std::result::Result<Vec<u8>, String>,
+    file: &str,
+    report: &Report,
+) -> Vec<Value> {
+    let read = bytes.and_then(|bytes| crate::pdf::read_pdf(&bytes));
     let read = match read {
         Ok(r) => r,
         Err(e) => {
@@ -454,9 +468,7 @@ pub fn read_back(path: &Path, file: &str, report: &Report) -> Vec<Value> {
         "RB-PDF-CONTENT",
         missing.is_empty(),
         if missing.is_empty() {
-            format!(
-                "The report names all {n} checksums: the data's, the sources', the rule packs' and the columns'."
-            )
+            format!("The report names all {n} checksums: {}.", report.named)
         } else {
             format!(
                 "{} of the {n} checksums are missing from the report, the first {}.",

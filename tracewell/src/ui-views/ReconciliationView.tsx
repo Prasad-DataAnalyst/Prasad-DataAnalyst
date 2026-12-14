@@ -8,7 +8,8 @@
  * The sites that call for an investigation are listed with what each investigation found and the
  * site's gap after the adjustment it makes (FR-MET-09, decision D-37), which an Analyst records.
  * The coverage rules of the rule-packs, the built-in OGMP 2.0 pack's first, say where the sites fall
- * short of what they expect (FR-MET-11, decision D-39).
+ * short of what they expect (FR-MET-11, decision D-39). An Analyst exports the reconciliation report,
+ * which the engine works out again and verifies before it offers the package (FR-MET-12, D-40).
  */
 import type { EngineClient } from '@tw/engine-api';
 import type {
@@ -37,6 +38,7 @@ import { ErrorNote, SeverityBadge } from './common';
 import { attempt, useProject } from './hooks';
 import { investigationLines } from './investigations';
 import { ROLE_KIND_TEXT } from './MethaneDialogs';
+import { MethaneExportStatus, startMethaneExport, useMethaneExportRunning } from './MethaneExport';
 import { GapChart } from './ReconciliationChart';
 import { SiteRows, pickSite } from './ReconciliationSite';
 import {
@@ -98,6 +100,10 @@ export function ReconciliationView(p: CentreViewProps): React.JSX.Element {
   const running = job.state === 'running';
   const stale = mine !== null && job.result !== null && project !== null && project.auditHead.seq !== mine.seq;
   const canChange = useWorkbench((s) => s.project !== null && !s.project.readOnly && roleOf(s) === 'Analyst');
+  const keptExport = useViews((s) => s.methaneExport);
+  const exportHandle =
+    keptExport !== null && project !== null && keptExport.projectId === project.id ? keptExport.handle : null;
+  const exporting = useMethaneExportRunning(exportHandle);
   const keptSite = useViews((s) => s.reconcileSite);
   const picked = keptSite !== null && project !== null && keptSite.projectId === project.id ? keptSite : null;
   const pick = (site: string) => {
@@ -151,6 +157,14 @@ export function ReconciliationView(p: CentreViewProps): React.JSX.Element {
         >
           {running ? t('Reconciling…') : t('Reconcile')}
         </button>
+        <button
+          type="button"
+          data-testid={TID.reconcileExport}
+          disabled={settings === null || !canChange || exporting}
+          onClick={() => void startMethaneExport(engine, t)}
+        >
+          {exporting ? t('Exporting…') : t('Export report')}
+        </button>
       </div>
       {settings === null && (
         <p className="tw-empty">
@@ -168,6 +182,7 @@ export function ReconciliationView(p: CentreViewProps): React.JSX.Element {
           {t('The project has changed since this reconciliation. Reconcile again to include the change.')}
         </p>
       )}
+      {exportHandle !== null && <MethaneExportStatus handle={exportHandle} />}
       {job.result !== null && (
         <Result
           r={job.result}

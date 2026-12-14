@@ -51,6 +51,7 @@ mod kml;
 mod kml_import;
 mod memory;
 mod methane;
+mod methane_export;
 mod montecarlo;
 mod overrides;
 mod parquet;
@@ -316,6 +317,9 @@ fn call(shared: &Arc<Shared>, msg: &Incoming, method: &str, params: &[Value]) ->
     }
     if method == "exportData" {
         return engine::export_data(shared, param(params, 0));
+    }
+    if method == "exportMethane" {
+        return engine::export_methane(shared, param(params, 0));
     }
     if method == "saveProject" {
         return engine::save_project(shared, param(params, 0));
