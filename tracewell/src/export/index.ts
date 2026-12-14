@@ -18,3 +18,5 @@ export { buildMethaneExport, METHANE_REPORT_FILE, renderMethaneReadme } from './
 export { METHANE_WORKBOOK_FILE, methaneWorkbookSheets } from './methane-workbook';
 export { methaneDecisions, methaneReportDoc, methaneFacts } from './methane-report';
 export { decimalText } from './decimal';
+export type { BiColumn } from './bi';
+export { BI_FIELDS_HEADER, BI_TYPES, biColumns, biHeader, powerQuery } from './bi';

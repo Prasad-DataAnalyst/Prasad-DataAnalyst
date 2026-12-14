@@ -21,6 +21,7 @@
 
 mod attribution;
 mod audit;
+mod bi;
 mod calculate;
 mod canonical;
 mod checks;

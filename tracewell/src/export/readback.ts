@@ -55,6 +55,7 @@ import {
   type ValidationCheck,
 } from '@tw/model';
 import { columnDigest } from '@tw/table';
+import { readBi, type BiParts, type BiReadOptions } from './bi-readback';
 import { GPKG_TABLE, gpkgColumnType } from './geopackage';
 import { parseHeader } from './profiles';
 import type { ExpectedShape } from './shape';
@@ -1458,6 +1459,7 @@ function readPdfFile(bytes: Uint8Array, file: string, o: PdfReadOptions): Valida
 
 export const readBack: {
   csv(bytes: Uint8Array, expected: ExpectedShape, file: string, o?: { neutralized?: boolean }): ValidationCheck[];
+  bi(parts: BiParts, expected: ExpectedShape, file: string, o: BiReadOptions): ValidationCheck[];
   parquet(bytes: Uint8Array, expected: ExpectedShape, file: string): Promise<ValidationCheck[]>;
   xlsx(
     bytes: Uint8Array,
@@ -1477,6 +1479,7 @@ export const readBack: {
   methanePackage(zip: Uint8Array, manifest: MethaneExportManifest): ValidationCheck[];
 } = Object.freeze({
   csv: readCsv,
+  bi: readBi,
   parquet: readParquetFile,
   xlsx: readXlsx,
   geojson: readGeoJson,

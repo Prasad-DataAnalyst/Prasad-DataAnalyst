@@ -9,10 +9,17 @@
     },
     {
       "id": "csv",
-      "label": "Databases, Python, R, BI tools (CSV)",
-      "destinations": ["Power BI", "Tableau", "Python (pandas)", "R", "SQL databases"],
+      "label": "Databases, Python, R (CSV)",
+      "destinations": ["Python (pandas)", "R", "SQL databases"],
       "dataExtension": ".csv",
       "description": "UTF-8 CSV without a byte-order mark: comma-separated, ISO dates, \".\" as decimal separator, header \"Name [unit]\"."
+    },
+    {
+      "id": "bi",
+      "label": "Power BI / Tableau",
+      "destinations": ["Power BI Desktop", "Tableau Desktop", "Excel (Power Query)"],
+      "dataExtension": ".csv",
+      "description": "A CSV file that Power BI and Tableau read with the right types: UTF-8 with a byte-order mark, headers \"Name (unit)\" without square brackets, decimal numbers always with a decimal point and never in exponent form, date-times in UTC without an offset. With fields.csv, which gives each column's name, unit and type in each tool, and data.pq, a Power Query script that loads data.csv with those types in Power BI or Excel."
     },
     {
       "id": "parquet",

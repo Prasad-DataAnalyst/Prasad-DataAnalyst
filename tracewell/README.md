@@ -111,9 +111,11 @@ asks for your name, which is recorded with every change. Then follow the process
    cell to see its full lineage in the Properties panel.
 4. **Process** and **Extract**: unit conversions with cited factors, filters and column selection,
    all as logged, non-destructive steps.
-5. **Export** (Ctrl+E): Excel, CSV, Parquet, GeoJSON, Shapefile, KML, FlatGeobuf or GeoPackage
-   packages, or a PDF report for reading and sign-off (SAD decision D-25), each read back and
-   verified before it is offered.
+5. **Export** (Ctrl+E): Excel, CSV, Power BI and Tableau, Parquet, GeoJSON, Shapefile, KML,
+   FlatGeobuf or GeoPackage packages, or a PDF report for reading and sign-off (SAD decision D-25),
+   each read back and verified before it is offered. The Power BI and Tableau package (SAD decision
+   D-41) holds a CSV file in forms both programs read without guessing, a list of each column's
+   type in each program, and a Power Query script that loads the file with those types.
 
 View › Command palette… (Ctrl+Shift+P) finds any command by a few letters of its menu or name and
 runs it from the keyboard; a command that cannot run now is listed and marked, never hidden.

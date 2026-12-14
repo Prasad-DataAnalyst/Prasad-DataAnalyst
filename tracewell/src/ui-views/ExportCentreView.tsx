@@ -17,7 +17,7 @@ const CHECK_LABELS: Record<string, string> = {
   'RB-ROWS': msg('Row count matches'),
   'RB-HEADER': msg('Headers and units match'),
   'RB-VALUES': msg('Every value matches its column digest'),
-  'RB-CSV-ENCODING': msg('UTF-8 without byte-order mark, same field count on every row'),
+  'RB-CSV-ENCODING': msg('UTF-8, with a byte-order mark only for Power BI and Tableau, same field count on every row'),
   'RB-XLSX-TYPES': msg('Cell types are right (numbers, dates, text)'),
   'RB-XLSX-STRUCTURE': msg('Workbook structure (sheets, frozen header, filter)'),
   'RB-XLSX-VALUES': msg('Every cell reads back as written'),
@@ -27,6 +27,8 @@ const CHECK_LABELS: Record<string, string> = {
   'RB-PDF-TEXT': msg('Every line reads back as laid out'),
   'RB-PDF-CONTENT': msg('The report names every checksum'),
   'RB-JSON-CONTENT': msg('The JSON reads back as written, with its checksum'),
+  'RB-BI-FIELDS': msg("The field list gives every column's name, unit and type in each tool"),
+  'RB-BI-SCRIPT': msg("The Power Query script loads data.csv with every column's type"),
   'RB-PKG-CHECKSUMS': msg('Package checksums verify'),
   'RB-PKG-CONTENTS': msg('Package contents complete'),
 };

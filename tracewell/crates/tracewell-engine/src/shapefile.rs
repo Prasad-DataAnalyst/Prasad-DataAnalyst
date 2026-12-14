@@ -1270,7 +1270,7 @@ fn retype_dbf(text: Option<&str>, kind: Kind) -> Option<Cell> {
 }
 
 /// Splits RFC 4180 CSV text into records of fields.
-fn csv_records(text: &str) -> Vec<Vec<String>> {
+pub(crate) fn csv_records(text: &str) -> Vec<Vec<String>> {
     let mut records = Vec::new();
     let mut record = Vec::new();
     let mut field = String::new();

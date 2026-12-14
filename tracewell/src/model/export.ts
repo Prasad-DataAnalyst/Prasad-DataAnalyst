@@ -15,7 +15,7 @@ import type { Step } from './steps';
 import type { LogicalType } from './values';
 
 export type ExportProfileId =
-  'excel' | 'csv' | 'parquet' | 'geojson' | 'shapefile' | 'kml' | 'flatgeobuf' | 'geopackage' | 'pdf';
+  'excel' | 'csv' | 'bi' | 'parquet' | 'geojson' | 'shapefile' | 'kml' | 'flatgeobuf' | 'geopackage' | 'pdf';
 
 export interface ExportProfile {
   id: ExportProfileId;
@@ -45,6 +45,8 @@ export interface ExportRequest {
   /**
    * CSV data files only: put an apostrophe in front of text that a spreadsheet program would run
    * as a formula (text starting with = + - @, tab or carriage return). Read-back removes it again.
+   * The Power BI and Tableau profile never does: neither tool runs formulas, and the apostrophe
+   * would show in every visual (decision D-41).
    */
   neutralizeFormulas?: boolean;
 }
@@ -86,6 +88,8 @@ export interface ValidationCheck {
     | 'RB-PDF-TEXT'
     | 'RB-PDF-CONTENT'
     | 'RB-JSON-CONTENT'
+    | 'RB-BI-FIELDS'
+    | 'RB-BI-SCRIPT'
     | 'RB-PKG-CHECKSUMS'
     | 'RB-PKG-CONTENTS';
   ok: boolean;

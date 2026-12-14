@@ -23,7 +23,7 @@ import {
   type FixtureName,
   type TiffImageSpec,
 } from '@tw/fixtures';
-import { readBack } from '@tw/export';
+import { biColumns, readBack } from '@tw/export';
 import {
   FGB_COLUMN,
   FGB_GEOMETRY,
@@ -397,55 +397,68 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
     }
   });
 
-  it.each(CSV_FIXTURES)('%s exports Excel, CSV and Parquet packages that both engines verify', async (name) => {
-    const { nat, ref } = pairs.get(name) as { nat: string; ref: string };
-    for (const profile of ['excel', 'csv', 'parquet'] as const) {
-      const a = await native.client.awaitJob<ExportResult>(await native.client.exportData({ datasetId: nat, profile }));
-      const b = await reference.awaitJob<ExportResult>(await reference.exportData({ datasetId: ref, profile }));
-      expect(
-        a.validation.checks.filter((c) => !c.ok),
-        `${profile}: native checks`,
-      ).toEqual([]);
-      expect([a.ok, b.ok]).toEqual([true, true]);
-      expect(a.manifest.dataset.columns, profile).toEqual(b.manifest.dataset.columns);
-      expect(a.manifest.dataset.viewDigest).toBe(b.manifest.dataset.viewDigest);
-      expect(a.validation.checks.map((c) => `${c.id} ${c.file ?? ''}`)).toEqual(
-        b.validation.checks.map((c) => `${c.id} ${c.file ?? ''}`),
-      );
-      // The reference engine's readers verify the native package and its data file independently.
-      const zip = a.bytes as Uint8Array;
-      expect(readBack.package(zip, a.manifest).filter((c) => !c.ok)).toEqual([]);
-      const dataFile = profile === 'excel' ? 'data.xlsx' : `data.${profile}`;
-      const data = readZip(zip).read(dataFile);
-      const shape = { rowCount: a.manifest.dataset.rowCount, columns: a.manifest.dataset.columns };
-      const checks =
-        profile === 'csv'
-          ? readBack.csv(data, shape, dataFile)
-          : profile === 'excel'
-            ? readBack.xlsx(data, shape, dataFile, { expectData: true, expectedLogRows: a.manifest.auditHead.seq })
-            : await readBack.parquet(data, shape, dataFile);
-      expect(
-        checks.filter((c) => !c.ok),
-        `${profile}: reference read-back of the native file`,
-      ).toEqual([]);
-      // Both workbooks hold the same sheets, apart from what the engines' clocks put in them.
-      if (profile === 'excel') {
-        const other = readZip(b.bytes as Uint8Array).read(dataFile);
-        for (const sheet of ['Data', 'Report', 'Log']) {
-          expect(workbookSheet(data, sheet), `${sheet} sheet`).toEqual(workbookSheet(other, sheet));
+  it.each(CSV_FIXTURES)(
+    '%s exports Excel, CSV, Power BI and Parquet packages that both engines verify',
+    async (name) => {
+      const { nat, ref } = pairs.get(name) as { nat: string; ref: string };
+      for (const profile of ['excel', 'csv', 'bi', 'parquet'] as const) {
+        const a = await native.client.awaitJob<ExportResult>(
+          await native.client.exportData({ datasetId: nat, profile }),
+        );
+        const b = await reference.awaitJob<ExportResult>(await reference.exportData({ datasetId: ref, profile }));
+        expect(
+          a.validation.checks.filter((c) => !c.ok),
+          `${profile}: native checks`,
+        ).toEqual([]);
+        expect([a.ok, b.ok]).toEqual([true, true]);
+        expect(a.manifest.dataset.columns, profile).toEqual(b.manifest.dataset.columns);
+        expect(a.manifest.dataset.viewDigest).toBe(b.manifest.dataset.viewDigest);
+        expect(a.validation.checks.map((c) => `${c.id} ${c.file ?? ''}`)).toEqual(
+          b.validation.checks.map((c) => `${c.id} ${c.file ?? ''}`),
+        );
+        // The reference engine's readers verify the native package and its data file independently.
+        const zip = a.bytes as Uint8Array;
+        expect(readBack.package(zip, a.manifest).filter((c) => !c.ok)).toEqual([]);
+        const dataFile = profile === 'excel' ? 'data.xlsx' : profile === 'bi' ? 'data.csv' : `data.${profile}`;
+        const data = readZip(zip).read(dataFile);
+        const shape = { rowCount: a.manifest.dataset.rowCount, columns: a.manifest.dataset.columns };
+        const parts = (r: ExportResult) => {
+          const z = readZip(r.bytes as Uint8Array);
+          return { csv: z.read('data.csv'), fields: z.read('fields.csv'), script: z.read('data.pq') };
+        };
+        const checks =
+          profile === 'csv'
+            ? readBack.csv(data, shape, dataFile)
+            : profile === 'bi'
+              ? readBack.bi(parts(a), shape, dataFile, { columns: biColumns((await reference.getSchema(ref)).columns) })
+              : profile === 'excel'
+                ? readBack.xlsx(data, shape, dataFile, { expectData: true, expectedLogRows: a.manifest.auditHead.seq })
+                : await readBack.parquet(data, shape, dataFile);
+        expect(
+          checks.filter((c) => !c.ok),
+          `${profile}: reference read-back of the native file`,
+        ).toEqual([]);
+        // Both workbooks hold the same sheets, apart from what the engines' clocks put in them.
+        if (profile === 'excel') {
+          const other = readZip(b.bytes as Uint8Array).read(dataFile);
+          for (const sheet of ['Data', 'Report', 'Log']) {
+            expect(workbookSheet(data, sheet), `${sheet} sheet`).toEqual(workbookSheet(other, sheet));
+          }
         }
+        // Both engines write the same CSV, byte for byte; for Power BI and Tableau, the same field
+        // list and Power Query script too.
+        if (profile === 'csv') expect(data).toEqual(readZip(b.bytes as Uint8Array).read(dataFile));
+        if (profile === 'bi') expect(parts(a)).toEqual(parts(b));
       }
-      // Both engines write the same CSV, byte for byte.
-      if (profile === 'csv') expect(data).toEqual(readZip(b.bytes as Uint8Array).read(dataFile));
-    }
-    // And the same with formulas neutralised.
-    const req = { profile: 'csv' as const, neutralizeFormulas: true };
-    const a = await native.client.awaitJob<ExportResult>(await native.client.exportData({ datasetId: nat, ...req }));
-    const b = await reference.awaitJob<ExportResult>(await reference.exportData({ datasetId: ref, ...req }));
-    expect([a.ok, b.ok, a.manifest.options]).toEqual([true, true, { neutralizeFormulas: true }]);
-    const csv = (r: ExportResult) => readZip(r.bytes as Uint8Array).read('data.csv');
-    expect(csv(a)).toEqual(csv(b));
-  });
+      // And the same with formulas neutralised.
+      const req = { profile: 'csv' as const, neutralizeFormulas: true };
+      const a = await native.client.awaitJob<ExportResult>(await native.client.exportData({ datasetId: nat, ...req }));
+      const b = await reference.awaitJob<ExportResult>(await reference.exportData({ datasetId: ref, ...req }));
+      expect([a.ok, b.ok, a.manifest.options]).toEqual([true, true, { neutralizeFormulas: true }]);
+      const csv = (r: ExportResult) => readZip(r.bytes as Uint8Array).read('data.csv');
+      expect(csv(a)).toEqual(csv(b));
+    },
+  );
 
   it.each(CSV_FIXTURES)(
     '%s: both engines write the same PDF report, line for line and place for place',
@@ -546,6 +559,87 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
         ['TW-EXP-002', 'the column note'],
       ]);
       expect(longText.manifest.files.map((f) => f.path)).toContain('data-long-text.csv');
+    } finally {
+      stopNative(nat);
+      lite.close();
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
+  it('exports for Power BI and Tableau the same way: decimals, date-times, script text and refusals', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'tw-bi-export-'));
+    // Numbers that JavaScript writes with an exponent, date-times with and without milliseconds,
+    // a name that says UTC already, and a header the script must escape.
+    writeFileSync(
+      join(folder, 'forms.csv'),
+      [
+        'well,x,count,reading time,Time UTC,on,"say ""hi"" #(now)"',
+        'A,1e21,12345678901234,2026-01-01T06:15:30.250Z,2026-01-01T06:15:30Z,true,a',
+        'B,0.0000001,-7,2026-02-03T00:00:00Z,2026-02-03T00:00:00.001Z,false,"b, ""c"""',
+        'C,-2.5e-300,0,,,,',
+        'D,1.7976931348623157e308,42,2026-12-31T23:59:59.999Z,2026-12-31T23:59:59Z,true,',
+        '',
+      ].join('\n'),
+    );
+    // Two names Power BI takes for one column.
+    writeFileSync(join(folder, 'clash.csv'), 'Rate,rate\n1,2\n');
+    const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
+    const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+    const settle = (run: () => Promise<unknown>) =>
+      run().then(
+        (v) => v,
+        (err: { code: string; message: string; fix: string }) => ({
+          code: err.code,
+          message: err.message,
+          fix: err.fix,
+        }),
+      );
+    const exported = async (e: EngineClient, datasetId: string) =>
+      e.awaitJob<ExportResult>(await e.exportData({ datasetId, profile: 'bi', neutralizeFormulas: true }));
+    const parts = (r: ExportResult) => {
+      const z = readZip(r.bytes as Uint8Array);
+      return { csv: z.read('data.csv'), fields: z.read('fields.csv'), script: z.read('data.pq') };
+    };
+    try {
+      for (const e of [nat.client, lite]) await e.newProject({ name: 'BI', profile: { ...PROFILE } });
+      for (const [i, name] of ['forms.csv', 'clash.csv'].entries()) {
+        const file = { kind: 'path' as const, path: join(folder, name) };
+        for (const e of [nat.client, lite]) await e.awaitJob<DatasetSummary>(await e.importFile(file));
+        const id = `d${i + 1}`;
+        const statuses = async (e: EngineClient) => e.listExportProfiles(id);
+        expect(await statuses(nat.client), `${name}: profiles`).toEqual(await statuses(lite));
+        const [a, b] = [await settle(() => exported(nat.client, id)), await settle(() => exported(lite, id))];
+        if (name === 'clash.csv') {
+          expect(b).toMatchObject({ message: expect.stringContaining('would both be headed rate') });
+          expect(a, `${name}: refusal`).toEqual(b);
+          continue;
+        }
+        const [x, y] = [a as ExportResult, b as ExportResult];
+        expect(
+          x.validation.checks.filter((c) => !c.ok),
+          `${name}: native checks`,
+        ).toEqual([]);
+        expect([x.ok, y.ok]).toEqual([true, true]);
+        // Neither engine neutralises formulas for Power BI and Tableau.
+        expect([x.manifest.options, y.manifest.options]).toEqual([
+          { neutralizeFormulas: false },
+          { neutralizeFormulas: false },
+        ]);
+        expect(x.validation.checks.map((c) => [c.id, c.file ?? '', c.detail])).toEqual(
+          y.validation.checks.map((c) => [c.id, c.file ?? '', c.detail]),
+        );
+        expect(parts(x)).toEqual(parts(y));
+        const csv = new TextDecoder().decode(parts(x).csv);
+        expect(csv).toContain('1000000000000000000000.0');
+        expect(csv).toContain('0.0000001,');
+        expect(csv).toContain('2026-01-01 06:15:30.250,2026-01-01 06:15:30,');
+        const text = (r: ExportResult, f: string) => readZip(r.bytes as Uint8Array).readText(f);
+        expect(text(x, 'data.pq')).toContain('{"say ""hi"" #(#)(now)", type text}');
+        expect(text(x, 'README.txt').split('POWER BI AND TABLEAU')[1]?.split('VALIDATION')[0]).toBe(
+          text(y, 'README.txt').split('POWER BI AND TABLEAU')[1]?.split('VALIDATION')[0],
+        );
+        expect(readBack.package(x.bytes as Uint8Array, x.manifest).filter((c) => !c.ok)).toEqual([]);
+      }
     } finally {
       stopNative(nat);
       lite.close();

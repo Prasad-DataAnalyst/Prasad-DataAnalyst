@@ -14,6 +14,7 @@ export function expectOracleAgrees(
   path: string,
   script:
     | 'check_csv.py'
+    | 'check_bi.py'
     | 'check_xlsx.py'
     | 'check_geojson.py'
     | 'check_shapefile.py'

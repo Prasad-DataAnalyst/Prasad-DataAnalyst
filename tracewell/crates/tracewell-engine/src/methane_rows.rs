@@ -72,7 +72,13 @@ impl RowsFile {
             digests: self.digests.clone(),
             report: None,
         };
-        read_back_csv(at, &expected, file, threads, true)
+        read_back_csv(
+            at,
+            &expected,
+            file,
+            threads,
+            crate::export::CsvForms::Plain { neutralize: true },
+        )
     }
 }
 

@@ -25,6 +25,10 @@ import { exportable, neutralizeFormula, textOf } from './values';
 
 export interface ExportWriters {
   csv(header: string[], rows: Iterable<string[]>): Uint8Array;
+  /** CSV with a byte-order mark, for the Power BI and Tableau profile (decision D-41). */
+  bi(header: readonly string[], rows: Iterable<string[]>): Uint8Array;
+  /** Text with a byte-order mark: the Power Query script of the Power BI and Tableau profile. */
+  script(text: string): Uint8Array;
   xlsx(book: XlsxWriteBook): Uint8Array;
   geojson(features: Iterable<GeoJsonFeatureOut>): Uint8Array;
   parquet(columns: ParquetColumnIn[]): Uint8Array;
@@ -35,8 +39,15 @@ export interface ExportWriters {
   pdf(layout: PdfLayout): Uint8Array;
 }
 
+/** Text as UTF-8 with a byte-order mark. */
+function withBom(text: string): Uint8Array {
+  return new TextEncoder().encode(`\uFEFF${text}`);
+}
+
 export const DEFAULT_WRITERS: ExportWriters = Object.freeze({
   csv: (header: string[], rows: Iterable<string[]>) => writeCsv(header, rows),
+  bi: (header: readonly string[], rows: Iterable<string[]>) => writeCsv([...header], rows, { bom: true }),
+  script: (text: string) => withBom(text),
   xlsx: (book: XlsxWriteBook) => writeXlsx(book),
   geojson: (features: Iterable<GeoJsonFeatureOut>) => writeGeoJson(features),
   parquet: (columns: ParquetColumnIn[]) => writeParquet(columns),

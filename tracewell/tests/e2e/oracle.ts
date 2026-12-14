@@ -12,6 +12,7 @@ const ORACLE_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'oracle')
 
 export type OracleScript =
   | 'check_csv.py'
+  | 'check_bi.py'
   | 'check_xlsx.py'
   | 'check_geojson.py'
   | 'check_shapefile.py'

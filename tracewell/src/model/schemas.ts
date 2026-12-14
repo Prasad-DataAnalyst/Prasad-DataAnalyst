@@ -229,6 +229,7 @@ const OVERRIDABLE_PROPERTIES = members<OverridableProperty>()([
 const EXPORT_PROFILE_IDS = members<ExportProfileId>()([
   'excel',
   'csv',
+  'bi',
   'parquet',
   'geojson',
   'shapefile',
@@ -260,6 +261,8 @@ const VALIDATION_CHECK_IDS = members<ValidationCheck['id']>()([
   'RB-PDF-TEXT',
   'RB-PDF-CONTENT',
   'RB-JSON-CONTENT',
+  'RB-BI-FIELDS',
+  'RB-BI-SCRIPT',
   'RB-PKG-CHECKSUMS',
   'RB-PKG-CONTENTS',
 ]);

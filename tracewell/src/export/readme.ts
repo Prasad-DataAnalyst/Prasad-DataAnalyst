@@ -2,6 +2,20 @@
 import { writeCsv } from '@tw/formats-csv';
 import { conventionsText, signOffText, type ExportManifest, type Issue } from '@tw/model';
 
+/** How to open the Power BI and Tableau profile's files in each tool (decision D-41). */
+const BI_README: readonly string[] = [
+  'POWER BI AND TABLEAU',
+  '  data.csv is UTF-8 with a byte-order mark. Headers are "Name (unit)"; decimal numbers always',
+  '  have a decimal point and never an exponent; date-times are in UTC, without an offset, and their',
+  '  headers end in (UTC) unless the name says UTC already.',
+  '  Power BI Desktop: Get data > Blank query > Advanced editor. Excel: Data > Get Data > From Other',
+  '  Sources > Blank Query > Advanced Editor. Paste data.pq there, set Folder to the folder holding',
+  '  data.csv, and choose Done: every column then has its type.',
+  '  Tableau Desktop: Connect > To a File > Text file > data.csv. fields.csv gives each column its',
+  '  type in Tableau and in Power BI, and the latitude and longitude columns their geographic role.',
+  '',
+];
+
 export function renderReadme(m: ExportManifest, stepDescriptions: string[]): string {
   const data = m.files.filter((f) => f.role === 'data');
   const passed = m.validation.checks.filter((c) => c.ok).length;
@@ -56,6 +70,7 @@ export function renderReadme(m: ExportManifest, stepDescriptions: string[]): str
       ? ['  none']
       : m.substitutions.map((s) => `  ${s.ruleId}: ${s.what}. ${s.why} ${s.instead}`)),
     '',
+    ...(m.profile === 'bi' ? BI_README : []),
     'VALIDATION',
     `  ${m.validation.ok ? 'Passed' : 'FAILED'}: ${passed} of ${m.validation.checks.length} read-back checks passed before the package was assembled.`,
     ...m.validation.checks.map(

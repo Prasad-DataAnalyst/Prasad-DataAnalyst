@@ -115,6 +115,8 @@ Every file is treated as untrusted data.
 - Each export package is read back and checked before it is offered (SAD section 10).
 - The Excel writer never writes formulas. The CSV export can protect against spreadsheet formulas:
   with that option, text that starts with `=`, `+`, `-` or `@` gets a leading apostrophe.
+  The Power BI and Tableau export adds no apostrophe, because neither program runs formulas; its
+  data file is loaded through Power Query, which does not run them either.
 - Every export's manifest records its source files by SHA-256, the rule-packs, steps and
   assumptions behind its values, the head of the audit log, a checksum of each file in the package,
   and the registered owner of the copy that made it.

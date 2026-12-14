@@ -18,6 +18,7 @@ import {
 } from '@tw/model';
 import { esriWkt } from '@tw/geo';
 import type { View } from '@tw/table';
+import { biColumns, biHeaderProblem } from './bi';
 import { analyseFgb, fgbAttributes, fgbCrs } from './flatgeobuf';
 import { analyseGpkg, gpkgAttributes, gpkgNameProblem, gpkgOwnColumns, gpkgSrs } from './geopackage';
 import { analyseKml, kmlAttributes } from './kml';
@@ -37,7 +38,7 @@ import { textOf } from './values';
 export { geometrySource } from './source';
 
 export type DataKind =
-  'csv' | 'xlsx' | 'parquet' | 'geojson' | 'shapefile' | 'kml' | 'flatgeobuf' | 'geopackage' | 'pdf';
+  'csv' | 'bi' | 'xlsx' | 'parquet' | 'geojson' | 'shapefile' | 'kml' | 'flatgeobuf' | 'geopackage' | 'pdf';
 
 /** Format limits; only tests lower them, to reach a substitution without gigabytes of data. */
 export interface ExportLimits {
@@ -454,6 +455,18 @@ export function planExport(
         substitutions: [],
         dataFiles: [{ path: 'data.csv', kind: 'csv', columns: view.columnIds() }],
       };
+    case 'bi': {
+      // No format limit applies; only two headers Power BI would take for one column refuse it.
+      const problem = biHeaderProblem(biColumns(view.schema.columns));
+      return problem === null
+        ? {
+            profile,
+            available: true,
+            substitutions: [],
+            dataFiles: [{ path: 'data.csv', kind: 'bi', columns: view.columnIds() }],
+          }
+        : { profile, available: false, ...problem, substitutions: [], dataFiles: [] };
+    }
     case 'parquet':
       return {
         profile,

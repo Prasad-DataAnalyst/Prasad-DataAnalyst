@@ -4,9 +4,10 @@
 //! its README, manifest, audit log, issues and checksums, re-open the package and verify everything
 //! again, and only then offer it. A package that fails any check is deleted, never offered.
 //!
-//! The native engine writes every profile: Excel, CSV, Parquet, GeoJSON, Shapefile (shapefile.rs),
-//! KML (kml.rs), FlatGeobuf (flatgeobuf.rs), GeoPackage (geopackage.rs) and the PDF report
-//! (report.rs, pdf.rs); the profile list is the same JSON file as the TypeScript engine's.
+//! The native engine writes every profile: Excel, CSV, Power BI and Tableau (bi.rs), Parquet,
+//! GeoJSON, Shapefile (shapefile.rs), KML (kml.rs), FlatGeobuf (flatgeobuf.rs), GeoPackage
+//! (geopackage.rs) and the PDF report (report.rs, pdf.rs); the profile list is the same JSON file
+//! as the TypeScript engine's.
 
 use crate::canonical::{canonical_json, json_string, sha256_hex, stringify};
 use crate::csv::{TableLayout, TableReader};
@@ -35,9 +36,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 pub const PROFILES_JSON: &str = include_str!("../../../src/export/profiles.json");
 /// The profiles this engine writes: every one.
-pub const NATIVE_PROFILES: [&str; 9] = [
+pub const NATIVE_PROFILES: [&str; 10] = [
     "excel",
     "csv",
+    "bi",
     "parquet",
     "geojson",
     "shapefile",
@@ -96,6 +98,9 @@ fn geometry_source(columns: &[OutColumn], spatial: &Spatial) -> Option<GeoSource
 pub fn refusal(columns: &[OutColumn], spatial: &Spatial, profile: &str) -> Option<(Text, Text)> {
     if profile == "kml" {
         return crate::kml::refusal(columns, spatial);
+    }
+    if profile == "bi" {
+        return crate::bi::refusal(columns);
     }
     if profile != "geojson" {
         return None;
@@ -170,6 +175,7 @@ pub fn profile_statuses_for(
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum DataKind {
     Csv,
+    Bi,
     Parquet,
     Xlsx,
     GeoJson,
@@ -359,6 +365,8 @@ fn plan_export_within(
     }
     match profile {
         "csv" => return Ok(single("data.csv", DataKind::Csv)),
+        // No format limit applies; refusal() has checked the headers.
+        "bi" => return Ok(single("data.csv", DataKind::Bi)),
         "parquet" => return Ok(single("data.parquet", DataKind::Parquet)),
         "geojson" => return Ok(single("data.geojson", DataKind::GeoJson)),
         _ => {}
@@ -734,17 +742,27 @@ fn restore_formula(text: &str) -> &str {
     }
 }
 
+/// The forms a CSV data file is written and read back in: the CSV profile's, with or without
+/// formula neutralisation, or the Power BI and Tableau profile's (bi.rs), with its headers.
+#[derive(Clone, Copy)]
+pub(crate) enum CsvForms<'a> {
+    Plain { neutralize: bool },
+    Bi { headers: &'a [String] },
+}
+
 /// Formats a group of batches as CSV text, in row order.
-fn format_rows(batches: &[RecordBatch], kinds: &[Kind], neutralize: bool, out: &mut Vec<u8>) {
+fn format_rows(batches: &[RecordBatch], kinds: &[Kind], forms: CsvForms, out: &mut Vec<u8>) {
     let mut fields = vec![String::new(); kinds.len()];
     for b in batches {
         for i in 0..b.num_rows() {
             for (j, kind) in kinds.iter().enumerate() {
-                let text = cell_at(b.column(j), i, *kind).text();
-                fields[j] = if neutralize && *kind == Kind::String {
-                    neutralize_formula(text)
-                } else {
-                    text
+                let cell = cell_at(b.column(j), i, *kind);
+                fields[j] = match forms {
+                    CsvForms::Bi { .. } => crate::bi::text(cell, *kind),
+                    CsvForms::Plain { neutralize } if neutralize && *kind == Kind::String => {
+                        neutralize_formula(cell.text())
+                    }
+                    CsvForms::Plain { .. } => cell.text(),
                 };
             }
             csv_record(&fields, false, out);
@@ -752,16 +770,23 @@ fn format_rows(batches: &[RecordBatch], kinds: &[Kind], neutralize: bool, out: &
     }
 }
 
-fn write_csv(
+pub(crate) fn write_csv(
     conn: &Connection,
     input: &ExportInput,
     cols: &[usize],
     path: &Path,
     cancel: &AtomicBool,
+    forms: CsvForms,
 ) -> Result<()> {
     let columns: Vec<&OutColumn> = cols.iter().map(|&j| &input.columns[j]).collect();
     let mut out = BufWriter::with_capacity(1 << 20, File::create(path)?);
-    let header: Vec<String> = columns.iter().map(|c| c.header()).collect();
+    let header: Vec<String> = match forms {
+        CsvForms::Bi { headers } => {
+            out.write_all(b"\xef\xbb\xbf")?;
+            headers.to_vec()
+        }
+        CsvForms::Plain { .. } => columns.iter().map(|c| c.header()).collect(),
+    };
     let mut head = Vec::new();
     csv_record(&header, true, &mut head);
     out.write_all(&head)?;
@@ -785,7 +810,7 @@ fn write_csv(
                     let kinds = &kinds;
                     s.spawn(move || {
                         let mut buf = Vec::new();
-                        format_rows(part, kinds, input.neutralize, &mut buf);
+                        format_rows(part, kinds, forms, &mut buf);
                         buf
                     })
                 })
@@ -1212,7 +1237,7 @@ fn is_number_text(t: &str) -> bool {
     int_ok && frac_ok && exp_ok
 }
 
-fn is_date_text(t: &str) -> bool {
+pub(crate) fn is_date_text(t: &str) -> bool {
     let b = t.as_bytes();
     b.len() == 10
         && b[4] == b'-'
@@ -1222,7 +1247,7 @@ fn is_date_text(t: &str) -> bool {
             .all(|r| b[r.clone()].iter().all(u8::is_ascii_digit))
 }
 
-fn is_datetime_text(t: &str) -> bool {
+pub(crate) fn is_datetime_text(t: &str) -> bool {
     let b = t.as_bytes();
     b.len() == 24
         && is_date_text(&t[..10])
@@ -1262,13 +1287,15 @@ pub(crate) fn retype_text(text: &str, kind: Kind) -> Option<Cell> {
     }
 }
 
-/// Reads a CSV file back: RB-OPEN, RB-CSV-ENCODING, RB-HEADER, RB-ROWS and RB-VALUES (readCsv).
+/// Reads a CSV file back: RB-OPEN, RB-CSV-ENCODING, RB-HEADER, RB-ROWS and RB-VALUES (readCsv),
+/// in the forms it was written in; the Power BI and Tableau profile's with a byte-order mark
+/// (bi-readback.ts readData).
 pub(crate) fn read_back_csv(
     path: &Path,
     expected: &Expected,
     file: &str,
     threads: usize,
-    neutralized: bool,
+    forms: CsvForms,
 ) -> Result<Vec<Value>> {
     let mut f = File::open(path)?;
     let mut head = [0u8; 3];
@@ -1325,10 +1352,16 @@ pub(crate) fn read_back_csv(
                                 let field = if j < b.width { b.cell(i, j) } else { None };
                                 let text = field.map(String::from_utf8_lossy);
                                 let mut text = text.as_deref().unwrap_or("");
-                                if neutralized && col.kind == Kind::String {
-                                    text = restore_formula(text);
-                                }
-                                match retype_text(text, col.kind) {
+                                let retyped = match forms {
+                                    CsvForms::Bi { .. } => crate::bi::retype(text, col.kind),
+                                    CsvForms::Plain { neutralize } => {
+                                        if neutralize && col.kind == Kind::String {
+                                            text = restore_formula(text);
+                                        }
+                                        retype_text(text, col.kind)
+                                    }
+                                };
+                                match retyped {
                                     Some(c) => d.push(&c),
                                     None => *u = true,
                                 }
@@ -1391,17 +1424,26 @@ pub(crate) fn read_back_csv(
         Some(file),
     )];
     let ragged = table.mismatched;
-    checks.push(if !has_bom && ragged == 0 {
+    let bi = matches!(forms, CsvForms::Bi { .. });
+    checks.push(if has_bom == bi && ragged == 0 {
         check(
             "RB-CSV-ENCODING",
             true,
-            "UTF-8 without a byte-order mark; every row has the same number of fields.".into(),
+            if bi {
+                "UTF-8 with a byte-order mark; every row has the same number of fields."
+            } else {
+                "UTF-8 without a byte-order mark; every row has the same number of fields."
+            }
+            .into(),
             Some(file),
         )
     } else {
         let mut parts = Vec::new();
-        if has_bom {
+        if has_bom && !bi {
             parts.push("The file starts with a byte-order mark.".to_string());
+        }
+        if !has_bom && bi {
+            parts.push("The file has no byte-order mark.".to_string());
         }
         if ragged > 0 {
             parts.push(format!("{ragged} rows have a different number of fields."));
@@ -1409,7 +1451,25 @@ pub(crate) fn read_back_csv(
         check("RB-CSV-ENCODING", false, parts.join(" "), Some(file))
     });
     let header: Vec<String> = table.header().map(<[String]>::to_vec).unwrap_or_default();
-    checks.push(header_check(expected, &header, file));
+    checks.push(match forms {
+        CsvForms::Bi { headers } if header == headers => check(
+            "RB-HEADER",
+            true,
+            "One header row with the expected names and units, as \"Name (unit)\".".into(),
+            Some(file),
+        ),
+        CsvForms::Bi { headers } => check(
+            "RB-HEADER",
+            false,
+            format!(
+                "The header reads {} instead of {}.",
+                json!(header),
+                json!(headers)
+            ),
+            Some(file),
+        ),
+        CsvForms::Plain { .. } => header_check(expected, &header, file),
+    });
     checks.push(rows_check(rows, expected.rows, file));
     let got: Vec<Option<String>> = digests
         .into_iter()
@@ -1763,7 +1823,32 @@ fn read_back(
     file: &str,
 ) -> Result<Vec<Value>> {
     match kind {
-        DataKind::Csv => read_back_csv(path, expected, file, input.threads, input.neutralize),
+        DataKind::Csv => read_back_csv(
+            path,
+            expected,
+            file,
+            input.threads,
+            CsvForms::Plain {
+                neutralize: input.neutralize,
+            },
+        ),
+        DataKind::Bi => {
+            let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+            // Files taken back out of the package are named inside-data.csv and so on.
+            let inside = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.strip_suffix("data.csv"))
+                .unwrap_or("")
+                .to_string();
+            crate::bi::read_back(
+                &|name| dir.join(format!("{inside}{name}")),
+                expected,
+                &crate::bi::columns(&input.columns, &expected_columns(input, expected)),
+                input.threads,
+                file,
+            )
+        }
         DataKind::Parquet => read_back_parquet(conn, path, expected, file, input.threads),
         DataKind::Xlsx => Ok(read_back_xlsx(
             path,
@@ -1850,11 +1935,15 @@ fn expected_columns(input: &ExportInput, expected: &Expected) -> Vec<usize> {
         .collect()
 }
 
-/// The files of a data file: itself, and a Shapefile's companions.
+/// The files of a data file: itself, and a Shapefile's companions or the Power BI and Tableau
+/// profile's field list and script.
 fn parts_of(f: &DataFile) -> Vec<&'static str> {
     let mut out = vec![f.path];
     if f.kind == DataKind::Shapefile {
         out.extend(crate::shapefile::COMPANIONS);
+    }
+    if f.kind == DataKind::Bi {
+        out.extend(&crate::bi::FILES[1..]);
     }
     out
 }
@@ -2204,6 +2293,20 @@ pub(crate) fn text(v: &Value) -> String {
     }
 }
 
+/// How to open the Power BI and Tableau profile's files in each tool (readme.ts BI_README).
+const BI_README: [&str; 10] = [
+    "POWER BI AND TABLEAU",
+    "  data.csv is UTF-8 with a byte-order mark. Headers are \"Name (unit)\"; decimal numbers always",
+    "  have a decimal point and never an exponent; date-times are in UTC, without an offset, and their",
+    "  headers end in (UTC) unless the name says UTC already.",
+    "  Power BI Desktop: Get data > Blank query > Advanced editor. Excel: Data > Get Data > From Other",
+    "  Sources > Blank Query > Advanced Editor. Paste data.pq there, set Folder to the folder holding",
+    "  data.csv, and choose Done: every column then has its type.",
+    "  Tableau Desktop: Connect > To a File > Text file > data.csv. fields.csv gives each column its",
+    "  type in Tableau and in Power BI, and the latitude and longitude columns their geographic role.",
+    "",
+];
+
 /// README.txt (readme.ts renderReadme).
 fn render_readme(m: &Value, steps: &[String]) -> String {
     let data: Vec<&Value> = m["files"]
@@ -2358,6 +2461,9 @@ fn render_readme(m: &Value, steps: &[String]) -> String {
         lines.push("  none".into());
     }
     lines.push(String::new());
+    if m["profile"] == "bi" {
+        lines.extend(BI_README.map(String::from));
+    }
     lines.push("VALIDATION".into());
     lines.push(format!(
         "  {}: {passed} of {} read-back checks passed before the package was assembled.",
@@ -2707,7 +2813,17 @@ pub fn build_export(
     for f in &plan.files {
         let path = tmp.join(f.path);
         match f.kind {
-            DataKind::Csv => write_csv(conn, input, &f.columns, &path, cancel)?,
+            DataKind::Csv => write_csv(
+                conn,
+                input,
+                &f.columns,
+                &path,
+                cancel,
+                CsvForms::Plain {
+                    neutralize: input.neutralize,
+                },
+            )?,
+            DataKind::Bi => crate::bi::write(conn, input, &f.columns, &tmp, cancel)?,
             DataKind::Parquet => write_parquet(conn, input, &path)?,
             DataKind::Pdf => {
                 let report = report.as_ref().ok_or_else(|| {
@@ -2834,7 +2950,8 @@ pub fn build_export(
         "openIssues": open_issues(&input.issues),
         "assumptions": input.assumptions,
         "substitutions": plan.substitutions,
-        "options": { "neutralizeFormulas": input.neutralize },
+        // The Power BI and Tableau profile never neutralises formulas (decision D-41).
+        "options": { "neutralizeFormulas": input.neutralize && input.profile != "bi" },
         "validation": { "ok": data_ok, "checks": data_checks },
         "auditHead": input.audit_head,
         "files": [],

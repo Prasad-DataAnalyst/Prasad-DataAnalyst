@@ -44,6 +44,7 @@ import {
   type ExportLimits,
   type ExportPlan,
 } from './plan';
+import { BI_FIELDS_HEADER, biColumns, biFieldRows, biRows, powerQuery } from './bi';
 import { safeBase } from './names';
 import { headerFor } from './profiles';
 import { readBack, type ShapefileParts } from './readback';
@@ -259,6 +260,20 @@ function writeFiles(input: ExportInput, plan: ExportPlan, writers: ExportWriters
           ...one,
           bytes: writers.csv(csvHeader(view, f.columns), csvRows(view, f.columns, input.neutralizeFormulas === true)),
         };
+      case 'bi': {
+        const columns = biColumns(f.columns.map((id) => view.columnSchema(id)));
+        return {
+          ...one,
+          bytes: writers.bi(
+            columns.map((c) => c.header),
+            biRows(view, f.columns),
+          ),
+          companions: [
+            { path: 'fields.csv', bytes: writers.bi(BI_FIELDS_HEADER, biFieldRows(columns)) },
+            { path: 'data.pq', bytes: writers.script(powerQuery(columns)) },
+          ],
+        };
+      }
       case 'parquet':
         return { ...one, bytes: writers.parquet(parquetColumns(view, f.columns)) };
       case 'geojson': {
@@ -352,6 +367,15 @@ async function validateFile(
     }
     case 'csv':
       return readBack.csv(bytes, file.shape, file.path, { neutralized: input.neutralizeFormulas === true });
+    case 'bi':
+      return readBack.bi(
+        { csv: read(file.path), fields: read('fields.csv'), script: read('data.pq') },
+        file.shape,
+        file.path,
+        {
+          columns: biColumns(file.shape.columns.map((c) => input.view.columnSchema(c.id))),
+        },
+      );
     case 'parquet':
       return readBack.parquet(bytes, file.shape, file.path);
     case 'xlsx':
@@ -443,7 +467,8 @@ export async function buildExport(
     openIssues: openIssues(input.issues),
     assumptions: input.assumptions,
     substitutions: plan.substitutions,
-    options: { neutralizeFormulas: input.neutralizeFormulas === true },
+    // The Power BI and Tableau profile never neutralises formulas (decision D-41).
+    options: { neutralizeFormulas: input.neutralizeFormulas === true && input.profile !== 'bi' },
     ...(input.conventions === undefined || conventionsText(input.conventions) === null
       ? {}
       : { conventions: structuredClone(input.conventions) }),
