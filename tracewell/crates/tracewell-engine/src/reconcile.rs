@@ -1046,6 +1046,69 @@ pub fn gather(engine: &Engine, cancel: &AtomicBool) -> Result<Gathered> {
     gather_keeping(engine, cancel, None)
 }
 
+/// A visit the reconciliation counted: one dataset's site-level measurements of a site on one UTC
+/// day (MethaneExportVisit).
+pub struct CountedVisit {
+    pub site: String,
+    pub dataset_id: String,
+    pub technology: String,
+    /// The day, in days since 1970-01-01.
+    pub day: i64,
+    /// The rate the site's measured rate is the mean of, in kg/h, each non-detect at half its
+    /// threshold.
+    pub rate: f64,
+    pub rows: u64,
+    pub non_detects: u64,
+}
+
+/// Each visit's rate as the site's measured rate takes it (visits_value), with its rows: the
+/// sites in the reconciliation's order, and each site's visits by dataset and day
+/// (countedVisits). A site with a visit is always among the reconciliation's sites.
+pub fn counted_visits(engine: &Engine, g: &Gathered) -> Result<Vec<CountedVisit>> {
+    let p = engine.project()?;
+    let mut names: Vec<&String> = g.sites.keys().collect();
+    names.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+    let mut out = Vec::new();
+    for name in names {
+        for (&(dataset, day), v) in &g.sites[name].visits {
+            let ds = &p.datasets[dataset];
+            let mut rate = 0.0;
+            let mut rows = 0u64;
+            let mut non_detects = 0u64;
+            for group in &v.groups {
+                let mut sum = 0.0;
+                for m in group {
+                    sum += if m.detected {
+                        m.rate
+                    } else {
+                        m.rate * NON_DETECT_SHARE
+                    };
+                    if !m.detected {
+                        non_detects += 1;
+                    }
+                }
+                rate += sum / group.len() as f64;
+                rows += group.len() as u64;
+            }
+            out.push(CountedVisit {
+                site: name.clone(),
+                dataset_id: ds.id.clone(),
+                technology: ds
+                    .methane_role
+                    .as_ref()
+                    .and_then(|r| r["technology"].as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                day,
+                rate,
+                rows,
+                non_detects,
+            });
+        }
+    }
+    Ok(out)
+}
+
 /// Reads the rows (gather); with `detail`, also keeps that site's rows in it.
 fn gather_keeping(
     engine: &Engine,

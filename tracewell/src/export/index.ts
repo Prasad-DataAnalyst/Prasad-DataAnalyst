@@ -15,5 +15,6 @@ export { readBack } from './readback';
 export { issuesCsv, renderReadme } from './readme';
 export type { MethaneExportInput } from './methane-report';
 export { buildMethaneExport, METHANE_REPORT_FILE, renderMethaneReadme } from './methane';
+export { METHANE_WORKBOOK_FILE, methaneWorkbookSheets } from './methane-workbook';
 export { methaneDecisions, methaneReportDoc, methaneFacts } from './methane-report';
 export { decimalText } from './decimal';

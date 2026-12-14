@@ -20,6 +20,7 @@ const CHECK_LABELS: Record<string, string> = {
   'RB-CSV-ENCODING': msg('UTF-8 without byte-order mark, same field count on every row'),
   'RB-XLSX-TYPES': msg('Cell types are right (numbers, dates, text)'),
   'RB-XLSX-STRUCTURE': msg('Workbook structure (sheets, frozen header, filter)'),
+  'RB-XLSX-VALUES': msg('Every cell reads back as written'),
   'RB-GEOJSON-STRUCTURE': msg('Valid GeoJSON in WGS84'),
   'RB-PARQUET-TYPES': msg('Parquet column types are right (numbers, dates, timestamps)'),
   'RB-PDF-STRUCTURE': msg('A4 pages in the standard fonts, with the document properties'),

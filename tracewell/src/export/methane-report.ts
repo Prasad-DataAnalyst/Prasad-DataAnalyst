@@ -21,6 +21,7 @@ import {
   type IsoUtc,
   type JsonValue,
   type MethaneExportDataset,
+  type MethaneExportVisit,
   type MethaneOutputId,
   type MethaneTechnology,
   type ProjectId,
@@ -45,6 +46,8 @@ export interface MethaneExportInput {
   reconciliation: Reconciliation;
   /** The project's investigations, one per site. */
   investigations: Investigation[];
+  /** Every visit the reconciliation counted, in the order of its sites, then of the datasets and days. */
+  visits: MethaneExportVisit[];
   /** The reconciliation's datasets, in its order, with their technologies and source files. */
   datasets: MethaneExportDataset[];
   /** The project's technology library, and the built-in library it started from. */
@@ -104,14 +107,14 @@ export function estimateText(e: Estimate): string {
   return `${num(e.value)} (${num(e.low)} to ${num(e.high)})`;
 }
 
-const STATUS_TEXT: Record<SiteStatus, string> = {
+export const STATUS_TEXT: Record<SiteStatus, string> = {
   compared: 'compared',
   'not-measured': 'not measured',
   'not-in-inventory': 'not in the inventory',
   'screening-only': 'screening only',
 };
 
-const AGREEMENT_WORD: Record<Agreement, string> = {
+export const AGREEMENT_WORD: Record<Agreement, string> = {
   agree: 'agree',
   higher: 'measured higher',
   lower: 'measured lower',
@@ -131,7 +134,7 @@ export const TRIGGER_TEXT: Record<InvestigationTrigger, string> = {
 };
 
 /** Why rows were left out, as the Reconciliation view says it. */
-const SKIP_TEXT: Record<SkipReason, string> = {
+export const SKIP_TEXT: Record<SkipReason, string> = {
   'no-site': 'no site',
   ambiguous: 'no site, and ambiguous: candidates at two or more sites count',
   unattributed: 'no site, and no candidate near or upwind to attribute it to',
@@ -146,7 +149,7 @@ const SKIP_TEXT: Record<SkipReason, string> = {
 };
 
 /** What was assumed of rows counted. */
-const NOTE_TEXT: Record<RowNote, string> = {
+export const NOTE_TEXT: Record<RowNote, string> = {
   attributed: 'no site named, so the one its position and the wind attribute it to',
   'default-uncertainty': "no uncertainty stated, so the settings' one",
   'invalid-uncertainty': 'an uncertainty that is not 0 to 1000%, so the default',
@@ -154,7 +157,7 @@ const NOTE_TEXT: Record<RowNote, string> = {
 };
 
 /** What an investigation found had caused a site's gap. */
-const CAUSE_TEXT: Record<InvestigationCause, string> = {
+export const CAUSE_TEXT: Record<InvestigationCause, string> = {
   'missing-source': 'a source the inventory lacks',
   'inventory-rate': 'an inventory rate or factor that is wrong',
   intermittent: 'an intermittent or abnormal event',

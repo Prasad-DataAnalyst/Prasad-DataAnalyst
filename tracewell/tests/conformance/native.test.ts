@@ -5180,6 +5180,69 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
         }),
       );
       await both('the export record', async (e) => (await e.getProject()).exports.map(clocklessRecord));
+      // The OGMP 2.0 workbook (protocol 0.37): the same sheets and cells from both engines, apart
+      // from the times each engine's clock gave, every cell read back as written.
+      const exportWorkbook = async (e: EngineClient) =>
+        e.awaitJob<MethaneExportResult>(await e.exportMethane({ output: 'ogmp-workbook' }));
+      const [wx, wy] = [await exportWorkbook(nat.client), await exportWorkbook(lite)];
+      expect(
+        wx.validation.checks.filter((c) => !c.ok),
+        'native workbook checks',
+      ).toEqual([]);
+      expect([wx.ok, wy.ok]).toEqual([true, true]);
+      expect(wx.validation).toEqual(wy.validation);
+      expect(wx.validation.checks.map((c) => c.id)).toEqual([
+        'RB-OPEN',
+        'RB-XLSX-STRUCTURE',
+        'RB-XLSX-TYPES',
+        'RB-XLSX-VALUES',
+        'RB-PKG-CHECKSUMS',
+        'RB-PKG-CONTENTS',
+        'RB-OPEN',
+        'RB-XLSX-STRUCTURE',
+        'RB-XLSX-TYPES',
+        'RB-XLSX-VALUES',
+      ]);
+      expect(clockless(wx.manifest)).toEqual(clockless(wy.manifest));
+      expect(wx.manifest.files.map((f) => [f.path, f.role])).toEqual([
+        ['ogmp-reconciliation.xlsx', 'workbook'],
+        ['README.txt', 'readme'],
+        ['audit.jsonl', 'audit'],
+      ]);
+      expect(readBack.methanePackage(wx.bytes as Uint8Array, wx.manifest).filter((c) => !c.ok)).toEqual([]);
+      const book = (r: MethaneExportResult) => zipOf(r).read('ogmp-reconciliation.xlsx');
+      const timeless = (v: unknown) =>
+        typeof v === 'string'
+          ? v.replace(time, '<time>')
+          : v !== null && typeof v === 'object' && 'datetime' in v
+            ? '<time>'
+            : v;
+      const sheetNames = openWorkbook(book(wx)).sheets.map((s) => s.name);
+      expect(sheetNames).toEqual(openWorkbook(book(wy)).sheets.map((s) => s.name));
+      expect(sheetNames).toEqual([
+        'Summary',
+        'Sites',
+        'Visits',
+        'Investigations',
+        'Coverage',
+        'Datasets',
+        'Left out and noted',
+        'Technologies',
+        'Decisions',
+      ]);
+      for (const name of sheetNames) {
+        const rowsOf = (r: MethaneExportResult) => (workbookSheet(book(r), name) ?? []).map((row) => row.map(timeless));
+        expect(rowsOf(wx), `${name} sheet`).toEqual(rowsOf(wy));
+      }
+      // Each site with a measurement has its visits, each with a day and a rate.
+      const visits = workbookSheet(book(wx), 'Visits') ?? [];
+      expect(visits.length).toBeGreaterThan(1);
+      expect(new Set(visits.slice(1).map((v) => v[0]))).toEqual(
+        new Set(adjusted.sites.filter((s) => s.visits > 0).map((s) => s.site)),
+      );
+      expect(readme(wx).replace(/^ {2}ogmp-reconciliation\.xlsx .*$/m, '')).toBe(
+        readme(wy).replace(/^ {2}ogmp-reconciliation\.xlsx .*$/m, ''),
+      );
       expect(adjusted.sites.map((s) => ({ ...s, adjusted: null }))).toEqual(r.sites);
       expect(adjusted.totals).toEqual(r.totals);
       expect(adjusted.sites.filter((s) => s.adjusted !== null).map((s) => [s.site, s.adjusted?.adjustment])).toEqual([

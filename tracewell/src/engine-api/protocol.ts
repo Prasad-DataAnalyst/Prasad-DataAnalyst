@@ -65,7 +65,7 @@ import type {
 } from '@tw/model';
 
 /** Semantic version of this protocol; a major mismatch between UI and engine is refused (SAD section 4.2). */
-export const PROTOCOL_VERSION = '0.36.0';
+export const PROTOCOL_VERSION = '0.37.0';
 
 /** What an engine is and can do; the UI adapts to the capabilities rather than assuming them. */
 export interface EngineInfo {
@@ -195,7 +195,8 @@ export interface EngineApi {
    * SAD decision D-40): the reconciliation is worked out again from the project's rows as its
    * settings say, the output is written and read back, and the package, with its README, manifest,
    * audit log and checksums, is re-opened and verified before it is offered and recorded. Analysts
-   * only. Result: MethaneExportResult. Protocol 0.36: the reconciliation report.
+   * only. Result: MethaneExportResult. Protocol 0.36: the reconciliation report; protocol 0.37:
+   * the OGMP 2.0 reconciliation workbook.
    */
   exportMethane(req: MethaneExportRequest): Promise<JobHandle>;
   cancelJob(jobId: JobId): Promise<void>;

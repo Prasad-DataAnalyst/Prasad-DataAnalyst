@@ -49,6 +49,7 @@ import {
   type ColumnId,
   type DatasetId,
   type Investigation,
+  type MethaneExportVisit,
   type MethaneTechnology,
   type Msg,
   type Reconciliation,
@@ -623,6 +624,65 @@ export async function reconcile(
   state: ProjectState,
   onSite: (done: number, total: number) => Promise<void>,
 ): Promise<Reconciliation> {
+  return (await reconciled(state, onSite)).result;
+}
+
+/**
+ * The project's reconciliation and every visit it counted, for the methane outputs (decision
+ * D-40): the visits in the order of its sites, then of the datasets and the days.
+ */
+export async function reconcileForExport(
+  state: ProjectState,
+  onSite: (done: number, total: number) => Promise<void>,
+): Promise<{ reconciliation: Reconciliation; visits: MethaneExportVisit[] }> {
+  const { result, g } = await reconciled(state, onSite);
+  return { reconciliation: result, visits: countedVisits(state, g, result.sites) };
+}
+
+/** Each visit's rate as the site's measured rate takes it (visitsValue), with its rows. */
+function countedVisits(
+  state: ProjectState,
+  g: Gathered,
+  sites: readonly Reconciliation['sites'][number][],
+): MethaneExportVisit[] {
+  const datasets = [...state.datasets.values()];
+  const out: MethaneExportVisit[] = [];
+  for (const site of sites) {
+    const visits = [...(g.sites.get(site.site)?.visits.values() ?? [])].sort(
+      (a, b) => a.dataset - b.dataset || a.day - b.day,
+    );
+    for (const v of visits) {
+      const ds = datasets[v.dataset] as DatasetState;
+      let rate = 0;
+      let rows = 0;
+      let nonDetects = 0;
+      for (const group of v.groups) {
+        let sum = 0;
+        for (const m of group) {
+          sum += m.detected ? m.rate : m.rate * NON_DETECT_SHARE;
+          if (!m.detected) nonDetects++;
+        }
+        rate += sum / group.length;
+        rows += group.length;
+      }
+      out.push({
+        site: site.site,
+        datasetId: ds.id,
+        technology: ds.methaneRole?.technology ?? '',
+        day: dayText(v.day),
+        rate,
+        rows,
+        nonDetects,
+      });
+    }
+  }
+  return out;
+}
+
+async function reconciled(
+  state: ProjectState,
+  onSite: (done: number, total: number) => Promise<void>,
+): Promise<{ result: Reconciliation; g: Gathered }> {
   const settings = state.reconciliation;
   if (settings === null) throw noSettingsError();
   const g = gather(state, settings);
@@ -649,7 +709,7 @@ export async function reconcile(
   }
   await onSite(sites.length, sites.length);
   const { sites: results, totals, adjustedTotals } = reconciler.finish();
-  return {
+  const result: Reconciliation = {
     settings,
     periodHours: g.hours,
     draws,
@@ -663,6 +723,7 @@ export async function reconcile(
       results.map((result, i) => ({ result, lowestThreshold: lowestThreshold(sites[i] as SiteRows) })),
     ),
   };
+  return { result, g };
 }
 
 export function noSettingsError(): EngineError {

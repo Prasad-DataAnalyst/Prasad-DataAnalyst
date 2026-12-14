@@ -245,6 +245,7 @@ const VALIDATION_CHECK_IDS = members<ValidationCheck['id']>()([
   'RB-CSV-ENCODING',
   'RB-XLSX-TYPES',
   'RB-XLSX-STRUCTURE',
+  'RB-XLSX-VALUES',
   'RB-GEOJSON-STRUCTURE',
   'RB-SHP-STRUCTURE',
   'RB-SHP-GEOMETRY',
@@ -268,8 +269,13 @@ const EXPORT_FILE_ROLES = members<ExportManifest['files'][number]['role']>()([
   'issues',
   'manifest',
 ]);
-const METHANE_OUTPUT_IDS = members<MethaneOutputId>()(['reconciliation-report']);
-const METHANE_FILE_ROLES = members<MethaneExportManifest['files'][number]['role']>()(['report', 'readme', 'audit']);
+const METHANE_OUTPUT_IDS = members<MethaneOutputId>()(['reconciliation-report', 'ogmp-workbook']);
+const METHANE_FILE_ROLES = members<MethaneExportManifest['files'][number]['role']>()([
+  'report',
+  'workbook',
+  'readme',
+  'audit',
+]);
 const RECONCILIATION_USES = members<ReconciliationDataset['use']>()([
   'inventory',
   'measurements',

@@ -31,7 +31,13 @@ import {
   type PdfRead,
   type PdfReadText,
 } from '@tw/formats-pdf';
-import { openWorkbook, type XlsxSheet } from '@tw/formats-xlsx';
+import {
+  openWorkbook,
+  type XlsxCell,
+  type XlsxColumnKind,
+  type XlsxSheet,
+  type XlsxWriteValue,
+} from '@tw/formats-xlsx';
 import { parseChecksumsFile, readZip, sha256Hex, type ZipReader } from '@tw/io';
 import {
   canonicalJson,
@@ -352,6 +358,143 @@ function readXlsx(
           file,
         )
       : check('RB-XLSX-STRUCTURE', false, `Workbook structure problems: ${problems.join('; ')}.`, file),
+  );
+  return checks;
+}
+
+/** A sheet as it must read back: its columns and the values written in them. */
+export interface ExpectedSheet {
+  name: string;
+  columns: readonly { header: string; kind: XlsxColumnKind }[];
+  rows: readonly (readonly XlsxWriteValue[])[];
+}
+
+/** A cell's A1 reference, from its 0-based row and column. */
+function a1(r: number, c: number): string {
+  let name = '';
+  for (let n = c + 1; n > 0; n = Math.floor((n - 1) / 26)) name = String.fromCharCode(65 + ((n - 1) % 26)) + name;
+  return `${name}${r + 1}`;
+}
+
+/** Whether a cell is stored as its column's kind is written: numbers, dates, booleans or text. */
+function storedAs(kind: XlsxColumnKind, cell: XlsxCell): boolean {
+  switch (kind) {
+    case 'number':
+    case 'integer':
+      return cell.t === 'n' && !cell.isDate && typeof cell.v === 'number';
+    case 'date':
+    case 'datetime':
+      return cell.t === 'n' && cell.isDate;
+    case 'boolean':
+      return cell.t === 'b';
+    case 'string':
+      return cell.t === 'inlineStr' || cell.t === 's' || cell.t === 'str';
+  }
+}
+
+function sameValue(written: Exclude<XlsxWriteValue, null>, read: RawField): boolean {
+  if (typeof written !== 'object') return read === written;
+  if (isDateCell(written)) return isDateCell(read) && read.date === written.date;
+  return isDateTimeCell(read) && read.datetime === written.datetime;
+}
+
+/**
+ * Reads back a workbook of typed sheets, each with its header frozen and a filter over its rows,
+ * against the values written (an output of the methane reconciliation, decision D-40): the
+ * sheets in order, every cell stored as its column's kind, and every value as written.
+ */
+function readWorkbookSheets(bytes: Uint8Array, file: string, sheets: readonly ExpectedSheet[]): ValidationCheck[] {
+  let book;
+  try {
+    book = openWorkbook(bytes);
+  } catch (e) {
+    return [check('RB-OPEN', false, `The workbook does not open: ${messageOf(e)}`, file)];
+  }
+  const checks: ValidationCheck[] = [check('RB-OPEN', true, 'The workbook opens.', file)];
+  const structure: string[] = [];
+  const types: string[] = [];
+  const values: string[] = [];
+  const names = book.sheets.map((x) => x.name);
+  const written = sheets.map((x) => x.name);
+  if (names.length !== written.length || names.some((n, i) => n !== written[i])) {
+    structure.push(`the sheets are ${names.join(', ')} where ${written.join(', ')} were written`);
+  }
+  let rows = 0;
+  let cells = 0;
+  for (const s of sheets) {
+    let sheet: XlsxSheet;
+    try {
+      sheet = book.readSheet(s.name);
+    } catch (e) {
+      structure.push(`the ${s.name} sheet cannot be read: ${messageOf(e)}`);
+      continue;
+    }
+    const width = s.columns.length;
+    if (sheet.frozen === null || sheet.frozen.r !== 1 || sheet.frozen.c !== 0) {
+      structure.push(`the header of the ${s.name} sheet is not frozen at A2`);
+    }
+    const f = sheet.autoFilter;
+    if (f === null || f.s.r !== 0 || f.s.c !== 0 || f.e.c !== width - 1 || f.e.r !== s.rows.length) {
+      structure.push(`the filter of the ${s.name} sheet does not cover its header and rows`);
+    }
+    if (sheet.merges.length > 0) structure.push(`the ${s.name} sheet has ${sheet.merges.length} merged ranges`);
+    const at = new Map<string, XlsxCell>();
+    let stray = 0;
+    for (const row of sheet.rows) {
+      for (const cell of row.cells) {
+        if (row.r > s.rows.length || cell.c >= width) stray++;
+        else at.set(`${row.r}:${cell.c}`, cell);
+      }
+    }
+    if (stray > 0) structure.push(`${stray} cells of the ${s.name} sheet lie outside its rows and columns`);
+    const where = (r: number, c: number) => `${s.name}!${a1(r, c)}`;
+    s.columns.forEach((col, c) => {
+      const cell = at.get(`0:${c}`);
+      if (cell === undefined || cell.v !== col.header) values.push(where(0, c));
+    });
+    s.rows.forEach((row, i) => {
+      rows++;
+      row.forEach((v, c) => {
+        const cell = at.get(`${i + 1}:${c}`);
+        if (v === null) {
+          if (cell !== undefined && cell.v !== null) values.push(where(i + 1, c));
+          return;
+        }
+        cells++;
+        if (cell === undefined) {
+          values.push(where(i + 1, c));
+          return;
+        }
+        if (!storedAs(s.columns[c]?.kind ?? 'string', cell)) types.push(where(i + 1, c));
+        if (!sameValue(v, cell.v)) values.push(where(i + 1, c));
+      });
+    });
+  }
+  const listed = (refs: string[]) => `${refs.slice(0, 5).join(', ')}${refs.length > 5 ? ', …' : ''}`;
+  checks.push(
+    structure.length === 0
+      ? check(
+          'RB-XLSX-STRUCTURE',
+          true,
+          `Sheets ${written.join(', ')} in order, each with its header frozen at A2, a filter over its rows and no merged cells.`,
+          file,
+        )
+      : check('RB-XLSX-STRUCTURE', false, `Workbook structure problems: ${structure.join('; ')}.`, file),
+  );
+  checks.push(
+    types.length === 0
+      ? check('RB-XLSX-TYPES', true, 'Numbers are stored as numbers, dates carry date formats, and text is text.', file)
+      : check('RB-XLSX-TYPES', false, `Cells with the wrong storage type: ${listed(types)}.`, file),
+  );
+  checks.push(
+    values.length === 0
+      ? check(
+          'RB-XLSX-VALUES',
+          true,
+          `Every cell of the ${sheets.length} sheets reads back as written: ${rows} rows, ${cells} values.`,
+          file,
+        )
+      : check('RB-XLSX-VALUES', false, `Cells that do not read back as written: ${listed(values)}.`, file),
   );
   return checks;
 }
@@ -1270,6 +1413,7 @@ export const readBack: {
   flatgeobuf(bytes: Uint8Array, expected: ExpectedShape, file: string, o: FlatGeobufReadOptions): ValidationCheck[];
   geopackage(bytes: Uint8Array, expected: ExpectedShape, file: string, o: GeoPackageReadOptions): ValidationCheck[];
   pdf(bytes: Uint8Array, file: string, o: PdfReadOptions): ValidationCheck[];
+  workbook(bytes: Uint8Array, file: string, sheets: readonly ExpectedSheet[]): ValidationCheck[];
   package(zip: Uint8Array, manifest: ExportManifest): ValidationCheck[];
   methanePackage(zip: Uint8Array, manifest: MethaneExportManifest): ValidationCheck[];
 } = Object.freeze({
@@ -1282,6 +1426,7 @@ export const readBack: {
   flatgeobuf: readFlatGeobufFile,
   geopackage: readGeoPackageFile,
   pdf: readPdfFile,
+  workbook: readWorkbookSheets,
   package: readPackage,
   methanePackage: readMethanePackage,
 });

@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { readPdf } from '@tw/formats-pdf';
+import { openWorkbook } from '@tw/formats-xlsx';
 import { readZip, sha256Hex } from '@tw/io';
 import {
   canonicalJson,
@@ -95,8 +96,22 @@ async function methaneProject(settings = true): Promise<LocalEngine> {
   return engine;
 }
 
-async function exported(engine: LocalEngine): Promise<MethaneExportResult> {
-  return awaitJob<MethaneExportResult>(engine, await engine.exportMethane({ output: 'reconciliation-report' }));
+async function exported(
+  engine: LocalEngine,
+  output: MethaneExportResult['manifest']['output'] = 'reconciliation-report',
+): Promise<MethaneExportResult> {
+  return awaitJob<MethaneExportResult>(engine, await engine.exportMethane({ output }));
+}
+
+/** A sheet's rows as read back, the header row first, each row as wide as the header. */
+function sheetRows(bytes: Uint8Array, name: string): unknown[][] {
+  const sheet = openWorkbook(bytes).readSheet(name);
+  const width = sheet.rows[0]?.cells.length ?? 0;
+  return sheet.rows.map((row) => {
+    const out: unknown[] = new Array<unknown>(width).fill(null);
+    for (const cell of row.cells) out[cell.c] = cell.v;
+    return out;
+  });
 }
 
 describe('the methane reconciliation report', () => {
@@ -198,5 +213,116 @@ describe('the methane reconciliation report', () => {
     await engine.cancelJob(handle.jobId);
     await expect(awaitJob(engine, handle)).rejects.toMatchObject({ code: 'CANCELLED' });
     expect((await engine.getProject()).exports).toEqual([]);
+  });
+});
+
+describe('the OGMP 2.0 reconciliation workbook', () => {
+  it('holds the reconciliation cell for cell, read back before it is offered', async () => {
+    const engine = await methaneProject();
+    await engine.decide({
+      kind: 'set_investigation',
+      site: 'North',
+      investigation: {
+        site: 'North',
+        cause: 'missing-source',
+        explanation: 'A vent the register lacked.',
+        adjustment: 3,
+        uncertainty: 20,
+      },
+      reason: 'Found on the follow-up visit',
+    });
+    const reconciliation = await awaitJob<Reconciliation>(engine, await engine.reconcile());
+    const r = await exported(engine, 'ogmp-workbook');
+    expect(r.validation.checks.filter((c) => !c.ok)).toEqual([]);
+    expect(r.validation.checks.map((c) => `${c.id} ${c.file ?? ''}`)).toEqual([
+      'RB-OPEN ogmp-reconciliation.xlsx',
+      'RB-XLSX-STRUCTURE ogmp-reconciliation.xlsx',
+      'RB-XLSX-TYPES ogmp-reconciliation.xlsx',
+      'RB-XLSX-VALUES ogmp-reconciliation.xlsx',
+      'RB-PKG-CHECKSUMS ',
+      'RB-PKG-CONTENTS ',
+      'RB-OPEN package:ogmp-reconciliation.xlsx',
+      'RB-XLSX-STRUCTURE package:ogmp-reconciliation.xlsx',
+      'RB-XLSX-TYPES package:ogmp-reconciliation.xlsx',
+      'RB-XLSX-VALUES package:ogmp-reconciliation.xlsx',
+    ]);
+    const m = r.manifest;
+    expect(m.output).toBe('ogmp-workbook');
+    expect(m.reconciliation.sha256).toBe(sha256Hex(canonicalJson(reconciliation as unknown as JsonValue)));
+    expect(m.files.map((f) => [f.path, f.role])).toEqual([
+      ['ogmp-reconciliation.xlsx', 'workbook'],
+      ['README.txt', 'readme'],
+      ['audit.jsonl', 'audit'],
+    ]);
+    const zip = readZip(r.bytes as Uint8Array);
+    expect(zip.readText('README.txt')).toContain('Tracewell methane export: ogmp-workbook');
+    const xlsx = zip.read('ogmp-reconciliation.xlsx');
+    expect(openWorkbook(xlsx).sheets.map((x) => x.name)).toEqual([
+      'Summary',
+      'Sites',
+      'Visits',
+      'Investigations',
+      'Coverage',
+      'Datasets',
+      'Left out and noted',
+      'Technologies',
+      'Decisions',
+    ]);
+
+    // Each visit counted, by site, with the rate the site's measured rate is the mean of: North's
+    // is its tank's 6 kg/h and its seal's 2.
+    expect(sheetRows(xlsx, 'Visits')).toEqual([
+      ['Site', 'Dataset', 'Dataset ID', 'Technology', 'Day', 'Rate [kg/h]', 'Measurements', 'Non-detects'],
+      ['North', 'survey', 'd2', 'aerial-lidar', { date: '2026-03-02' }, 8, 2, 0],
+      ['Pad 9', 'survey', 'd2', 'aerial-lidar', { date: '2026-06-11' }, 2, 1, 0],
+      ['South', 'survey', 'd2', 'aerial-lidar', { date: '2026-06-10' }, 1.2, 1, 0],
+    ]);
+
+    // The sites at full precision, as the reconciliation gives them, and over the period in tonnes.
+    const sites = sheetRows(xlsx, 'Sites');
+    const header = sites[0] as string[];
+    const col = (name: string) => header.indexOf(name);
+    const row = (site: string) => sites.find((x) => x[0] === site) as unknown[];
+    const north = reconciliation.sites.find((x) => x.site === 'North');
+    expect(row('North')[col('Inventory [kg/h]')]).toBe(north?.inventory?.value);
+    expect(row('North')[col('Gap high [kg/h]')]).toBe(north?.gap?.high);
+    expect(row('North')[col('Inventory over the period [t]')]).toBe((3.5 * 8760) / 1000);
+    expect(row('North')[col('Investigation')]).toBe('a source the inventory lacks');
+    expect(row('North')[col('Adjustment [kg/h]')]).toBe(3);
+    expect(row('North')[col('Inventory after investigation [kg/h]')]).toBe(north?.adjusted?.inventory.value);
+    expect(row('North')[col('To investigate')]).toBe(null);
+    expect(row('Pad 9')[col('To investigate')]).toBe('detected but not in the inventory');
+    expect(row('West')[col('Status')]).toBe('not measured');
+    expect(row('West')[col('To investigate')]).toBe('screening detections');
+
+    const summary = sheetRows(xlsx, 'Summary');
+    expect(summary.find((x) => x[0] === 'Reconciliation SHA-256')).toEqual([
+      'Reconciliation SHA-256',
+      m.reconciliation.sha256,
+      null,
+      null,
+      null,
+      null,
+    ]);
+    expect(summary.find((x) => x[0] === 'Period')).toEqual(['Period', null, 8760, null, null, 'h']);
+    expect(sheetRows(xlsx, 'Investigations')).toEqual([
+      ['Site', 'Cause', 'Adjustment [kg/h]', 'Adjustment uncertainty [%]', 'Explanation'],
+      ['North', 'a source the inventory lacks', 3, 20, 'A vent the register lacked.'],
+    ]);
+    expect(sheetRows(xlsx, 'Left out and noted')).toEqual([
+      ['Dataset', 'Dataset ID', 'What', 'Why', 'Rows'],
+      ['inventory', 'd1', 'noted', "no uncertainty stated, so the settings' one", 4],
+      ['survey', 'd2', 'left out', 'outside the period', 1],
+    ]);
+    const decisions = sheetRows(xlsx, 'Decisions');
+    expect(decisions.map((x) => x[4])).toEqual([
+      'Action',
+      'dataset.methane',
+      'dataset.methane',
+      'dataset.methane',
+      'project.reconciliation',
+      'project.investigation',
+    ]);
+    expect((await engine.getProject()).exports.map((e) => e.profile)).toEqual(['ogmp-workbook']);
   });
 });

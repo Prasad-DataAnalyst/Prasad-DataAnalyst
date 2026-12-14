@@ -71,6 +71,7 @@ export interface ValidationCheck {
     | 'RB-CSV-ENCODING'
     | 'RB-XLSX-TYPES'
     | 'RB-XLSX-STRUCTURE'
+    | 'RB-XLSX-VALUES'
     | 'RB-GEOJSON-STRUCTURE'
     | 'RB-SHP-STRUCTURE'
     | 'RB-SHP-GEOMETRY'
@@ -187,9 +188,9 @@ export interface ExportRecord {
 /**
  * The outputs of the project's methane reconciliation, each delivered as a package that is read
  * back and verified before it is offered, as a dataset's export is. Protocol 0.36: the
- * reconciliation report.
+ * reconciliation report; protocol 0.37: the OGMP 2.0 reconciliation workbook.
  */
-export type MethaneOutputId = 'reconciliation-report';
+export type MethaneOutputId = 'reconciliation-report' | 'ogmp-workbook';
 
 export interface MethaneExportRequest {
   output: MethaneOutputId;
@@ -211,6 +212,22 @@ export interface MethaneExportDataset {
   counted: number;
   /** The file it was imported from, whose SHA-256 is its file ID; null when the project does not hold it. */
   source: OriginalFileInfo | null;
+}
+
+/**
+ * A visit the reconciliation counted: one dataset's site-level measurements of a site on one UTC
+ * day, with the rate the site's measured rate is the mean of (protocol 0.37).
+ */
+export interface MethaneExportVisit {
+  site: string;
+  datasetId: DatasetId;
+  technology: string;
+  /** YYYY-MM-DD. */
+  day: string;
+  /** In kg/h: the sum of its groups' mean rates, each non-detect at half its technology's threshold. */
+  rate: number;
+  rows: number;
+  nonDetects: number;
 }
 
 export interface MethaneExportManifest {
@@ -248,7 +265,7 @@ export interface MethaneExportManifest {
    * reconciliation could not use, and the sites that call for an investigation and have none.
    */
   openWarnings: { findings: number; datasets: number; sites: number };
-  files: { path: string; size: number; sha256: Sha256Hex; role: 'report' | 'readme' | 'audit' }[];
+  files: { path: string; size: number; sha256: Sha256Hex; role: 'report' | 'workbook' | 'readme' | 'audit' }[];
   validation: ValidationReport;
   auditHead: { seq: AuditSeq; hash: Sha256Hex };
 }

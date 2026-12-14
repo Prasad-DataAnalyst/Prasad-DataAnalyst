@@ -1,27 +1,34 @@
 /**
- * The reconciliation report's export in Methane › Reconcile (FR-MET-12, SAD decision D-40): the
- * engine works the reconciliation out again from the rows, writes the report, reads it back and
- * packages it with a README, the manifest, the audit log and checksums. The view starts the job,
- * shows its progress and its read-back checks, and offers the package only when every check passed.
- * Only an Analyst exports; the export is recorded in the project's log.
+ * The methane outputs' export in Methane › Reconcile (FR-MET-12, SAD decision D-40): the
+ * reconciliation report or the OGMP 2.0 workbook. The engine works the reconciliation out again
+ * from the rows, writes the output, reads it back and packages it with a README, the manifest, the
+ * audit log and checksums. The view starts the job, shows its progress and its read-back checks,
+ * and offers the package only when every check passed. Only an Analyst exports; the export is
+ * recorded in the project's log.
  */
 import type { EngineClient } from '@tw/engine-api';
-import type { JobHandle, MethaneExportResult } from '@tw/model';
-import { engineText, formatCount, useJob, useT, useWorkbench, type Translate } from '@tw/ui-shell';
+import type { JobHandle, MethaneExportResult, MethaneOutputId } from '@tw/model';
+import { engineText, formatCount, msg, useJob, useT, useWorkbench, type Translate } from '@tw/ui-shell';
 import { ErrorNote, Progress, downloadBytes, formatBytes } from './common';
 import { ReadBackChecks } from './ExportCentreView';
 import { attempt } from './hooks';
 import { views } from './store';
 import { TID } from './testids';
 
-/** Starts the export of the reconciliation report and keeps its job for the view. */
-export async function startMethaneExport(engine: EngineClient, t: Translate): Promise<void> {
+/** Each output's name, and its job's. */
+const OUTPUTS: Record<MethaneOutputId, { title: string; job: string }> = {
+  'reconciliation-report': { title: msg('Reconciliation report'), job: msg('Export the reconciliation report') },
+  'ogmp-workbook': { title: msg('OGMP workbook'), job: msg('Export the OGMP workbook') },
+};
+
+/** Starts the export of a methane output and keeps its job for the view. */
+export async function startMethaneExport(engine: EngineClient, t: Translate, output: MethaneOutputId): Promise<void> {
   const project = useWorkbench.getState().project;
   if (project === null) return;
-  const handle = await attempt(() => engine.exportMethane({ output: 'reconciliation-report' }));
+  const handle = await attempt(() => engine.exportMethane({ output }));
   if (handle === null) return;
-  useWorkbench.getState().trackJob(handle, t('Export the reconciliation report'));
-  views.set({ methaneExport: { handle, projectId: project.id } });
+  useWorkbench.getState().trackJob(handle, t(OUTPUTS[output].job));
+  views.set({ methaneExport: { handle, projectId: project.id, output } });
 }
 
 /** Whether the export job is running, for the button that starts one. */
@@ -30,18 +37,20 @@ export function useMethaneExportRunning(handle: JobHandle | null): boolean {
 }
 
 /** The latest export's progress, or what came of it. */
-export function MethaneExportStatus(p: { handle: JobHandle }): React.JSX.Element {
+export function MethaneExportStatus(p: { handle: JobHandle; output: MethaneOutputId }): React.JSX.Element {
   const t = useT();
   const job = useJob<MethaneExportResult>(p.handle);
   const result = job.result;
+  const title = t(OUTPUTS[p.output].title);
   return (
     <section
       className="tw-pad"
-      aria-label={t('Reconciliation report')}
+      aria-label={title}
       data-testid={TID.reconcileExportStatus}
+      data-output={p.output}
       data-state={job.state === 'done' ? (result?.ok === true ? 'validated' : 'failed') : job.state}
     >
-      <h3 className="tw-prop-subtitle">{t('Reconciliation report')}</h3>
+      <h3 className="tw-prop-subtitle">{title}</h3>
       {job.state === 'running' && (
         <>
           <Progress

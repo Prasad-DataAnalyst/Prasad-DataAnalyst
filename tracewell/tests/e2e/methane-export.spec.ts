@@ -1,10 +1,11 @@
 /**
- * The reconciliation report (FR-MET-12, SAD decision D-40), in both editions: an Analyst exports it
- * from Methane › Reconcile; the engine works the reconciliation out again, writes the report, reads
- * it back and packages it, and the view shows each read-back check before it offers the package.
- * An independent oracle then reads the package: its checksums, its manifest's files, its audit log
- * linked entry to entry, and the report read by two PDF readers that both find its checksums. The
- * export is logged; a Reviewer cannot export.
+ * The reconciliation report and the OGMP 2.0 workbook (FR-MET-12, SAD decision D-40), in both
+ * editions: an Analyst exports each from Methane › Reconcile; the engine works the reconciliation
+ * out again, writes the output, reads it back and packages it, and the view shows each read-back
+ * check before it offers the package. An independent oracle then reads each package: its
+ * checksums, its manifest's files, its audit log linked entry to entry, the report read by two PDF
+ * readers that both find its checksums, and the workbook read by openpyxl, its numbers stored as
+ * numbers and its days as dates. Each export is logged; a Reviewer cannot export.
  */
 import { expect, test } from './fixtures';
 import { runOracle } from './oracle';
@@ -19,7 +20,7 @@ const SURVEY = [
   'Pad 9,Vent,5.0,2026-03-02T12:00:00Z',
 ].join('\n');
 
-test('the reconciliation report is read back, checked and offered as a package that an independent reader verifies', async ({
+test('the reconciliation report and the OGMP workbook are read back, checked and offered as packages that independent readers verify', async ({
   app,
   page,
 }) => {
@@ -43,6 +44,7 @@ test('the reconciliation report is read back, checked and offered as a package t
   await app.menu('Methane', 'Reconcile');
   const view = page.getByTestId('tw-reconcile-view');
   await expect(view.getByTestId('tw-reconcile-export')).toBeDisabled();
+  await expect(view.getByTestId('tw-reconcile-export-workbook')).toBeDisabled();
   await view.getByTestId('tw-reconcile-settings').click();
   const settings = page.getByTestId('tw-reconciliation-dialog');
   await settings.getByTestId('tw-reconciliation-from').fill('2026-01-01');
@@ -114,9 +116,86 @@ test('the reconciliation report is read back, checked and offered as a package t
   expect(facts.readme_names_reconciliation).toBe(true);
   expect(facts.readme_lists_open_warnings).toBe(true);
 
-  // The export is logged.
+  // The OGMP 2.0 workbook: every cell read back as written, then read by openpyxl.
+  await view.getByTestId('tw-reconcile-export-workbook').click();
+  await expect(status).toHaveAttribute('data-output', 'ogmp-workbook');
+  await expect(status).toHaveAttribute('data-state', 'validated', { timeout: 60_000 });
+  await expect(status.getByRole('heading', { name: 'OGMP workbook' })).toBeVisible();
+  await expect(checks).toHaveCount(10);
+  for (const ok of await checks.evaluateAll((items) => items.map((i) => i.getAttribute('data-ok'))))
+    expect(ok).toBe('true');
+  await expect(status.getByTestId('tw-check-RB-XLSX-VALUES').first()).toContainText('Every cell reads back as written');
+  await expect(status).toContainText('2 sites to investigate');
+  const workbookDownload = page.waitForEvent('download');
+  await status.getByTestId('tw-reconcile-export-save').click();
+  const wd = await workbookDownload;
+  const workbookPath = test.info().outputPath(`workbook-${wd.suggestedFilename()}`);
+  await wd.saveAs(workbookPath);
+  const book = runOracle('check_methane.py', [workbookPath]) as {
+    ok: boolean;
+    problems: string[];
+    entries: string[];
+    output: string;
+    readme_names_reconciliation: boolean;
+    workbook: {
+      problems: string[];
+      sheets: string[];
+      title: string;
+      creator: string;
+      summary: Record<string, string | number>;
+      sites: (string | null)[][];
+      visits: (string | number)[][];
+      missing: string[];
+    };
+  };
+  expect(book.problems).toEqual([]);
+  expect(book.ok).toBe(true);
+  expect(book.entries).toEqual([
+    'CHECKSUMS.sha256',
+    'README.txt',
+    'audit.jsonl',
+    'manifest.json',
+    'ogmp-reconciliation.xlsx',
+  ]);
+  expect(book.output).toBe('ogmp-workbook');
+  expect(book.readme_names_reconciliation).toBe(true);
+  const w = book.workbook;
+  expect(w.problems).toEqual([]);
+  expect(w.sheets).toEqual([
+    'Summary',
+    'Sites',
+    'Visits',
+    'Investigations',
+    'Coverage',
+    'Datasets',
+    'Left out and noted',
+    'Technologies',
+    'Decisions',
+  ]);
+  expect(w.title).toMatch(/^OGMP 2\.0 reconciliation: /);
+  expect(w.creator).toContain('Prasad');
+  expect(w.summary['Period, first day']).toBe('2026-01-01');
+  expect(w.summary['Period']).toBe(8760);
+  expect(w.summary['Sites']).toBe(3);
+  expect(w.summary['Sites compared']).toBe(2);
+  expect(w.summary['Sites not in the inventory']).toBe(1);
+  expect(w.summary['Sites to investigate']).toBe(2);
+  expect(w.summary['Draws per rate']).toBe(1000);
+  expect(w.sites.map((s) => s[0])).toEqual(['North', 'Pad 9', 'South']);
+  expect(w.sites[0]?.slice(1, 4)).toEqual(['compared', 'measured higher', 'measured higher than the inventory']);
+  expect(w.sites[1]?.slice(1, 4)).toEqual(['not in the inventory', null, 'detected but not in the inventory']);
+  // One visit a site: the survey's day, its rate and its one measurement.
+  expect(w.visits).toEqual([
+    ['North', 'survey', 'aerial-lidar', '2026-03-02', 40, 1, 0],
+    ['Pad 9', 'survey', 'aerial-lidar', '2026-03-02', 5, 1, 0],
+    ['South', 'survey', 'aerial-lidar', '2026-03-02', 0.6, 1, 0],
+  ]);
+  // The reconciliation's, the technologies', the library's, the pack's and both sources' checksums.
+  expect(w.missing).toEqual([]);
+
+  // Each export is logged.
   await page.getByRole('tab', { name: 'Log' }).click();
-  await expect(page.locator('tr[data-action="export.create"]')).toHaveCount(1);
+  await expect(page.locator('tr[data-action="export.create"]')).toHaveCount(2);
 
   // A Reviewer cannot export.
   await app.menu('File', 'Switch profile…');
@@ -128,4 +207,5 @@ test('the reconciliation report is read back, checked and offered as a package t
   await expect(page.getByTestId('tw-status-user')).toHaveText('Jane · Reviewer');
   await app.menu('Methane', 'Reconcile');
   await expect(view.getByTestId('tw-reconcile-export')).toBeDisabled();
+  await expect(view.getByTestId('tw-reconcile-export-workbook')).toBeDisabled();
 });

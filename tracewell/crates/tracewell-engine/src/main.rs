@@ -52,6 +52,7 @@ mod kml_import;
 mod memory;
 mod methane;
 mod methane_export;
+mod methane_workbook;
 mod montecarlo;
 mod overrides;
 mod parquet;

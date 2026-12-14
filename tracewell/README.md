@@ -208,6 +208,15 @@ reconciliation, the source files and the technologies, the audit log and a check
 As with every export, the report is read back line by line and the package is opened again and
 checked before it is offered. Only an Analyst may export.
 
+Export workbook, beside it, delivers the same reconciliation as an OGMP 2.0 workbook in the same
+kind of package: the values a Level 5 report draws on, at full precision, with numbers stored as
+numbers and each column's unit in its header, ready to copy into the year's OGMP 2.0 template. Its
+sheets give the summary and totals, each site with its 95% ranges and investigation, each visit the
+reconciliation counted with its day and rate, the investigations, the coverage findings with each
+rule-pack's SHA-256, the datasets with their source files' SHA-256 and the rows left out, the
+technologies and the decisions behind the result. Every cell of the workbook is read back and
+compared with the value written before the package is offered.
+
 Methane › Attribution settings… records how measurements that name no site, such as plumes an
 aircraft or a satellite detected, are to be attributed to the equipment near them (SAD decision
 D-38): the radius within which a site, asset or source is a candidate, the near distance within

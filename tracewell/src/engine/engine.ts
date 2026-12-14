@@ -165,7 +165,7 @@ import { compareDatasets } from './compare';
 import { seriesWindow } from './series';
 import { emptyProject, type DatasetState, type ProjectState } from './state';
 import { methaneHierarchyOf } from './methane';
-import { noSettingsError, reconcile, reconciliationSite } from './reconcile';
+import { noSettingsError, reconcile, reconcileForExport, reconciliationSite } from './reconcile';
 import { attribute, noAttributionSettingsError } from './attribution';
 import { joinSource, outputView, viewFor, workingView } from './views';
 import { columnStats, invalid, requireBox, requireCount, requireStage, rowWindow } from './windows';
@@ -177,7 +177,7 @@ const DEFAULT_PROGRESS_INTERVAL_MS = 100;
 /** A reconciliation lets a cancel through after every this many sites. */
 const RECONCILE_YIELD = 8;
 /** The outputs of the methane reconciliation an export makes (SAD decision D-40). */
-const METHANE_OUTPUTS: readonly unknown[] = ['reconciliation-report'] satisfies MethaneOutputId[];
+const METHANE_OUTPUTS: readonly unknown[] = ['reconciliation-report', 'ogmp-workbook'] satisfies MethaneOutputId[];
 const FORMATS: SourceFormat[] = [
   'csv',
   'tsv',
@@ -1388,7 +1388,7 @@ export class LocalEngine implements EngineImpl {
     if (!METHANE_OUTPUTS.includes(req?.output)) {
       throw invalid(
         tx`The methane output ${String(req?.output)} does not exist.`,
-        tx`Choose the reconciliation report.`,
+        tx`Choose the reconciliation report or the OGMP workbook.`,
       );
     }
     if (state.reconciliation === null) throw noSettingsError();
@@ -1401,7 +1401,7 @@ export class LocalEngine implements EngineImpl {
         const at = this.o.clock.now().toISOString();
         ctx.progress({ ...phaseFields(tx`Reconciling`), done: 0, total: 5, unit: 'items' });
         await ctx.pausePoint();
-        const reconciliation = await reconcile(state, async (done) => {
+        const { reconciliation, visits } = await reconcileForExport(state, async (done) => {
           // A pause point lets a cancel through, at the cost of a task: every few sites.
           if (done % RECONCILE_YIELD === 0) await ctx.pausePoint();
           else ctx.checkCancelled();
@@ -1416,6 +1416,7 @@ export class LocalEngine implements EngineImpl {
           project: { id: state.id, name: state.name },
           reconciliation,
           investigations: state.investigations.map((i) => ({ ...i })),
+          visits,
           datasets: reconciliation.datasets.map((d): MethaneExportDataset => {
             const ds = state.datasets.get(d.datasetId);
             const original = ds === undefined ? undefined : state.originals.get(ds.fileId);

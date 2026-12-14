@@ -2,13 +2,17 @@
 //! export/methane-report.ts; SAD decision D-40), delivered as a dataset's export is: written, read
 //! back, packaged with a README, the manifest, the audit log and checksums, re-opened and
 //! verified, and offered only when every check passes. The texts are the TypeScript engine's, and
-//! every rate is written by decimal_text, so both engines give the same report.
+//! every rate is written by decimal_text, so both engines give the same report; the workbook's
+//! sheets are methane_workbook.rs's.
 
 use crate::canonical::{canonical_json, canonical_number, decimal_text, sha256_hex};
 use crate::error::{Result, Text};
 use crate::export::{
     RETURN_BYTES_MAX, cancelled, check, checksums_check, entry_bytes, file_sha256, safe_base,
     scopeguard, sorted_paths, text,
+};
+use crate::methane_workbook::{
+    METHANE_WORKBOOK_FILE, WorkbookSheet, read_workbook_sheets, workbook_sheets, write_workbook,
 };
 use crate::pdf::{CONTENT_WIDTH, Column, Doc, Font, Info, Section, Table};
 use crate::report::Report;
@@ -20,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The methane outputs this engine builds (model/export.ts MethaneOutputId).
-pub const METHANE_OUTPUTS: [&str; 1] = ["reconciliation-report"];
+pub const METHANE_OUTPUTS: [&str; 2] = ["reconciliation-report", "ogmp-workbook"];
 
 /// The report's file in the package (METHANE_REPORT_FILE).
 pub const METHANE_REPORT_FILE: &str = "reconciliation.pdf";
@@ -45,6 +49,8 @@ pub struct MethaneInput {
     /// The reconciliation's datasets, in its order, with their technologies and source files
     /// (MethaneExportDataset).
     pub datasets: Vec<Value>,
+    /// The visits the reconciliation counted, in its sites' order (MethaneExportVisit).
+    pub visits: Vec<crate::reconcile::CountedVisit>,
     /// The project's technology library.
     pub technologies: Vec<Value>,
     /// The built-in library's version and SHA-256.
@@ -63,20 +69,20 @@ pub struct MethaneOutcome {
 }
 
 /// What the package's files say alike (MethaneFacts).
-struct Facts {
-    reconciliation_sha256: String,
-    technologies_sha256: String,
-    findings: u64,
-    unused: u64,
+pub(crate) struct Facts {
+    pub reconciliation_sha256: String,
+    pub technologies_sha256: String,
+    pub findings: u64,
+    pub unused: u64,
     /// The sites that call for an investigation and have none, with why, in the sites' order.
-    uninvestigated: Vec<(String, Vec<&'static str>)>,
+    pub uninvestigated: Vec<(String, Vec<&'static str>)>,
 }
 
-fn list(v: &Value) -> &[Value] {
+pub(crate) fn list(v: &Value) -> &[Value] {
     v.as_array().map_or(&[], Vec::as_slice)
 }
 
-fn f64_of(v: &Value) -> f64 {
+pub(crate) fn f64_of(v: &Value) -> f64 {
     v.as_f64().unwrap_or(0.0)
 }
 
@@ -168,7 +174,7 @@ fn estimate_text(e: &Value) -> String {
     )
 }
 
-fn status_text(status: &Value) -> &'static str {
+pub(crate) fn status_text(status: &Value) -> &'static str {
     match status.as_str() {
         Some("compared") => "compared",
         Some("not-measured") => "not measured",
@@ -177,7 +183,7 @@ fn status_text(status: &Value) -> &'static str {
     }
 }
 
-fn agreement_word(a: &Value) -> &'static str {
+pub(crate) fn agreement_word(a: &Value) -> &'static str {
     match a.as_str() {
         Some("agree") => "agree",
         Some("higher") => "measured higher",
@@ -203,7 +209,7 @@ fn trigger_text(t: &str) -> &'static str {
 }
 
 /// Why rows were left out, as the Reconciliation view says it (SKIP_TEXT).
-fn skip_text(reason: &str) -> &str {
+pub(crate) fn skip_text(reason: &str) -> &str {
     match reason {
         "no-site" => "no site",
         "ambiguous" => "no site, and ambiguous: candidates at two or more sites count",
@@ -221,7 +227,7 @@ fn skip_text(reason: &str) -> &str {
 }
 
 /// What was assumed of rows counted (NOTE_TEXT).
-fn note_text(note: &str) -> &str {
+pub(crate) fn note_text(note: &str) -> &str {
     match note {
         "attributed" => "no site named, so the one its position and the wind attribute it to",
         "default-uncertainty" => "no uncertainty stated, so the settings' one",
@@ -232,7 +238,7 @@ fn note_text(note: &str) -> &str {
 }
 
 /// What an investigation found had caused a site's gap (CAUSE_TEXT).
-fn cause_text(cause: &str) -> &str {
+pub(crate) fn cause_text(cause: &str) -> &str {
     match cause {
         "missing-source" => "a source the inventory lacks",
         "inventory-rate" => "an inventory rate or factor that is wrong",
@@ -244,7 +250,7 @@ fn cause_text(cause: &str) -> &str {
     }
 }
 
-fn triggers_text(triggers: &[&str]) -> String {
+pub(crate) fn triggers_text(triggers: &[&str]) -> String {
     triggers
         .iter()
         .map(|t| trigger_text(t))
@@ -264,7 +270,7 @@ const METHANE_ACTIONS: [&str; 6] = [
 
 /// The entries that shaped the reconciliation, and those that reverted one of them, in the log's
 /// order (methaneDecisions).
-fn decisions(audit: &[Value]) -> Vec<&Value> {
+pub(crate) fn decisions(audit: &[Value]) -> Vec<&Value> {
     let mut listed: HashSet<u64> = HashSet::new();
     let mut out = Vec::new();
     for e in audit {
@@ -1223,9 +1229,14 @@ fn render_readme(m: &Value, input: &MethaneInput, facts: &Facts) -> String {
     lines.join("\n")
 }
 
-/// RB-PKG-CHECKSUMS and RB-PKG-CONTENTS of a methane package (readMethanePackage); the report
-/// inside is extracted to `report_to` while it is checked.
-fn verify_package(zip: &Path, manifest: &Value, report_to: &Path) -> Result<Vec<Value>> {
+/// RB-PKG-CHECKSUMS and RB-PKG-CONTENTS of a methane package (readMethanePackage); the output
+/// inside, `file`, is extracted to `output_to` while it is checked.
+fn verify_package(
+    zip: &Path,
+    manifest: &Value,
+    file: &str,
+    output_to: &Path,
+) -> Result<Vec<Value>> {
     let entries = match read_entries(zip) {
         Ok(e) => e,
         Err(e) => {
@@ -1238,7 +1249,7 @@ fn verify_package(zip: &Path, manifest: &Value, report_to: &Path) -> Result<Vec<
         }
     };
     let find = |name: &str| entries.iter().find(|e| e.name == name);
-    let data = [(METHANE_REPORT_FILE.to_string(), report_to.to_path_buf())];
+    let data = [(file.to_string(), output_to.to_path_buf())];
     let mut checks = vec![checksums_check(zip, &entries, &data)?];
     let mut contents: Vec<String> = Vec::new();
     match find("manifest.json").map(|e| entry_bytes(zip, e)) {
@@ -1317,6 +1328,56 @@ fn file_entry(path: &str, bytes: &[u8], role: &str) -> Value {
     json!({ "path": path, "size": bytes.len(), "sha256": sha256_hex(bytes), "role": role })
 }
 
+/// How an output is read back: by the report's layout, or by the sheets written.
+enum Reader {
+    Report(Report),
+    Workbook(Vec<WorkbookSheet>),
+}
+
+/// The output as written (Written): its file in the package, its role, its bytes and its reader.
+struct Written {
+    file: &'static str,
+    role: &'static str,
+    bytes: Vec<u8>,
+    reader: Reader,
+}
+
+impl Written {
+    /// Reads the output back from a file of its bytes.
+    fn read(&self, path: &Path, file: &str) -> Vec<Value> {
+        match &self.reader {
+            Reader::Report(report) => crate::report::read_back(path, file, report),
+            Reader::Workbook(sheets) => read_workbook_sheets(path, file, sheets),
+        }
+    }
+}
+
+/// Writes the output the export asks for (writeOutput); the workbook is written in `dir`.
+fn write_output(input: &MethaneInput, facts: &Facts, dir: &Path) -> Result<Written> {
+    if input.output == "ogmp-workbook" {
+        let sheets = workbook_sheets(input, facts);
+        let path = dir.join(METHANE_WORKBOOK_FILE);
+        write_workbook(input, &sheets, dir, &path)?;
+        return Ok(Written {
+            file: METHANE_WORKBOOK_FILE,
+            role: "workbook",
+            bytes: std::fs::read(&path)?,
+            reader: Reader::Workbook(sheets),
+        });
+    }
+    let report = Report {
+        layout: crate::pdf::layout_report(&report_doc(input, facts)),
+        checksums: report_checksums(input, facts),
+        named: METHANE_CHECKSUMS,
+    };
+    Ok(Written {
+        file: METHANE_REPORT_FILE,
+        role: "report",
+        bytes: crate::pdf::write_pdf(&report.layout),
+        reader: Reader::Report(report),
+    })
+}
+
 /// Builds, reads back, packages and verifies one methane output (buildMethaneExport). Progress
 /// counts on from 1: the job reports the reconciliation, which comes first, as 0 of 5.
 pub fn build(
@@ -1340,16 +1401,15 @@ pub fn build(
 
     step(tx!("Writing"), 1, progress)?;
     let facts = facts(input);
-    let report = Report {
-        layout: crate::pdf::layout_report(&report_doc(input, &facts)),
-        checksums: report_checksums(input, &facts),
-        named: METHANE_CHECKSUMS,
-    };
-    let report_bytes = crate::pdf::write_pdf(&report.layout);
+    let output = write_output(input, &facts, &tmp)?;
 
     step(tx!("Reading back"), 2, progress)?;
-    let data_checks =
-        crate::report::read_back_bytes(Ok(report_bytes.clone()), METHANE_REPORT_FILE, &report);
+    let data_checks = match &output.reader {
+        Reader::Report(report) => {
+            crate::report::read_back_bytes(Ok(output.bytes.clone()), output.file, report)
+        }
+        Reader::Workbook(_) => output.read(&tmp.join(output.file), output.file),
+    };
 
     let r = &input.reconciliation;
     let audit_text: String = input
@@ -1392,13 +1452,13 @@ pub fn build(
         "auditHead": input.audit_head,
         "files": [],
     });
-    let report_file = file_entry(METHANE_REPORT_FILE, &report_bytes, "report");
+    let output_file = file_entry(output.file, &output.bytes, output.role);
     let audit_file = file_entry("audit.jsonl", audit_text.as_bytes(), "audit");
     // The README lists the files beside it, so it is rendered from a manifest that lists them.
-    manifest["files"] = json!([report_file, audit_file]);
+    manifest["files"] = json!([output_file, audit_file]);
     let readme = render_readme(&manifest, input, &facts);
     manifest["files"] = json!([
-        report_file,
+        output_file,
         file_entry("README.txt", readme.as_bytes(), "readme"),
         audit_file
     ]);
@@ -1406,7 +1466,7 @@ pub fn build(
 
     step(tx!("Packaging"), 3, progress)?;
     let entries: Vec<(String, Vec<u8>)> = vec![
-        (METHANE_REPORT_FILE.into(), report_bytes),
+        (output.file.into(), output.bytes.clone()),
         ("README.txt".into(), readme.into_bytes()),
         ("manifest.json".into(), manifest_text.into_bytes()),
         ("audit.jsonl".into(), audit_text.into_bytes()),
@@ -1434,14 +1494,10 @@ pub fn build(
     zip.finish()?;
 
     step(tx!("Verifying the package"), 4, progress)?;
-    let inside_path = tmp.join(format!("inside-{METHANE_REPORT_FILE}"));
-    let package_checks = verify_package(&package_path, &manifest, &inside_path)?;
+    let inside_path = tmp.join(format!("inside-{}", output.file));
+    let package_checks = verify_package(&package_path, &manifest, output.file, &inside_path)?;
     let inside = if inside_path.exists() {
-        crate::report::read_back(
-            &inside_path,
-            &format!("package:{METHANE_REPORT_FILE}"),
-            &report,
-        )
+        output.read(&inside_path, &format!("package:{}", output.file))
     } else {
         Vec::new()
     };

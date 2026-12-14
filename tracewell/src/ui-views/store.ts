@@ -13,6 +13,7 @@ import type {
   ImportPreview,
   IssueId,
   JobHandle,
+  MethaneOutputId,
   ProjectOpenReport,
   RowId,
 } from '@tw/model';
@@ -56,8 +57,8 @@ export interface ViewsState {
   reconcile: { handle: JobHandle; projectId: string; seq: number } | null;
   /** The site whose rows the Reconciliation tab shows, and the pick that showed it. */
   reconcileSite: { projectId: string; site: string; nonce: number } | null;
-  /** The latest export of the reconciliation report in this session, and its project (decision D-40). */
-  methaneExport: { handle: JobHandle; projectId: string } | null;
+  /** The latest export of a methane output in this session, its project and which output (decision D-40). */
+  methaneExport: { handle: JobHandle; projectId: string; output: MethaneOutputId } | null;
   /** The latest attribute job of this session, its project and the audit entry it followed. */
   attribute: { handle: JobHandle; projectId: string; seq: number } | null;
   /**

@@ -7452,7 +7452,7 @@ pub fn export_methane(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
         };
         return Err(EngineError::invalid(
             tx!("The methane output {} does not exist.", shown),
-            tx!("Choose the reconciliation report."),
+            tx!("Choose the reconciliation report or the OGMP workbook."),
         ));
     }
     if engine.project()?.reconciliation.is_null() {
@@ -7520,6 +7520,7 @@ pub fn export_methane(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
                     return Err(closed());
                 }
                 let gathered = crate::reconcile::gather(&engine, &cancel)?;
+                let visits = crate::reconcile::counted_visits(&engine, &gathered)?;
                 let p = engine.project()?;
                 // Each dataset's technology and source file, which the manifest names.
                 let roles: HashMap<String, (Value, Value)> = p
@@ -7553,6 +7554,7 @@ pub fn export_methane(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
                     reconciliation: Value::Null,
                     investigations: p.investigations.clone(),
                     datasets: Vec::new(),
+                    visits,
                     technologies: p.technologies.clone(),
                     library: json!({ "version": library.version, "sha256": library.sha256 }),
                     audit: p.log.entries().to_vec(),

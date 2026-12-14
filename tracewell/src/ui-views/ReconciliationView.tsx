@@ -101,9 +101,9 @@ export function ReconciliationView(p: CentreViewProps): React.JSX.Element {
   const stale = mine !== null && job.result !== null && project !== null && project.auditHead.seq !== mine.seq;
   const canChange = useWorkbench((s) => s.project !== null && !s.project.readOnly && roleOf(s) === 'Analyst');
   const keptExport = useViews((s) => s.methaneExport);
-  const exportHandle =
-    keptExport !== null && project !== null && keptExport.projectId === project.id ? keptExport.handle : null;
-  const exporting = useMethaneExportRunning(exportHandle);
+  const mineExport = keptExport !== null && project !== null && keptExport.projectId === project.id ? keptExport : null;
+  const exporting = useMethaneExportRunning(mineExport?.handle ?? null);
+  const exportingOutput = exporting ? (mineExport?.output ?? null) : null;
   const keptSite = useViews((s) => s.reconcileSite);
   const picked = keptSite !== null && project !== null && keptSite.projectId === project.id ? keptSite : null;
   const pick = (site: string) => {
@@ -161,9 +161,17 @@ export function ReconciliationView(p: CentreViewProps): React.JSX.Element {
           type="button"
           data-testid={TID.reconcileExport}
           disabled={settings === null || !canChange || exporting}
-          onClick={() => void startMethaneExport(engine, t)}
+          onClick={() => void startMethaneExport(engine, t, 'reconciliation-report')}
         >
-          {exporting ? t('Exporting…') : t('Export report')}
+          {exportingOutput === 'reconciliation-report' ? t('Exporting…') : t('Export report')}
+        </button>
+        <button
+          type="button"
+          data-testid={TID.reconcileExportWorkbook}
+          disabled={settings === null || !canChange || exporting}
+          onClick={() => void startMethaneExport(engine, t, 'ogmp-workbook')}
+        >
+          {exportingOutput === 'ogmp-workbook' ? t('Exporting…') : t('Export workbook')}
         </button>
       </div>
       {settings === null && (
@@ -182,7 +190,7 @@ export function ReconciliationView(p: CentreViewProps): React.JSX.Element {
           {t('The project has changed since this reconciliation. Reconcile again to include the change.')}
         </p>
       )}
-      {exportHandle !== null && <MethaneExportStatus handle={exportHandle} />}
+      {mineExport !== null && <MethaneExportStatus handle={mineExport.handle} output={mineExport.output} />}
       {job.result !== null && (
         <Result
           r={job.result}

@@ -1,11 +1,15 @@
 """Methane export oracle: python3 -I check_methane.py <package.zip>. Verifies CHECKSUMS.sha256
-against every entry and the manifest's file list, follows audit.jsonl from entry to entry by
-their hashes to the manifest's audit head, and reads reconciliation.pdf with pypdf and with
-poppler's pdftotext and pdfinfo, independently of the product's readers: the page count, the
+against every entry and the manifest's file list, and follows audit.jsonl from entry to entry by
+their hashes to the manifest's audit head. A report, reconciliation.pdf, is read with pypdf and
+with poppler's pdftotext and pdfinfo, independently of the product's readers: the page count, the
 document title and author, the PDF version and page size, and whether both readers find the
 reconciliation's SHA-256, the technologies', the built-in library's, each rule pack's and each
-source file's in the text."""
+source file's in the text. A workbook, ogmp-reconciliation.xlsx, is read with openpyxl: its sheets,
+each one's frozen header, filter and merged cells, whether every number is stored as a number and
+every day as a date, its document properties, the summary's items, the sites and the visits, and
+whether its cells give the same checksums."""
 
+import datetime
 import hashlib
 import io
 import json
@@ -13,6 +17,7 @@ import os
 import re
 import sys
 
+import openpyxl
 from pypdf import PdfReader
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -20,6 +25,10 @@ from check_pdf import poppler  # noqa: E402
 from common import emit, open_package  # noqa: E402
 
 HEX64 = re.compile(r"\b[0-9a-f]{64}\b")
+# The workbook's columns of numbers, besides those whose header gives a unit in brackets.
+NUMBER_COLUMNS = {"Value", "Low", "High", "Ratio", "Ratio low", "Ratio high", "Sources", "Visits", "Measurements",
+                  "Non-detects", "Operating share", "Screening detections", "Rows", "Counted", "Left out",
+                  "Findings", "No."}
 REQUIRED = ["format", "formatVersion", "exportId", "createdAt", "appVersion", "owner", "output", "project",
             "reconciliation", "datasets", "technologies", "rulePacks", "openWarnings", "files", "validation",
             "auditHead"]
@@ -72,16 +81,9 @@ def audit_problems(files, manifest):
     return problems, entries
 
 
-def main(path):
-    files, manifest = open_package(path)
-    problems = checksum_problems(files, manifest)
-    audit, entries = audit_problems(files, manifest)
-    problems.extend(audit)
-    data = files["reconciliation.pdf"]
-    reader = PdfReader(io.BytesIO(data), strict=True)
-    pypdf_text = "\n".join(page.extract_text() for page in reader.pages)
-    poppler_text, info = poppler(data)
-    both = set(HEX64.findall(pypdf_text)) & set(HEX64.findall(poppler_text))
+def named_checksums(manifest):
+    """The checksums every output must name: the reconciliation's, the technologies', the
+    library's, each rule pack's and each source file's."""
     named = {
         "reconciliation": manifest["reconciliation"]["sha256"],
         "technologies": manifest["technologies"]["sha256"],
@@ -92,29 +94,103 @@ def main(path):
     for d in manifest["datasets"]:
         if d["source"] is not None:
             named[f"source {d['source']['name']}"] = d["source"]["fileId"]
+    return named
+
+
+def report_facts(data, manifest):
+    reader = PdfReader(io.BytesIO(data), strict=True)
+    pypdf_text = "\n".join(page.extract_text() for page in reader.pages)
+    poppler_text, info = poppler(data)
+    both = set(HEX64.findall(pypdf_text)) & set(HEX64.findall(poppler_text))
+    return {
+        "pages": len(reader.pages),
+        "poppler_pages": int(info.get("Pages", "0")),
+        "version": info.get("PDF version"),
+        "page_size": info.get("Page size"),
+        "title": reader.metadata.title,
+        "poppler_title": info.get("Title"),
+        "author": reader.metadata.author,
+        "names_project": f"Methane reconciliation: {manifest['project']['name']}" in poppler_text,
+        "missing": sorted(k for k, v in named_checksums(manifest).items() if v not in both),
+    }
+
+
+def plain(v):
+    """A cell's value as JSON carries it: a day as its ISO date, a time to the second."""
+    if isinstance(v, datetime.datetime):
+        return v.date().isoformat() if v.time() == datetime.time() else v.isoformat()
+    if isinstance(v, datetime.date):
+        return v.isoformat()
+    return v
+
+
+def workbook_facts(data, manifest):
+    book = openpyxl.load_workbook(io.BytesIO(data))
+    problems = []
+    for ws in book.worksheets:
+        header = [c.value for c in ws[1]]
+        if ws.freeze_panes != "A2":
+            problems.append(f"the {ws.title} sheet's header is frozen at {ws.freeze_panes}, not A2")
+        last = openpyxl.utils.get_column_letter(len(header))
+        if ws.auto_filter.ref != f"A1:{last}{ws.max_row}":
+            problems.append(f"the {ws.title} sheet's filter is {ws.auto_filter.ref}")
+        if ws.merged_cells.ranges:
+            problems.append(f"the {ws.title} sheet has merged cells")
+        for row in ws.iter_rows(min_row=2):
+            for cell in row:
+                name = header[cell.column - 1] or ""
+                numeric = "[" in name or name in NUMBER_COLUMNS
+                if cell.value is None:
+                    continue
+                if numeric and (isinstance(cell.value, bool) or not isinstance(cell.value, (int, float))):
+                    problems.append(f"{ws.title}!{cell.coordinate} holds {cell.value!r}, not a number")
+                if name in ("Day", "Time") and not cell.is_date:
+                    problems.append(f"{ws.title}!{cell.coordinate} is not a date")
+
+    def table(name):
+        rows = [[plain(c.value) for c in r] for r in book[name].iter_rows()]
+        header = rows[0]
+        return [dict(zip(header, r)) for r in rows[1:]]
+
+    summary = {r["Item"]: r["Text"] if r["Text"] is not None else r["Value"] for r in table("Summary")}
+    text = {str(c.value) for ws in book.worksheets for r in ws.iter_rows() for c in r if isinstance(c.value, str)}
+    return {
+        "problems": problems,
+        "sheets": book.sheetnames,
+        "title": book.properties.title,
+        "creator": book.properties.creator,
+        "summary": summary,
+        "sites": [[s["Site"], s["Status"], s["Agreement"], s["To investigate"]] for s in table("Sites")],
+        "visits": [
+            [v["Site"], v["Dataset"], v["Technology"], v["Day"], v["Rate [kg/h]"], v["Measurements"], v["Non-detects"]]
+            for v in table("Visits")
+        ],
+        "missing": sorted(k for k, v in named_checksums(manifest).items() if v not in text),
+    }
+
+
+def main(path):
+    files, manifest = open_package(path)
+    problems = checksum_problems(files, manifest)
+    audit, entries = audit_problems(files, manifest)
+    problems.extend(audit)
     readme = files["README.txt"].decode("utf-8")
-    emit(
-        {
-            "ok": not problems,
-            "problems": problems,
-            "entries": sorted(files),
-            "owner": manifest.get("owner"),
-            "output": manifest.get("output"),
-            "auditEntries": len(entries),
-            "lastAction": entries[-1]["action"] if entries else None,
-            "pages": len(reader.pages),
-            "poppler_pages": int(info.get("Pages", "0")),
-            "version": info.get("PDF version"),
-            "page_size": info.get("Page size"),
-            "title": reader.metadata.title,
-            "poppler_title": info.get("Title"),
-            "author": reader.metadata.author,
-            "names_project": f"Methane reconciliation: {manifest['project']['name']}" in poppler_text,
-            "missing": sorted(k for k, v in named.items() if v not in both),
-            "readme_names_reconciliation": manifest["reconciliation"]["sha256"] in readme,
-            "readme_lists_open_warnings": "OPEN WARNINGS" in readme,
-        }
-    )
+    facts = {
+        "ok": not problems,
+        "problems": problems,
+        "entries": sorted(files),
+        "owner": manifest.get("owner"),
+        "output": manifest.get("output"),
+        "auditEntries": len(entries),
+        "lastAction": entries[-1]["action"] if entries else None,
+        "readme_names_reconciliation": manifest["reconciliation"]["sha256"] in readme,
+        "readme_lists_open_warnings": "OPEN WARNINGS" in readme,
+    }
+    if "reconciliation.pdf" in files:
+        facts.update(report_facts(files["reconciliation.pdf"], manifest))
+    if "ogmp-reconciliation.xlsx" in files:
+        facts["workbook"] = workbook_facts(files["ogmp-reconciliation.xlsx"], manifest)
+    emit(facts)
 
 
 if __name__ == "__main__":

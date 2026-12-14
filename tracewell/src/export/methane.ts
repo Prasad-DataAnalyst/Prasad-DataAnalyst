@@ -19,7 +19,7 @@ import {
   type Msg,
   type ValidationCheck,
 } from '@tw/model';
-import { layoutReport, type PdfLayout } from '@tw/formats-pdf';
+import { layoutReport } from '@tw/formats-pdf';
 import { readBack } from './readback';
 import {
   TRIGGER_TEXT,
@@ -32,6 +32,7 @@ import {
   type MethaneExportInput,
   type MethaneFacts,
 } from './methane-report';
+import { METHANE_WORKBOOK_FILE, methaneWorkbook, methaneWorkbookSheets } from './methane-workbook';
 import { DEFAULT_WRITERS, type ExportWriters } from './writers';
 import { safeBase } from './names';
 
@@ -129,24 +130,36 @@ export function renderMethaneReadme(m: MethaneExportManifest, input: MethaneExpo
   return lines.join('\n');
 }
 
-/** The report laid out once, for writing and again for reading back. */
-interface Written {
-  layout: PdfLayout;
-  bytes: Uint8Array;
-  checksums: string[];
-}
-
-function writeReport(input: MethaneExportInput, facts: MethaneFacts, writers: ExportWriters): Written {
-  const layout = layoutReport(methaneReportDoc(input, facts));
-  return { layout, bytes: writers.pdf(layout), checksums: methaneReportChecksums(input, facts) };
-}
-
 /** Whose checksums the report names (RB-PDF-CONTENT). */
 const METHANE_CHECKSUMS =
   "the reconciliation's, the technologies', the built-in library's, the rule packs' and the source files'";
 
-function readReport(bytes: Uint8Array, file: string, w: Written): ValidationCheck[] {
-  return readBack.pdf(bytes, file, { layout: w.layout, checksums: w.checksums, named: METHANE_CHECKSUMS });
+/** The output as written, with how to read it back: by the layout or the sheets written. */
+interface Written {
+  file: string;
+  role: 'report' | 'workbook';
+  bytes: Uint8Array;
+  read(bytes: Uint8Array, file: string): ValidationCheck[];
+}
+
+function writeOutput(input: MethaneExportInput, facts: MethaneFacts, writers: ExportWriters): Written {
+  if (input.output === 'ogmp-workbook') {
+    const sheets = methaneWorkbookSheets(input, facts);
+    return {
+      file: METHANE_WORKBOOK_FILE,
+      role: 'workbook',
+      bytes: writers.xlsx(methaneWorkbook(input, sheets)),
+      read: (bytes, file) => readBack.workbook(bytes, file, sheets),
+    };
+  }
+  const layout = layoutReport(methaneReportDoc(input, facts));
+  const checksums = methaneReportChecksums(input, facts);
+  return {
+    file: METHANE_REPORT_FILE,
+    role: 'report',
+    bytes: writers.pdf(layout),
+    read: (bytes, file) => readBack.pdf(bytes, file, { layout, checksums, named: METHANE_CHECKSUMS }),
+  };
 }
 
 /**
@@ -167,9 +180,9 @@ export async function buildMethaneExport(
 
   await step(tx`Writing`, 1);
   const facts = methaneFacts(input);
-  const report = writeReport(input, facts, writers);
+  const output = writeOutput(input, facts, writers);
   await step(tx`Reading back`, 2);
-  const dataChecks = readReport(report.bytes, METHANE_REPORT_FILE, report);
+  const dataChecks = output.read(output.bytes, output.file);
 
   const r = input.reconciliation;
   const auditBytes = encoder.encode(input.audit.map((e) => `${canonicalJson(e as unknown as JsonValue)}\n`).join(''));
@@ -204,13 +217,13 @@ export async function buildMethaneExport(
     validation: { ok: dataChecks.length > 0 && dataChecks.every((c) => c.ok), checks: dataChecks },
     auditHead: { ...input.auditHead },
   };
-  const reportFile = entry(METHANE_REPORT_FILE, report.bytes, 'report');
+  const outputFile = entry(output.file, output.bytes, output.role);
   const auditFile = entry('audit.jsonl', auditBytes, 'audit');
   // The README lists the files beside it, so it is rendered from a manifest that lists them.
-  const readmeBytes = encoder.encode(renderMethaneReadme({ ...base, files: [reportFile, auditFile] }, input, facts));
+  const readmeBytes = encoder.encode(renderMethaneReadme({ ...base, files: [outputFile, auditFile] }, input, facts));
   const manifest: MethaneExportManifest = {
     ...base,
-    files: [reportFile, entry('README.txt', readmeBytes, 'readme'), auditFile],
+    files: [outputFile, entry('README.txt', readmeBytes, 'readme'), auditFile],
   };
   const checked = schemas.methaneExportManifest.safeParse(manifest);
   if (!checked.success) {
@@ -224,7 +237,7 @@ export async function buildMethaneExport(
 
   await step(tx`Packaging`, 3);
   const entries: ZipEntryInput[] = [
-    { path: METHANE_REPORT_FILE, data: report.bytes },
+    { path: output.file, data: output.bytes },
     { path: 'README.txt', data: readmeBytes },
     { path: 'manifest.json', data: manifestBytes },
     { path: 'audit.jsonl', data: auditBytes },
@@ -235,9 +248,7 @@ export async function buildMethaneExport(
   await step(tx`Verifying the package`, 4);
   const packageChecks = readBack.methanePackage(zip, manifest);
   const reopened = readZip(zip);
-  const inside = reopened.has(METHANE_REPORT_FILE)
-    ? readReport(reopened.read(METHANE_REPORT_FILE), `package:${METHANE_REPORT_FILE}`, report)
-    : [];
+  const inside = reopened.has(output.file) ? output.read(reopened.read(output.file), `package:${output.file}`) : [];
   const checks = [...dataChecks, ...packageChecks, ...inside];
   const ok = checks.every((c) => c.ok);
   ctx.onProgress({ ...phaseFields(tx`Done`), done: 5, total: 5, unit: 'items' });
