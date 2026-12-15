@@ -94,6 +94,30 @@ export function findUnit(text: string): UnitDef | undefined {
   return key === '' ? undefined : REGISTRY.byKey.get(key);
 }
 
+/** What a rate unit is made of: the unit of its amount, and the milliseconds in its unit of time. */
+export interface RateParts {
+  amount: UnitDef;
+  perMs: number;
+}
+
+/**
+ * The amount and the time a rate unit is made of (SAD decision D-45): for bbl/d, the barrel and
+ * the 86,400,000 milliseconds of a day. Null when `code` is not a rate of the registry written as a
+ * unit of its amount over a unit of time, as every rate the registry holds is.
+ */
+export function rateParts(code: string): RateParts | null {
+  const unit = getUnit(code);
+  const [amountCode, timeCode, more] = code.split('/');
+  if (unit === undefined || !unit.quantity.endsWith('_rate') || timeCode === undefined || more !== undefined) {
+    return null;
+  }
+  const amount = getUnit(amountCode as string);
+  const time = getUnit(timeCode);
+  if (amount === undefined || amount.quantity !== unit.quantity.slice(0, -'_rate'.length)) return null;
+  if (time === undefined || time.quantity !== 'time' || time.toSI.offset !== 0) return null;
+  return { amount, perMs: time.toSI.factor * 1000 };
+}
+
 export function unitInfo(u: UnitDef): UnitInfo {
   return { code: u.code, label: u.label, quantity: u.quantity, convention: u.convention };
 }

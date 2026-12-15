@@ -105,11 +105,13 @@ import {
   INTERVAL_LABELS,
   METHOD_LABELS,
   hasDays,
+  hasInterpolation,
   initialResample,
   methodsFor,
   resampleStep,
   timeColumns,
   valueFor,
+  weighsDates,
   type ResampleForm,
 } from './resample-form';
 import { closeDialog, useViews } from './store';
@@ -1284,6 +1286,8 @@ export function ResampleDialog(p: { engine: EngineClient; datasetId: DatasetId; 
   const [form, setForm] = useState<ResampleForm | null>(null);
   const current = form ?? (s === null ? null : initialResample(s));
   const days = current !== null && s !== null && hasDays(current, s);
+  const between = current !== null && s !== null && hasInterpolation(current, s);
+  const dated = current !== null && s !== null && weighsDates(current, s);
   const list = useEngineQuery<TimeZoneList>(engine, days ? 'time-zones' : null, () => engine.listTimeZones(), []).data;
   const step = current === null || s === null ? null : resampleStep(current, s);
   const preview = useStepPreview(engine, datasetId, step);
@@ -1497,7 +1501,41 @@ export function ResampleDialog(p: { engine: EngineClient; datasetId: DatasetId; 
                 {t('+ Add value')}
               </button>
             </div>
+            {dated && (
+              <p className="tw-hint">
+                {t(
+                  "A time-weighted value weighs each date's value by the day it holds for; a date with no row has no value.",
+                )}
+              </p>
+            )}
           </fieldset>
+          {between && (
+            <fieldset className="tw-section">
+              <legend>{t('Between readings')}</legend>
+              {(
+                [
+                  ['step', msg('Each value holds until the next reading (step)')],
+                  ['linear', msg('In a straight line from each reading to the next (linear)')],
+                ] as const
+              ).map(([value, text]) => (
+                <label key={value} className="tw-radio">
+                  <input
+                    type="radio"
+                    name="tw-resample-interpolation"
+                    data-testid={TID.resampleInterpolation(value)}
+                    checked={current.interpolation === value}
+                    onChange={() => update({ interpolation: value })}
+                  />{' '}
+                  {t(text)}
+                </label>
+              ))}
+              <p className="tw-hint">
+                {t(
+                  'A time-weighted value weighs each reading by the time it holds for in a period, split where periods meet. The last reading of a series holds for no time, and a reading with no value leaves its time without one: the hours with a value show how much of each period is covered. Step suits meters and historians that record a value when it changes; linear suits a quantity read as it changes smoothly.',
+                )}
+              </p>
+            </fieldset>
+          )}
           <fieldset className="tw-section">
             <legend>{t("Empty periods between a series' first and last")}</legend>
             {(

@@ -3,6 +3,7 @@ import { EngineError, schemas } from '@tw/model';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
+  dayStartInstant,
   findZone,
   fixedOffsetMinutes,
   fixedOffsetName,
@@ -361,5 +362,61 @@ describe('the local day an instant falls in', () => {
     }
     expect(wrong).toEqual([]);
     expect(checked).toBeGreaterThan(50_000);
+  });
+});
+
+describe('the first instant of a local day', () => {
+  const DAY = 24 * HOUR;
+  const day = (date: string) => Date.parse(`${date}T00:00:00Z`) / DAY;
+  const at = (iso: string) => Date.parse(iso);
+
+  it('is where localDay turns to the day, around every change of every zone the registry holds', () => {
+    const { from, to } = zoneRegistryRange();
+    const wrong: string[] = [];
+    let checked = 0;
+    for (const info of zoneRegistry().zones) {
+      const z = zone(info.id);
+      for (const c of zoneChanges(z, from, to)) {
+        for (const h of [0, 2, 6, 23]) {
+          const around = localDay(z, c.at, h * HOUR) as number;
+          for (const d of [around - 1, around, around + 1]) {
+            const t = dayStartInstant(z, d, h * HOUR);
+            const ok =
+              t !== null &&
+              (localDay(z, t, h * HOUR) as number) >= d &&
+              (t === from || (localDay(z, t - 1, h * HOUR) as number) < d);
+            if (!ok) wrong.push(`${info.id} day ${d} from ${h}:00: ${t === null ? 'none' : new Date(t).toISOString()}`);
+            checked++;
+          }
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+    expect(checked).toBeGreaterThan(100_000);
+  });
+
+  it('starts a day at the jump when the clocks jumped over its start, and leaves a day they skipped empty', () => {
+    const london = zone('Europe/London');
+    expect(dayStartInstant(london, day('2026-07-01'), 6 * HOUR)).toBe(at('2026-07-01T05:00:00Z'));
+    expect(dayStartInstant(london, day('2026-03-29'), 1.5 * HOUR)).toBe(at('2026-03-29T01:00:00Z'));
+    expect(dayStartInstant(london, day('2026-10-25'), HOUR)).toBe(at('2026-10-25T00:00:00Z'));
+    // Samoa skipped 30 December 2011: its clocks went from 23:59:59 on the 29th, at UTC−10, to
+    // 00:00 on the 31st, at UTC+14, so the 30th starts where the 31st does and holds no time.
+    const apia = zone('Pacific/Apia');
+    expect(dayStartInstant(apia, day('2011-12-30'), 0)).toBe(at('2011-12-30T10:00:00Z'));
+    expect(dayStartInstant(apia, day('2011-12-31'), 0)).toBe(at('2011-12-30T10:00:00Z'));
+  });
+
+  it("holds at the registry's edges, and for a fixed offset in any year", () => {
+    const { from, to } = zoneRegistryRange();
+    // Kiritimati keeps UTC+14: its 1 January 2038 starts on 31 December 2037 in UTC, within the
+    // registry, although some offset it once kept would put that local time after its end.
+    const kiritimati = zone('Pacific/Kiritimati');
+    expect(dayStartInstant(kiritimati, day('2038-01-01'), 0)).toBe(at('2037-12-31T10:00:00Z'));
+    expect(dayStartInstant(kiritimati, day('2038-01-02'), 0)).toBeNull();
+    expect(dayStartInstant(zone('Europe/London'), day('1960-01-01'), 0)).toBe(from);
+    expect(dayStartInstant(zone('America/Chicago'), day('2038-01-01'), 0)).toBeNull();
+    expect(to).toBe(at('2038-01-01T00:00:00Z'));
+    expect(dayStartInstant(zone('UTC-03:30'), day('1900-01-01'), 6 * HOUR)).toBe(at('1900-01-01T09:30:00Z'));
   });
 });

@@ -133,6 +133,7 @@ export const TID = {
   resampleCountry: 'tw-resample-country',
   resampleZone: 'tw-resample-zone',
   resampleOffset: 'tw-resample-offset',
+  resampleInterpolation: (interpolation: string) => `tw-resample-interpolation-${interpolation}`,
   localTimeDialog: 'tw-local-time-dialog',
   localTimeColumn: 'tw-local-time-column',
   localTimeMode: (mode: string) => `tw-local-time-mode-${mode}`,

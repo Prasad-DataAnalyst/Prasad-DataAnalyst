@@ -2363,7 +2363,12 @@ fn resampler(conn: &Connection, before: &str, r: &Resampled) -> Result<crate::re
     ))?;
     let mut rows = stmt.query([])?;
     let rid = 1 + by.len() + values.len();
-    let mut out = crate::resample::Resampler::new(&r.step, time.name())?;
+    let units: Vec<Option<&str>> = values
+        .iter()
+        .map(|c| c.schema["unit"]["value"].as_str())
+        .collect();
+    let mut out =
+        crate::resample::Resampler::new(&r.step, time.name(), time.typ() == "date", &units)?;
     while let Some(row) = rows.next()? {
         let at = match time.kind {
             Kind::Date => row

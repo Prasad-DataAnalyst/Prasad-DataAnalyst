@@ -273,6 +273,32 @@ export function localDay(zone: TimeZone, utc: number, start: number): number | n
   return day;
 }
 
+/**
+ * The first instant of local day `day` when each of `zone`'s days starts `start` milliseconds after
+ * its local midnight (SAD decision D-45), as localDay counts the days: the earliest instant from the
+ * registry's first on that localDay places in that day or a later one, or null when no instant
+ * before the registry's end is. A fixed offset's day starts at its date at `start`, in any year.
+ */
+export function dayStartInstant(zone: TimeZone, day: number, start: number): number | null {
+  const { segments: s, offset: fixed } = readingOf(zone);
+  const wall = day * DAY + start;
+  if (s === null) return wall - fixed;
+  const { from, to } = registry();
+  // The first stretch that starts in that day or a later one: the day starts in the stretch
+  // before it, or else where it starts.
+  let lo = 0;
+  let hi = s.starts.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if ((localDay(zone, s.starts[mid] as number, start) as number) < day) lo = mid + 1;
+    else hi = mid;
+  }
+  if (lo === 0) return from;
+  const next = lo < s.starts.length ? (s.starts[lo] as number) : null;
+  const utc = wall - (s.offsets[lo - 1] as number);
+  return utc < (next ?? to) ? utc : next;
+}
+
 /** The changes of `zone`'s clocks at instants from `from` to `to` inclusive, in order; none for a fixed offset. */
 export function zoneChanges(zone: TimeZone, from: number, to: number): ZoneChange[] {
   const s = readingOf(zone).segments;

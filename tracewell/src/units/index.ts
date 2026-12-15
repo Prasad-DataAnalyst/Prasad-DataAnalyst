@@ -2,7 +2,8 @@
 // registry, header and cell unit parsing, guarded conversions, physical bounds and default units,
 // and the time-zone registry with the reading of local times (decision D-43).
 
-export { REGISTRY_JSON, REGISTRY_VERSION, allUnits, findUnit, getUnit, unitInfo } from './registry';
+export type { RateParts } from './registry';
+export { REGISTRY_JSON, REGISTRY_VERSION, allUnits, findUnit, getUnit, rateParts, unitInfo } from './registry';
 export type { ConvertCheck } from './convert';
 export { applyConversion, checkConvertible, compatibleUnits, conversionMethod } from './convert';
 export { parseHeaderUnit, splitValueUnit } from './header';
@@ -10,6 +11,7 @@ export { defaultTargetUnit, physicalBounds, quantityLabel, quantityText, sameFam
 export type { LocalReading, TimeZone, ZoneChange } from './zones';
 export {
   ZONES_JSON,
+  dayStartInstant,
   findZone,
   fixedOffsetMinutes,
   fixedOffsetName,

@@ -11,6 +11,15 @@
  * of those days. In a zone of the registry, a time outside the years it holds is refused when the
  * step is previewed or applied, and is left out, as a row without a time is, if an edit makes one
  * afterwards.
+ *
+ * Time-weighted values (SAD decision D-45): the time-weighted mean, the total over time of a rate and
+ * the hours with a value weigh each reading of a series by the time it holds for. A date-time's
+ * reading holds from its time to the next reading's, held there or in a straight line to it as the
+ * step says; the last reading holds for no time, as nothing says how long it lasted, and a reading
+ * with no value leaves its time without one. A date's reading holds for its own day: up to the next
+ * reading when another comes the same day, as among readings at one time the last row's holds. The
+ * time a reading holds for is split where periods meet, so a period's share is exact to the
+ * millisecond, also where a day of a zone is 23 or 25 hours long.
  */
 import {
   EngineError,
@@ -35,13 +44,24 @@ import {
   type RowId,
 } from '@tw/model';
 import { Overlay, RowSet, TableBuilder, View } from '@tw/table';
-import { findZone, localDay, type TimeZone } from '@tw/units';
+import { dayStartInstant, findZone, localDay, rateParts, type TimeZone } from '@tw/units';
 import { registryYears, zoneText } from './localtime';
 
 export type ResampleStep = Extract<StepInput, { kind: 'resample' }>;
 
 const INTERVALS: readonly ResampleInterval[] = ['hour', 'day', 'week', 'month', 'quarter', 'year'];
-const METHODS: readonly AggregationMethod[] = ['sum', 'mean', 'min', 'max', 'first', 'last', 'count'];
+const METHODS: readonly AggregationMethod[] = [
+  'sum',
+  'mean',
+  'min',
+  'max',
+  'first',
+  'last',
+  'count',
+  'time_mean',
+  'time_total',
+  'time_covered',
+];
 const MS_PER_HOUR = 3_600_000;
 const MS_PER_DAY = 86_400_000;
 
@@ -60,9 +80,21 @@ function findColumn(schema: TableSchema, id: ColumnId): ColumnSchema {
 const numeric = (t: LogicalType) => t === 'number' || t === 'integer';
 const orderable = (t: LogicalType) => numeric(t) || t === 'date' || t === 'datetime';
 
+/** True for a method that weighs each value by the time it holds for (SAD decision D-45). */
+export function timeWeighted(method: AggregationMethod): boolean {
+  return method === 'time_mean' || method === 'time_total' || method === 'time_covered';
+}
+
+/** How a time-weighted method's column is named: its words, in place of its code. */
+const NAME_WORDS: Readonly<Partial<Record<AggregationMethod, string>>> = {
+  time_mean: 'time-weighted mean',
+  time_total: 'total over time',
+  time_covered: 'hours with a value',
+};
+
 /** The name of an aggregated column: its source's name and the method. */
 function aggregateName(source: ColumnSchema, method: AggregationMethod): string {
-  return `${source.name} (${method})`;
+  return `${source.name} (${NAME_WORDS[method] ?? method})`;
 }
 
 /** Checks a resample against the output so far (validateStep). */
@@ -136,14 +168,14 @@ export function validateResample(s: ResampleStep, schema: TableSchema): void {
     const method = (a as { method?: unknown } | null)?.method;
     if (!(METHODS as readonly unknown[]).includes(method)) {
       throw invalid(
-        tx`The method ${JSON.stringify(method)} is not sum, mean, min, max, first, last or count.`,
+        tx`The method ${JSON.stringify(method)} is not sum, mean, min, max, first, last, count, time_mean, time_total or time_covered.`,
         tx`Choose a method.`,
       );
     }
     const m = method as AggregationMethod;
     const column = (a as { column?: unknown }).column;
     const c = findColumn(schema, typeof column === 'string' ? column : '');
-    if ((m === 'sum' || m === 'mean') && !numeric(c.type.value)) {
+    if ((m === 'sum' || m === 'mean' || timeWeighted(m)) && !numeric(c.type.value)) {
       throw invalid(
         tx`${c.name} is not a number column, so it has no ${METHOD_WORDS[m]}.`,
         tx`Choose min, max, first, last or count for it.`,
@@ -158,12 +190,48 @@ export function validateResample(s: ResampleStep, schema: TableSchema): void {
     if (m === 'sum' && (c.quantity ?? '').endsWith('_rate')) {
       throw invalid(
         tx`${c.name} is a rate, and a sum of rates over time is not an amount.`,
-        tx`Choose mean for the average rate, or convert the rate to an amount first.`,
+        tx`Choose the total over time for the amount, or mean for the average rate.`,
+      );
+    }
+    if (m === 'time_total' && totalUnit(c) === null) {
+      if (!(c.quantity ?? '').endsWith('_rate')) {
+        throw invalid(
+          tx`${c.name} is not a rate, so it has no total over time.`,
+          tx`Choose the time-weighted mean for it, or a column of a rate such as bbl/d.`,
+        );
+      }
+      throw invalid(
+        tx`${c.name} has no unit of the registry, so its total over time would have none.`,
+        tx`Set the unit of ${c.name} first.`,
       );
     }
     const key = `${c.id}\u0000${m}`;
     if (chosen.has(key)) throw invalid(tx`${aggregateName(c, m)} is chosen twice.`, tx`Choose each value once.`);
     chosen.add(key);
+  }
+  const between: unknown = s.interpolation;
+  if (between !== undefined && between !== 'step' && between !== 'linear') {
+    throw invalid(tx`The interpolation ${JSON.stringify(between)} is not step or linear.`, tx`Choose step or linear.`);
+  }
+  if (!s.aggregations.some((a) => timeWeighted(a.method))) {
+    if (between !== undefined) {
+      throw invalid(
+        tx`The interpolation says how values go between readings, which only a time-weighted value uses.`,
+        tx`Leave out the interpolation, or choose a time-weighted mean, a total over time or the hours with a value.`,
+      );
+    }
+  } else if (time.type.value === 'date') {
+    if (between !== undefined) {
+      throw invalid(
+        tx`${time.name} holds dates, and each date's value holds for its whole day, so the resample takes no interpolation.`,
+        tx`Leave out the interpolation.`,
+      );
+    }
+  } else if (between === undefined) {
+    throw invalid(
+      tx`A time-weighted value needs to know how values go between readings of ${time.name}.`,
+      tx`Choose step, which holds each value until the next reading, or linear, a straight line from each reading to the next.`,
+    );
   }
   if (s.gaps !== 'mark' && s.gaps !== 'omit') {
     throw invalid(
@@ -218,18 +286,24 @@ export function resampleColumns(s: ResampleStep, schema: TableSchema, step: Step
     made(`${time.id}~agg-period`, 'Period', s.interval === 'hour' ? 'datetime' : 'date', 'time', null, null, time),
     ...s.aggregations.map((a) => {
       const c = findColumn(schema, a.column);
-      const total = a.method === 'sum' || a.method === 'mean' || a.method === 'count';
-      const type: LogicalType =
-        a.method === 'count' ? 'integer' : a.method === 'sum' || a.method === 'mean' ? 'number' : c.type.value;
-      return made(
-        `${c.id}~agg-${a.method}`,
-        aggregateName(c, a.method),
-        type,
-        total ? 'measure' : c.role.value,
-        a.method === 'count' ? null : c.unit.value,
-        a.method === 'count' ? null : c.quantity,
-        c,
-      );
+      const id = `${c.id}~agg-${a.method}`;
+      const name = aggregateName(c, a.method);
+      switch (a.method) {
+        case 'count':
+          return made(id, name, 'integer', 'measure', null, null, c);
+        case 'sum':
+        case 'mean':
+        case 'time_mean':
+          return made(id, name, 'number', 'measure', c.unit.value, c.quantity, c);
+        case 'time_total': {
+          const amount = totalUnit(c);
+          return made(id, name, 'number', 'measure', amount?.code ?? null, amount?.quantity ?? null, c);
+        }
+        case 'time_covered':
+          return made(id, name, 'number', 'measure', 'h', 'time', c);
+        default:
+          return made(id, name, c.type.value, c.role.value, c.unit.value, c.quantity, c);
+      }
     }),
     made(`${time.id}~agg-rows`, 'Rows', 'integer', 'measure', null, null, time),
     ...(s.gaps === 'mark' ? [made(`${time.id}~agg-gap`, 'Gap', 'boolean', 'text', null, null, time)] : []),
@@ -255,7 +329,16 @@ const METHOD_WORDS: Readonly<Record<AggregationMethod, Msg>> = {
   first: tx`first`,
   last: tx`last`,
   count: tx`count`,
+  time_mean: tx`time-weighted mean`,
+  time_total: tx`total over time`,
+  time_covered: tx`hours with a value`,
 };
+
+/** The unit and quantity of a rate's total over time: its amount's, such as bbl for bbl/d. */
+function totalUnit(c: ColumnSchema): { code: string; quantity: NonNullable<ColumnSchema['quantity']> } | null {
+  const parts = c.unit.value === null ? null : rateParts(c.unit.value);
+  return parts === null ? null : { code: parts.amount.code, quantity: parts.amount.quantity };
+}
 
 /** The zone a resample names; throws when there is none by that name. */
 function zoneOf(name: unknown): TimeZone {
@@ -278,11 +361,22 @@ function daysText(s: ResampleStep): Msg | null {
   return tx`days start at ${start} in ${zone === null ? s.zone : zoneText(zone)}`;
 }
 
+/** How a resample's time-weighted values go between readings, as its description states it. */
+function betweenText(s: ResampleStep, schema: TableSchema): Msg | null {
+  if (!s.aggregations.some((a) => timeWeighted(a.method))) return null;
+  if (s.interpolation === 'step') return tx`values held from each reading to the next`;
+  if (s.interpolation === 'linear') return tx`values in a straight line from each reading to the next`;
+  const time = schema.columns.find((c) => c.id === s.time);
+  return time?.type.value === 'date' ? tx`each date's value held for its day` : null;
+}
+
 /** A resample in plain language (describeStep). */
 export function describeResample(s: ResampleStep, schema: TableSchema): Msg {
   const plain = describePeriods(s, schema);
   const days = daysText(s);
-  return days === null ? plain : tx`${plain}; ${days}`;
+  const withDays = days === null ? plain : tx`${plain}; ${days}`;
+  const between = betweenText(s, schema);
+  return between === null ? withDays : tx`${withDays}; ${between}`;
 }
 
 function describePeriods(s: ResampleStep, schema: TableSchema): Msg {
@@ -403,6 +497,28 @@ function periodOf(interval: ResampleInterval, ms: number, rule: Days): number | 
   }
 }
 
+/**
+ * The first instant of period `p` (SAD decision D-45): where the period before it ends, as periodOf
+ * counts the periods. Infinity when it starts after the last instant the zone's registry holds.
+ */
+function periodBegin(interval: ResampleInterval, p: number, rule: Days): number {
+  if (interval === 'hour') return p * MS_PER_HOUR;
+  const firstOfMonth = (months: number) =>
+    daysFromCivil(1970 + Math.floor(months / 12), months - Math.floor(months / 12) * 12 + 1, 1);
+  const day =
+    interval === 'day'
+      ? p
+      : interval === 'week'
+        ? p * 7 - 3
+        : interval === 'month'
+          ? firstOfMonth(p)
+          : interval === 'quarter'
+            ? firstOfMonth(p * 3)
+            : daysFromCivil(1970 + p, 1, 1);
+  if (rule.zone === null) return day * MS_PER_DAY + rule.start;
+  return dayStartInstant(rule.zone, day, rule.start) ?? Infinity;
+}
+
 /** The cell a period starts at: a date-time for an hour, a date for longer periods. */
 function periodStart(interval: ResampleInterval, p: number): CellValue {
   const monthly = (months: number) => {
@@ -443,6 +559,11 @@ function compareOrdered(a: CellValue, b: CellValue): number {
 
 function tally(t: Tally, method: AggregationMethod, v: CellValue, at: number): void {
   switch (method) {
+    case 'time_mean':
+    case 'time_total':
+    case 'time_covered':
+      // Weighed by the time each reading holds for, once a series' readings are all in (weigh).
+      return;
     case 'sum':
     case 'mean':
       if (typeof v === 'number') {
@@ -478,6 +599,27 @@ function tally(t: Tally, method: AggregationMethod, v: CellValue, at: number): v
   }
 }
 
+/** What a period has seen of one time-weighted aggregation: value × milliseconds, and milliseconds. */
+interface Weight {
+  area: number;
+  span: number;
+}
+
+/** A row of a series as a time-weighted aggregation reads it: its time and its values, in the step's order. */
+interface Reading {
+  at: number;
+  values: CellValue[];
+}
+
+/** A time-weighted value: the mean, the total of a rate over its time unit, or the hours with a value. */
+function weighed(w: Weight | undefined, method: AggregationMethod, perMs: number): CellValue {
+  const span = w?.span ?? 0;
+  if (method === 'time_covered') return span / MS_PER_HOUR;
+  if (w === undefined || span === 0) return null;
+  const v = method === 'time_mean' ? w.area / span : w.area / perMs;
+  return Number.isFinite(v) ? v : null;
+}
+
 function result(t: Tally | undefined, method: AggregationMethod): CellValue {
   if (method === 'count') return t?.n ?? 0;
   if (t === undefined || t.n === 0) return null;
@@ -492,7 +634,17 @@ function result(t: Tally | undefined, method: AggregationMethod): CellValue {
  */
 export function resampleRows(view: View, s: ResampleStep): CellValue[][] {
   const rule = daysOf(s);
-  const series = new Map<string, { key: CellValue[]; periods: Map<number, { rows: number; tallies: Tally[] }> }>();
+  const timed = s.aggregations.map((a) => timeWeighted(a.method));
+  const weighing = timed.includes(true);
+  const series = new Map<
+    string,
+    {
+      key: CellValue[];
+      periods: Map<number, { rows: number; tallies: Tally[] }>;
+      readings: Reading[];
+      weights: Map<number, Weight[]>;
+    }
+  >();
   for (const r of view.rows()) {
     const at = timeMs(view.value(r, s.time));
     if (at === null) continue;
@@ -502,7 +654,7 @@ export function resampleRows(view: View, s: ResampleStep): CellValue[][] {
     const k = canonicalJson(key.map(canonicalCell));
     let one = series.get(k);
     if (one === undefined) {
-      one = { key, periods: new Map() };
+      one = { key, periods: new Map(), readings: [], weights: new Map() };
       series.set(k, one);
     }
     let period = one.periods.get(p);
@@ -512,6 +664,8 @@ export function resampleRows(view: View, s: ResampleStep): CellValue[][] {
     }
     period.rows += 1;
     s.aggregations.forEach((a, i) => tally(period.tallies[i] as Tally, a.method, view.value(r, a.column), at));
+    if (weighing)
+      one.readings.push({ at, values: s.aggregations.map((a, i) => (timed[i] ? view.value(r, a.column) : null)) });
   }
   let total = 0;
   for (const one of series.values()) {
@@ -525,6 +679,14 @@ export function resampleRows(view: View, s: ResampleStep): CellValue[][] {
       tx`Choose a longer interval, or filter out times far from the others.`,
     );
   }
+  if (weighing) {
+    const dates = findColumn(view.schema, s.time).type.value === 'date';
+    for (const one of series.values()) weigh(one, s, rule, dates, timed);
+  }
+  const perMs = s.aggregations.map((a) => {
+    const unit = a.method === 'time_total' ? findColumn(view.schema, a.column).unit.value : null;
+    return (unit === null ? null : rateParts(unit))?.perMs ?? 1;
+  });
   const rows: CellValue[][] = [];
   for (const one of series.values()) {
     const keys = [...one.periods.keys()].sort((a, b) => a - b);
@@ -533,16 +695,87 @@ export function resampleRows(view: View, s: ResampleStep): CellValue[][] {
     const each = s.gaps === 'mark' ? Array.from({ length: to - from + 1 }, (_, i) => from + i) : keys;
     for (const p of each) {
       const period = one.periods.get(p);
+      const weights = one.weights.get(p);
       rows.push([
         ...one.key,
         periodStart(s.interval, p),
-        ...s.aggregations.map((a, i) => result(period?.tallies[i], a.method)),
+        ...s.aggregations.map((a, i) =>
+          timed[i] ? weighed(weights?.[i], a.method, perMs[i] as number) : result(period?.tallies[i], a.method),
+        ),
         period?.rows ?? 0,
         ...(s.gaps === 'mark' ? [period === undefined] : []),
       ]);
     }
   }
   return rows;
+}
+
+/**
+ * Weighs a series' readings by the time each holds for, split where its periods meet (SAD decision
+ * D-45). The readings go in time order, readings at one time in row order. With empty periods left
+ * out, the time between two readings is weighed only in the listed periods it touches: the first
+ * and the last.
+ */
+function weigh(
+  one: { periods: Map<number, unknown>; readings: Reading[]; weights: Map<number, Weight[]> },
+  s: ResampleStep,
+  rule: Days,
+  dates: boolean,
+  timed: readonly boolean[],
+): void {
+  // A stable sort: readings at one time keep their row order.
+  const readings = one.readings.slice().sort((a, b) => a.at - b.at);
+  const linear = s.interpolation === 'linear';
+  const listed = (p: number) => s.gaps === 'mark' || one.periods.has(p);
+  const add = (p: number, k: number, area: number, span: number) => {
+    let weights = one.weights.get(p);
+    if (weights === undefined) {
+      weights = timed.map(() => ({ area: 0, span: 0 }));
+      one.weights.set(p, weights);
+    }
+    const w = weights[k] as Weight;
+    w.area += area;
+    w.span += span;
+  };
+  for (let i = 0; i < readings.length; i++) {
+    const r = readings[i] as Reading;
+    const next = readings[i + 1];
+    // A date-time's reading holds to the next reading; a date's for its day, or to a reading the same day.
+    const end = dates ? Math.min(r.at + MS_PER_DAY, next?.at ?? Infinity) : next?.at;
+    if (end === undefined || end <= r.at) continue;
+    let u = r.at;
+    while (u < end) {
+      const p = periodOf(s.interval, u, rule);
+      if (p === null) break;
+      if (!listed(p)) {
+        // Empty periods are left out: on to the period the reading's time ends in, if it is listed.
+        const q = periodOf(s.interval, end - 1, rule);
+        const from = q === null || q === p ? u : periodBegin(s.interval, q, rule);
+        // A later period begins after this instant; were it not so, stopping beats looping on.
+        if (!(from > u)) break;
+        u = from;
+        continue;
+      }
+      const w = Math.min(periodBegin(s.interval, p + 1, rule), end);
+      if (!(w > u)) break;
+      for (let k = 0; k < timed.length; k++) {
+        if (!timed[k]) continue;
+        const v0 = r.values[k];
+        if (typeof v0 !== 'number') continue;
+        if (!linear) {
+          add(p, k, v0 * (w - u), w - u);
+          continue;
+        }
+        const v1 = next?.values[k];
+        if (next === undefined || typeof v1 !== 'number') continue;
+        // The straight line from this reading to the next, at the ends of the share (a trapezoid).
+        const [t0, t1] = [r.at, next.at];
+        const line = (x: number) => (x === t0 ? v0 : x === t1 ? v1 : v0 + (v1 - v0) * ((x - t0) / (t1 - t0)));
+        add(p, k, ((line(u) + line(w)) / 2) * (w - u), w - u);
+      }
+      u = w;
+    }
+  }
 }
 
 /**

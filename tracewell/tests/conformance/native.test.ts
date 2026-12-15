@@ -2628,7 +2628,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
           cases++;
         }
       }
-      expect(cases).toBe(28);
+      expect(cases).toBe(34);
     } finally {
       stopNative(nat);
       lite.close();
@@ -6727,6 +6727,255 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
             aggregations: [{ column: dayCol('Gas'), method: 'sum' }],
           },
         ],
+      ];
+      for (const [datasetId, s] of cases) {
+        const [refused] = await both(`refuses ${JSON.stringify(s)}`, (e) =>
+          e.applyStep(datasetId, s as StepInput, 'Daily report'),
+        );
+        expect(refused, JSON.stringify(s)).toMatchObject({ code: 'INVALID_INPUT' });
+        await both(`previews no ${JSON.stringify(s)}`, (e) => e.previewStep(datasetId, s as StepInput));
+      }
+    } finally {
+      stopNative(nat);
+      lite.close();
+    }
+  }, 180_000);
+
+  it('weighs values by time as the TypeScript engine does: means, totals, hours, lines, zones, edits, recipes, project files and refusals', async () => {
+    const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
+    const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+    const both = async <T>(what: string, run: (e: EngineClient) => Promise<T>): Promise<[T, T]> => {
+      const [x, y] = [await settled(() => run(nat.client)), await settled(() => run(lite))];
+      expect(x, what).toEqual(y);
+      return [x as T, y as T];
+    };
+    const apply =
+      (datasetId: string, s: unknown, reason = 'Daily report') =>
+      async (e: EngineClient) => {
+        const r = await e.awaitJob<StepResult>(await e.applyStep(datasetId, s as StepInput, reason));
+        return {
+          step: r.step,
+          description: r.description,
+          descriptionText: r.descriptionText,
+          outputRows: r.outputRows,
+        };
+      };
+    const output = (datasetId: string) => async (e: EngineClient) => {
+      const rows: RowWindow['rows'] = [];
+      for (let offset = 0; ; offset += 1000) {
+        const w = await e.getRows({ datasetId, stage: 'output', offset, limit: 1000 });
+        rows.push(...w.rows);
+        if (offset + 1000 >= w.totalRows) return { columns: w.columns, totalRows: w.totalRows, rows };
+      }
+    };
+    const load = (lines: string[], name: string) => async (e: EngineClient) =>
+      e.awaitJob<DatasetSummary>(
+        await e.importFile({ kind: 'bytes', bytes: new TextEncoder().encode(`${lines.join('\n')}\n`), name }),
+      );
+    // Two wells read every 5 h 17 min 23 s through both of 2026's changes of London's clocks and
+    // the turn of the year, some readings without a rate or a pressure, one time read twice.
+    const wells = ['Well,Time,Oil (bbl/d),WHP (psia),Gas (Mscf/d)'];
+    let n = 0;
+    for (const [from, to] of [
+      ['2026-03-26T00:00:00Z', '2026-04-01T00:00:00Z'],
+      ['2026-10-22T00:00:00Z', '2026-10-28T00:00:00Z'],
+      ['2026-12-29T00:00:00Z', '2027-01-03T00:00:00Z'],
+    ] as const) {
+      for (let t = Date.parse(from); t < Date.parse(to); t += 5 * 3_600_000 + 17 * 60_000 + 23_000) {
+        const time = new Date(t).toISOString().replace('.000Z', 'Z');
+        const oil = n % 11 === 3 ? '' : `${(n * 137) % 1009}.${n % 7}`;
+        const whp = n % 13 === 5 ? '' : `${800 + ((n * 59) % 211)}.${n % 3}`;
+        wells.push(`W-${(n % 2) + 1},${time},${oil},${whp},${(n * 71) % 503}.${n % 9}`);
+        n++;
+      }
+    }
+    wells.push(`${(wells[5] as string).split(',').slice(0, 2).join(',')},321.5,900.25,77.5`);
+    try {
+      for (const e of [nat.client, lite]) await e.newProject({ name: 'Time-weighted', profile: { ...PROFILE } });
+      const [ds] = await both('import', load(wells, 'wells.csv'));
+      const [fresh] = await both('second import', load(wells, 'next.csv'));
+      const schema = await lite.getSchema(ds.id);
+      const col = (name: string) => schema.columns.find((c) => c.name === name)?.id ?? '';
+      const [well, time, oil, whp, gas] = [col('Well'), col('Time'), col('Oil'), col('WHP'), col('Gas')];
+      const step = (more: Record<string, unknown>) => ({
+        kind: 'resample',
+        time,
+        interval: 'day',
+        by: [well],
+        aggregations: [
+          { column: oil, method: 'time_mean' },
+          { column: oil, method: 'time_total' },
+          { column: oil, method: 'time_covered' },
+          { column: whp, method: 'time_mean' },
+          { column: whp, method: 'time_covered' },
+          { column: gas, method: 'time_total' },
+          { column: oil, method: 'mean' },
+          { column: oil, method: 'first' },
+        ],
+        interpolation: 'step',
+        gaps: 'mark',
+        ...more,
+      });
+      // Held and in straight lines, by every interval, in zones whose days have 23, 24 and 25
+      // hours, from hours across the day, with empty periods marked and left out.
+      const ways: Record<string, unknown>[] = [
+        {},
+        { interpolation: 'linear' },
+        { interval: 'hour' },
+        { interval: 'hour', interpolation: 'linear', gaps: 'omit' },
+        { zone: 'Europe/London', dayStart: 6 },
+        { zone: 'Europe/London', dayStart: 6, interpolation: 'linear', gaps: 'omit' },
+        { zone: 'Europe/London', dayStart: 1, interval: 'week', interpolation: 'linear' },
+        { zone: 'America/Chicago', dayStart: 9, interval: 'month' },
+        { zone: 'Antarctica/Troll', dayStart: 2, interpolation: 'linear' },
+        { zone: 'Pacific/Kiritimati', dayStart: 23, interval: 'quarter' },
+        { zone: 'UTC+05:45', dayStart: 6, interval: 'year', interpolation: 'linear' },
+        { dayStart: 6, gaps: 'omit' },
+      ];
+      for (const way of ways) {
+        const what = JSON.stringify(way);
+        await both(`preview ${what}`, (e) => e.previewStep(ds.id, step(way) as StepInput));
+        const [applied] = await both(`apply ${what}`, apply(ds.id, step(way)));
+        const [rows] = await both(`rows ${what}`, output(ds.id));
+        expect(rows.totalRows, what).toBe(applied.outputRows);
+        // Totals of the oil rate, some of them fractions of a barrel.
+        expect(
+          rows.rows.some((r) => typeof r.cells[3] === 'number' && !Number.isInteger(r.cells[3])),
+          what,
+        ).toBe(true);
+        await both(`remove ${what}`, async (e) => content(await e.removeStep(ds.id, applied.step.id, 'Next way')));
+      }
+      const production = step({ zone: 'Europe/London', dayStart: 6, interpolation: 'linear' });
+      const [applied] = await both('apply', apply(ds.id, production));
+      expect(applied.description).toBe(
+        'Resample by day per Well: Oil (time-weighted mean), Oil (total over time), Oil (hours with a value), WHP (time-weighted mean), WHP (hours with a value), Gas (total over time), Oil (mean), Oil (first); empty days marked; days start at 06:00 in Europe/London; values in a straight line from each reading to the next',
+      );
+      const [made] = await both('schema', (e) => e.getSchema(ds.id, 'output'));
+      expect(made.columns.map((c) => [c.name, c.unit.value])).toContainEqual(['Gas (total over time)', 'Mscf']);
+      const [days] = await both('rows', output(ds.id));
+      expect(days.rows.some((r) => r.cells.at(-1) === true)).toBe(true);
+      await both('the entry', async (e) =>
+        content((await e.listAudit({ action: ['step.apply'], order: 'desc', limit: 1 })).items[0] as AuditEntry),
+      );
+      await both('export', async (e) => {
+        const r = await e.awaitJob<ExportResult>(await e.exportData({ datasetId: ds.id, profile: 'csv' }));
+        return { csv: readZip(r.bytes as Uint8Array).readText('data.csv'), steps: r.manifest.steps };
+      });
+      // An edit to a reading changes the shares of the days it holds for alike.
+      await both('an edit', async (e) =>
+        (
+          await e.decide({
+            kind: 'edit_cell',
+            datasetId: ds.id,
+            rowId: 7,
+            columnId: oil,
+            value: { text: '1234.5' },
+            reason: 'Well test',
+          })
+        ).map(content),
+      );
+      await both('rows after the edit', output(ds.id));
+
+      // The recipe repeats the step on new data.
+      const options = { name: 'Time-weighted days', export: null };
+      const [a, b] = [
+        await nat.client.saveRecipe({ datasetId: ds.id, ...options }),
+        await lite.saveRecipe({ datasetId: ds.id, ...options }),
+      ];
+      expect({ ...a.recipe, savedAt: '' }).toEqual({ ...b.recipe, savedAt: '' });
+      const file = (r: { bytes: Uint8Array; fileName: string }) => ({
+        kind: 'bytes' as const,
+        bytes: r.bytes,
+        name: r.fileName,
+      });
+      const [px, py] = [await nat.client.planRecipe(fresh.id, file(a)), await lite.planRecipe(fresh.id, file(b))];
+      expect({ ...px, recipe: null }).toEqual({ ...py, recipe: null });
+      expect(px.fits).toBe(true);
+      const [rx, ry] = [
+        await nat.client.awaitJob<RecipeRun>(await nat.client.applyRecipe(fresh.id, file(a), 'Daily figures')),
+        await lite.awaitJob<RecipeRun>(await lite.applyRecipe(fresh.id, file(b), 'Daily figures')),
+      ];
+      expect(rx).toEqual(ry);
+      await both('the recipe output', output(fresh.id));
+
+      // Each engine opens the other's project file, the values alike.
+      const saved = await nat.client.awaitJob<SaveResult>(await nat.client.saveProject());
+      await lite.awaitJob<SaveResult>(await lite.saveProject());
+      const bytes = saved.bytes as Uint8Array;
+      const opener = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+      const { report, opened } = await openNatively(bytes);
+      try {
+        const theirs = await opener.awaitJob<ProjectOpenReport>(
+          await opener.openProject({ kind: 'bytes', bytes, name: saved.fileName }),
+        );
+        expect(theirs.checks.filter((c) => !c.ok)).toEqual([]);
+        expect(report.checks.filter((c) => !c.ok)).toEqual([]);
+        expect(await output(ds.id)(opened.client)).toEqual(await output(ds.id)(opener));
+      } finally {
+        stopNative(opened);
+        opener.close();
+      }
+
+      // A daily report: each date's rate holds for its day.
+      const report2 = [
+        'Day,Well,Oil (bbl/d)',
+        '2026-01-30,W-1,1000.5',
+        '2026-01-31,W-1,1100.25',
+        '2026-02-01,W-1,1200',
+        '2026-02-03,W-1,1300',
+        '2026-02-03,W-1,1400.75',
+        '2026-02-01,W-2,',
+        '2026-02-02,W-2,333.3',
+      ];
+      const [dated] = await both('import dates', load(report2, 'report.csv'));
+      const daySchema = await lite.getSchema(dated.id);
+      const dayCol = (name: string) => daySchema.columns.find((c) => c.name === name)?.id ?? '';
+      const monthly = {
+        kind: 'resample',
+        time: dayCol('Day'),
+        interval: 'month',
+        by: [dayCol('Well')],
+        aggregations: [
+          { column: dayCol('Oil'), method: 'time_total' },
+          { column: dayCol('Oil'), method: 'time_mean' },
+          { column: dayCol('Oil'), method: 'time_covered' },
+        ],
+        gaps: 'mark',
+      };
+      await both('preview months of dates', (e) => e.previewStep(dated.id, monthly as StepInput));
+      await both('apply months of dates', apply(dated.id, monthly));
+      await both('months of dates', output(dated.id));
+
+      // Every refusal alike.
+      const base = step({});
+      const cases: [string, unknown][] = [
+        [fresh.id, { ...base, aggregations: [{ column: whp, method: 'time_total' }] }],
+        [fresh.id, { ...base, aggregations: [{ column: well, method: 'time_mean' }] }],
+        [fresh.id, { ...base, aggregations: [{ column: time, method: 'time_covered' }] }],
+        [fresh.id, { ...base, aggregations: [{ column: oil, method: 'sum' }], interpolation: undefined }],
+        [fresh.id, { ...base, aggregations: [{ column: oil, method: 'median' }] }],
+        [
+          fresh.id,
+          {
+            ...base,
+            aggregations: [
+              { column: oil, method: 'time_mean' },
+              { column: oil, method: 'time_mean' },
+            ],
+          },
+        ],
+        [fresh.id, { ...base, interpolation: undefined }],
+        [fresh.id, { ...base, interpolation: 'spline' }],
+        [fresh.id, { ...base, interpolation: '' }],
+        [fresh.id, { ...base, interpolation: null }],
+        [fresh.id, { ...base, interpolation: 1 }],
+        [fresh.id, { ...base, interpolation: true }],
+        [fresh.id, { ...base, interpolation: ['step'] }],
+        [fresh.id, { ...base, interpolation: { kind: 'step' } }],
+        [fresh.id, { ...base, aggregations: [{ column: oil, method: 'mean' }] }],
+        [fresh.id, { ...base, aggregations: [{ column: oil, method: 'mean' }], interpolation: 'spline' }],
+        [dated.id, { ...monthly, interpolation: 'step' }],
+        [dated.id, { ...monthly, interpolation: 'linear' }],
       ];
       for (const [datasetId, s] of cases) {
         const [refused] = await both(`refuses ${JSON.stringify(s)}`, (e) =>

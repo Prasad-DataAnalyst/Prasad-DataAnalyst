@@ -321,6 +321,22 @@ pub fn get_unit(code: &str) -> Option<&'static Unit> {
     registry().by_code.get(code)
 }
 
+/// The amount and the time a rate unit is made of (rateParts, SAD decision D-45): for bbl/d, the
+/// barrel and the 86,400,000 milliseconds of a day. None when `code` is not a rate of the registry
+/// written as a unit of its amount over a unit of time, as every rate the registry holds is.
+pub fn rate_parts(code: &str) -> Option<(&'static Unit, f64)> {
+    let unit = get_unit(code)?;
+    let amount_quantity = unit.quantity.strip_suffix("_rate")?;
+    let mut parts = code.split('/');
+    let (amount, time) = (parts.next()?, parts.next()?);
+    if parts.next().is_some() {
+        return None;
+    }
+    let amount = get_unit(amount).filter(|a| a.quantity == amount_quantity)?;
+    let time = get_unit(time).filter(|t| t.quantity == "time" && t.offset == 0.0)?;
+    Some((amount, time.factor * 1000.0))
+}
+
 /// Every unit, in registry order (allUnits).
 pub fn all_units() -> impl Iterator<Item = &'static Unit> {
     let r = registry();
@@ -836,6 +852,26 @@ pub fn parse_header_unit(header: &str) -> HeaderUnit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn splits_every_rate_into_a_unit_of_its_amount_and_a_unit_of_time() {
+        let rates: Vec<&Unit> = all_units()
+            .filter(|u| u.quantity.ends_with("_rate"))
+            .collect();
+        assert!(rates.len() >= 16);
+        for u in rates {
+            let (amount, per_ms) = rate_parts(&u.code).unwrap_or_else(|| panic!("{}", u.code));
+            let factor = amount.factor / per_ms * 1000.0;
+            assert!((u.factor - factor).abs() <= 1e-12 * factor, "{}", u.code);
+        }
+        let parts = |code: &str| rate_parts(code).map(|(a, ms)| (a.code.clone(), ms));
+        assert_eq!(parts("bbl/d"), Some(("bbl".into(), 86_400_000.0)));
+        assert_eq!(parts("kg/s"), Some(("kg".into(), 1000.0)));
+        assert_eq!(parts("Nm3/h"), Some(("Nm3".into(), 3_600_000.0)));
+        for code in ["bbl", "psia", "d", "kg/m3", "nope", "bbl/d/d", ""] {
+            assert!(rate_parts(code).is_none(), "{code}");
+        }
+    }
 
     #[test]
     fn finds_units_however_they_are_written() {

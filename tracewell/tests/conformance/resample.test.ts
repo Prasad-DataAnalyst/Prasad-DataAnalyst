@@ -185,7 +185,7 @@ defineConformance('resample: empty days marked or left out, and every refusal', 
     [{ ...base, aggregations: [] }, 'Choose at least one value to aggregate.'],
     [
       { ...base, aggregations: [{ column: col('Gas'), method: 'median' }] },
-      'The method "median" is not sum, mean, min, max, first, last or count.',
+      'The method "median" is not sum, mean, min, max, first, last, count, time_mean, time_total or time_covered.',
     ],
     [
       { ...base, aggregations: [{ column: col('well_id'), method: 'mean' }] },

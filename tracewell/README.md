@@ -124,14 +124,14 @@ Edit › Undo last change… (Ctrl+Z) records a revert with a reason, and Edit �
 change… (Ctrl+Y) makes the undone change again as a new entry, until the project is changed
 another way (SAD decision D-28).
 
-Help › Calculation methods… lists every method Tracewell computes a figure with (SAD decision
-D-42): unit conversion, the coordinate methods, the reading of local times, calculated columns,
-resampling and production days, the time-series checks, the health score and the methane
-reconciliation's statistics and distances. Each method gives its formula, its sources, the range it
-applies to and how accurate it is there, and where it is used. It also gives its reference cases:
-an input, the result its source expects and the tolerance allowed. Both engines run every case in
-their tests, so a method that drifts from its register fails the build. The register's version and
-the SHA-256 of its file are shown.
+Help › Calculation methods… lists every method Tracewell computes a figure with (SAD decision D-42):
+unit conversion, the coordinate methods, the reading of local times, calculated columns, resampling,
+production days and time-weighted aggregates, the time-series checks, the health score and the
+methane reconciliation's statistics and distances. Each method gives its formula, its sources, the
+range it applies to and how accurate it is there, and where it is used. It also gives its reference
+cases: an input, the result its source expects and the tolerance allowed. Both engines run every
+case in their tests, so a method that drifts from its register fails the build. The register's
+version and the SHA-256 of its file are shown.
 
 View › Language… chooses the interface's language. English is the only translation so far; two
 pseudo-languages check that every message is translated (accented, in brackets) and that the
@@ -314,6 +314,16 @@ at and the clocks it is counted on: UTC, a time zone (such as Europe/Berlin for 
 06:00, or America/Chicago for 09:00 Central Clock Time), or a fixed offset. A day is named by the
 date it starts on and lasts until the next one starts, so the night the clocks change it has 23 or
 25 hours. Weeks, months, quarters and years are made of those days. Hours stay in UTC.
+
+Readings taken at irregular times, as historians, SCADA systems and meters record them, can be
+weighed by time instead (SAD decision D-45). The time-weighted mean weighs each reading by the time
+it holds for in a period. The total over time turns a rate into its amount, such as barrels from
+bbl/d. The hours with a value show how much of each period the readings cover. Choose how values go
+between readings: each holds until the next (step), or runs in a straight line to it (linear). A
+reading's time is split where periods meet, so a production day of 25 hours weighs 25 hours. The
+last reading of a series holds for no time, and a reading with no value leaves its time without
+one. A date's value holds for its day. A period without rows stays marked as a gap, even when a
+reading held across it gives it time-weighted values.
 
 View › Chart draws number columns of the working data or the output against a date, a date-time or
 a number column, one panel per column on one shared axis (SAD decision D-31). A long series is drawn

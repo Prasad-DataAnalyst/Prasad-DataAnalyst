@@ -1,10 +1,19 @@
 /**
- * The resample dialog's form (FR-PRC-03, SAD decisions D-20 and D-44), turned into the step it
+ * The resample dialog's form (FR-PRC-03, SAD decisions D-20, D-44 and D-45), turned into the step it
  * records. Pure, so the dialog and the tests share its rules: the methods offered for a column are
- * the ones the engine accepts for it, the form starts from the output's time and ID columns, and
- * its days start at midnight UTC until another hour or other clocks are chosen.
+ * the ones the engine accepts for it, the form starts from the output's time and ID columns, its
+ * days start at midnight UTC until another hour or other clocks are chosen, and time-weighted
+ * values are held from each reading to the next until a straight line is chosen.
  */
-import type { AggregationMethod, ColumnId, ColumnSchema, ResampleInterval, StepInput, TableSchema } from '@tw/model';
+import type {
+  AggregationMethod,
+  ColumnId,
+  ColumnSchema,
+  ResampleInterpolation,
+  ResampleInterval,
+  StepInput,
+  TableSchema,
+} from '@tw/model';
 import { msg } from '@tw/ui-shell';
 
 export interface ResampleValue {
@@ -27,6 +36,8 @@ export interface ResampleForm {
   offset: string;
   by: ColumnId[];
   values: ResampleValue[];
+  /** How time-weighted values go between readings of a date-time column. */
+  interpolation: ResampleInterpolation;
   gaps: 'mark' | 'omit';
 }
 
@@ -47,6 +58,9 @@ export const METHOD_LABELS: Readonly<Record<AggregationMethod, string>> = {
   first: msg('First (earliest)'),
   last: msg('Last (latest)'),
   count: msg('Count of values'),
+  time_mean: msg('Time-weighted mean'),
+  time_total: msg('Total over time (amount)'),
+  time_covered: msg('Hours with a value'),
 };
 
 const isTime = (c: ColumnSchema) => c.type.value === 'date' || c.type.value === 'datetime';
@@ -57,17 +71,20 @@ export function timeColumns(schema: TableSchema): ColumnSchema[] {
 }
 
 /**
- * The methods a column can be aggregated with: every one for numbers, but no sum of a rate (a sum
- * of rates over time is not an amount); the earliest and latest for dates; first, last and count
- * for anything else.
+ * The methods a column can be aggregated with: for numbers, every one but the sum of a rate (a sum
+ * of rates over time is not an amount) and the total over time of anything but a rate with a unit;
+ * the earliest and latest for dates; first, last and count for anything else.
  */
-export function methodsFor(c: Pick<ColumnSchema, 'type' | 'quantity'>): AggregationMethod[] {
+export function methodsFor(c: Pick<ColumnSchema, 'type' | 'quantity' | 'unit'>): AggregationMethod[] {
   switch (c.type.value) {
     case 'number':
     case 'integer':
-      return (c.quantity ?? '').endsWith('_rate')
-        ? ['mean', 'min', 'max', 'first', 'last', 'count']
-        : ['sum', 'mean', 'min', 'max', 'first', 'last', 'count'];
+      if (!(c.quantity ?? '').endsWith('_rate')) {
+        return ['sum', 'mean', 'time_mean', 'min', 'max', 'first', 'last', 'count', 'time_covered'];
+      }
+      return c.unit.value === null
+        ? ['mean', 'time_mean', 'min', 'max', 'first', 'last', 'count', 'time_covered']
+        : ['mean', 'time_mean', 'time_total', 'min', 'max', 'first', 'last', 'count', 'time_covered'];
     case 'date':
     case 'datetime':
       return ['min', 'max', 'first', 'last', 'count'];
@@ -108,6 +125,7 @@ export function initialResample(schema: TableSchema): ResampleForm | null {
     offset: 'UTC+00:00',
     by,
     values: measure === undefined ? [] : [valueFor(measure, 'mean')],
+    interpolation: 'step',
     gaps: 'mark',
   };
 }
@@ -120,6 +138,31 @@ export function hasDays(f: Pick<ResampleForm, 'time' | 'interval'>, schema: Tabl
   return f.interval !== 'hour' && schema.columns.some((c) => c.id === f.time && c.type.value === 'datetime');
 }
 
+/** True for a method that weighs each value by the time it holds for (SAD decision D-45). */
+export function isTimeWeighted(method: AggregationMethod): boolean {
+  return method === 'time_mean' || method === 'time_total' || method === 'time_covered';
+}
+
+function weighsBy(f: Pick<ResampleForm, 'time' | 'values'>, schema: TableSchema, type: 'date' | 'datetime'): boolean {
+  return (
+    f.values.some((v) => isTimeWeighted(v.method)) &&
+    schema.columns.some((c) => c.id === f.time && c.type.value === type)
+  );
+}
+
+/**
+ * Whether the form says how values go between readings: when it weighs a value by time and its
+ * time column holds date-times. A date's value holds for its day, so dates need no such choice.
+ */
+export function hasInterpolation(f: Pick<ResampleForm, 'time' | 'values'>, schema: TableSchema): boolean {
+  return weighsBy(f, schema, 'datetime');
+}
+
+/** Whether the form weighs a value by time over a date column, each date's value held for its day. */
+export function weighsDates(f: Pick<ResampleForm, 'time' | 'values'>, schema: TableSchema): boolean {
+  return weighsBy(f, schema, 'date');
+}
+
 /** The hours a day can start at, as the dialog shows them: 00:00 to 23:00. */
 export const DAY_STARTS: readonly [number, string][] = Array.from({ length: 24 }, (_, h) => [
   h,
@@ -129,7 +172,8 @@ export const DAY_STARTS: readonly [number, string][] = Array.from({ length: 24 }
 /**
  * The step the form records; null until it names a value to aggregate and, on a zone's clocks, the
  * zone. The days are recorded only where the form has them, and as the engines' defaults leave
- * them out: no zone for UTC's clocks, no day start for midnight.
+ * them out: no zone for UTC's clocks, no day start for midnight. How values go between readings is
+ * recorded only where the form asks it.
  */
 export function resampleStep(f: ResampleForm, schema: TableSchema): StepInput | null {
   if (f.values.length === 0) return null;
@@ -144,6 +188,7 @@ export function resampleStep(f: ResampleForm, schema: TableSchema): StepInput | 
     ...(days && f.dayStart !== 0 ? { dayStart: f.dayStart } : {}),
     by: f.by.filter((id) => id !== f.time),
     aggregations: f.values.map((v) => ({ column: v.column, method: v.method })),
+    ...(hasInterpolation(f, schema) ? { interpolation: f.interpolation } : {}),
     gaps: f.gaps,
   };
 }

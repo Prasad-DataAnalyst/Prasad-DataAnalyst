@@ -178,7 +178,18 @@ const SIMPLE_CHECK_KINDS = members<SimpleCheckKind>()([
 ]);
 
 const RESAMPLE_INTERVALS = members<ResampleInterval>()(['hour', 'day', 'week', 'month', 'quarter', 'year']);
-const AGGREGATION_METHODS = members<AggregationMethod>()(['sum', 'mean', 'min', 'max', 'first', 'last', 'count']);
+const AGGREGATION_METHODS = members<AggregationMethod>()([
+  'sum',
+  'mean',
+  'min',
+  'max',
+  'first',
+  'last',
+  'count',
+  'time_mean',
+  'time_total',
+  'time_covered',
+]);
 const CALCULATION_OPS = members<CalculationOp>()(['add', 'subtract', 'multiply', 'divide']);
 
 const AUDIT_ACTIONS = members<AuditAction>()([
@@ -661,6 +672,7 @@ const resampleStep = z.strictObject({
   dayStart: z.int().min(0).max(23).exactOptional(),
   by: z.array(columnId),
   aggregations: z.array(z.strictObject({ column: columnId, method: z.enum(AGGREGATION_METHODS) })).min(1),
+  interpolation: z.enum(['step', 'linear']).exactOptional(),
   gaps: z.enum(['mark', 'omit']),
 });
 

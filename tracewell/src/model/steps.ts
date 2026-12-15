@@ -91,6 +91,12 @@ export type StepInput =
       /** Columns whose values tell series apart (such as a well ID); none resamples all rows as one. */
       by: ColumnId[];
       aggregations: { column: ColumnId; method: AggregationMethod }[];
+      /**
+       * How a time-weighted value goes from one reading of a date-time column to the next (SAD
+       * decision D-45): held until the next reading, or in a straight line to it. A resample with a
+       * time-weighted aggregation of a date-time column names one; any other resample names none.
+       */
+      interpolation?: ResampleInterpolation;
       gaps: 'mark' | 'omit';
     };
 
@@ -109,8 +115,17 @@ export const MAX_JOIN_ROWS = 1_000_000;
 /** Periods start at midnight UTC unless a resample names a zone or a day start; a week starts on Monday (ISO 8601). */
 export type ResampleInterval = 'hour' | 'day' | 'week' | 'month' | 'quarter' | 'year';
 
-/** Over the non-null values of a period: first and last by time, ties by row. */
-export type AggregationMethod = 'sum' | 'mean' | 'min' | 'max' | 'first' | 'last' | 'count';
+/**
+ * Over the non-null values of a period: first and last by time, ties by row. The time-weighted
+ * methods (SAD decision D-45) weigh each value by the time it holds for within the period: the
+ * time-weighted mean, the total over time of a rate (an amount, such as bbl from bbl/d), and the
+ * hours with a value.
+ */
+export type AggregationMethod =
+  'sum' | 'mean' | 'min' | 'max' | 'first' | 'last' | 'count' | 'time_mean' | 'time_total' | 'time_covered';
+
+/** How values go between readings: held until the next reading, or in a straight line to it. */
+export type ResampleInterpolation = 'step' | 'linear';
 
 /** The most rows a resample may make, empty periods included. */
 export const MAX_RESAMPLE_ROWS = 1_000_000;

@@ -323,6 +323,34 @@ impl TimeZone {
         Some(day)
     }
 
+    /// The first instant of local day `day` when each of its days starts `start` milliseconds
+    /// after its local midnight (dayStartInstant, SAD decision D-45), as local_day counts the
+    /// days: the earliest instant from the registry's first on that local_day places in that day
+    /// or a later one, or None when no instant before the registry's end is. A fixed offset's day
+    /// starts at its date at `start`, in any year.
+    pub fn day_start(&self, day: i64, start: i64) -> Option<i64> {
+        let wall = day * DAY + start;
+        let Some(s) = self.segments else {
+            return Some(wall - self.offset);
+        };
+        let r = registry();
+        // The first stretch that starts in that day or a later one: the day starts in the
+        // stretch before it, or else where it starts.
+        let lo = s
+            .starts
+            .partition_point(|&t| self.local_day(t, start).is_some_and(|d| d < day));
+        if lo == 0 {
+            return Some(r.from);
+        }
+        let next = s.starts.get(lo).copied();
+        let utc = wall - s.offsets[lo - 1];
+        if utc < next.unwrap_or(r.to) {
+            Some(utc)
+        } else {
+            next
+        }
+    }
+
     /// The offset in milliseconds east of UTC kept at the instant `utc`, or None outside the
     /// registry's years.
     #[cfg(test)] // The tests check readings against it.
@@ -557,6 +585,80 @@ mod tests {
             }
         }
         assert!(checked > 50_000, "{checked}");
+    }
+
+    #[test]
+    fn day_start_is_where_local_day_turns_to_the_day_around_every_change_of_every_zone() {
+        // As zones.test.ts: for each day around each change the registry holds, the first
+        // instant local_day places in the day or later, the instant before it in an earlier day.
+        let hour = 3_600_000;
+        let r = registry();
+        let mut ids: Vec<&String> = r.zones.keys().collect();
+        ids.sort();
+        let mut checked = 0;
+        for id in ids {
+            let z = zone(id);
+            for c in z.changes(r.from, r.to) {
+                for h in [0, 2, 6, 23] {
+                    let around = z.local_day(c.at, h * hour).expect("inside the registry");
+                    for d in [around - 1, around, around + 1] {
+                        let t = z.day_start(d, h * hour).expect("a start");
+                        let turns = z.local_day(t, h * hour).is_some_and(|x| x >= d)
+                            && (t == r.from || z.local_day(t - 1, h * hour).is_some_and(|x| x < d));
+                        assert!(turns, "{id} day {d} from {h}:00: {}", iso_from_millis(t));
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert!(checked > 100_000, "{checked}");
+    }
+
+    #[test]
+    fn day_start_is_the_jump_leaves_a_skipped_day_empty_and_holds_at_the_edges() {
+        let hour = 3_600_000;
+        let at = |iso: &str| millis_from_iso(iso).expect("an instant");
+        let day = |date: &str| at(&format!("{date}T00:00:00.000Z")) / DAY;
+        let london = zone("Europe/London");
+        assert_eq!(
+            london.day_start(day("2026-07-01"), 6 * hour),
+            Some(at("2026-07-01T05:00:00.000Z"))
+        );
+        assert_eq!(
+            london.day_start(day("2026-03-29"), 3 * hour / 2),
+            Some(at("2026-03-29T01:00:00.000Z"))
+        );
+        assert_eq!(
+            london.day_start(day("2026-10-25"), hour),
+            Some(at("2026-10-25T00:00:00.000Z"))
+        );
+        // Samoa skipped 30 December 2011: it starts where the 31st does and holds no time.
+        let apia = zone("Pacific/Apia");
+        assert_eq!(
+            apia.day_start(day("2011-12-30"), 0),
+            Some(at("2011-12-30T10:00:00.000Z"))
+        );
+        assert_eq!(
+            apia.day_start(day("2011-12-31"), 0),
+            Some(at("2011-12-30T10:00:00.000Z"))
+        );
+        // Kiritimati keeps UTC+14: its 1 January 2038 starts within the registry.
+        let kiritimati = zone("Pacific/Kiritimati");
+        assert_eq!(
+            kiritimati.day_start(day("2038-01-01"), 0),
+            Some(at("2037-12-31T10:00:00.000Z"))
+        );
+        assert_eq!(kiritimati.day_start(day("2038-01-02"), 0), None);
+        let r = registry();
+        assert_eq!(london.day_start(day("1960-01-01"), 0), Some(r.from));
+        assert_eq!(
+            zone("America/Chicago").day_start(day("2038-01-01"), 0),
+            None
+        );
+        assert_eq!(
+            zone("UTC-03:30").day_start(day("1900-01-01"), 6 * hour),
+            Some(at("1900-01-01T09:30:00.000Z"))
+        );
     }
 
     #[test]

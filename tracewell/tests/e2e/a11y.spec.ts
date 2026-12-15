@@ -275,13 +275,16 @@ test('WCAG 2.2 AA: every view, dialog and menu, in the light theme', async ({ ap
   await role.getByTestId('tw-dialog-apply').click();
   await app.giveReason('Aerial survey');
   await expect(role).toBeHidden();
-  // A resample's days on a zone's clocks (SAD decision D-44): the day start, the clocks and the zone.
+  // A resample's days on a zone's clocks (SAD decision D-44): the day start, the clocks and the zone;
+  // and a time-weighted mean, with how values go between readings (D-45).
   await menu(page, 'Data', 'Resample…');
   const resample = page.getByTestId('tw-resample-dialog');
   await resample.getByTestId('tw-resample-day-start').selectOption({ label: '06:00' });
   await resample.getByTestId('tw-resample-clock-zone').check();
   await resample.getByTestId('tw-resample-zone').selectOption('Europe/London');
-  await expectConformant(page, "light: Data › Resample…, days on a zone's clocks");
+  await resample.getByTestId('tw-resample-0-method').selectOption('time_mean');
+  await expect(resample.getByTestId('tw-resample-interpolation-step')).toBeChecked();
+  await expectConformant(page, "light: Data › Resample…, days on a zone's clocks, values between readings");
   await page.keyboard.press('Escape');
   await expect(resample).toBeHidden();
   await menu(page, 'Methane', 'Reconciliation settings…');

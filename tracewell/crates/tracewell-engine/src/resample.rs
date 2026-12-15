@@ -10,13 +10,17 @@
 //! are made of those days. In a zone of the registry, a time outside the years it holds is refused
 //! when the step is previewed or applied, and is left out, as a row without a time is, if an edit
 //! makes one afterwards.
+//!
+//! Time-weighted values (SAD decision D-45): the time-weighted mean, the total over time of a rate
+//! and the hours with a value weigh each reading of a series by the time it holds for, split where
+//! periods meet. The arithmetic is the TypeScript's, step for step, so the values are the same.
 
 use crate::canonical::{canonical_cell, canonical_json, canonical_number, stringify};
 use crate::checks::type_text;
 use crate::error::{EngineError, Result, Text, chain_texts};
 use crate::parse::Kind;
 use crate::steps::{StageColumn, user_detection_of};
-use crate::time::{MS_PER_DAY, civil_from_days, date_text, iso_from_millis};
+use crate::time::{MS_PER_DAY, civil_from_days, date_text, days_from_civil, iso_from_millis};
 use crate::tx;
 use crate::zones::{TimeZone, find_zone};
 use serde_json::{Map, Value, json};
@@ -27,7 +31,18 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 pub const MAX_RESAMPLE_ROWS: u64 = 1_000_000;
 
 const INTERVALS: [&str; 6] = ["hour", "day", "week", "month", "quarter", "year"];
-const METHODS: [&str; 7] = ["sum", "mean", "min", "max", "first", "last", "count"];
+const METHODS: [&str; 10] = [
+    "sum",
+    "mean",
+    "min",
+    "max",
+    "first",
+    "last",
+    "count",
+    "time_mean",
+    "time_total",
+    "time_covered",
+];
 const MS_PER_HOUR: i64 = 3_600_000;
 
 fn invalid(
@@ -84,9 +99,29 @@ fn orderable(t: &str) -> bool {
     numeric(t) || t == "date" || t == "datetime"
 }
 
-/// The name of an aggregated column: its source's name and the method.
+/// True for a method that weighs each value by the time it holds for (timeWeighted, D-45).
+fn time_weighted(method: &str) -> bool {
+    matches!(method, "time_mean" | "time_total" | "time_covered")
+}
+
+/// The name of an aggregated column: its source's name and the method, a time-weighted one's in
+/// words.
 fn aggregate_name(source: &StageColumn, method: &str) -> String {
-    format!("{} ({method})", source.name())
+    let words = match method {
+        "time_mean" => "time-weighted mean",
+        "time_total" => "total over time",
+        "time_covered" => "hours with a value",
+        other => other,
+    };
+    format!("{} ({words})", source.name())
+}
+
+/// The unit of a rate's total over time: its amount's, such as bbl for bbl/d (totalUnit).
+fn total_unit(c: &StageColumn) -> Option<&'static crate::units::Unit> {
+    c.schema["unit"]["value"]
+        .as_str()
+        .and_then(crate::units::rate_parts)
+        .map(|(amount, _)| amount)
 }
 
 fn list<'a>(s: &'a Value, key: &str) -> &'a [Value] {
@@ -212,7 +247,7 @@ pub fn validate(s: &Value, cols: &[StageColumn]) -> Result<()> {
         else {
             return Err(invalid(
                 tx!(
-                    "The method {} is not sum, mean, min, max, first, last or count.",
+                    "The method {} is not sum, mean, min, max, first, last, count, time_mean, time_total or time_covered.",
                     js_json(method)
                 ),
                 tx!("Choose a method."),
@@ -223,7 +258,7 @@ pub fn validate(s: &Value, cols: &[StageColumn]) -> Result<()> {
             cols,
             Some(a.get("column").filter(|c| c.is_string()).unwrap_or(&empty)),
         )?;
-        if (m == "sum" || m == "mean") && !numeric(c.typ()) {
+        if (m == "sum" || m == "mean" || time_weighted(m)) && !numeric(c.typ()) {
             return Err(invalid(
                 tx!(
                     "{} is not a number column, so it has no {}.",
@@ -244,18 +279,34 @@ pub fn validate(s: &Value, cols: &[StageColumn]) -> Result<()> {
                 tx!("Choose first, last or count for it."),
             ));
         }
-        if m == "sum"
-            && c.schema["quantity"]
-                .as_str()
-                .unwrap_or_default()
-                .ends_with("_rate")
-        {
+        let rate = c.schema["quantity"]
+            .as_str()
+            .unwrap_or_default()
+            .ends_with("_rate");
+        if m == "sum" && rate {
             return Err(invalid(
                 tx!(
                     "{} is a rate, and a sum of rates over time is not an amount.",
                     c.name()
                 ),
-                tx!("Choose mean for the average rate, or convert the rate to an amount first."),
+                tx!("Choose the total over time for the amount, or mean for the average rate."),
+            ));
+        }
+        if m == "time_total" && total_unit(c).is_none() {
+            if !rate {
+                return Err(invalid(
+                    tx!("{} is not a rate, so it has no total over time.", c.name()),
+                    tx!(
+                        "Choose the time-weighted mean for it, or a column of a rate such as bbl/d."
+                    ),
+                ));
+            }
+            return Err(invalid(
+                tx!(
+                    "{} has no unit of the registry, so its total over time would have none.",
+                    c.name()
+                ),
+                tx!("Set the unit of {} first.", c.name()),
             ));
         }
         if !chosen.insert((c.id(), m)) {
@@ -264,6 +315,53 @@ pub fn validate(s: &Value, cols: &[StageColumn]) -> Result<()> {
                 tx!("Choose each value once."),
             ));
         }
+    }
+    let between = s.get("interpolation");
+    if let Some(b) = between
+        && !matches!(b.as_str(), Some("step" | "linear"))
+    {
+        return Err(invalid(
+            tx!(
+                "The interpolation {} is not step or linear.",
+                js_json(Some(b))
+            ),
+            tx!("Choose step or linear."),
+        ));
+    }
+    let weighted = aggregations
+        .iter()
+        .any(|a| a["method"].as_str().is_some_and(time_weighted));
+    if !weighted {
+        if between.is_some() {
+            return Err(invalid(
+                tx!(
+                    "The interpolation says how values go between readings, which only a time-weighted value uses."
+                ),
+                tx!(
+                    "Leave out the interpolation, or choose a time-weighted mean, a total over time or the hours with a value."
+                ),
+            ));
+        }
+    } else if time.typ() == "date" {
+        if between.is_some() {
+            return Err(invalid(
+                tx!(
+                    "{} holds dates, and each date's value holds for its whole day, so the resample takes no interpolation.",
+                    time.name()
+                ),
+                tx!("Leave out the interpolation."),
+            ));
+        }
+    } else if between.is_none() {
+        return Err(invalid(
+            tx!(
+                "A time-weighted value needs to know how values go between readings of {}.",
+                time.name()
+            ),
+            tx!(
+                "Choose step, which holds each value until the next reading, or linear, a straight line from each reading to the next."
+            ),
+        ));
     }
     let gaps = s.get("gaps");
     if !matches!(gaps.and_then(Value::as_str), Some("mark" | "omit")) {
@@ -373,12 +471,44 @@ pub fn columns(s: &Value, cols: &[StageColumn]) -> Result<Vec<StageColumn>> {
     for a in list(s, "aggregations") {
         let c = find(cols, a.get("column"))?;
         let m = a["method"].as_str().unwrap_or_default();
-        let count = m == "count";
-        let total = matches!(m, "sum" | "mean" | "count");
-        let (typ, kind) = match m {
-            "count" => ("integer", Kind::Integer),
-            "sum" | "mean" => ("number", Kind::Number),
-            _ => (c.typ(), c.kind),
+        let (unit, quantity) = (
+            c.schema["unit"]["value"].clone(),
+            c.schema.get("quantity").cloned(),
+        );
+        let measure = json!("measure");
+        let (typ, kind, role, unit, quantity) = match m {
+            "count" => (
+                "integer",
+                Kind::Integer,
+                measure,
+                Value::Null,
+                Some(Value::Null),
+            ),
+            "sum" | "mean" | "time_mean" => ("number", Kind::Number, measure, unit, quantity),
+            "time_total" => {
+                let amount = total_unit(c);
+                (
+                    "number",
+                    Kind::Number,
+                    measure,
+                    amount.map_or(Value::Null, |u| json!(u.code)),
+                    Some(amount.map_or(Value::Null, |u| json!(u.quantity))),
+                )
+            }
+            "time_covered" => (
+                "number",
+                Kind::Number,
+                measure,
+                json!("h"),
+                Some(json!("time")),
+            ),
+            _ => (
+                c.typ(),
+                c.kind,
+                c.schema["role"]["value"].clone(),
+                unit,
+                quantity,
+            ),
         };
         out.push(made(
             Made {
@@ -386,21 +516,9 @@ pub fn columns(s: &Value, cols: &[StageColumn]) -> Result<Vec<StageColumn>> {
                 name: aggregate_name(c, m),
                 typ,
                 kind,
-                role: if total {
-                    json!("measure")
-                } else {
-                    c.schema["role"]["value"].clone()
-                },
-                unit: if count {
-                    Value::Null
-                } else {
-                    c.schema["unit"]["value"].clone()
-                },
-                quantity: if count {
-                    Some(Value::Null)
-                } else {
-                    c.schema.get("quantity").cloned()
-                },
+                role,
+                unit,
+                quantity,
                 from: c,
             },
             step,
@@ -456,6 +574,9 @@ fn method_word(method: &str) -> Text {
         "first" => tx!("first"),
         "last" => tx!("last"),
         "count" => tx!("count"),
+        "time_mean" => tx!("time-weighted mean"),
+        "time_total" => tx!("total over time"),
+        "time_covered" => tx!("hours with a value"),
         // A method the protocol does not know is refused before a step is described; shown as written.
         other => Text::verbatim(other.to_string()),
     }
@@ -502,12 +623,38 @@ fn days_text(s: &Value) -> Option<Text> {
     })
 }
 
+/// How a resample's time-weighted values go between readings, as its description states it
+/// (betweenText).
+fn between_text(s: &Value, cols: &[StageColumn]) -> Option<Text> {
+    if !list(s, "aggregations")
+        .iter()
+        .any(|a| a["method"].as_str().is_some_and(time_weighted))
+    {
+        return None;
+    }
+    match s.get("interpolation").and_then(Value::as_str) {
+        Some("step") => Some(tx!("values held from each reading to the next")),
+        Some("linear") => Some(tx!(
+            "values in a straight line from each reading to the next"
+        )),
+        _ => cols
+            .iter()
+            .find(|c| Some(c.id()) == s["time"].as_str())
+            .is_some_and(|c| c.typ() == "date")
+            .then(|| tx!("each date's value held for its day")),
+    }
+}
+
 /// A resample in plain language (describeResample), written with `tx!`.
 pub fn describe(s: &Value, cols: &[StageColumn]) -> Text {
     let plain = describe_periods(s, cols);
-    match days_text(s) {
+    let with_days = match days_text(s) {
         Some(days) => tx!("{}; {}", plain, days),
         None => plain,
+    };
+    match between_text(s, cols) {
+        Some(between) => tx!("{}; {}", with_days, between),
+        None => with_days,
     }
 }
 
@@ -613,6 +760,28 @@ fn period_of(interval: &str, ms: i64, rule: Days) -> Option<i64> {
     })
 }
 
+/// The first instant of period `p` (periodBegin, SAD decision D-45): where the period before it
+/// ends, as period_of counts the periods; i64::MAX when it starts after the last instant the
+/// zone's registry holds.
+fn period_begin(interval: &str, p: i64, rule: Days) -> i64 {
+    if interval == "hour" {
+        return p * MS_PER_HOUR;
+    }
+    let first_of_month =
+        |months: i64| days_from_civil(1970 + months.div_euclid(12), months.rem_euclid(12) + 1, 1);
+    let day = match interval {
+        "day" => p,
+        "week" => p * 7 - 3,
+        "month" => first_of_month(p),
+        "quarter" => first_of_month(p * 3),
+        _ => days_from_civil(1970 + p, 1, 1),
+    };
+    match rule.zone {
+        None => day * MS_PER_DAY + rule.start,
+        Some(zone) => zone.day_start(day, rule.start).unwrap_or(i64::MAX),
+    }
+}
+
 /// The cell a period starts at: a date-time for an hour, a date for longer periods.
 fn period_start(interval: &str, p: i64) -> Value {
     let monthly = |months: i64| json!({ "date": format!("{:04}-{:02}-01", 1970 + months.div_euclid(12), months.rem_euclid(12) + 1) });
@@ -652,6 +821,8 @@ fn ordered(a: &Value, b: &Value) -> Ordering {
 
 fn tally(t: &mut Tally, method: &str, v: &Value, at: i64) {
     match method {
+        // Weighed by the time each reading holds for, once a series' readings are all in (weigh).
+        "time_mean" | "time_total" | "time_covered" => {}
         "sum" | "mean" => {
             if let Some(x) = v.as_f64() {
                 t.n += 1;
@@ -715,6 +886,38 @@ fn result(t: Option<&Tally>, method: &str) -> Value {
     }
 }
 
+/// What a period has seen of one time-weighted aggregation: value × milliseconds, and milliseconds.
+#[derive(Clone, Copy, Default)]
+struct Weight {
+    area: f64,
+    span: i64,
+}
+
+/// A row of a series as the time-weighted aggregations read it: its time and its values, in the
+/// step's order (null for the other aggregations).
+struct Reading {
+    at: i64,
+    values: Vec<Value>,
+}
+
+/// A time-weighted value (weighed): the mean, the total of a rate over its time unit, or the
+/// hours with a value.
+fn weighed(w: Option<&Weight>, method: &str, per_ms: f64) -> Value {
+    let span = w.map_or(0, |w| w.span);
+    if method == "time_covered" {
+        return json!(span as f64 / MS_PER_HOUR as f64);
+    }
+    let Some(w) = w.filter(|_| span != 0) else {
+        return Value::Null;
+    };
+    let v = if method == "time_mean" {
+        w.area / span as f64
+    } else {
+        w.area / per_ms
+    };
+    if v.is_finite() { json!(v) } else { Value::Null }
+}
+
 struct Period {
     rows: u64,
     tallies: Vec<Tally>,
@@ -723,6 +926,8 @@ struct Period {
 struct Series {
     key: Vec<Value>,
     periods: BTreeMap<i64, Period>,
+    readings: Vec<Reading>,
+    weights: BTreeMap<i64, Vec<Weight>>,
 }
 
 /// The resampled rows of the output before a resample (resampleRows), fed its rows in row order:
@@ -731,6 +936,14 @@ struct Series {
 pub struct Resampler {
     interval: String,
     methods: Vec<String>,
+    /// Which aggregations are time-weighted, whether any is, and how values go between readings.
+    timed: Vec<bool>,
+    weighing: bool,
+    linear: bool,
+    /// Whether the time column holds dates, each of whose values holds for its day.
+    dates: bool,
+    /// The milliseconds in each total's unit of time, such as a day's for bbl/d.
+    per_ms: Vec<f64>,
     mark: bool,
     series: Vec<Series>,
     index: HashMap<String, usize>,
@@ -744,19 +957,40 @@ pub struct Resampler {
 }
 
 impl Resampler {
-    /// A resampler for the step `s`, whose time column is named `time`.
-    pub fn new(s: &Value, time: &str) -> Result<Resampler> {
+    /// A resampler for the step `s`, whose time column is named `time` and holds dates or
+    /// date-times, and whose values to aggregate have the units `units`, in the step's order.
+    pub fn new(s: &Value, time: &str, dates: bool, units: &[Option<&str>]) -> Result<Resampler> {
         let zone = match s.get("zone") {
             Some(given) => Some(zone_of(Some(given))?),
             None => None,
         };
         let start = s.get("dayStart").and_then(day_start).unwrap_or(0) * MS_PER_HOUR;
+        let methods: Vec<String> = list(s, "aggregations")
+            .iter()
+            .map(|a| a["method"].as_str().unwrap_or_default().to_string())
+            .collect();
+        let timed: Vec<bool> = methods.iter().map(|m| time_weighted(m)).collect();
+        let per_ms = methods
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                units
+                    .get(i)
+                    .copied()
+                    .flatten()
+                    .filter(|_| m == "time_total")
+                    .and_then(crate::units::rate_parts)
+                    .map_or(1.0, |(_, ms)| ms)
+            })
+            .collect();
         Ok(Resampler {
             interval: s["interval"].as_str().unwrap_or_default().to_string(),
-            methods: list(s, "aggregations")
-                .iter()
-                .map(|a| a["method"].as_str().unwrap_or_default().to_string())
-                .collect(),
+            weighing: timed.contains(&true),
+            timed,
+            linear: s["interpolation"] == "linear",
+            dates,
+            per_ms,
+            methods,
             mark: s["gaps"] == "mark",
             series: Vec::new(),
             index: HashMap::new(),
@@ -795,6 +1029,8 @@ impl Resampler {
                 self.series.push(Series {
                     key,
                     periods: BTreeMap::new(),
+                    readings: Vec::new(),
+                    weights: BTreeMap::new(),
                 });
                 self.index.insert(k, self.series.len() - 1);
                 self.series.len() - 1
@@ -814,6 +1050,100 @@ impl Resampler {
         period.rows += 1;
         for ((t, m), v) in period.tallies.iter_mut().zip(&self.methods).zip(values) {
             tally(t, m, v, at);
+        }
+        if self.weighing {
+            let values = self
+                .timed
+                .iter()
+                .zip(values)
+                .map(|(&timed, v)| if timed { v.clone() } else { Value::Null })
+                .collect();
+            self.series[i].readings.push(Reading { at, values });
+        }
+    }
+
+    /// Weighs a series' readings by the time each holds for, split where its periods meet
+    /// (weigh, SAD decision D-45). The readings go in time order, readings at one time in row
+    /// order. With empty periods left out, the time between two readings is weighed only in the
+    /// listed periods it touches: the first and the last.
+    fn weigh(&self, one: &mut Series) {
+        let mut readings = std::mem::take(&mut one.readings);
+        // A stable sort: readings at one time keep their row order.
+        readings.sort_by_key(|r| r.at);
+        for (i, r) in readings.iter().enumerate() {
+            let next = readings.get(i + 1);
+            // A date-time's reading holds to the next reading; a date's for its day, or to a
+            // reading the same day.
+            let end = if self.dates {
+                let day_end = r.at + MS_PER_DAY;
+                next.map_or(day_end, |n| n.at.min(day_end))
+            } else {
+                match next {
+                    Some(n) => n.at,
+                    None => continue,
+                }
+            };
+            let mut u = r.at;
+            while u < end {
+                let Some(p) = period_of(&self.interval, u, self.days) else {
+                    break;
+                };
+                if !(self.mark || one.periods.contains_key(&p)) {
+                    // Empty periods are left out: on to the period the reading's time ends in,
+                    // if it is listed.
+                    let from = match period_of(&self.interval, end - 1, self.days) {
+                        Some(q) if q != p => period_begin(&self.interval, q, self.days),
+                        _ => u,
+                    };
+                    // A later period begins after this instant; were it not so, stopping beats
+                    // looping on.
+                    if from <= u {
+                        break;
+                    }
+                    u = from;
+                    continue;
+                }
+                let w = period_begin(&self.interval, p + 1, self.days).min(end);
+                if w <= u {
+                    break;
+                }
+                for (k, &timed) in self.timed.iter().enumerate() {
+                    if !timed {
+                        continue;
+                    }
+                    let Some(v0) = r.values[k].as_f64() else {
+                        continue;
+                    };
+                    let area = if self.linear {
+                        let Some((n, v1)) = next.and_then(|n| Some((n, n.values[k].as_f64()?)))
+                        else {
+                            continue;
+                        };
+                        // The straight line from this reading to the next, at the ends of the
+                        // share (a trapezoid).
+                        let (t0, t1) = (r.at, n.at);
+                        let line = |x: i64| {
+                            if x == t0 {
+                                v0
+                            } else if x == t1 {
+                                v1
+                            } else {
+                                v0 + (v1 - v0) * ((x - t0) as f64 / (t1 - t0) as f64)
+                            }
+                        };
+                        ((line(u) + line(w)) / 2.0) * (w - u) as f64
+                    } else {
+                        v0 * (w - u) as f64
+                    };
+                    let weights = one
+                        .weights
+                        .entry(p)
+                        .or_insert_with(|| vec![Weight::default(); self.timed.len()]);
+                    weights[k].area += area;
+                    weights[k].span += w - u;
+                }
+                u = w;
+            }
         }
     }
 
@@ -871,10 +1201,16 @@ impl Resampler {
     }
 
     /// The rows, each the series key, the period, the aggregated values, the rows and the gap.
-    pub fn rows(self) -> Result<Vec<Vec<Value>>> {
+    pub fn rows(mut self) -> Result<Vec<Vec<Value>>> {
         self.require_size()?;
+        let mut series = std::mem::take(&mut self.series);
+        if self.weighing {
+            for one in &mut series {
+                self.weigh(one);
+            }
+        }
         let mut rows = Vec::new();
-        for one in &self.series {
+        for one in &series {
             let (Some(&from), Some(&to)) = (one.periods.keys().next(), one.periods.keys().last())
             else {
                 continue;
@@ -886,10 +1222,15 @@ impl Resampler {
             };
             for p in each {
                 let period = one.periods.get(&p);
+                let weights = one.weights.get(&p);
                 let mut row = one.key.clone();
                 row.push(period_start(&self.interval, p));
                 for (i, m) in self.methods.iter().enumerate() {
-                    row.push(result(period.map(|x| &x.tallies[i]), m));
+                    row.push(if self.timed[i] {
+                        weighed(weights.map(|w| &w[i]), m, self.per_ms[i])
+                    } else {
+                        result(period.map(|x| &x.tallies[i]), m)
+                    });
                 }
                 row.push(json!(period.map_or(0, |x| x.rows)));
                 if self.mark {
@@ -965,7 +1306,7 @@ mod tests {
             );
             r.push(None, 3, vec![], &[json!(9.0), json!(9.0), json!(9.0)]);
         };
-        let mut marked = Resampler::new(&step("mark"), "Time").expect("a resampler");
+        let mut marked = Resampler::new(&step("mark"), "Time", false, &[]).expect("a resampler");
         feed(&mut marked);
         assert_eq!(marked.total(), 3);
         assert_eq!(
@@ -997,7 +1338,7 @@ mod tests {
                 ],
             ]
         );
-        let mut omitted = Resampler::new(&step("omit"), "Time").expect("a resampler");
+        let mut omitted = Resampler::new(&step("omit"), "Time", false, &[]).expect("a resampler");
         feed(&mut omitted);
         assert_eq!(omitted.total(), 2);
     }
@@ -1075,10 +1416,134 @@ mod tests {
     }
 
     #[test]
+    fn time_weighted_values_hold_each_reading_to_the_next_split_where_periods_meet() {
+        // As time-weighted.test.ts: W-1's rate, held or in a straight line, by the day.
+        let at = |iso: &str| crate::time::millis_from_iso(iso).expect("an instant");
+        let step = |interpolation: &str, gaps: &str| {
+            json!({ "interval": "day", "by": [], "gaps": gaps, "interpolation": interpolation,
+                "aggregations": [
+                    { "column": "c1", "method": "time_mean" },
+                    { "column": "c1", "method": "time_total" },
+                    { "column": "c1", "method": "time_covered" },
+                    { "column": "c1", "method": "count" },
+                ] })
+        };
+        let readings = [
+            ("2026-03-01T00:00:00.000Z", json!(1200)),
+            ("2026-03-01T06:00:00.000Z", json!(1000)),
+            ("2026-03-01T18:00:00.000Z", Value::Null),
+            ("2026-03-02T00:00:00.000Z", json!(1100)),
+            ("2026-03-02T12:00:00.000Z", json!(1300)),
+            ("2026-03-04T12:00:00.000Z", json!(900)),
+        ];
+        let run = |interpolation: &str, gaps: &str| {
+            let mut r = Resampler::new(
+                &step(interpolation, gaps),
+                "Time",
+                false,
+                &[Some("bbl/d"); 4],
+            )
+            .expect("a resampler");
+            // In another row order: the readings are weighed in time order.
+            for (row, (t, v)) in readings.iter().enumerate().rev() {
+                r.push(
+                    Some(at(t)),
+                    row as i64,
+                    vec![],
+                    &[v.clone(), v.clone(), v.clone(), v.clone()],
+                );
+            }
+            r.rows()
+                .expect("rows")
+                .into_iter()
+                .map(|row| row[1..5].to_vec())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            run("step", "mark"),
+            vec![
+                vec![json!(3200.0 / 3.0), json!(800.0), json!(18.0), json!(2)],
+                vec![json!(1200.0), json!(1200.0), json!(24.0), json!(2)],
+                vec![json!(1300.0), json!(1300.0), json!(24.0), json!(0)],
+                vec![json!(1300.0), json!(650.0), json!(12.0), json!(1)],
+            ]
+        );
+        assert_eq!(
+            run("linear", "mark"),
+            vec![
+                vec![json!(1100.0), json!(275.0), json!(6.0), json!(2)],
+                vec![json!(1225.0), json!(1225.0), json!(24.0), json!(2)],
+                vec![json!(1100.0), json!(1100.0), json!(24.0), json!(0)],
+                vec![json!(950.0), json!(475.0), json!(12.0), json!(1)],
+            ]
+        );
+        // With empty days left out, the days listed have the same values.
+        assert_eq!(
+            run("step", "omit"),
+            vec![
+                vec![json!(3200.0 / 3.0), json!(800.0), json!(18.0), json!(2)],
+                vec![json!(1200.0), json!(1200.0), json!(24.0), json!(2)],
+                vec![json!(1300.0), json!(650.0), json!(12.0), json!(1)],
+            ]
+        );
+    }
+
+    #[test]
+    fn periods_begin_where_period_of_turns_to_them() {
+        let zone = |name: &str| find_zone(name).expect("a zone").1;
+        let rules = [
+            UTC,
+            Days {
+                zone: None,
+                start: 6 * MS_PER_HOUR,
+            },
+            Days {
+                zone: Some(zone("Europe/London")),
+                start: 6 * MS_PER_HOUR,
+            },
+            Days {
+                zone: Some(zone("America/Chicago")),
+                start: 9 * MS_PER_HOUR,
+            },
+            Days {
+                zone: Some(zone("UTC+05:30")),
+                start: 0,
+            },
+        ];
+        let from = crate::time::millis_from_iso("2025-12-20T00:00:00.000Z").expect("an instant");
+        let until = crate::time::millis_from_iso("2036-01-01T00:00:00.000Z").expect("an instant");
+        for rule in rules {
+            for interval in INTERVALS {
+                let mut t = from;
+                for _ in 0..40 {
+                    if t >= until {
+                        break;
+                    }
+                    let p = period_of(interval, t, rule).expect("a period");
+                    let next = period_begin(interval, p + 1, rule);
+                    assert!(next > t, "{interval} {t}");
+                    assert_eq!(
+                        period_of(interval, next - 1, rule),
+                        Some(p),
+                        "{interval} {next}"
+                    );
+                    assert_eq!(
+                        period_of(interval, next, rule),
+                        Some(p + 1),
+                        "{interval} {next}"
+                    );
+                    assert_eq!(period_begin(interval, p, rule) <= t, true, "{interval} {t}");
+                    t = next + 7 * MS_PER_HOUR;
+                }
+            }
+        }
+    }
+
+    #[test]
     fn times_outside_the_registry_are_left_out_and_refused_when_asked() {
         let step = json!({ "interval": "day", "zone": "Europe/Jersey", "dayStart": 6, "by": [], "gaps": "mark",
             "aggregations": [{ "column": "c1", "method": "sum" }] });
-        let mut r = Resampler::new(&step, "Time").expect("a resampler");
+        let mut r = Resampler::new(&step, "Time", false, &[]).expect("a resampler");
         let at = |iso: &str| crate::time::millis_from_iso(iso).expect("an instant");
         r.push(
             Some(at("2026-10-24T05:00:00.000Z")),
@@ -1114,7 +1579,9 @@ mod tests {
         );
         let unknown = json!({ "interval": "day", "zone": "Europe/Londres", "by": [], "gaps": "mark", "aggregations": [] });
         assert_eq!(
-            Resampler::new(&unknown, "Time").err().map(|e| e.message),
+            Resampler::new(&unknown, "Time", false, &[])
+                .err()
+                .map(|e| e.message),
             Some("There is no time zone Europe/Londres.".to_string())
         );
     }

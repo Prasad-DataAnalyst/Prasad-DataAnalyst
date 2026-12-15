@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { EngineError, schemas, type QuantityKind, type UnitDef } from '@tw/model';
 import { describe, expect, it } from 'vitest';
-import { allUnits, findUnit, getUnit, REGISTRY_JSON, REGISTRY_VERSION, unitInfo } from './index';
+import { allUnits, findUnit, getUnit, rateParts, REGISTRY_JSON, REGISTRY_VERSION, unitInfo } from './index';
 import { lookupKey, normalizeUnitText } from './names';
 import { loadRegistry } from './registry';
 
@@ -232,6 +232,27 @@ describe('getUnit', () => {
     expect(getUnit('PSIA')).toBeUndefined();
     expect(getUnit('°F')).toBeUndefined();
     expect(getUnit('nope')).toBeUndefined();
+  });
+});
+
+describe('rateParts', () => {
+  it('splits every rate of the registry into a unit of its amount and a unit of time', () => {
+    const rates = allUnits().filter((u) => u.quantity.endsWith('_rate'));
+    expect(rates.length).toBeGreaterThanOrEqual(16);
+    for (const u of rates) {
+      const parts = rateParts(u.code);
+      expect(parts, u.code).not.toBeNull();
+      // The rate's factor is its amount's over its time's, as the registry states it.
+      const { amount, perMs } = parts as NonNullable<typeof parts>;
+      expect(u.toSI.factor, u.code).toBeCloseTo((amount.toSI.factor / perMs) * 1000, 12);
+    }
+    expect(rateParts('bbl/d')).toEqual({ amount: getUnit('bbl'), perMs: DAY * 1000 });
+    expect(rateParts('kg/s')).toEqual({ amount: getUnit('kg'), perMs: 1000 });
+    expect(rateParts('Nm3/h')).toEqual({ amount: getUnit('Nm3'), perMs: 3_600_000 });
+  });
+
+  it('is null for a unit that is not a rate', () => {
+    for (const code of ['bbl', 'psia', 'd', 'kg/m3', 'nope', 'bbl/d/d', '']) expect(rateParts(code), code).toBeNull();
   });
 });
 
