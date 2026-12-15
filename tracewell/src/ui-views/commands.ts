@@ -632,6 +632,13 @@ export function defaultCommands(): Command[] {
 
     // Help
     {
+      id: 'help.methods',
+      label: msg('Calculation methods…'),
+      menu: 'help',
+      enabled: hasProject,
+      run: () => openDialog({ kind: 'methods' }),
+    },
+    {
       id: 'help.licences',
       label: msg('Open-source licences'),
       menu: 'help',

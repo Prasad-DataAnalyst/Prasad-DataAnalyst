@@ -87,6 +87,7 @@ import { parquetWriteBuffer } from 'hyparquet-writer';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ENGINE_FACTORIES, PROFILE, START, engineWithPolicy } from './harness';
 import { PACK, publisherKey, signPack } from './rulepack-signing';
+import { checkDatasetCase, runDatasetCase } from './methods';
 import { NATIVE_BINARY, nativeBuilt, startNative, stopNative, type NativeProcess } from './native-process';
 
 async function allRows(engine: EngineClient, datasetId: string): Promise<RowWindow['rows']> {
@@ -2592,9 +2593,10 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
     }
   });
 
-  it('lists the same rule packs, units and coordinate reference systems', async () => {
+  it('lists the same rule packs, units, coordinate reference systems and calculation methods', async () => {
     expect(await native.client.listRulePacks()).toEqual(await reference.listRulePacks());
     expect(await native.client.listCrs()).toEqual(await reference.listCrs());
+    expect(await native.client.listMethods()).toEqual(await reference.listMethods());
     for (const q of [
       undefined,
       { quantity: 'pressure_abs' as const },
@@ -2609,6 +2611,28 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
         (err: { code: string; message: string }) => [err.code, err.message],
       );
     expect(await refusal(native.client)).toEqual(await refusal(reference));
+  });
+
+  it('runs the dataset cases of the register of calculation methods as the TypeScript engine does, to the bit', async () => {
+    const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
+    const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+    try {
+      const register = await lite.listMethods();
+      let cases = 0;
+      for (const m of register.methods) {
+        for (const c of m.cases) {
+          if (c.kind !== 'dataset') continue;
+          const [x, y] = [await runDatasetCase(nat.client, c), await runDatasetCase(lite, c)];
+          checkDatasetCase(c, x);
+          expect(x, `${m.id}: ${c.title}`).toEqual(y);
+          cases++;
+        }
+      }
+      expect(cases).toBe(13);
+    } finally {
+      stopNative(nat);
+      lite.close();
+    }
   });
 
   it('recovers unsaved work after a crash, only from an engine that has ended', async () => {
@@ -2738,6 +2762,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       await both('listUnits', (e) => e.listUnits());
       await both('listCrs', (e) => e.listCrs());
       await both('listRulePacks', (e) => e.listRulePacks());
+      await both('listMethods', (e) => e.listMethods());
       const files = [
         'csv_well_daily_golden.csv',
         'csv_latlon_swapped_out_of_range.csv',

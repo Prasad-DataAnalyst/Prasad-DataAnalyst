@@ -10,6 +10,7 @@ import type {
   AuditQuery,
   CellLineage,
   CrsInfo,
+  MethodRegister,
   ChainReport,
   ColumnId,
   ColumnStats,
@@ -65,7 +66,7 @@ import type {
 } from '@tw/model';
 
 /** Semantic version of this protocol; a major mismatch between UI and engine is refused (SAD section 4.2). */
-export const PROTOCOL_VERSION = '0.39.0';
+export const PROTOCOL_VERSION = '0.40.0';
 
 /** What an engine is and can do; the UI adapts to the capabilities rather than assuming them. */
 export interface EngineInfo {
@@ -182,6 +183,12 @@ export interface EngineApi {
   listRulePacks(): Promise<RulePack[]>;
   /** The coordinate reference systems a transformation step can use (FR-PRC-02). Protocol 0.7. */
   listCrs(): Promise<CrsInfo[]>;
+  /**
+   * The register of calculation methods (FR-PRC-05, SAD decision D-42): each method the engine
+   * computes with, its sources, the range it applies to and its reference cases, with the version
+   * and SHA-256 of the register's file. Protocol 0.40.
+   */
+  listMethods(): Promise<MethodRegister>;
   /**
    * Compares two datasets, two stages of one or two periods (FR-AUD-05); nothing is recorded.
    * Result: Comparison. Protocol 0.13.
@@ -322,6 +329,7 @@ export const ENGINE_METHODS = [
   'listUnits',
   'listRulePacks',
   'listCrs',
+  'listMethods',
   'compareDatasets',
   'listExportProfiles',
   'exportData',

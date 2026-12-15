@@ -26,6 +26,8 @@ export const PACK_ROOT = 'src/rules/packs';
 export const UNITS_ROOT = 'src/units';
 /** The methane module's folder, whose technology library (technologies-<version>.json) both engines read. */
 export const METHANE_ROOT = 'src/methane';
+/** The TypeScript engine's folder, whose register of calculation methods (methods-<version>.json) both engines read. */
+export const METHODS_ROOT = 'src/engine';
 export const TEMPLATE = 'src/ui-shell/locales/template.json';
 
 const SKIP = /\.test\.tsx?$|[/\\]i18n\.ts$/;
@@ -168,6 +170,32 @@ function technologyTexts(file) {
 }
 
 /**
+ * The texts of the register of calculation methods the interface shows translated: its basis, each
+ * method's name, description, formula, range and uses, and its cases' titles. Sources are
+ * citations, shown as written.
+ * @param {string} file
+ * @returns {string[]}
+ */
+function methodTexts(file) {
+  /**
+   * @type {{ basis: string; methods: { name: string; description: string; formula: string;
+   *   applicability: string; usedBy: string[]; cases: { title: string }[] }[] }}
+   */
+  const register = JSON.parse(readFileSync(file, 'utf8'));
+  return [
+    register.basis,
+    ...register.methods.flatMap((m) => [
+      m.name,
+      m.description,
+      m.formula,
+      m.applicability,
+      ...m.usedBy,
+      ...m.cases.map((c) => c.title),
+    ]),
+  ];
+}
+
+/**
  * The texts of a built-in rule pack's rules, as the engines give them with an issue: each rule's
  * title, message, explanation and source.
  * @param {string} file
@@ -180,8 +208,8 @@ function packTexts(file) {
 }
 
 /**
- * The engines' messages, written with tx or held in a built-in rule pack, the quantity table or
- * the methane technology library, and the files that hold them.
+ * The engines' messages, written with tx or held in a built-in rule pack, the quantity table, the
+ * methane technology library or the register of calculation methods, and the files that hold them.
  * @param {string} root
  * @returns {Map<string, string[]>}
  */
@@ -221,6 +249,14 @@ export function extractEngineMessages(root) {
     for (const entry of readdirSync(methane).sort()) {
       if (/^technologies-.*\.json$/.test(entry)) {
         for (const m of technologyTexts(join(methane, entry))) add(m, join(methane, entry));
+      }
+    }
+  }
+  const methods = join(root, METHODS_ROOT);
+  if (existsSync(methods)) {
+    for (const entry of readdirSync(methods).sort()) {
+      if (/^methods-.*\.json$/.test(entry)) {
+        for (const m of methodTexts(join(methods, entry))) add(m, join(methods, entry));
       }
     }
   }

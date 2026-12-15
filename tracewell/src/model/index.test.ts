@@ -84,6 +84,16 @@ import type {
   LogicalType,
   MappingTemplate,
   MethaneExportManifest,
+  CalculationMethod,
+  DatasetCase,
+  DatasetExpectation,
+  FunctionCase,
+  MethodCase,
+  MethodCategory,
+  MethodFunction,
+  MethodRegister,
+  MethodRegisterFile,
+  MethodTolerance,
   OriginalFileInfo,
   OverridableProperty,
   Page,
@@ -234,6 +244,16 @@ type _PublicTypes = [
   LogicalType,
   MappingTemplate,
   MethaneExportManifest,
+  CalculationMethod,
+  DatasetCase,
+  DatasetExpectation,
+  FunctionCase,
+  MethodCase,
+  MethodCategory,
+  MethodFunction,
+  MethodRegister,
+  MethodRegisterFile,
+  MethodTolerance,
   OriginalFileInfo,
   OverridableProperty,
   ParquetOptions,
@@ -344,6 +364,8 @@ describe('model public API', () => {
         'MAX_HIERARCHY_NAMES',
         'METHANE_ROLE_COLUMNS',
         'METHANE_ROLE_KINDS',
+        'METHOD_CATEGORIES',
+        'METHOD_FUNCTIONS',
         'methaneRoleProblem',
         'recordedRole',
         'roleOfEntry',
@@ -488,6 +510,7 @@ describe('model public API', () => {
       unitRegistry: z.ZodType<{ version: string; units: UnitDef[] }>;
       mappingTemplate: z.ZodType<MappingTemplate>;
       recipe: z.ZodType<Recipe>;
+      methodRegister: z.ZodType<MethodRegisterFile>;
     }>();
   });
 });

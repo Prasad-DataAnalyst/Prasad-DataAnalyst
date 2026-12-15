@@ -41,6 +41,7 @@ import {
   type SeriesRequest,
   type SeriesWindow,
   type CrsInfo,
+  type MethodRegister,
   type ChainReport,
   type CheckSummary,
   type Clock,
@@ -151,6 +152,7 @@ import type { JournalStore } from './journal-store';
 import { memoryTemplateStore, type TemplateStore } from './template-store';
 import { explainCell } from './lineage';
 import { datasetDigests, openJournal, openProjectBytes, projectBytes } from './project-io';
+import { listMethods } from './methods';
 import { datasetHealth, listIssues, listOccurrences, listUnits } from './queries';
 import {
   applyEntry,
@@ -1278,6 +1280,10 @@ export class LocalEngine implements EngineImpl {
 
   async listCrs(): Promise<CrsInfo[]> {
     return supportedCrs();
+  }
+
+  async listMethods(): Promise<MethodRegister> {
+    return listMethods();
   }
 
   async listRulePacks(): Promise<RulePack[]> {

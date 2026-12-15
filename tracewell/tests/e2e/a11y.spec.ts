@@ -164,6 +164,7 @@ const DIALOGS: [string, string][] = [
   ['View', 'Panel sizes…'],
   ['View', 'Layouts…'],
   ['View', 'Language…'],
+  ['Help', 'Calculation methods…'],
   ['Help', 'Open-source licences'],
   ['Help', 'About Tracewell'],
   ['Help', 'Keyboard shortcuts'],
@@ -206,6 +207,13 @@ test('WCAG 2.2 AA: every view, dialog and menu, in the light theme', async ({ ap
     await expectConformant(page, `${tab} panel`);
   }
   for (const [name, item] of DIALOGS) await dialogConformant(page, name, item, 'light');
+  // A method of the register opened, with a case's input: its terms, lists and table of cases.
+  await menu(page, 'Help', 'Calculation methods…');
+  const method = page.getByTestId('tw-method-unit-conversion');
+  await method.locator('summary').first().click();
+  await method.getByRole('table', { name: 'Reference cases' }).locator('summary').first().click();
+  await expectConformant(page, 'light: Help › Calculation methods…, a method and a case open');
+  await page.keyboard.press('Escape');
   // The wells as the sites of a locations dataset, for Methane › Sites and sources below.
   await menu(page, 'Methane', 'Dataset role…');
   const role = page.getByTestId('tw-methane-role-dialog');

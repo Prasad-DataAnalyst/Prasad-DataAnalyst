@@ -1,0 +1,106 @@
+[
+  {
+    "format": "tracewell-methods",
+    "version": "2026.1",
+    "basis": "Each method's reference cases run in both engines' tests.",
+    "methods": [
+      {
+        "id": "unit-conversion",
+        "name": "Unit conversion through SI",
+        "category": "units",
+        "requirements": ["FR-PRC-01"],
+        "description": "Converts a column's values from one unit to another unit of the same quantity, through the SI unit.",
+        "formula": "y = ((x × a₁ + b₁) − b₂) ÷ a₂",
+        "sources": ["NIST SP 811 (2008) Appendix B.8"],
+        "applicability": "Between two units of one quantity in the registry.",
+        "usedBy": ["Data › Convert units…"],
+        "cases": [
+          {
+            "title": "Pressure: 1 psia in kPa",
+            "source": "NIST SP 811 (2008), Appendix B.8",
+            "kind": "dataset",
+            "csv": ["p (psia)", "1"],
+            "steps": [{ "kind": "convert_unit", "column": "p", "toUnit": "kPa", "mode": "replace" }],
+            "expect": [{ "column": "p", "unit": "kPa", "values": [6.894757293168361] }],
+            "tolerance": 1e-9
+          },
+          {
+            "title": "A gauge pressure is not converted to an absolute one",
+            "source": "The method's rule.",
+            "kind": "dataset",
+            "csv": ["p (psig)", "100"],
+            "steps": [{ "kind": "convert_unit", "column": "p", "toUnit": "psia", "mode": "replace" }],
+            "refusal": "UNIT_GAUGE_ABSOLUTE"
+          }
+        ]
+      },
+      {
+        "id": "tangent-plane",
+        "name": "Distances and bearings on a tangent plane",
+        "category": "methane",
+        "requirements": ["FR-MET-03"],
+        "description": "Measures the distance and bearing from a detection to each place on a plane that touches the ellipsoid at the detection.",
+        "formula": "x = Δλ × N cos φ₀, y = Δφ × M",
+        "sources": ["EPSG Guidance Note 7-2 (2019)"],
+        "applicability": "Within 50 km.",
+        "usedBy": ["Methane › Attribute"],
+        "cases": [
+          {
+            "title": "200 m at 57° N",
+            "source": "Vincenty's direct formula",
+            "kind": "function",
+            "function": "tangent_plane",
+            "input": {
+              "longitude0": 0,
+              "latitude0": 57,
+              "longitude": 0.0026958868578599885,
+              "latitude": 57.00103010213417
+            },
+            "expect": { "distance": 200, "bearing": 55 },
+            "tolerance": { "distance": 0.01, "bearing": 0.002 }
+          },
+          {
+            "title": "The first outputs of state 1, 2, 3, 4",
+            "source": "The generator's reference code",
+            "kind": "function",
+            "function": "xoshiro128ss",
+            "input": { "state": [1, 2, 3, 4], "count": 2 },
+            "expect": { "outputs": [11520, 0] },
+            "tolerance": 0
+          }
+        ]
+      },
+      {
+        "id": "ts-gap",
+        "name": "Gaps in a time series",
+        "category": "checks",
+        "requirements": ["FR-VAL-02"],
+        "description": "Flags the row after an interval longer than three times the series' median interval.",
+        "formula": "Δtᵢ > 3 × median(Δt)",
+        "sources": ["Tracewell generic data quality pack 0.1.0, rule TW-TIME-003"],
+        "applicability": "A series with a time column and at least three rows.",
+        "usedBy": ["Data › Run checks"],
+        "cases": [
+          {
+            "title": "A gap of four hours in an hourly series",
+            "source": "The rule's definition",
+            "kind": "dataset",
+            "csv": [
+              "time,rate",
+              "2026-01-01T00:00:00Z,1",
+              "2026-01-01T01:00:00Z,1",
+              "2026-01-01T02:00:00Z,1",
+              "2026-01-01T06:00:00Z,1"
+            ],
+            "steps": [],
+            "expect": [
+              { "rule": "TW-TIME-003", "rows": [4] },
+              { "rule": "TW-TIME-006", "column": "rate", "rows": [] }
+            ],
+            "tolerance": 0
+          }
+        ]
+      }
+    ]
+  }
+]

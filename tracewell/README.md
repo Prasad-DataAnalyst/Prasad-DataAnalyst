@@ -124,6 +124,14 @@ Edit › Undo last change… (Ctrl+Z) records a revert with a reason, and Edit �
 change… (Ctrl+Y) makes the undone change again as a new entry, until the project is changed
 another way (SAD decision D-28).
 
+Help › Calculation methods… lists every method Tracewell computes a figure with (SAD decision
+D-42): unit conversion, the coordinate methods, calculated columns, resampling, the time-series
+checks, the health score and the methane reconciliation's statistics and distances. Each method
+gives its formula, its sources, the range it applies to and how accurate it is there, and where it is
+used. It also gives its reference cases: an input, the result its source expects and the tolerance
+allowed. Both engines run every case in their tests, so a method that drifts from its register fails
+the build. The register's version and the SHA-256 of its file are shown.
+
 View › Language… chooses the interface's language. English is the only translation so far; two
 pseudo-languages check that every message is translated (accented, in brackets) and that the
 window mirrors for a right-to-left language (SAD decision D-29). An engine's error message and fix

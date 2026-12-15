@@ -44,6 +44,7 @@ import {
   type TechnologyPlatform,
   type TemporalCoverage,
 } from './methane';
+import { METHOD_CATEGORIES, METHOD_FUNCTIONS, type MethodRegisterFile } from './methods';
 import type { ProjectManifest } from './project';
 import {
   INVESTIGATION_CAUSES,
@@ -1051,6 +1052,63 @@ const recipe = z.strictObject({
 });
 
 // ---------------------------------------------------------------------------------------------
+// The register of calculation methods (FR-PRC-05): both engines read it and their tests run its
+// cases, so a case with a missing part is refused here rather than skipped there
+
+const methodText = z.string().refine((s) => s.trim() !== '', 'Expected text that is not blank.');
+const methodTolerance = z.union([z.number().min(0), z.record(nonEmpty, z.number().min(0))]);
+
+const functionCase = z.strictObject({
+  title: methodText,
+  source: methodText,
+  kind: z.literal('function'),
+  function: z.enum(METHOD_FUNCTIONS),
+  input: z.record(z.string(), json),
+  expect: z.record(nonEmpty, z.union([z.number(), z.array(z.number()).min(1)])),
+  tolerance: methodTolerance,
+});
+
+const datasetExpectation = z.union([
+  z.strictObject({ column: methodText, unit: nonEmpty.nullable().exactOptional(), values: z.array(cellValue) }),
+  z.strictObject({ rule: nonEmpty, column: methodText.exactOptional(), rows: z.array(z.int().min(1)) }),
+]);
+
+const datasetCaseParts = {
+  title: methodText,
+  source: methodText,
+  kind: z.literal('dataset'),
+  csv: z.array(z.string()).min(2),
+  steps: z.array(z.record(z.string(), json)),
+};
+
+const datasetCase = z.union([
+  z.strictObject({ ...datasetCaseParts, expect: z.array(datasetExpectation).min(1), tolerance: z.number().min(0) }),
+  z.strictObject({ ...datasetCaseParts, refusal: z.string().regex(/^[A-Z][A-Z0-9_]*$/, 'Expected an error code.') }),
+]);
+
+const calculationMethod = z.strictObject({
+  id: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Expected a method ID: lowercase words joined by hyphens.'),
+  name: methodText,
+  category: z.enum(METHOD_CATEGORIES),
+  requirements: z
+    .array(z.string().regex(/^[A-Z]+-[A-Z]+-\d{2}$/, "Expected a requirement such as 'FR-PRC-05'."))
+    .min(1),
+  description: methodText,
+  formula: methodText,
+  sources: z.array(methodText).min(1),
+  applicability: methodText,
+  usedBy: z.array(methodText).min(1),
+  cases: z.array(z.union([functionCase, datasetCase])).min(1),
+});
+
+const methodRegister = z.strictObject({
+  format: z.literal('tracewell-methods'),
+  version: z.string().regex(/^\d{4}\.\d+$/, "Expected a register version such as '2026.1'."),
+  basis: methodText,
+  methods: z.array(calculationMethod).min(1),
+});
+
+// ---------------------------------------------------------------------------------------------
 // Compile-time proof that each schema accepts exactly the shape of its model type
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
@@ -1067,6 +1125,7 @@ type _SchemaProofs = [
   Proof<Same<z.output<typeof unitRegistry>, { version: string; units: UnitDef[] }>>,
   Proof<Same<z.output<typeof mappingTemplate>, MappingTemplate>>,
   Proof<Same<z.output<typeof recipe>, Recipe>>,
+  Proof<Same<z.output<typeof methodRegister>, MethodRegisterFile>>,
 ];
 
 /**
@@ -1094,6 +1153,7 @@ export const schemas: {
   unitRegistry: z.ZodType<{ version: string; units: UnitDef[] }>;
   mappingTemplate: z.ZodType<MappingTemplate>;
   recipe: z.ZodType<Recipe>;
+  methodRegister: z.ZodType<MethodRegisterFile>;
 } = Object.freeze({
   auditEntry: bounded(auditEntry),
   rulePack: bounded(rulePack),
@@ -1105,4 +1165,5 @@ export const schemas: {
   unitRegistry: bounded(unitRegistry),
   mappingTemplate: bounded(mappingTemplate),
   recipe: bounded(recipe),
+  methodRegister: bounded(methodRegister),
 });

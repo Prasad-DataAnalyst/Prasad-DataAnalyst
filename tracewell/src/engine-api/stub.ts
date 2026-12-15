@@ -26,6 +26,7 @@ import {
   type CompareRequest,
   type DatasetHealth,
   type MethaneHierarchy,
+  type MethodRegister,
   type ReconciliationSiteRows,
   type DatasetId,
   type DatasetSummary,
@@ -81,6 +82,7 @@ import {
   STUB_ENGINE_NAME,
   STUB_ENGINE_VERSION,
   STUB_MEMORY_BUDGET,
+  STUB_METHODS,
   STUB_PROFILES,
   stubHex,
 } from './stub-data';
@@ -526,6 +528,10 @@ class StubEngine implements EngineImpl {
 
   async listRulePacks(): Promise<RulePack[]> {
     return structuredClone(this.project.rulePacks());
+  }
+
+  async listMethods(): Promise<MethodRegister> {
+    return structuredClone(STUB_METHODS);
   }
 
   /** The stub draws no charts. */

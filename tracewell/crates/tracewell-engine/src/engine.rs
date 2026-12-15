@@ -2026,11 +2026,11 @@ impl Engine {
         };
         let score = |hit: u64| -> Value {
             if !checked {
-                return Value::Null;
-            }
-            match (1000 * (rows - hit)).checked_div(rows) {
-                Some(per_mille) => json!(per_mille as f64 / 10.0),
-                None => json!(100),
+                Value::Null
+            } else if rows == 0 {
+                json!(100)
+            } else {
+                json!(health_score(rows, hit))
             }
         };
         let all = affected(&counted);
@@ -2200,6 +2200,15 @@ impl Engine {
     /// The pause of a job this engine started.
     fn pause_of(&self, id: &str) -> Arc<Pause> {
         self.pauses.get(id).cloned().unwrap_or_default()
+    }
+}
+
+/// The data health score of `rows` rows of which `affected` are affected (healthScore,
+/// FR-VAL-05): the share unaffected, in tenths of a percent rounded down; 100 for no rows.
+pub fn health_score(rows: u64, affected: u64) -> f64 {
+    match (1000 * (rows - affected)).checked_div(rows) {
+        Some(per_mille) => per_mille as f64 / 10.0,
+        None => 100.0,
     }
 }
 
@@ -5416,6 +5425,11 @@ impl Engine {
     /// The coordinate reference systems a transformation can use (listCrs).
     pub fn list_crs(&self) -> Value {
         Value::from(crate::geodesy::supported_crs())
+    }
+
+    /// The register of calculation methods (listMethods, FR-PRC-05).
+    pub fn list_methods(&self) -> Value {
+        crate::methods::register().clone()
     }
 
     /// The units of the registry (listUnits): of one quantity, or those a unit converts to

@@ -12,6 +12,7 @@ import {
   type SeriesRequest,
   type SeriesWindow,
   type CrsInfo,
+  type MethodRegister,
   type ChainReport,
   type ColumnId,
   type ColumnStats,
@@ -219,6 +220,10 @@ export class EngineClient implements EngineApi {
 
   listCrs(): Promise<CrsInfo[]> {
     return this.invoke('listCrs');
+  }
+
+  listMethods(): Promise<MethodRegister> {
+    return this.invoke('listMethods');
   }
 
   compareDatasets(req: CompareRequest): Promise<JobHandle> {

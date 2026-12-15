@@ -1,0 +1,106 @@
+[
+  {
+    "why": "another format",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/format", "value": "tracewell-methane-technologies" }]
+  },
+  {
+    "why": "version without a release number",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/version", "value": "2026" }]
+  },
+  { "why": "no methods", "base": 0, "patch": [{ "op": "replace", "path": "/methods", "value": [] }] },
+  {
+    "why": "method ID with capitals",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/methods/0/id", "value": "Unit-Conversion" }]
+  },
+  {
+    "why": "unknown category",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/methods/0/category", "value": "physics" }]
+  },
+  {
+    "why": "requirement that is not a requirement ID",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/methods/0/requirements/0", "value": "PRC-01" }]
+  },
+  {
+    "why": "no requirements",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/methods/0/requirements", "value": [] }]
+  },
+  {
+    "why": "blank description",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/methods/0/description", "value": "  " }]
+  },
+  { "why": "no sources", "base": 0, "patch": [{ "op": "replace", "path": "/methods/0/sources", "value": [] }] },
+  { "why": "no cases", "base": 0, "patch": [{ "op": "replace", "path": "/methods/0/cases", "value": [] }] },
+  { "why": "unknown key in a method", "base": 0, "patch": [{ "op": "add", "path": "/methods/0/notes", "value": "x" }] },
+  {
+    "why": "unknown function",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/methods/1/cases/0/function", "value": "eval" }]
+  },
+  {
+    "why": "negative tolerance",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/methods/1/cases/1/tolerance", "value": -1 }]
+  },
+  {
+    "why": "negative tolerance for one output",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/methods/1/cases/0/tolerance/bearing", "value": -0.002 }]
+  },
+  {
+    "why": "expected value written as text",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/methods/1/cases/0/expect/distance", "value": "200" }]
+  },
+  {
+    "why": "expected list that is empty",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/methods/1/cases/1/expect/outputs", "value": [] }]
+  },
+  {
+    "why": "function case with steps",
+    "base": 0,
+    "patch": [{ "op": "add", "path": "/methods/1/cases/0/steps", "value": [] }]
+  },
+  {
+    "why": "dataset case with both expectations and a refusal",
+    "base": 0,
+    "patch": [{ "op": "add", "path": "/methods/0/cases/0/refusal", "value": "UNIT_INCOMPATIBLE" }]
+  },
+  {
+    "why": "dataset case with neither expectations nor a refusal",
+    "base": 0,
+    "patch": [{ "op": "remove", "path": "/methods/0/cases/1/refusal" }]
+  },
+  {
+    "why": "refusal that is not an error code",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/methods/0/cases/1/refusal", "value": "refused" }]
+  },
+  {
+    "why": "CSV with no data row",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/methods/0/cases/0/csv", "value": ["p (psia)"] }]
+  },
+  {
+    "why": "no expectations",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/methods/0/cases/0/expect", "value": [] }]
+  },
+  {
+    "why": "row counted from 0",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/methods/2/cases/0/expect/0/rows", "value": [0] }]
+  },
+  {
+    "why": "expectation with both a column's values and a rule",
+    "base": 0,
+    "patch": [{ "op": "add", "path": "/methods/0/cases/0/expect/0/rule", "value": "TW-TIME-003" }]
+  }
+]

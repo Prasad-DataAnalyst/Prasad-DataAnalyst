@@ -19,6 +19,21 @@ export {
   type CrsTransformer,
 } from './crs/transform';
 export { esriWkt, ogcWkt } from './crs/wkt';
+// The operation methods one by one, as the register of calculation methods' cases check them (FR-PRC-05).
+export {
+  ellipsoid,
+  fromGeocentric,
+  helmert,
+  lambertConic2,
+  lccForward,
+  lccReverse,
+  tmForward,
+  tmReverse,
+  toGeocentric,
+  transverseMercator,
+  type Ellipsoid,
+  type Helmert,
+} from './crs/methods';
 export { MERCATOR_MAX_LATITUDE, mercatorCell } from './crs/tiles';
 // The logarithm and exponential both engines compute to the same bits, for the methane draws.
 export { exp as exactExp, log as exactLog, log1p as exactLog1p } from './crs/exact';

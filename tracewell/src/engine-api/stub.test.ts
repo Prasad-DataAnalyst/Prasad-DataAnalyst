@@ -307,6 +307,12 @@ const SHAPES: Record<keyof EngineApi, (c: EngineClient) => Promise<void>> = {
     expect((await c.listUnits({ quantity: 'fraction' })).map((u) => u.code)).toEqual(['fraction', '%']);
     expect(Object.keys((await c.listUnits())[0] ?? {}).sort()).toEqual(['code', 'convention', 'label', 'quantity']);
   },
+  listMethods: async (c) => {
+    const { version, sha256, basis, methods } = await c.listMethods();
+    expect(sha256).toMatch(/^[0-9a-f]{64}$/);
+    const file = { format: 'tracewell-methods', version, basis, methods };
+    expect(schemas.methodRegister.safeParse(file).success).toBe(true);
+  },
   listCrs: async (c) => {
     const list = await c.listCrs();
     expect(list.map((x) => x.code)).toContain('EPSG:4326');

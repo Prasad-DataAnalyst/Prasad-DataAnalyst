@@ -11,6 +11,7 @@ import {
   type CsvOptions,
   type ExportProfile,
   type FormatOptions,
+  type MethodRegister,
   type QuantityKind,
   type RuleDef,
   type RulePack,
@@ -251,6 +252,38 @@ export const STUB_RULE_PACK_REF = {
 };
 
 export const STUB_REGISTRY_REF = { version: STUB_REGISTRY_VERSION, sha256: stubHex('unit-registry:2026.1') };
+
+/** An excerpt of the register of calculation methods: one method and one case, enough for its dialog. */
+export const STUB_METHODS: MethodRegister = {
+  version: '2026.1',
+  sha256: stubHex('methods:2026.1'),
+  basis: 'Tracewell register of calculation methods (stub excerpt).',
+  methods: [
+    {
+      id: 'unit-conversion',
+      name: 'Unit conversion through SI',
+      category: 'units',
+      requirements: ['FR-PRC-01'],
+      description:
+        "Converts a column's values from one unit to another unit of the same quantity, through the SI unit.",
+      formula: 'y = ((x × a₁ + b₁) − b₂) ÷ a₂',
+      sources: ['NIST SP 811 (2008) Appendix B.8'],
+      applicability: 'Between two units of one quantity in the registry.',
+      usedBy: ['Data › Convert units…'],
+      cases: [
+        {
+          title: 'Pressure: 1 psia in kPa',
+          source: 'NIST SP 811 (2008), Appendix B.8',
+          kind: 'dataset',
+          csv: ['p (psia)', '1'],
+          steps: [{ kind: 'convert_unit', column: 'p', toUnit: 'kPa', mode: 'replace' }],
+          expect: [{ column: 'p', unit: 'kPa', values: [6.894757293168361] }],
+          tolerance: 1e-9,
+        },
+      ],
+    },
+  ],
+};
 
 export interface StubUnit extends UnitInfo {
   toSI: { factor: number; offset: number };

@@ -3,13 +3,15 @@
  * (FR-MET-03, SAD decision D-38).
  *
  * Distances and bearings are worked out on the plane tangent to the WGS 84 ellipsoid at the
- * measurement's point, with the ellipsoid's radii of curvature there: within the largest radius,
- * 50 km, this is within a few metres of the distance on the ellipsoid, and it needs only the sine,
- * cosine and arctangent that both engines compute to the same bits (decision D-15), so
- * attribution.rs gives the same answers. A place is its row's whole geometry: a point, a line such
- * as a pipeline, or an area such as a site's boundary, which is 0 m from a measurement inside it.
- * A line or an area is moved by whole turns of longitude as one, so it keeps its shape across the
- * antimeridian; its segments run straight in longitude and latitude, as the map draws them.
+ * measurement's point, with the ellipsoid's radii of curvature there: at 57° N this is within a
+ * centimetre of the distance on the ellipsoid at 200 m, 1.2 m at 5 km and 0.24% at the largest
+ * radius, 50 km (the register of calculation methods, tangent-plane, holds the reference cases).
+ * It needs only the sine, cosine and arctangent that both engines compute to the same bits
+ * (decision D-15), so attribution.rs gives the same answers. A place is its row's whole geometry:
+ * a point, a line such as a pipeline, or an area such as a site's boundary, which is 0 m from a
+ * measurement inside it. A line or an area is moved by whole turns of longitude as one, so it keeps
+ * its shape across the antimeridian; its segments run straight in longitude and latitude, as the
+ * map draws them.
  */
 import { EXACT_PI, exactAtan2, exactCos, exactSin } from '@tw/geo';
 import type {

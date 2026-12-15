@@ -39,6 +39,7 @@ export type DialogRequest =
   | { kind: 'place'; datasetId: DatasetId }
   | { kind: 'openReport'; report: ProjectOpenReport }
   | { kind: 'licences' }
+  | { kind: 'methods' }
   | { kind: 'comment'; issueId: IssueId }
   | { kind: 'assign'; issueId: IssueId; assignee: string | null }
   | { kind: 'signoff'; datasetId: DatasetId }

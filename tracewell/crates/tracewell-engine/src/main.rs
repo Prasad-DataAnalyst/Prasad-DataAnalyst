@@ -55,6 +55,7 @@ mod methane;
 mod methane_export;
 mod methane_rows;
 mod methane_workbook;
+mod methods;
 mod montecarlo;
 mod overrides;
 mod parquet;
@@ -386,6 +387,7 @@ fn call(shared: &Arc<Shared>, msg: &Incoming, method: &str, params: &[Value]) ->
         "listRulePacks" => e.list_rule_packs(),
         "listUnits" => e.list_units(param(params, 0)),
         "listCrs" => Ok(e.list_crs()),
+        "listMethods" => Ok(e.list_methods()),
         "sniff" => e.sniff(msg, param(params, 0), param(params, 1)),
         "listMappingTemplates" => e.list_mapping_templates(),
         "saveMappingTemplate" => e.save_mapping_template(param(params, 0)),

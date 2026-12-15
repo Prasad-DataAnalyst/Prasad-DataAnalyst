@@ -86,6 +86,7 @@ import {
   TechnologyLibraryDialog,
 } from './MethaneDialogs';
 import { initialJoin, joinStep, type JoinForm } from './join-form';
+import { MethodsDialog } from './MethodsDialog';
 import {
   INTERVAL_LABELS,
   METHOD_LABELS,
@@ -160,6 +161,8 @@ export function DialogHost(p: { engine: EngineClient }): React.JSX.Element | nul
       return <OpenReportDialog report={d.report} onClose={closeDialog} />;
     case 'licences':
       return <LicencesDialog onClose={closeDialog} />;
+    case 'methods':
+      return <MethodsDialog engine={p.engine} onClose={closeDialog} />;
     case 'comment':
       return <CommentDialog engine={p.engine} issueId={d.issueId} onClose={closeDialog} />;
     case 'newProject':

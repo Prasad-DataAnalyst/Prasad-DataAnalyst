@@ -151,6 +151,19 @@ export {
   attributionProblem,
   recordedAttribution,
 } from './attribution';
+export type {
+  CalculationMethod,
+  DatasetCase,
+  DatasetExpectation,
+  FunctionCase,
+  MethodCase,
+  MethodCategory,
+  MethodFunction,
+  MethodRegister,
+  MethodRegisterFile,
+  MethodTolerance,
+} from './methods';
+export { METHOD_CATEGORIES, METHOD_FUNCTIONS } from './methods';
 
 export { schemas } from './schemas';
 

@@ -23,6 +23,7 @@ const FIXTURE_STEMS: Record<SchemaName, string> = {
   unitRegistry: 'unit-registry',
   mappingTemplate: 'mapping-template',
   recipe: 'recipe',
+  methodRegister: 'method-register',
 };
 
 type PatchOp = { op: 'add' | 'replace'; path: string; value: JsonValue } | { op: 'remove'; path: string };
