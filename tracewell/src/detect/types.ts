@@ -164,10 +164,11 @@ function timezoneFor(zones: ('none' | 'utc' | 'offset')[]): Detection<TimezoneMo
     return detection<TimezoneMode>('utc', 'high', 'explicit-zone', 'Every time carries Z (UTC).');
   if (naive === 0 && zones.length > 0)
     return detection<TimezoneMode>('offset', 'high', 'explicit-zone', 'Every time carries a UTC offset.');
+  // A column whose times mix both kinds is marked, so a reading of local times can refuse it (D-43).
   return detection<TimezoneMode>(
     'naive-assumed-utc',
     'low',
-    'no-zone',
+    naive < zones.length ? 'mixed-zones' : 'no-zone',
     `${naive} of ${zones.length} times name no time zone; they are read as UTC.`,
     'default',
   );

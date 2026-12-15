@@ -309,6 +309,22 @@ export interface CheckSummary {
   durationMs: number;
 }
 
+/** What a local-time step makes of the times it reads (protocol 0.41, SAD decision D-43). */
+export interface LocalTimeSummary {
+  /** The zone the step names, and the registry's zone it leads to (a fixed offset leads to itself). */
+  zone: string;
+  zoneId: string;
+  /** The release of the IANA Time Zone Database read, such as 2026e. */
+  registryVersion: string;
+  /** The times read: every one that is not empty. */
+  read: number;
+  /** The times the zone's clocks showed twice, and how many of them were read as the later instant. */
+  repeated: number;
+  later: number;
+  /** The changes of the zone's clocks from the earliest instant read to the latest. */
+  changes: number;
+}
+
 export interface StepPreview {
   ok: boolean;
   error?: EngineErrorData;
@@ -320,6 +336,8 @@ export interface StepPreview {
   resultingRows?: number;
   /** For a join: the rows here whose keys find no row of the other dataset (protocol 0.16). */
   unmatched?: number;
+  /** For a local-time step (protocol 0.41). */
+  localTime?: LocalTimeSummary;
 }
 
 export interface StepResult {
@@ -331,6 +349,8 @@ export interface StepResult {
   method?: ConversionMethod;
   converted?: number;
   nullsSkipped?: number;
+  /** For a local-time step (protocol 0.41). */
+  localTime?: LocalTimeSummary;
   outputRows: number;
 }
 

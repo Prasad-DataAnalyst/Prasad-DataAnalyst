@@ -42,6 +42,8 @@ import {
   type SeriesWindow,
   type CrsInfo,
   type MethodRegister,
+  type LocalTimeSummary,
+  type TimeZoneList,
   type ChainReport,
   type CheckSummary,
   type Clock,
@@ -126,6 +128,7 @@ import {
   crsTransformationOf,
   describeStep,
   isWorkingStep,
+  localTimeOf,
   densityOf,
   placesOf,
   previewStep,
@@ -133,7 +136,7 @@ import {
   requireNothingAfterResample,
   validateStep,
 } from '@tw/steps';
-import { REGISTRY_JSON, REGISTRY_VERSION } from '@tw/units';
+import { REGISTRY_JSON, REGISTRY_VERSION, ZONES_JSON } from '@tw/units';
 import { checkOverrideValue, datasetOf, decisionDraft, requireReason, requireStepsBuild } from './decisions';
 import { toIssue } from './issues-state';
 import { JobManager, type JobContext } from './jobs';
@@ -153,6 +156,7 @@ import { memoryTemplateStore, type TemplateStore } from './template-store';
 import { explainCell } from './lineage';
 import { datasetDigests, openJournal, openProjectBytes, projectBytes } from './project-io';
 import { listMethods } from './methods';
+import { listTimeZones } from './zones';
 import { datasetHealth, listIssues, listOccurrences, listUnits } from './queries';
 import {
   applyEntry,
@@ -1179,12 +1183,13 @@ export class LocalEngine implements EngineImpl {
         const state = this.writable();
         const ds = datasetOf(state, datasetId);
         ctx.checkCancelled();
-        const { input, step, entry, description, method } = await this.commitStep(state, ds, s, text);
+        const { input, step, entry, description, method, localTime } = await this.commitStep(state, ds, s, text);
         const result: StepResult = {
           step: structuredClone(step),
           audit: structuredClone(entry),
           description: description.text,
           descriptionText: textOf(description),
+          ...(localTime === undefined ? {} : { localTime }),
           outputRows: outputView(ds).rowCount,
         };
         if (method !== undefined && input.kind === 'convert_unit') {
@@ -1216,8 +1221,9 @@ export class LocalEngine implements EngineImpl {
     entry: AuditEntry;
     description: Msg;
     method: ConversionMethod | undefined;
+    localTime: LocalTimeSummary | undefined;
   }> {
-    const { input, schema } = this.validStep(state, ds, s);
+    const { input, schema, localTime } = this.validStep(state, ds, s);
     const stepId = `s${state.nextStep}`;
     const method = input.kind === 'convert_unit' ? conversionFor(input, schema) : undefined;
     const description = describeStep(input, schema, { ...ds, other: (id) => joinSource(state, id) });
@@ -1225,20 +1231,31 @@ export class LocalEngine implements EngineImpl {
     const transformation = input.kind === 'transform_crs' ? crsTransformationOf(input, schema) : undefined;
     const entry = await this.commit(state, {
       action: 'step.apply',
-      target: { datasetId: ds.id, stepId, ...(input.kind === 'convert_unit' ? { columnId: input.columnId } : {}) },
+      target: {
+        datasetId: ds.id,
+        stepId,
+        ...(input.kind === 'convert_unit' || input.kind === 'local_time' ? { columnId: input.columnId } : {}),
+      },
       new: asJson(input),
       reason,
       ...(method === undefined ? {} : { method }),
-      // The audit log stays English: its entries are evidence, not interface text.
+      // The audit log stays English: its entries are evidence, not interface text. A reading of
+      // local times records what it found, and the time-zone registry it read (D-43).
       payload:
-        transformation === undefined
-          ? { description: description.text }
-          : asJson({ description: description.text, transformation }),
+        transformation !== undefined
+          ? asJson({ description: description.text, transformation })
+          : localTime !== undefined
+            ? asJson({
+                description: description.text,
+                localTime,
+                zoneRegistry: { version: localTime.registryVersion, sha256: sha256Hex(ZONES_JSON) },
+              })
+            : { description: description.text },
     });
     const step = ds.steps.find((x) => x.id === stepId);
     if (step === undefined)
       throw new EngineError('INTERNAL', tx`Step ${stepId} was not applied.`, tx`Apply the step again.`);
-    return { input, step, entry, description, method };
+    return { input, step, entry, description, method, localTime };
   }
 
   async removeStep(datasetId: DatasetId, stepId: StepId, reason: string): Promise<AuditEntry> {
@@ -1284,6 +1301,10 @@ export class LocalEngine implements EngineImpl {
 
   async listMethods(): Promise<MethodRegister> {
     return listMethods();
+  }
+
+  async listTimeZones(): Promise<TimeZoneList> {
+    return listTimeZones();
   }
 
   async listRulePacks(): Promise<RulePack[]> {
@@ -1625,20 +1646,25 @@ export class LocalEngine implements EngineImpl {
     return this.commit(state, draft, { datasetId: ds.id, outcome });
   }
 
-  private validStep(state: ProjectState, ds: DatasetState, s: StepInput): { input: StepInput; schema: TableSchema } {
+  private validStep(
+    state: ProjectState,
+    ds: DatasetState,
+    s: StepInput,
+  ): { input: StepInput; schema: TableSchema; localTime: LocalTimeSummary | undefined } {
     const kind = (s as { kind?: unknown } | undefined)?.kind;
     if (
       kind !== 'convert_unit' &&
       kind !== 'transform_crs' &&
       kind !== 'calculate' &&
       kind !== 'join' &&
+      kind !== 'local_time' &&
       kind !== 'filter' &&
       kind !== 'select_columns' &&
       kind !== 'resample'
     ) {
       throw invalid(
         tx`The step kind ${String(kind)} does not exist.`,
-        tx`Choose a unit conversion, a coordinate transformation, a calculated column, a join, a filter, a column selection or a resample.`,
+        tx`Choose a unit conversion, a coordinate transformation, a calculated column, a join, a reading of local times, a filter, a column selection or a resample.`,
       );
     }
     requireNothingAfterResample(ds.steps);
@@ -1650,7 +1676,9 @@ export class LocalEngine implements EngineImpl {
     const valid = validateStep(input, schema, st);
     if (!valid.ok) throw EngineError.from(valid.error);
     requireNextStepBuilds(ds.dataset, st, input);
-    return { input, schema };
+    // Local times the zone's clocks skipped, or outside the years it can read, are refused.
+    const localTime = input.kind === 'local_time' ? localTimeOf(ds.dataset, st, input) : undefined;
+    return { input, schema, localTime };
   }
 
   private exportInput(state: ProjectState, ds: DatasetState, req: ExportRequest): ExportInput {

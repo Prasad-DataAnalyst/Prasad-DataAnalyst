@@ -4,6 +4,10 @@ fixtures/messy/
 src/geo/crs/__fixtures__/
 # Written by src/methane/montecarlo.test.ts and read as it writes it.
 src/methane/__fixtures__/
+# Built by scripts/build-zones.mjs from the IANA Time Zone Database, a zone or a link per line.
+src/units/zones-*.json
+# Computed by Python's zoneinfo, a case per line, and read by both engines' tests.
+src/units/__fixtures__/zone-cases.json
 dist/
 coverage/
 playwright-report/

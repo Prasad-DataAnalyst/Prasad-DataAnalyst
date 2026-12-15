@@ -873,6 +873,7 @@ fn crs_columns(step: &Value, plan: &CrsPlan) -> Vec<(StageColumn, Derived)> {
         source: c.id().to_string(),
         reads,
         sql,
+        local_time: None,
     };
     let from_step = |c: &StageColumn| json!({ "column": c.id(), "step": step["id"] });
     if let Some(g) = &plan.geometry {
@@ -965,6 +966,25 @@ pub struct Derived {
     /// Every column its values are computed from.
     pub reads: Vec<String>,
     pub sql: String,
+    /// For a reading of local times, which reads the rows of each series in order rather than
+    /// each row alone: what it reads, for localtime.rs to work it out in layers of its own.
+    pub local_time: Option<crate::localtime::Read>,
+}
+
+impl Derived {
+    /// The SQL that adds the column to `below`, naming the rows it reads `__b`. `excluded` is a
+    /// relation of the row IDs (`rid`) the view leaves out, when `below` still has them: a reading
+    /// of local times does not read them.
+    pub fn layer(&self, below: &str, excluded: Option<&str>) -> String {
+        match &self.local_time {
+            Some(read) => crate::localtime::layer(below, read, &self.id, excluded),
+            None => format!(
+                "SELECT *, {} AS {} FROM ({below}) __b",
+                self.sql,
+                quote_ident(&self.id)
+            ),
+        }
+    }
 }
 
 /// Where a view's places are (the schema's `crs` and `geometryColumn`): as the import found them or
@@ -1039,7 +1059,7 @@ impl Stages {
 pub fn is_working_step(step: &Value) -> bool {
     matches!(
         step["kind"].as_str(),
-        Some("convert_unit" | "transform_crs" | "calculate" | "join")
+        Some("convert_unit" | "transform_crs" | "calculate" | "join" | "local_time")
     )
 }
 
@@ -1119,6 +1139,7 @@ pub fn build(
                     source: lefts.first().cloned().unwrap_or_default(),
                     reads: lefts.clone(),
                     sql,
+                    local_time: None,
                 });
                 every.push(column);
                 order.insert(at + i, id);
@@ -1140,9 +1161,23 @@ pub fn build(
                 source: reads.first().cloned().unwrap_or_default(),
                 reads,
                 sql: crate::calculate::sql(&step["expression"]),
+                local_time: None,
             });
             every.push(column);
             order.insert(at.map_or(0, |a| a + 1), id);
+            working = visible(&order, &hidden, &every);
+            continue;
+        }
+        if step["kind"] == "local_time" {
+            // Its column of instants replaces the column of local times, in place.
+            let plan = crate::localtime::plan(step, &working)?;
+            let (column, d) = crate::localtime::derived(step, &plan);
+            for id in order.iter_mut().filter(|id| **id == d.source) {
+                *id = d.id.clone();
+            }
+            hidden.insert(d.source.clone());
+            every.push(column);
+            derived.push(d);
             working = visible(&order, &hidden, &every);
             continue;
         }
@@ -1204,6 +1239,7 @@ pub fn build(
             source: column.clone(),
             reads: vec![column.clone()],
             sql: method.sql(&quote_ident(&column)),
+            local_time: None,
         });
         let at = order
             .iter()
@@ -1344,6 +1380,9 @@ pub fn validate(step: &Value, stages: &Stages) -> Result<()> {
             }
         }
         Some("calculate") => crate::calculate::validate(step, &stages.working)?,
+        Some("local_time") => {
+            crate::localtime::plan(step, &stages.working)?;
+        }
         // A join is checked against its other dataset, which the engine holds (join.rs).
         Some("join") => {
             return Err(EngineError::internal(tx!(
@@ -1380,7 +1419,7 @@ pub fn validate(step: &Value, stages: &Stages) -> Result<()> {
                     other.unwrap_or("undefined")
                 ),
                 tx!(
-                    "Choose a unit conversion, a coordinate transformation, a calculated column, a join, a filter, a column selection or a resample."
+                    "Choose a unit conversion, a coordinate transformation, a calculated column, a join, a reading of local times, a filter, a column selection or a resample."
                 ),
             ));
         }
@@ -1479,6 +1518,7 @@ pub fn describe(step: &Value, stages: &Stages) -> Text {
         Some("resample") => crate::resample::describe(step, cols),
         Some("calculate") => crate::calculate::describe(step, cols),
         Some("join") => crate::join::describe(step, cols, None),
+        Some("local_time") => crate::localtime::describe(step, cols),
         _ => {
             let names: Vec<String> = step["columnIds"]
                 .as_array()

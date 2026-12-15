@@ -11,6 +11,7 @@ import type {
   CellLineage,
   CrsInfo,
   MethodRegister,
+  TimeZoneList,
   ChainReport,
   ColumnId,
   ColumnStats,
@@ -66,7 +67,7 @@ import type {
 } from '@tw/model';
 
 /** Semantic version of this protocol; a major mismatch between UI and engine is refused (SAD section 4.2). */
-export const PROTOCOL_VERSION = '0.40.0';
+export const PROTOCOL_VERSION = '0.41.0';
 
 /** What an engine is and can do; the UI adapts to the capabilities rather than assuming them. */
 export interface EngineInfo {
@@ -171,11 +172,14 @@ export interface EngineApi {
   listAudit(q: AuditQuery): Promise<Page<AuditEntry>>;
   verifyAudit(): Promise<ChainReport>;
   /**
-   * The `resample` step kind is protocol 0.14, `calculate` 0.15, and `join` with the preview's
-   * `unmatched` 0.16.
+   * The `resample` step kind is protocol 0.14, `calculate` 0.15, `join` with the preview's
+   * `unmatched` 0.16, and `local_time` with the preview's `localTime` 0.41.
    */
   previewStep(datasetId: DatasetId, s: StepInput): Promise<StepPreview>;
-  /** Result: StepResult. The `resample` step kind is protocol 0.14, `calculate` 0.15, `join` 0.16. */
+  /**
+   * Result: StepResult. The `resample` step kind is protocol 0.14, `calculate` 0.15, `join` 0.16,
+   * and `local_time` with the result's `localTime` 0.41.
+   */
   applyStep(datasetId: DatasetId, s: StepInput, reason: string): Promise<JobHandle>;
   removeStep(datasetId: DatasetId, stepId: StepId, reason: string): Promise<AuditEntry>;
   listUnits(q?: { quantity?: QuantityKind; compatibleWith?: string }): Promise<UnitInfo[]>;
@@ -189,6 +193,12 @@ export interface EngineApi {
    * and SHA-256 of the register's file. Protocol 0.40.
    */
   listMethods(): Promise<MethodRegister>;
+  /**
+   * The time zones a local-time step may name (SAD decision D-43): those of the IANA Time Zone
+   * Database with the offsets each keeps, the other names that lead to them and the countries they
+   * name, with the release and the SHA-256 of the registry's file. Protocol 0.41.
+   */
+  listTimeZones(): Promise<TimeZoneList>;
   /**
    * Compares two datasets, two stages of one or two periods (FR-AUD-05); nothing is recorded.
    * Result: Comparison. Protocol 0.13.
@@ -330,6 +340,7 @@ export const ENGINE_METHODS = [
   'listRulePacks',
   'listCrs',
   'listMethods',
+  'listTimeZones',
   'compareDatasets',
   'listExportProfiles',
   'exportData',

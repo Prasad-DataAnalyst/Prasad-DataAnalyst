@@ -6930,6 +6930,415 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
     }
   }, 180_000);
 
+  it('reads local times as the TypeScript engine does: repeated times, series, exclusions, edits, checks, recipes, project files and refusals', async () => {
+    const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
+    const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+    const both = async <T>(what: string, run: (e: EngineClient) => Promise<T>): Promise<[T, T]> => {
+      const [x, y] = [await settled(() => run(nat.client)), await settled(() => run(lite))];
+      expect(x, what).toEqual(y);
+      return [x as T, y as T];
+    };
+    const load =
+      (lines: string[], name: string) =>
+      async (e: EngineClient): Promise<DatasetSummary> => {
+        const bytes = new TextEncoder().encode(`${lines.join('\n')}\n`);
+        return e.awaitJob<DatasetSummary>(await e.importFile({ kind: 'bytes', bytes, name }));
+      };
+    const columnOf = async (datasetId: string, name: string) =>
+      (await lite.getSchema(datasetId)).columns.find((c) => c.name === name)?.id ?? '';
+    // A step's result carries its entry, whose time is each engine's clock's; the rest does not.
+    const apply =
+      (datasetId: string, s: unknown, reason = 'Logged in local time') =>
+      async (e: EngineClient) => {
+        const r = await e.awaitJob<StepResult>(await e.applyStep(datasetId, s as StepInput, reason));
+        return { ...r, audit: content(r.audit) };
+      };
+    /** A step's refusal, whether its request or its job refuses it. */
+    const refused = (datasetId: string, s: unknown) => async (e: EngineClient) => {
+      await e.awaitJob(await e.applyStep(datasetId, s as StepInput, 'Logged in local time'));
+      return 'no refusal';
+    };
+    const rows = (datasetId: string, stage: 'working' | 'output') => async (e: EngineClient) => {
+      const out: RowWindow['rows'] = [];
+      for (let offset = 0; ; offset += 1000) {
+        const w = await e.getRows({ datasetId, stage, offset, limit: 1000 });
+        out.push(...w.rows);
+        if (offset + 1000 >= w.totalRows) return { columns: w.columns, totalRows: w.totalRows, rows: out };
+      }
+    };
+    const issues = (datasetId: string) => async (e: EngineClient) =>
+      (await e.listIssues({ datasetId, limit: 1000 })).items.map((i) => {
+        const { id: _id, firstSeenSeq: _f, lastCheckedSeq: _l, ...rest } = i;
+        return rest;
+      });
+    const checks = (datasetId: string) => async (e: EngineClient) =>
+      (await e.awaitJob<CheckSummary>(await e.runChecks(datasetId))).issues;
+    const decide = (d: unknown) => async (e: EngineClient) => (await e.decide(d as Decision)).map(content);
+    const local = (columnId: unknown, zone: unknown, by: unknown = []) => ({ kind: 'local_time', columnId, zone, by });
+    try {
+      for (const e of [nat.client, lite]) await e.newProject({ name: 'Local time', profile: { ...PROFILE } });
+      // A pressure log kept in London time through the night the clocks went back (25 October
+      // 2026, 02:00 BST to 01:00 GMT): two wells, each logged in time order, their rows mixed.
+      const log = [
+        'Well,Time,Pressure',
+        'W-1,2026-10-25 00:30:00,101',
+        'W-2,2026-10-25 01:00:00,201',
+        'W-1,2026-10-25 01:30:00,102',
+        'W-2,2026-10-25 01:30:00,202',
+        'W-1,2026-10-25 01:00:00,103',
+        'W-1,2026-10-25 01:30:00,104',
+        'W-2,2026-10-25 01:00:00,203',
+        'W-1,2026-10-25 02:00:00,105',
+        'W-2,,204',
+      ];
+      const [ds] = await both('import', load(log, 'log.csv'));
+      const [fresh] = await both('second import', load(log, 'next.csv'));
+      const [time, well, pressure] = [
+        await columnOf(ds.id, 'Time'),
+        await columnOf(ds.id, 'Well'),
+        await columnOf(ds.id, 'Pressure'),
+      ];
+      const utc = `${time}~utc`;
+      await both('the registry', (e) => e.listTimeZones());
+      await both('checks', checks(ds.id));
+      // Each well in its own order, the log as one series, other names, other zones, fixed offsets.
+      const ways: [string, string[]][] = [
+        ['Europe/London', [well]],
+        ['Europe/London', []],
+        ['Europe/Jersey', [well]],
+        ['Europe/London', [well, pressure]],
+        ['Europe/London', [pressure]],
+        ['Europe/Dublin', [well]],
+        ['America/Chicago', [well]],
+        ['Australia/Lord_Howe', [well]],
+        ['UTC+05:45', [well]],
+        ['UTC-03:30', []],
+        ['UTC+00:00', []],
+        ['UTC+14:00', [well]],
+        ['UTC-12:00', [well]],
+      ];
+      for (const [zone, by] of ways) {
+        await both(`preview ${zone} by ${by.length} columns`, (e) =>
+          e.previewStep(ds.id, local(time, zone, by) as StepInput),
+        );
+      }
+      const step = local(time, 'Europe/London', [well]);
+      const [applied] = await both('apply', apply(ds.id, step));
+      for (const stage of ['working', 'output'] as const) {
+        await both(`${stage} schema`, (e) => e.getSchema(ds.id, stage));
+        await both(`${stage} rows`, rows(ds.id, stage));
+      }
+      // The note that the times name no zone is resolved once they are read as instants.
+      await both('checks after the step', checks(ds.id));
+      await both('issues after the step', issues(ds.id));
+      await both('the entry', async (e) =>
+        content((await e.listAudit({ action: ['step.apply'], order: 'desc', limit: 1 })).items[0] as AuditEntry),
+      );
+      await both('statistics', (e) => e.getColumnStats(ds.id, utc));
+      await both('lineage', async (e) => {
+        const l = await e.explainCell(ds.id, 4, utc);
+        return { ...l, history: l.history.map(({ at: _at, ...h }) => h) };
+      });
+
+      // Edits of the times and of the series are read again. A time an edit makes one the clocks
+      // skipped, or puts outside the registry's years, is empty.
+      const edits: [number, string, string][] = [
+        [4, time, '2026-10-25 01:45:00'],
+        [1, well, 'W-1'],
+        [0, time, '1969-12-31 23:00:00'],
+        [7, time, '2026-03-29 01:30:00'],
+        [8, time, '2026-10-25 01:15:00'],
+        [3, time, ''],
+      ];
+      for (const [rowId, columnId, text] of edits) {
+        const edit = { kind: 'edit_cell', datasetId: ds.id, rowId, columnId, value: { text }, reason: 'Logger record' };
+        await both(`edit row ${rowId}`, decide(edit));
+        await both(`rows after editing row ${rowId}`, rows(ds.id, 'working'));
+      }
+      await both('checks after the edits', checks(ds.id));
+      await both('issues after the edits', issues(ds.id));
+      await both(
+        'refuses an edit of the instants',
+        decide({
+          kind: 'edit_cell',
+          datasetId: ds.id,
+          rowId: 2,
+          columnId: utc,
+          value: { text: '2026-10-25 00:00:00' },
+          reason: 'Logger record',
+        }),
+      );
+      // Excluded rows are not read, and the rest of their series is read without them.
+      const [excluded] = await both(
+        'exclude rows',
+        decide({ kind: 'exclude_rows', datasetId: ds.id, rows: [2, 6], reason: 'Logger restarted' }),
+      );
+      await both('rows after the exclusion', rows(ds.id, 'working'));
+      await both('preview with rows excluded', (e) =>
+        e.previewStep(ds.id, local(time, 'Europe/Dublin', [well]) as StepInput),
+      );
+      await both(
+        'revert the exclusion',
+        decide({ kind: 'revert', seq: excluded[0]?.seq, reason: 'The rows are real' }),
+      );
+      await both('rows after the revert', rows(ds.id, 'working'));
+      await both(
+        'exclude again',
+        decide({ kind: 'exclude_rows', datasetId: ds.id, rows: [5], reason: 'Logger restarted' }),
+      );
+
+      // Filters read the instants; the reading a filter reads cannot be removed or read again.
+      await both(
+        'a filter on the instants',
+        apply(ds.id, {
+          kind: 'filter',
+          predicate: { column: utc, op: 'ge', value: { datetime: '2026-10-25T00:30:00.000Z' } },
+        }),
+      );
+      await both('output rows after the filter', rows(ds.id, 'output'));
+      await both('export', async (e) => {
+        const r = await e.awaitJob<ExportResult>(await e.exportData({ datasetId: ds.id, profile: 'csv' }));
+        return { csv: readZip(r.bytes as Uint8Array).readText('data.csv'), dataset: r.manifest.dataset };
+      });
+      await both('refuses removing the reading', (e) => e.removeStep(ds.id, applied.step.id, 'Not needed'));
+      await both('refuses a second reading', refused(ds.id, local(utc, 'Europe/Dublin')));
+
+      // The recipe reads the next log the same way, and its plan names times it would refuse.
+      const options = { name: 'Night log', export: null };
+      const [a, b] = [
+        await nat.client.saveRecipe({ datasetId: ds.id, ...options }),
+        await lite.saveRecipe({ datasetId: ds.id, ...options }),
+      ];
+      expect({ ...a.recipe, savedAt: '' }).toEqual({ ...b.recipe, savedAt: '' });
+      const file = (r: { bytes: Uint8Array; fileName: string }) => ({
+        kind: 'bytes' as const,
+        bytes: r.bytes,
+        name: r.fileName,
+      });
+      const [px, py] = [await nat.client.planRecipe(fresh.id, file(a)), await lite.planRecipe(fresh.id, file(b))];
+      expect({ ...px, recipe: null }).toEqual({ ...py, recipe: null });
+      expect(px.fits).toBe(true);
+      const [x, y] = [
+        await nat.client.awaitJob<RecipeRun>(await nat.client.applyRecipe(fresh.id, file(a), 'The next night')),
+        await lite.awaitJob<RecipeRun>(await lite.applyRecipe(fresh.id, file(b), 'The next night')),
+      ];
+      expect(x).toEqual(y);
+      await both('the recipe rows', rows(fresh.id, 'output'));
+      const spring = ['Well,Time,Pressure', 'W-1,2026-03-29 00:30:00,101', 'W-1,2026-03-29 01:30:00,102'];
+      const [sp] = await both('a spring log', load(spring, 'spring.csv'));
+      const [sx, sy] = [await nat.client.planRecipe(sp.id, file(a)), await lite.planRecipe(sp.id, file(b))];
+      expect({ ...sx, recipe: null }).toEqual({ ...sy, recipe: null });
+      expect(sx.fits).toBe(false);
+      await both('refuses the recipe there', async (e) =>
+        e.awaitJob(await e.applyRecipe(sp.id, file(e === lite ? b : a), 'The spring night')),
+      );
+
+      // Each engine opens the other's project file, with every digest matching.
+      const saved = await nat.client.awaitJob<SaveResult>(await nat.client.saveProject());
+      const mine = await lite.awaitJob<SaveResult>(await lite.saveProject());
+      const bytes = saved.bytes as Uint8Array;
+      const opener = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+      const { report, opened } = await openNatively(bytes);
+      const back = await openNatively(mine.bytes as Uint8Array);
+      try {
+        const theirs = await opener.awaitJob<ProjectOpenReport>(
+          await opener.openProject({ kind: 'bytes', bytes, name: saved.fileName }),
+        );
+        expect(theirs.checks.filter((c) => !c.ok)).toEqual([]);
+        expect(report.checks.filter((c) => !c.ok)).toEqual([]);
+        expect(back.report.checks.filter((c) => !c.ok)).toEqual([]);
+        for (const stage of ['working', 'output'] as const) {
+          const want = await rows(ds.id, stage)(lite);
+          expect(await rows(ds.id, stage)(opened.client), stage).toEqual(want);
+          expect(await rows(ds.id, stage)(opener), stage).toEqual(want);
+          expect(await rows(ds.id, stage)(back.opened.client), stage).toEqual(want);
+        }
+      } finally {
+        stopNative(opened);
+        stopNative(back.opened);
+        opener.close();
+      }
+
+      // A log newest first is read from its last row; a resample after the reading sees instants.
+      const newest = [
+        'Time,Rate',
+        '2026-10-25 02:15:00,5',
+        '2026-10-25 01:45:00,4',
+        '2026-10-25 01:15:00,3',
+        '2026-10-25 01:45:00,2',
+        '2026-10-25 01:15:00,1',
+      ];
+      const [desc] = await both('a log newest first', load(newest, 'desc.csv'));
+      const [descTime, rate] = [await columnOf(desc.id, 'Time'), await columnOf(desc.id, 'Rate')];
+      await both('preview newest first', (e) => e.previewStep(desc.id, local(descTime, 'Europe/Jersey') as StepInput));
+      await both('apply newest first', apply(desc.id, local(descTime, 'Europe/Jersey')));
+      await both('rows newest first', rows(desc.id, 'working'));
+      const hourly = {
+        kind: 'resample',
+        time: `${descTime}~utc`,
+        interval: 'hour',
+        by: [],
+        aggregations: [
+          { column: rate, method: 'first' },
+          { column: rate, method: 'last' },
+          { column: rate, method: 'sum' },
+          { column: `${descTime}~utc`, method: 'min' },
+        ],
+        gaps: 'mark',
+      };
+      await both('preview a resample of the instants', (e) => e.previewStep(desc.id, hourly as StepInput));
+      await both('resample the instants', apply(desc.id, hourly));
+      await both('the hourly rows', rows(desc.id, 'output'));
+
+      // Series told apart by a geometry: the same point written another way is the same series.
+      const point = (coordinates: string, typeFirst: boolean) =>
+        typeFirst ? `{"type":"Point","coordinates":${coordinates}}` : `{"coordinates":${coordinates},"type":"Point"}`;
+      const features: [string, string][] = [
+        [point('[1,2]', true), '2026-10-25 01:30:00'],
+        [point('[3,4]', true), '2026-10-25 01:00:00'],
+        [point('[1,2]', false), '2026-10-25 01:00:00'],
+        [point('[1.0,2.0]', true), '2026-10-25 01:30:00'],
+        [point('[3,4]', false), '2026-10-25 01:30:00'],
+      ];
+      const places = `{"type":"FeatureCollection","features":[${features
+        .map(([g, t]) => `{"type":"Feature","geometry":${g},"properties":{"Time":"${t}"}}`)
+        .join(',')}]}`;
+      const [geo] = await both('a log of places', async (e) =>
+        e.awaitJob<DatasetSummary>(
+          await e.importFile({ kind: 'bytes', bytes: new TextEncoder().encode(places), name: 'places.geojson' }),
+        ),
+      );
+      const geoSchema = await lite.getSchema(geo.id);
+      const geoTime = geoSchema.columns.find((c) => c.type.value === 'datetime')?.id ?? '';
+      const geometry = geoSchema.columns.find((c) => c.type.value === 'geometry')?.id ?? '';
+      expect([geoTime, geometry].every((c) => c !== '')).toBe(true);
+      await both('preview by places', (e) =>
+        e.previewStep(geo.id, local(geoTime, 'Europe/London', [geometry]) as StepInput),
+      );
+      await both('read by places', apply(geo.id, local(geoTime, 'Europe/London', [geometry])));
+      await both('the places rows', rows(geo.id, 'working'));
+
+      // Every refusal alike, through a preview and an apply.
+      const [bad] = await both('a third import', load(log, 'refusals.csv'));
+      const [bt, bw, bp] = [
+        await columnOf(bad.id, 'Time'),
+        await columnOf(bad.id, 'Well'),
+        await columnOf(bad.id, 'Pressure'),
+      ];
+      const zones: unknown[] = [
+        'Europe/Londres',
+        'europe/london',
+        'GMT',
+        'UTC',
+        'Z',
+        'UTC+5:30',
+        'UTC+14:15',
+        'UTC-12:15',
+        'UTC-00:00',
+        'UTC+05:20',
+        'UTC+05:30 ',
+        ' Europe/London',
+        '',
+        7,
+        null,
+        ['Europe/London'],
+      ];
+      const refusals: unknown[] = [
+        local('c99', 'Europe/London'),
+        local(bp, 'Europe/London'),
+        local(bw, 'Europe/London'),
+        local(5, 'Europe/London'),
+        ...zones.map((z) => local(bt, z)),
+        local(bt, 'Europe/London', 'Well'),
+        local(bt, 'Europe/London', null),
+        local(bt, 'Europe/London', ['c99']),
+        local(bt, 'Europe/London', [bt]),
+        local(bt, 'Europe/London', [bw, bw]),
+        local(bt, 'Europe/London', [5]),
+        { kind: 'local_time', columnId: bt, zone: 'Europe/London' },
+        { kind: 'local_time', zone: 'Europe/London', by: [] },
+      ];
+      for (const r of refusals) {
+        const [answer] = await both(`refuses ${JSON.stringify(r)}`, refused(bad.id, r));
+        expect(answer, JSON.stringify(r)).not.toBe('no refusal');
+        await both(`previews no ${JSON.stringify(r)}`, (e) => e.previewStep(bad.id, r as StepInput));
+      }
+
+      // Times the clocks skipped, until their rows are excluded.
+      const skipped = [
+        'Time,Rate',
+        '2026-03-29 00:30:00,1',
+        '2026-03-29 01:00:00,2',
+        '2026-03-29 01:59:59,3',
+        '2026-03-29 02:00:00,4',
+      ];
+      const [jump] = await both('a log through the spring', load(skipped, 'jump.csv'));
+      const jumpStep = local(await columnOf(jump.id, 'Time'), 'Europe/London');
+      await both('refuses skipped times', refused(jump.id, jumpStep));
+      await both('previews no skipped times', (e) => e.previewStep(jump.id, jumpStep as StepInput));
+      await both(
+        'exclude them',
+        decide({ kind: 'exclude_rows', datasetId: jump.id, rows: [1, 2], reason: 'Clock not yet changed' }),
+      );
+      await both('previews the rest', (e) => e.previewStep(jump.id, jumpStep as StepInput));
+      await both('reads the rest', apply(jump.id, jumpStep));
+      await both('the rows the spring left', rows(jump.id, 'working'));
+
+      // Times outside the registry's years, or outside the years a fixed offset can read.
+      const [old] = await both(
+        'an old log',
+        load(['Time,Rate', '1969-12-31 18:59:59,1', '1969-12-31 19:00:00,2'], 'old.csv'),
+      );
+      const oldTime = await columnOf(old.id, 'Time');
+      await both('refuses times before the registry', refused(old.id, local(oldTime, 'America/Chicago')));
+      await both('previews no times before the registry', (e) =>
+        e.previewStep(old.id, local(oldTime, 'America/Chicago') as StepInput),
+      );
+      await both('previews them at a fixed offset', (e) =>
+        e.previewStep(old.id, local(oldTime, 'UTC-06:00') as StepInput),
+      );
+      const [far] = await both(
+        'a log of far years',
+        load(['Time,Rate', '0001-01-01 05:00:00,1', '9999-12-31 23:00:00,2'], 'far.csv'),
+      );
+      await both('the far schema', (e) => e.getSchema(far.id));
+      const farTime = await columnOf(far.id, 'Time');
+      for (const zone of ['UTC+14:00', 'UTC-12:00', 'Europe/London', 'UTC+00:00']) {
+        await both(`reads far years at ${zone}`, refused(far.id, local(farTime, zone)));
+      }
+
+      // Times already instants: set so by the user, carrying their offset, or some of each.
+      const [set] = await both('a UTC log', load(['Time,Rate', '2026-10-25 01:30:00,1'], 'set.csv'));
+      const setTime = await columnOf(set.id, 'Time');
+      await both(
+        'set its zone',
+        decide({
+          kind: 'override_detection',
+          datasetId: set.id,
+          columnId: setTime,
+          property: 'timezone',
+          value: 'utc',
+          reason: 'Logger runs on UTC',
+        }),
+      );
+      await both('refuses times set to UTC', refused(set.id, local(setTime, 'Europe/London')));
+      const kept: [string, string[]][] = [
+        ['zoned.csv', ['Time,Rate', '2026-10-25T01:30:00Z,1', '2026-10-25T01:30:00+01:00,2']],
+        ['mixed.csv', ['Time,Rate', '2026-10-25T01:30:00Z,1', '2026-10-25 01:30:00,2']],
+      ];
+      for (const [name, lines] of kept) {
+        const [k] = await both(`import ${name}`, load(lines, name));
+        await both(`${name} schema`, (e) => e.getSchema(k.id));
+        const t = await columnOf(k.id, 'Time');
+        await both(`refuses ${name}`, refused(k.id, local(t, 'Europe/London')));
+        await both(`previews no ${name}`, (e) => e.previewStep(k.id, local(t, 'Europe/London') as StepInput));
+      }
+    } finally {
+      stopNative(nat);
+      lite.close();
+    }
+  }, 240_000);
+
   it('holds profiles to their roles, assigns issues and records sign-offs as the TypeScript engine does', async () => {
     const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
     const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();

@@ -96,5 +96,17 @@
       "op": "ne",
       "value": "Test well"
     }
+  },
+  {
+    "kind": "local_time",
+    "columnId": "c2",
+    "zone": "Europe/London",
+    "by": ["c0", "c1~join_Site"]
+  },
+  {
+    "kind": "local_time",
+    "columnId": "c2",
+    "zone": "UTC+05:30",
+    "by": []
   }
 ]

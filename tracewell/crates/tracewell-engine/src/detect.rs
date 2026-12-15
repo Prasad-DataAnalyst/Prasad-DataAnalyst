@@ -594,10 +594,16 @@ fn analyse_dates(kinds: &[Kind]) -> DateAnalysis {
                 false,
             )
         } else {
+            // A column whose times mix both kinds is marked, so a reading of local times can
+            // refuse it (decision D-43).
             det(
                 json!("naive-assumed-utc"),
                 "low",
-                "no-zone",
+                if naive < zones.len() {
+                    "mixed-zones"
+                } else {
+                    "no-zone"
+                },
                 format!(
                     "{naive} of {} times name no time zone; they are read as UTC.",
                     zones.len()

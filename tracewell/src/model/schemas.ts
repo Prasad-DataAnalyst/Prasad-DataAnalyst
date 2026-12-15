@@ -45,6 +45,7 @@ import {
   type TemporalCoverage,
 } from './methane';
 import { METHOD_CATEGORIES, METHOD_FUNCTIONS, type MethodRegisterFile } from './methods';
+import type { ZoneDef, ZoneOffset, ZoneRegistryFile } from './zones';
 import type { ProjectManifest } from './project';
 import {
   INVESTIGATION_CAUSES,
@@ -645,6 +646,13 @@ const joinStep = z.strictObject({
   columns: z.array(z.strictObject({ column: columnId, name: nonEmpty })).min(1),
 });
 
+const localTimeStep = z.strictObject({
+  kind: z.literal('local_time'),
+  columnId,
+  zone: nonEmpty,
+  by: z.array(columnId).refine((ids) => duplicates(ids).length === 0, 'Each series column can be named only once.'),
+});
+
 const resampleStep = z.strictObject({
   kind: z.literal('resample'),
   time: columnId,
@@ -659,6 +667,7 @@ const stepInput = z.discriminatedUnion('kind', [
   transformCrsStep,
   calculateStep,
   joinStep,
+  localTimeStep,
   filterStep,
   selectColumnsStep,
   resampleStep,
@@ -670,6 +679,7 @@ const step = z.discriminatedUnion('kind', [
   transformCrsStep.extend(stepIdentity),
   calculateStep.extend(stepIdentity),
   joinStep.extend(stepIdentity),
+  localTimeStep.extend(stepIdentity),
   filterStep.extend(stepIdentity),
   selectColumnsStep.extend(stepIdentity),
   resampleStep.extend(stepIdentity),
@@ -1109,6 +1119,101 @@ const methodRegister = z.strictObject({
 });
 
 // ---------------------------------------------------------------------------------------------
+// The time-zone registry (decision D-43)
+
+const zoneName = z
+  .string()
+  .regex(/^[A-Z][A-Za-z]+(?:\/[A-Za-z0-9_+-]+){1,2}$/, "Expected a zone name such as 'Europe/London'.");
+const zoneInstant = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/, "Expected an instant such as '1970-01-01T00:00:00Z'.");
+const countryCode = z.string().regex(/^[A-Z]{2}$/, 'Expected an ISO 3166 country code: two capital letters.');
+/** No clocks have been more than 14 hours from UTC since 1970; 18 hours bounds any offset. */
+const zoneOffset = z.tuple([
+  z
+    .int()
+    .min(-18 * 3600)
+    .max(18 * 3600),
+  z.boolean(),
+  z.string().regex(/^(?:[A-Za-z]{2,6}|[+-]\d{2}(?:\d{2})?)$/, "Expected an abbreviation such as 'BST' or '+0530'."),
+]);
+const zoneDef = z.strictObject({
+  id: zoneName,
+  countries: z.array(countryCode).min(1),
+  comment: z.string(),
+  offsets: z.array(zoneOffset).min(1),
+  initial: z.int().min(0),
+  changes: z.array(z.tuple([z.int(), z.int().min(0)])),
+});
+
+/**
+ * What the readers rely on: each offset index names an offset, every offset is kept at some time,
+ * each change changes the offset kept, the changes are in order within the registry's years, and
+ * two changes are further apart than their jumps together, so a local time is at most two instants.
+ */
+function zoneProblems(zone: ZoneDef, from: number, to: number): string[] {
+  const n = zone.offsets.length;
+  const at = (k: number): number => (zone.offsets[k] as ZoneOffset)[0];
+  if (zone.initial >= n) return [`${zone.id} starts with offset ${zone.initial}, which it does not list.`];
+  const problems: string[] = [];
+  const keys = zone.offsets.map((o) => o.join(' '));
+  if (duplicates(keys).length > 0) problems.push(`${zone.id} lists an offset twice.`);
+  const used = new Set([zone.initial]);
+  let kept = zone.initial;
+  let previous = { t: from, jump: 0 };
+  for (const [t, k] of zone.changes) {
+    if (k >= n) return [...problems, `${zone.id} changes at ${t} to offset ${k}, which it does not list.`];
+    if (k === kept) problems.push(`${zone.id} changes at ${t} to the offset it already keeps.`);
+    if (t <= previous.t || t >= to) problems.push(`${zone.id} changes at ${t}, out of order or outside the registry.`);
+    const jump = Math.abs(at(k) - at(kept));
+    if (previous.t > from && t > previous.t && t - previous.t <= previous.jump + jump) {
+      problems.push(
+        `${zone.id} changes twice within ${t - previous.t} s, so a local time between could be three instants.`,
+      );
+    }
+    used.add(k);
+    kept = k;
+    previous = { t, jump };
+  }
+  if (used.size < n) problems.push(`${zone.id} lists an offset it never keeps.`);
+  return problems;
+}
+
+const zoneRegistry = z
+  .strictObject({
+    format: z.literal('tracewell-zones'),
+    version: z.string().regex(/^\d{4}[a-z]$/, "Expected a release of the database such as '2026e'."),
+    source: nonEmpty,
+    from: zoneInstant,
+    to: zoneInstant,
+    countries: z.array(z.tuple([countryCode, nonEmpty])).min(1),
+    zones: z.array(zoneDef).min(1),
+    links: z.array(z.tuple([zoneName, zoneName])),
+  })
+  .superRefine((r, ctx) => {
+    const issue = (path: (string | number)[], message: string): void => ctx.addIssue({ code: 'custom', path, message });
+    const from = Date.parse(r.from) / 1000;
+    const to = Date.parse(r.to) / 1000;
+    if (!(from < to)) issue(['to'], 'The registry must end after it starts.');
+    for (const code of duplicates(r.countries.map((c) => c[0]))) issue(['countries'], `${code} is listed twice.`);
+    const countries = new Set(r.countries.map((c) => c[0]));
+    const ids = r.zones.map((z) => z.id);
+    for (const id of duplicates(ids)) issue(['zones'], `${id} is listed twice.`);
+    r.zones.forEach((zone, i) => {
+      for (const code of zone.countries) {
+        if (!countries.has(code)) issue(['zones', i, 'countries'], `${zone.id} names ${code}, which is not listed.`);
+      }
+      for (const problem of zoneProblems(zone, from, to)) issue(['zones', i], problem);
+    });
+    const zones = new Set(ids);
+    for (const name of duplicates(r.links.map((l) => l[0]))) issue(['links'], `${name} is listed twice.`);
+    r.links.forEach(([name, zone], i) => {
+      if (zones.has(name)) issue(['links', i], `${name} is a zone, so it cannot also lead to one.`);
+      if (!zones.has(zone)) issue(['links', i], `${name} leads to ${zone}, which is not a zone.`);
+    });
+  });
+
+// ---------------------------------------------------------------------------------------------
 // Compile-time proof that each schema accepts exactly the shape of its model type
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
@@ -1126,6 +1231,7 @@ type _SchemaProofs = [
   Proof<Same<z.output<typeof mappingTemplate>, MappingTemplate>>,
   Proof<Same<z.output<typeof recipe>, Recipe>>,
   Proof<Same<z.output<typeof methodRegister>, MethodRegisterFile>>,
+  Proof<Same<z.output<typeof zoneRegistry>, ZoneRegistryFile>>,
 ];
 
 /**
@@ -1154,6 +1260,7 @@ export const schemas: {
   mappingTemplate: z.ZodType<MappingTemplate>;
   recipe: z.ZodType<Recipe>;
   methodRegister: z.ZodType<MethodRegisterFile>;
+  zoneRegistry: z.ZodType<ZoneRegistryFile>;
 } = Object.freeze({
   auditEntry: bounded(auditEntry),
   rulePack: bounded(rulePack),
@@ -1166,4 +1273,5 @@ export const schemas: {
   mappingTemplate: bounded(mappingTemplate),
   recipe: bounded(recipe),
   methodRegister: bounded(methodRegister),
+  zoneRegistry: bounded(zoneRegistry),
 });

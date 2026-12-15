@@ -164,6 +164,7 @@ export type {
   MethodTolerance,
 } from './methods';
 export { METHOD_CATEGORIES, METHOD_FUNCTIONS } from './methods';
+export type { TimeZoneInfo, TimeZoneList, ZoneDef, ZoneOffset, ZoneRegistryFile } from './zones';
 
 export { schemas } from './schemas';
 

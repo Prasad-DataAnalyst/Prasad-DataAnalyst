@@ -50,6 +50,7 @@ mod join;
 mod json;
 mod kml;
 mod kml_import;
+mod localtime;
 mod memory;
 mod methane;
 mod methane_export;
@@ -81,6 +82,7 @@ mod time;
 mod units;
 mod xlsx;
 mod zip;
+mod zones;
 
 use engine::{Engine, Shared};
 use error::{EngineError, Result};
@@ -177,6 +179,8 @@ fn open(args: &Args) -> Result<Engine> {
     geofn::register(&conn)?;
     // Calculated columns compute each operation through these.
     calculate::register(&conn)?;
+    // A reading of local times reads each time through this.
+    localtime::register(&conn)?;
     let limit = if args.memory_limit == 0 {
         half_of_ram()
     } else {
@@ -388,6 +392,7 @@ fn call(shared: &Arc<Shared>, msg: &Incoming, method: &str, params: &[Value]) ->
         "listUnits" => e.list_units(param(params, 0)),
         "listCrs" => Ok(e.list_crs()),
         "listMethods" => Ok(e.list_methods()),
+        "listTimeZones" => Ok(e.list_time_zones()),
         "sniff" => e.sniff(msg, param(params, 0), param(params, 1)),
         "listMappingTemplates" => e.list_mapping_templates(),
         "saveMappingTemplate" => e.save_mapping_template(param(params, 0)),

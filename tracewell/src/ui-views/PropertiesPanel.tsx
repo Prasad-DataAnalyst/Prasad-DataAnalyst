@@ -551,6 +551,7 @@ const STEP_KIND_TEXT: Readonly<Record<StepInput['kind'], string>> = {
   transform_crs: msg('transform coordinates'),
   calculate: msg('calculate'),
   join: msg('join'),
+  local_time: msg('local time'),
   filter: msg('filter'),
   select_columns: msg('select columns'),
   resample: msg('resample'),

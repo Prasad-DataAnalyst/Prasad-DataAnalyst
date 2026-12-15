@@ -50,6 +50,21 @@ export type StepInput =
       /** The other output's columns to add, each with its name here. */
       columns: { column: ColumnId; name: string }[];
     }
+  /**
+   * Reads a column of times kept without their offset from UTC as the local times of a time zone
+   * (SAD decision D-43): a zone of the IANA Time Zone Database, another name of one, or a fixed
+   * offset from UTC such as UTC+05:30. A working step, as a conversion is: its column of instants
+   * replaces the one it reads, before every filter. A time the zone's clocks showed twice, in the
+   * hour they went back, is the earlier instant or the later by the order of the rows of its series.
+   */
+  | {
+      kind: 'local_time';
+      /** A date-time column whose times name no zone. */
+      columnId: ColumnId;
+      zone: string;
+      /** Columns whose values tell series apart (such as a tag); none reads all rows as one series. */
+      by: ColumnId[];
+    }
   | { kind: 'filter'; predicate: Predicate; label?: string }
   | { kind: 'select_columns'; columnIds: ColumnId[] }
   /**

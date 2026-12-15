@@ -1,8 +1,22 @@
 // Public entry point of the units module, imported elsewhere as '@tw/units': the cited unit
-// registry, header and cell unit parsing, guarded conversions, physical bounds and default units.
+// registry, header and cell unit parsing, guarded conversions, physical bounds and default units,
+// and the time-zone registry with the reading of local times (decision D-43).
 
 export { REGISTRY_JSON, REGISTRY_VERSION, allUnits, findUnit, getUnit, unitInfo } from './registry';
 export type { ConvertCheck } from './convert';
 export { applyConversion, checkConvertible, compatibleUnits, conversionMethod } from './convert';
 export { parseHeaderUnit, splitValueUnit } from './header';
 export { defaultTargetUnit, physicalBounds, quantityLabel, quantityText, sameFamily } from './quantities';
+export type { LocalReading, TimeZone, ZoneChange } from './zones';
+export {
+  ZONES_JSON,
+  findZone,
+  fixedOffsetMinutes,
+  fixedOffsetName,
+  offsetAt,
+  readLocal,
+  zoneChange,
+  zoneChanges,
+  zoneRegistry,
+  zoneRegistryRange,
+} from './zones';

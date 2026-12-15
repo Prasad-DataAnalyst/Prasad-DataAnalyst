@@ -1,0 +1,65 @@
+[
+  {
+    "format": "tracewell-zones",
+    "version": "2026e",
+    "source": "Part of the IANA Time Zone Database, release 2026e, for the schema's tests.",
+    "from": "1970-01-01T00:00:00Z",
+    "to": "2038-01-01T00:00:00Z",
+    "countries": [
+      ["GB", "Britain (UK)"],
+      ["GG", "Guernsey"],
+      ["IM", "Isle of Man"],
+      ["IN", "India"],
+      ["JE", "Jersey"]
+    ],
+    "zones": [
+      {
+        "id": "Europe/London",
+        "countries": ["GB", "GG", "IM", "JE"],
+        "comment": "",
+        "offsets": [
+          [0, false, "GMT"],
+          [3600, true, "BST"]
+        ],
+        "initial": 0,
+        "changes": [
+          [1743296400, 1],
+          [1761440400, 0],
+          [1774746000, 1],
+          [1792890000, 0]
+        ]
+      },
+      {
+        "id": "Asia/Kolkata",
+        "countries": ["IN"],
+        "comment": "",
+        "offsets": [[19800, false, "IST"]],
+        "initial": 0,
+        "changes": []
+      }
+    ],
+    "links": [
+      ["Asia/Calcutta", "Asia/Kolkata"],
+      ["Europe/Jersey", "Europe/London"]
+    ]
+  },
+  {
+    "format": "tracewell-zones",
+    "version": "2026e",
+    "source": "One zone with no changes.",
+    "from": "1970-01-01T00:00:00Z",
+    "to": "2038-01-01T00:00:00Z",
+    "countries": [["NP", "Nepal"]],
+    "zones": [
+      {
+        "id": "Asia/Kathmandu",
+        "countries": ["NP"],
+        "comment": "",
+        "offsets": [[20700, false, "+0545"]],
+        "initial": 0,
+        "changes": []
+      }
+    ],
+    "links": []
+  }
+]

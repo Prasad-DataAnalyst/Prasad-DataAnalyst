@@ -152,6 +152,8 @@ function stepLabel(s: ProjectSummary['datasets'][number]['steps'][number], t: Tr
       return t('Calculate {column}', { column: s.name });
     case 'join':
       return t('Join {columns}', { columns: s.columns.map((c) => c.name).join(', ') });
+    case 'local_time':
+      return t('Read {column} as local time in {zone}', { column: s.columnId, zone: s.zone });
   }
 }
 

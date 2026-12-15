@@ -71,6 +71,17 @@ describe('framing', () => {
     expect(() => encodeFrame({ f: new Float64Array(2) })).toThrow(/Uint8Array/);
   });
 
+  it('keeps a key named __proto__ as data, never as the prototype', () => {
+    const v = JSON.parse('{"__proto__":{"admin":true},"list":[{"__proto__":null}],"b":"x"}') as Record<string, unknown>;
+    v['bytes'] = Uint8Array.of(1, 2);
+    const [out] = new FrameDecoder().push(encodeFrame({ v }));
+    expect(out).toEqual({ v });
+    const back = (out as { v: Record<string, unknown> }).v;
+    expect(Object.getPrototypeOf(back)).toBe(Object.prototype);
+    expect(Object.keys(back)).toEqual(['__proto__', 'list', 'b', 'bytes']);
+    expect(back['admin']).toBeUndefined();
+  });
+
   it('round-trips any JSON-like value with byte arrays (property)', () => {
     const leaf = fc.oneof(
       fc.constant(null),

@@ -1,0 +1,124 @@
+[
+  {
+    "why": "another format",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/format", "value": "tracewell-methods" }]
+  },
+  {
+    "why": "version that is not a release of the database",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/version", "value": "2026.1" }]
+  },
+  {
+    "why": "instant without a time",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/from", "value": "1970-01-01" }]
+  },
+  {
+    "why": "registry that ends before it starts",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/to", "value": "1969-01-01T00:00:00Z" }]
+  },
+  { "why": "no zones", "base": 0, "patch": [{ "op": "replace", "path": "/zones", "value": [] }] },
+  {
+    "why": "zone name without a region",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/zones/1/id", "value": "Kolkata" }]
+  },
+  {
+    "why": "zone listed twice",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/zones/1/id", "value": "Europe/London" }]
+  },
+  {
+    "why": "zone with no country",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/zones/1/countries", "value": [] }]
+  },
+  {
+    "why": "country code in lower case",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/zones/1/countries/0", "value": "in" }]
+  },
+  {
+    "why": "country that is not listed",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/zones/1/countries/0", "value": "PK" }]
+  },
+  { "why": "country listed twice", "base": 0, "patch": [{ "op": "replace", "path": "/countries/4/0", "value": "GB" }] },
+  {
+    "why": "offset more than 18 hours from UTC",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/zones/1/offsets/0/0", "value": 70000 }]
+  },
+  {
+    "why": "offset in hours, not seconds",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/zones/1/offsets/0/0", "value": 5.5 }]
+  },
+  {
+    "why": "abbreviation with a space",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/zones/1/offsets/0/2", "value": "I S T" }]
+  },
+  {
+    "why": "offset listed twice",
+    "base": 0,
+    "patch": [{ "op": "add", "path": "/zones/1/offsets/-", "value": [19800, false, "IST"] }]
+  },
+  {
+    "why": "offset never kept",
+    "base": 0,
+    "patch": [{ "op": "add", "path": "/zones/1/offsets/-", "value": [18000, false, "PKT"] }]
+  },
+  {
+    "why": "initial offset not listed",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/zones/1/initial", "value": 1 }]
+  },
+  {
+    "why": "change to an offset not listed",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/zones/0/changes/0/1", "value": 2 }]
+  },
+  {
+    "why": "change to the offset already kept",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/zones/0/changes/0/1", "value": 0 }]
+  },
+  {
+    "why": "changes out of order",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/zones/0/changes/1/0", "value": 1743296000 }]
+  },
+  {
+    "why": "change after the registry ends",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/zones/0/changes/3/0", "value": 2145916800 }]
+  },
+  {
+    "why": "two changes so close that a local time is three instants",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/zones/0/changes/1/0", "value": 1743300000 }]
+  },
+  {
+    "why": "zone with another property",
+    "base": 0,
+    "patch": [{ "op": "add", "path": "/zones/1/rules", "value": "IN" }]
+  },
+  {
+    "why": "link that is a zone",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/links/0/0", "value": "Europe/London" }]
+  },
+  {
+    "why": "link leading to no zone",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/links/0/1", "value": "Asia/Karachi" }]
+  },
+  {
+    "why": "link listed twice",
+    "base": 0,
+    "patch": [{ "op": "replace", "path": "/links/1/0", "value": "Asia/Calcutta" }]
+  }
+]

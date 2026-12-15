@@ -54,6 +54,16 @@ fn step_columns(s: &Value) -> Vec<String> {
         Some("calculate") => out.extend(crate::calculate::columns(&s["expression"])),
         // The other dataset's columns are its own; only the keys here are this dataset's.
         Some("join") => out.extend(crate::join::left_keys(s)),
+        Some("local_time") => {
+            out.extend(s["columnId"].as_str().map(String::from));
+            out.extend(
+                s["by"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|c| c.as_str().map(String::from)),
+            );
+        }
         Some("resample") => {
             out.extend(s["time"].as_str().map(String::from));
             out.extend(
@@ -116,6 +126,15 @@ pub fn map_step_columns(s: &Value, f: &dyn Fn(&str) -> String) -> Value {
                 .map(
                     |k| json!({ "left": f(k["left"].as_str().unwrap_or("")), "right": k["right"] }),
                 )
+                .collect();
+        }
+        Some("local_time") => {
+            out["columnId"] = json!(f(s["columnId"].as_str().unwrap_or("")));
+            out["by"] = s["by"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|c| json!(f(c.as_str().unwrap_or(""))))
                 .collect();
         }
         Some("resample") => {
@@ -480,11 +499,13 @@ fn in_schema_order(doc: Value) -> Value {
 }
 
 /// What a recipe plan asks of the engine: the rows a step list that ends with a resample would
-/// make (refused past the most it makes), and a join checked against its other dataset given the
-/// working view's columns here, with what it would read.
+/// make (refused past the most it makes), a join checked against its other dataset given the
+/// working view's columns here, with what it would read, and a reading of local times checked
+/// against the times of the working view a step list makes (refused as applying it would be).
 pub struct PlanChecks<'a> {
     pub periods: &'a dyn Fn(&[Value], &crate::join::Joins) -> crate::error::Result<u64>,
     pub join: &'a dyn Fn(&Value, &[StageColumn]) -> crate::error::Result<crate::join::Join>,
+    pub local_time: &'a dyn Fn(&[Value], &crate::join::Joins, &Value) -> crate::error::Result<()>,
 }
 
 /// How the recipe maps onto a dataset, and the steps as they would be applied there (planRecipe).
@@ -590,6 +611,14 @@ pub fn plan(
                 .and_then(|stages| {
                     crate::steps::require_next_step_builds(base, &so_far, places, &joins, &input)
                         .map(|()| stages)
+                })
+                .and_then(|stages| {
+                    // Times the zone's clocks skipped, or outside the years it can read, would
+                    // refuse the reading when it is applied, so the plan names them first.
+                    if input["kind"] == "local_time" {
+                        (checks.local_time)(&so_far, &joins, &input)?;
+                    }
+                    Ok(stages)
                 })
                 .and_then(|stages| {
                     if input["kind"] != "resample" {

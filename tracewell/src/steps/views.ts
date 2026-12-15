@@ -11,6 +11,7 @@ import {
   type ConversionMethod,
   type DatasetId,
   type EngineErrorData,
+  type LocalTimeSummary,
   type Step,
   type StepId,
   type StepInput,
@@ -46,6 +47,16 @@ import {
   type JoinStep,
   type JoinTable,
 } from './join';
+import {
+  describeLocalTime,
+  localTimeColumnId,
+  localTimeDerived,
+  localTimePlanFor,
+  localTimeSummary,
+  readLocalTimesOf,
+  requireReadable,
+  type LocalTimeStep,
+} from './localtime';
 import { compilePredicate, describePredicate } from './predicate';
 import {
   describeResample,
@@ -85,8 +96,14 @@ type ConvertStep = Extract<StepInput, { kind: 'convert_unit' }>;
 type CrsStep = Extract<StepInput, { kind: 'transform_crs' }>;
 
 /** Steps that read and change the working view: every column, before any filter or selection. */
-export function isWorkingStep(s: StepInput): s is ConvertStep | CrsStep | CalculateStep | JoinStep {
-  return s.kind === 'convert_unit' || s.kind === 'transform_crs' || s.kind === 'calculate' || s.kind === 'join';
+export function isWorkingStep(s: StepInput): s is ConvertStep | CrsStep | CalculateStep | JoinStep | LocalTimeStep {
+  return (
+    s.kind === 'convert_unit' ||
+    s.kind === 'transform_crs' ||
+    s.kind === 'calculate' ||
+    s.kind === 'join' ||
+    s.kind === 'local_time'
+  );
 }
 
 export function derivedColumnId(columnId: ColumnId, toUnit: string): ColumnId {
@@ -215,6 +232,9 @@ export function validateStep(
       }
       case 'transform_crs':
         crsPlanFor(s, schema);
+        break;
+      case 'local_time':
+        localTimePlanFor(s, schema);
         break;
       case 'convert_unit': {
         conversionFor(s, schema);
@@ -405,6 +425,12 @@ function buildWorking(ds: Dataset, st: StepState): Built {
       // After the last column it reads, in the view's order.
       const at = Math.max(...calculationColumns(expression).map((c) => order.indexOf(c)));
       order = [...order.slice(0, at + 1), schema.id, ...order.slice(at + 1)];
+    } else if (step.kind === 'local_time') {
+      // Its column of instants replaces the column of local times, in place.
+      const d = localTimeDerived(step, localTimePlanFor(step, current.schema), current);
+      derived.push(d);
+      hidden.add(step.columnId);
+      order = order.map((c) => (c === step.columnId ? d.schema.id : c));
     } else if (step.kind === 'transform_crs') {
       const plan = crsPlanFor(step, current.schema);
       for (const d of crsDerived(step, plan)) {
@@ -544,6 +570,8 @@ export function describeStep(s: StepInput, schema: TableSchema, st?: Pick<StepSt
     }
     case 'calculate':
       return describeCalculation(s, schema);
+    case 'local_time':
+      return describeLocalTime(s, schema);
     case 'filter':
       return s.label === undefined ? tx`Keep rows where ${describePredicate(s.predicate, schema)}` : verbatim(s.label);
     case 'select_columns':
@@ -585,6 +613,19 @@ export function requireNextStepBuilds(ds: Dataset, st: StepState, s: StepInput):
     tx`This step would break step ${broken}, which uses a column it replaces.`,
     tx`Remove step ${broken} first, then apply it again after this step.`,
   );
+}
+
+/**
+ * What a local-time step would make of the times in the working view so far. Throws when the
+ * step does not fit that view, or when the zone's clocks skipped a time or a time is outside the
+ * years it can read.
+ */
+export function localTimeOf(ds: Dataset, st: StepState, s: LocalTimeStep): LocalTimeSummary {
+  const before = buildWorkingView(ds, st);
+  const plan = localTimePlanFor(s, before.schema);
+  const reading = readLocalTimesOf(before, s, plan);
+  requireReadable(reading, plan);
+  return localTimeSummary(reading, plan);
 }
 
 export function previewStep(ds: Dataset, st: StepState, s: StepInput, sampleSize = 20): StepPreview {
@@ -646,6 +687,22 @@ export function previewStep(ds: Dataset, st: StepState, s: StepInput, sampleSize
       const r = working.rowIdAt(i);
       sample.push({ rowId: r, before: before.value(r, first), after: working.value(r, id) });
     }
+  }
+  if (s.kind === 'local_time') {
+    let localTime: LocalTimeSummary;
+    try {
+      localTime = localTimeOf(ds, st, s);
+    } catch (e) {
+      return { ok: false, error: toErrorData(e), ...description, sample: [] };
+    }
+    const working = buildWorkingView(ds, next);
+    const before = buildWorkingView(ds, st);
+    const id = localTimeColumnId(s.columnId);
+    for (let i = 0; i < Math.min(sampleSize, working.rowCount); i++) {
+      const r = working.rowIdAt(i);
+      sample.push({ rowId: r, before: before.value(r, s.columnId), after: working.value(r, id) });
+    }
+    return { ok: true, ...description, sample, resultingRows: after.rowCount, localTime };
   }
   if (s.kind === 'transform_crs') {
     // The first coordinate a transformation changes: the geometry, or the longitude or easting.

@@ -194,10 +194,16 @@ impl Dataset {
         self.steps.iter().any(|s| s["kind"] == "resample")
     }
 
-    /// Whether reading the output view in row order needs ORDER BY: it joins cell edits, or it
+    /// Whether reading the working view in row order needs ORDER BY: it joins cell edits, or it
+    /// reads local times series by series.
+    fn working_ordered(&self) -> bool {
+        !self.edits.is_empty() || self.steps.iter().any(|s| s["kind"] == "local_time")
+    }
+
+    /// Whether reading the output view in row order needs ORDER BY: the working view does, or it
     /// reads the table of a resample's periods.
     fn out_ordered(&self) -> bool {
-        !self.edits.is_empty() || self.resampled()
+        self.working_ordered() || self.resampled()
     }
 }
 
@@ -2280,19 +2286,7 @@ fn stored_value(v: &Value, kind: Kind) -> Option<duckdb::types::Value> {
 /// working view, with the columns of conversions not applied to it yet, less the rows the filters
 /// drop.
 fn output_before(d: &Dataset, stages: &Stages) -> Result<String> {
-    let installed: HashSet<String> = d.stages()?.derived.into_iter().map(|der| der.id).collect();
-    let mut base = format!("SELECT * FROM {}", quote_ident(&d.view));
-    for der in stages
-        .derived
-        .iter()
-        .filter(|der| !installed.contains(&der.id))
-    {
-        base = format!(
-            "SELECT *, {} AS {} FROM ({base}) __b",
-            der.sql,
-            quote_ident(&der.id)
-        );
-    }
+    let base = working_before(d, stages)?;
     Ok(if stages.filters.is_empty() {
         base
     } else {
@@ -2301,6 +2295,35 @@ fn output_before(d: &Dataset, stages: &Stages) -> Result<String> {
             stages.filters.join(" AND ")
         )
     })
+}
+
+/// The working view `stages` make, as a query: the dataset's view, its excluded rows left out,
+/// with the derived columns of steps not yet applied laid over it.
+fn working_before(d: &Dataset, stages: &Stages) -> Result<String> {
+    let installed: HashSet<String> = d.stages()?.derived.into_iter().map(|der| der.id).collect();
+    let mut base = format!("SELECT * FROM {}", quote_ident(&d.view));
+    for der in stages
+        .derived
+        .iter()
+        .filter(|der| !installed.contains(&der.id))
+    {
+        base = der.layer(&base, None);
+    }
+    Ok(base)
+}
+
+/// A reading of local times `s` checked against the times of the working view `steps` make,
+/// refused as applying it after them would be (planRecipe).
+fn local_time_at(
+    conn: &Connection,
+    d: &Dataset,
+    steps: &[Value],
+    joins: &crate::join::Joins,
+    s: &Value,
+) -> Result<()> {
+    let stages = crate::steps::build(&d.base_columns(), steps, &Places::of(&d.spec), joins)?;
+    let view = format!("({}) __w", working_before(d, &stages)?);
+    crate::localtime::summary_of(conn, &view, s, &stages.working).map(|_| ())
 }
 
 /// Reads the output before a resample, in row order, into a resampler (resampleRows).
@@ -2486,13 +2509,11 @@ fn install_views(conn: &Connection, d: &mut Dataset) -> Result<()> {
         base = format!("SELECT {} FROM {rows} b{joins}", select.join(", "));
     }
     // Each conversion adds its column to the layer below, so conversions chain in step order.
-    // Each layer names the row it reads `__b`, so a join's lookup can tell its keys apart.
+    // Each layer names the row it reads `__b`, so a join's lookup can tell its keys apart. These
+    // layers hold the excluded rows too, which a reading of local times leaves out.
+    let left_out = (d.excluded.count() > 0).then_some(excluded.as_str());
     for der in &stages.derived {
-        base = format!(
-            "SELECT *, {} AS {} FROM ({base}) __b",
-            der.sql,
-            quote_ident(&der.id)
-        );
+        base = der.layer(&base, left_out);
     }
     conn.execute_batch(&format!("CREATE OR REPLACE VIEW {all} AS {base};"))?;
     if d.excluded.count() > 0 {
@@ -5019,11 +5040,12 @@ fn require_steps_build(d: &Dataset, steps: Vec<Value>, what: &str) -> Result<()>
     ))
 }
 
-const STEP_KINDS: [&str; 7] = [
+const STEP_KINDS: [&str; 8] = [
     "convert_unit",
     "transform_crs",
     "calculate",
     "join",
+    "local_time",
     "filter",
     "select_columns",
     "resample",
@@ -5041,15 +5063,15 @@ fn require_step_kind(s: &Value) -> Result<()> {
                 .map_or_else(|| "undefined".to_string(), String::from)
         ),
         tx!(
-            "Choose a unit conversion, a coordinate transformation, a calculated column, a join, a filter, a column selection or a resample."
+            "Choose a unit conversion, a coordinate transformation, a calculated column, a join, a reading of local times, a filter, a column selection or a resample."
         ),
     ))
 }
 
 /// Checks a new step against the dataset as it stands (validStep): its kind, the resample that
-/// must stay last, the step itself, the steps it would break, and a resample's size. Returns the
-/// rows a resample would make.
-fn valid_step(conn: &Connection, p: &Project, d: &Dataset, s: &Value) -> Result<()> {
+/// must stay last, the step itself, the steps it would break, a resample's size, and the local
+/// times a reading of them finds. Returns what a reading of local times would make of the times.
+fn valid_step(conn: &Connection, p: &Project, d: &Dataset, s: &Value) -> Result<Option<Value>> {
     require_step_kind(s)?;
     crate::resample::require_nothing_after(&d.steps)?;
     let joins = checked_joins(conn, p, d, s)?;
@@ -5065,7 +5087,18 @@ fn valid_step(conn: &Connection, p: &Project, d: &Dataset, s: &Value) -> Result<
         steps.push(crate::steps::next_step_of(&d.steps, s));
         resample_size(conn, d, &steps, &joins)?;
     }
-    Ok(())
+    local_time_of(conn, d, s)
+}
+
+/// What a reading of local times would make of the times in the working view so far (localTimeOf):
+/// None for another step. Refuses times the zone's clocks skipped, and times outside the years it
+/// can read.
+fn local_time_of(conn: &Connection, d: &Dataset, s: &Value) -> Result<Option<Value>> {
+    if s["kind"] != "local_time" {
+        return Ok(None);
+    }
+    let stages = d.stages()?;
+    crate::localtime::summary_of(conn, &quote_ident(&d.view), s, &stages.working).map(Some)
 }
 
 /// Checks a step against the dataset as it stands, and a join against its other dataset too.
@@ -5265,6 +5298,17 @@ impl Engine {
         } else {
             crate::steps::describe(s, &stages)
         };
+        // A reading of local times is refused, with its description, for the times it finds the
+        // zone's clocks skipped or outside the years it can read.
+        let local_time = match local_time_of(&self.conn, d, s) {
+            Ok(found) => found,
+            Err(e) => {
+                let mut out = json!({ "ok": false, "error": e.to_json() });
+                description.put(&mut out, "description");
+                out["sample"] = json!([]);
+                return Ok(out);
+            }
+        };
         let after = crate::steps::build(&d.base_columns(), &steps, &Places::of(&d.spec), &joins)?;
         let resulting = if let Some(n) = periods {
             n
@@ -5319,6 +5363,11 @@ impl Engine {
                 );
                 (None, first, id)
             }
+            Some("local_time") => {
+                let source = s["columnId"].as_str().unwrap_or_default().to_string();
+                let id = crate::localtime::column_id(&source);
+                (None, source, id)
+            }
             Some("transform_crs") => {
                 let plan = crate::steps::crs_plan(s, &stages.working, &stages.places)?;
                 let source = match (plan.geometry, plan.pair) {
@@ -5342,12 +5391,12 @@ impl Engine {
                 return Ok(out);
             }
         };
-        let (sql, kind) = after
+        let (der, kind) = after
             .derived
             .iter()
             .find(|der| der.id == id)
             .zip(after.every.iter().find(|c| c.id() == id))
-            .map(|(der, c)| (der.sql.clone(), c.kind))
+            .map(|(der, c)| (der, c.kind))
             .ok_or_else(|| EngineError::internal(tx!("The step derives no column.")))?;
         let source_kind = stages
             .working
@@ -5357,11 +5406,23 @@ impl Engine {
         let shown = d.visible_rows().min(20);
         let mut sample = Vec::new();
         if shown > 0 {
-            let mut stmt = self.conn.prepare(&format!(
-                "SELECT __rid, {}, {sql} FROM {} __b WHERE __rid >= ? AND __rid < ? ORDER BY __rid",
-                quote_ident(&source),
-                quote_ident(&d.view)
-            ))?;
+            // A reading of local times reads every row of a series, so its column is worked out
+            // over the whole view before the rows shown are picked; any other, row by row.
+            let view = quote_ident(&d.view);
+            let sql = match &der.local_time {
+                Some(_) => format!(
+                    "SELECT __rid, {}, {} FROM ({}) __b WHERE __rid >= ? AND __rid < ? ORDER BY __rid",
+                    quote_ident(&source),
+                    quote_ident(&id),
+                    der.layer(&format!("SELECT * FROM {view}"), None)
+                ),
+                None => format!(
+                    "SELECT __rid, {}, {} FROM {view} __b WHERE __rid >= ? AND __rid < ? ORDER BY __rid",
+                    quote_ident(&source),
+                    der.sql
+                ),
+            };
+            let mut stmt = self.conn.prepare(&sql)?;
             let mut rows = stmt.query(duckdb::params![
                 d.row_at(0) as i64,
                 (d.row_at(shown - 1) + 1) as i64
@@ -5381,6 +5442,9 @@ impl Engine {
         description.put(&mut out, "description");
         out["sample"] = json!(sample);
         out["resultingRows"] = json!(resulting);
+        if let Some(found) = local_time {
+            out["localTime"] = found;
+        }
         if let Some(join) = joins.get(&next_id).filter(|_| s["kind"] == "join") {
             // The rows here whose keys find no row there: a missing key finds none.
             let found: Vec<String> = join
@@ -5425,6 +5489,11 @@ impl Engine {
     /// The coordinate reference systems a transformation can use (listCrs).
     pub fn list_crs(&self) -> Value {
         Value::from(crate::geodesy::supported_crs())
+    }
+
+    /// The time zones a reading of local times may name (listTimeZones, D-43).
+    pub fn list_time_zones(&self) -> Value {
+        crate::localtime::list_time_zones()
     }
 
     /// The register of calculation methods (listMethods, FR-PRC-05).
@@ -6374,12 +6443,12 @@ fn commit_step(
     dataset_id: &str,
     input: &Value,
     reason: &str,
-) -> Result<(Value, Value, Text, Option<crate::steps::Method>)> {
+) -> Result<Committed> {
     let p = engine.writable()?;
     let step_id = format!("s{}", p.next_step);
     let d = engine.dataset(&json!(dataset_id))?;
     let stages = d.stages()?;
-    valid_step(&engine.conn, engine.project()?, d, input)?;
+    let local_time = valid_step(&engine.conn, engine.project()?, d, input)?;
     let convert = input["kind"] == "convert_unit";
     let method = if convert {
         Some(crate::steps::conversion_for(input, &stages.working)?)
@@ -6404,7 +6473,7 @@ fn commit_step(
         None
     };
     let mut target = json!({ "datasetId": dataset_id, "stepId": step_id });
-    if convert {
+    if convert || local_time.is_some() {
         target["columnId"] = input["columnId"].clone();
     }
     let mut entry = draft("step.apply", target);
@@ -6413,10 +6482,18 @@ fn commit_step(
     if let Some(m) = &method {
         entry.insert("method".into(), m.to_json());
     }
-    // The audit log stays English: its entries are evidence, not interface text.
+    // The audit log stays English: its entries are evidence, not interface text. A reading of
+    // local times records what it found, and the time-zone registry it read (D-43).
     let mut payload = json!({ "description": description.text });
     if let Some(t) = transformation {
         payload["transformation"] = t;
+    }
+    if let Some(found) = &local_time {
+        payload["localTime"] = found.clone();
+        payload["zoneRegistry"] = json!({
+            "version": crate::localtime::registry_version(),
+            "sha256": crate::zones::registry().sha256,
+        });
     }
     entry.insert("payload".into(), payload);
     let appended = engine.append(entry, None)?;
@@ -6441,7 +6518,23 @@ fn commit_step(
         .find(|st| st["id"] == step_id.as_str())
         .cloned()
         .ok_or_else(|| EngineError::internal(tx!("Step {} was not applied.", step_id)))?;
-    Ok((step, appended, description, method))
+    Ok(Committed {
+        step,
+        entry: appended,
+        description,
+        method,
+        local_time,
+    })
+}
+
+/// A step as commit_step records it: the step, its entry, its description, a conversion's method
+/// and what a reading of local times found.
+struct Committed {
+    step: Value,
+    entry: Value,
+    description: Text,
+    method: Option<crate::steps::Method>,
+    local_time: Option<Value>,
 }
 
 /// The column names of a dataset's working view, for issue keys and baselines (columnNamer).
@@ -6581,6 +6674,7 @@ impl Engine {
             &crate::recipes::PlanChecks {
                 periods: &|steps, joins| resample_size(&self.conn, d, steps, joins),
                 join: &|s, cols| check_join(&self.conn, p, &d.id, cols, s),
+                local_time: &|steps, joins, s| local_time_at(&self.conn, d, steps, joins, s),
             },
         )
         .0)
@@ -6654,6 +6748,7 @@ pub fn apply_recipe(
                 &crate::recipes::PlanChecks {
                     periods: &|steps, joins| resample_size(&engine.conn, d, steps, joins),
                     join: &|s, cols| check_join(&engine.conn, p, &d.id, cols, s),
+                    local_time: &|steps, joins, s| local_time_at(&engine.conn, d, steps, joins, s),
                 },
             );
             if plan["fits"] != true {
@@ -6707,7 +6802,7 @@ pub fn apply_recipe(
                         tx!("Run the recipe again when you are ready."),
                     ));
                 }
-                let (step, _, _, _) = commit_step(&mut engine, &dataset_id, input, &label)?;
+                let step = commit_step(&mut engine, &dataset_id, input, &label)?.step;
                 step_ids.push(step["id"].clone());
             }
             let checked = !recipe["check"].is_null();
@@ -6811,15 +6906,23 @@ pub fn apply_step(
                 .engine
                 .lock()
                 .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
-            let (step, appended, description, method) =
-                commit_step(&mut engine, &dataset_id, &input, &text)?;
+            let Committed {
+                step,
+                entry,
+                description,
+                method,
+                local_time,
+            } = commit_step(&mut engine, &dataset_id, &input, &text)?;
             let Engine { conn, project, .. } = &mut *engine;
             let p = project.as_mut().ok_or_else(|| {
                 EngineError::internal(tx!("The project disappeared during the step."))
             })?;
             let d = dataset_mut(p, &dataset_id)?;
-            let mut result = json!({ "step": step, "audit": appended });
+            let mut result = json!({ "step": step, "audit": entry });
             description.put(&mut result, "description");
+            if let Some(found) = local_time {
+                result["localTime"] = found;
+            }
             result["outputRows"] = json!(d.output_rows);
             if let Some(m) = method {
                 let src = quote_ident(input["columnId"].as_str().unwrap_or_default());
@@ -7803,8 +7906,8 @@ struct SavedDataset {
     rows: u64,
     /// Rows in the working view, which the digest covers.
     visible: u64,
-    /// Whether the view joins cell edits, so reading it in row order needs ORDER BY.
-    edited: bool,
+    /// Whether reading the working view in row order needs ORDER BY.
+    ordered: bool,
     /// The output view's columns, its view and its rows, and whether reading it in row order
     /// needs ORDER BY.
     output: Vec<crate::export::OutColumn>,
@@ -7844,7 +7947,7 @@ pub fn save_project(shared: &Arc<Shared>, target: &Value) -> Result<Value> {
             name: d.name.clone(),
             rows: d.row_count,
             visible: d.visible_rows(),
-            edited: !d.edits.is_empty(),
+            ordered: d.working_ordered(),
             view: quote_ident(&d.view),
             columns: d
                 .stages()
@@ -7928,7 +8031,7 @@ pub fn save_project(shared: &Arc<Shared>, target: &Value) -> Result<Value> {
             for d in &datasets {
                 progress(&tx!("Computing the dataset digests"), 0);
                 let sha = crate::export::dataset_digest(
-                    &conn, &d.view, d.edited, &d.columns, d.visible, threads,
+                    &conn, &d.view, d.ordered, &d.columns, d.visible, threads,
                 )?;
                 let out = crate::export::dataset_digest(
                     &conn,
@@ -9314,7 +9417,7 @@ pub fn open_project(shared: &Arc<Shared>, msg: &Incoming, file: &Value) -> Resul
                     let working = crate::export::dataset_digest(
                         &conn,
                         &quote_ident(&d.view),
-                        !d.edits.is_empty(),
+                        d.working_ordered(),
                         &out_columns(&stages.working),
                         d.visible_rows(),
                         threads,

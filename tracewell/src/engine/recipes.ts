@@ -35,6 +35,7 @@ import {
   calculationColumns,
   describeStep,
   isWorkingStep,
+  localTimeOf,
   mapCalculation,
   type JoinSource,
   requireNextStepBuilds,
@@ -78,6 +79,8 @@ function stepColumns(s: StepInput): ColumnId[] {
     case 'join':
       // The other dataset's columns are its own; only the keys here are this dataset's.
       return s.keys.map((k) => k.left);
+    case 'local_time':
+      return [s.columnId, ...s.by];
     case 'filter':
       return predicateColumns(s.predicate);
     case 'select_columns':
@@ -107,6 +110,8 @@ export function mapStepColumns(s: StepInput, f: (c: ColumnId) => ColumnId): Step
       return { ...s, expression: mapCalculation(s.expression, f) };
     case 'join':
       return { ...s, keys: s.keys.map((k) => ({ left: f(k.left), right: k.right })) };
+    case 'local_time':
+      return { ...s, columnId: f(s.columnId), by: s.by.map(f) };
     case 'filter':
       return { ...s, predicate: mapPredicate(s.predicate, f) };
     case 'select_columns':
@@ -299,6 +304,9 @@ export function planRecipe(
       }
       try {
         requireNextStepBuilds(ds.dataset, st, input);
+        // Times the zone's clocks skipped, or outside the years it can read, would refuse the
+        // reading when it is applied, so the plan names them first.
+        if (input.kind === 'local_time') localTimeOf(ds.dataset, st, input);
       } catch (e) {
         problems.push(tx`Step ${i + 1} cannot be applied: ${messageOf(EngineError.from(e))}`);
         break;

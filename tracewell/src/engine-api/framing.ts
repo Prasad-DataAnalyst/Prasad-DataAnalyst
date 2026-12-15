@@ -44,8 +44,10 @@ function encodeValue(v: unknown, binaries: Uint8Array[]): Encoded {
   if (Array.isArray(v)) return v.map((x) => (x === undefined ? { [MARK]: 'u' } : encodeValue(x, binaries)));
   const proto: unknown = Object.getPrototypeOf(v);
   if (proto !== Object.prototype && proto !== null) throw unsendable((v as object).constructor?.name ?? 'object');
-  const out: { [k: string]: Encoded } = {};
-  for (const [k, x] of Object.entries(v)) if (x !== undefined) out[k] = encodeValue(x, binaries);
+  // Built as own properties, so a key named __proto__ stays data rather than setting the prototype.
+  const out: { [k: string]: Encoded } = Object.fromEntries(
+    Object.entries(v).flatMap(([k, x]) => (x === undefined ? [] : [[k, encodeValue(x, binaries)]])),
+  );
   // An object that happens to use the marker key is wrapped, so nothing in the data is misread.
   return MARK in out ? { [MARK]: 'o', v: out } : out;
 }
@@ -98,9 +100,8 @@ function reviveValue(v: unknown, frames: Uint8Array[]): unknown {
     if (v[MARK] === 'u') return undefined;
     v = v['v'];
   }
-  const out: Record<string, unknown> = {};
-  for (const [k, x] of Object.entries(v as Record<string, unknown>)) out[k] = reviveValue(x, frames);
-  return out;
+  // A key named __proto__ from the other process is kept as data, never made the prototype.
+  return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, reviveValue(x, frames)]));
 }
 
 /** Turns a byte stream back into messages, whatever sizes the chunks arrive in. */

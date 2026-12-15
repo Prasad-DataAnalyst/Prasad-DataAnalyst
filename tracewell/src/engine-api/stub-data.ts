@@ -12,6 +12,7 @@ import {
   type ExportProfile,
   type FormatOptions,
   type MethodRegister,
+  type TimeZoneList,
   type QuantityKind,
   type RuleDef,
   type RulePack,
@@ -252,6 +253,45 @@ export const STUB_RULE_PACK_REF = {
 };
 
 export const STUB_REGISTRY_REF = { version: STUB_REGISTRY_VERSION, sha256: stubHex('unit-registry:2026.1') };
+
+/** An excerpt of the time-zone registry: three zones and two other names, enough for its dialog. */
+export const STUB_TIME_ZONES: TimeZoneList = {
+  version: '2026e',
+  sha256: stubHex('zones:2026e'),
+  source: 'IANA Time Zone Database (stub excerpt).',
+  from: '1970-01-01T00:00:00Z',
+  to: '2038-01-01T00:00:00Z',
+  countries: [
+    ['GB', 'Britain (UK)'],
+    ['IN', 'India'],
+    ['US', 'United States'],
+  ],
+  zones: [
+    {
+      id: 'America/Chicago',
+      countries: ['US'],
+      comment: 'Central (most areas)',
+      offsets: [
+        [-21600, false, 'CST'],
+        [-18000, true, 'CDT'],
+      ],
+    },
+    { id: 'Asia/Kolkata', countries: ['IN'], comment: '', offsets: [[19800, false, 'IST']] },
+    {
+      id: 'Europe/London',
+      countries: ['GB'],
+      comment: '',
+      offsets: [
+        [0, false, 'GMT'],
+        [3600, true, 'BST'],
+      ],
+    },
+  ],
+  links: [
+    ['Europe/Belfast', 'Europe/London'],
+    ['US/Central', 'America/Chicago'],
+  ],
+};
 
 /** An excerpt of the register of calculation methods: one method and one case, enough for its dialog. */
 export const STUB_METHODS: MethodRegister = {

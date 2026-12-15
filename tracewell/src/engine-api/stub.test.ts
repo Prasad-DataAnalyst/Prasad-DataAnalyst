@@ -313,6 +313,17 @@ const SHAPES: Record<keyof EngineApi, (c: EngineClient) => Promise<void>> = {
     const file = { format: 'tracewell-methods', version, basis, methods };
     expect(schemas.methodRegister.safeParse(file).success).toBe(true);
   },
+  listTimeZones: async (c) => {
+    const list = await c.listTimeZones();
+    expect(list.sha256).toMatch(/^[0-9a-f]{64}$/);
+    const zones = new Set(list.zones.map((z) => z.id));
+    const countries = new Set(list.countries.map(([code]) => code));
+    for (const z of list.zones) for (const code of z.countries) expect(countries.has(code)).toBe(true);
+    for (const [name, zone] of list.links) {
+      expect(zones.has(name)).toBe(false);
+      expect(zones.has(zone)).toBe(true);
+    }
+  },
   listCrs: async (c) => {
     const list = await c.listCrs();
     expect(list.map((x) => x.code)).toContain('EPSG:4326');

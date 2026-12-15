@@ -13,6 +13,7 @@ import {
   type SeriesWindow,
   type CrsInfo,
   type MethodRegister,
+  type TimeZoneList,
   type ChainReport,
   type ColumnId,
   type ColumnStats,
@@ -224,6 +225,10 @@ export class EngineClient implements EngineApi {
 
   listMethods(): Promise<MethodRegister> {
     return this.invoke('listMethods');
+  }
+
+  listTimeZones(): Promise<TimeZoneList> {
+    return this.invoke('listTimeZones');
   }
 
   compareDatasets(req: CompareRequest): Promise<JobHandle> {

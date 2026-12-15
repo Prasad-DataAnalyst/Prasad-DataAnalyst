@@ -81,6 +81,7 @@ import type {
   JsonLayout,
   JsonOptions,
   JsonValue,
+  LocalTimeSummary,
   LogicalType,
   MappingTemplate,
   MethaneExportManifest,
@@ -159,6 +160,11 @@ import type {
   ValidationCheck,
   ValidationReport,
   XlsxOptions,
+  TimeZoneInfo,
+  TimeZoneList,
+  ZoneDef,
+  ZoneOffset,
+  ZoneRegistryFile,
 } from './index';
 
 // Every public type name, so that dropping one from index.ts fails the typecheck.
@@ -241,6 +247,7 @@ type _PublicTypes = [
   JsonLayout,
   JsonOptions,
   JsonValue,
+  LocalTimeSummary,
   LogicalType,
   MappingTemplate,
   MethaneExportManifest,
@@ -319,6 +326,11 @@ type _PublicTypes = [
   ValidationCheck,
   ValidationReport,
   XlsxOptions,
+  TimeZoneInfo,
+  TimeZoneList,
+  ZoneDef,
+  ZoneOffset,
+  ZoneRegistryFile,
 ];
 
 describe('model public API', () => {
@@ -511,6 +523,7 @@ describe('model public API', () => {
       mappingTemplate: z.ZodType<MappingTemplate>;
       recipe: z.ZodType<Recipe>;
       methodRegister: z.ZodType<MethodRegisterFile>;
+      zoneRegistry: z.ZodType<ZoneRegistryFile>;
     }>();
   });
 });

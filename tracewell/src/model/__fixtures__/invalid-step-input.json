@@ -104,5 +104,70 @@
       "id": "s1",
       "seq": 7
     }
+  },
+  {
+    "why": "local time without series columns",
+    "base": 5,
+    "patch": [
+      {
+        "op": "remove",
+        "path": "/by"
+      }
+    ]
+  },
+  {
+    "why": "local time naming a series column twice",
+    "base": 5,
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/by",
+        "value": ["c0", "c0"]
+      }
+    ]
+  },
+  {
+    "why": "local time with an empty zone",
+    "base": 5,
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/zone",
+        "value": ""
+      }
+    ]
+  },
+  {
+    "why": "local time with a zone that is not text",
+    "base": 5,
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/zone",
+        "value": 1
+      }
+    ]
+  },
+  {
+    "why": "local time with a malformed column ID",
+    "base": 5,
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/columnId",
+        "value": "time"
+      }
+    ]
+  },
+  {
+    "why": "local time with a property it does not have",
+    "base": 6,
+    "patch": [
+      {
+        "op": "add",
+        "path": "/offset",
+        "value": "+05:30"
+      }
+    ]
   }
 ]
