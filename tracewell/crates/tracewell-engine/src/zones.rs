@@ -19,6 +19,7 @@ pub const ZONES_JSON: &str = include_str!("../../../src/units/zones-2026e.json")
 
 const SECOND: i64 = 1000;
 const MINUTE: i64 = 60 * SECOND;
+const DAY: i64 = 24 * 60 * MINUTE;
 /// The fixed offsets a zone name may give: UTC-12:00 to UTC+14:00 in quarter hours.
 const FIXED_MIN: i64 = -12 * 60;
 const FIXED_MAX: i64 = 14 * 60;
@@ -292,6 +293,36 @@ impl TimeZone {
         }
     }
 
+    /// The local day the instant `utc` falls in when each of its days starts `start`
+    /// milliseconds after its local midnight (SAD decision D-44): the days since 1970-01-01 of the
+    /// local date the day starts on, or None outside the registry's years. A day starts at the
+    /// first instant whose local time is its date at `start`: where the clocks jumped forward over
+    /// that time, at the jump; where they went back over it, at the earlier of the two.
+    pub fn local_day(&self, utc: i64, start: i64) -> Option<i64> {
+        let Some(s) = self.segments else {
+            return Some((utc + self.offset - start).div_euclid(DAY));
+        };
+        let r = registry();
+        if utc < r.from || utc >= r.to {
+            return None;
+        }
+        let i = last_at_or_before(&s.starts, utc)?;
+        let offset = s.offsets[i];
+        let wall = utc + offset;
+        let day = (wall - start).div_euclid(DAY);
+        if i > 0 {
+            // After the clocks went back, the local times up to the one they went back from come
+            // again: a day whose start was among them began before they went back, on the clocks'
+            // first pass.
+            let before = s.offsets[i - 1];
+            let back_from = s.starts[i] + before;
+            if offset < before && wall < back_from && (day + 1) * DAY + start < back_from {
+                return Some(day + 1);
+            }
+        }
+        Some(day)
+    }
+
     /// The offset in milliseconds east of UTC kept at the instant `utc`, or None outside the
     /// registry's years.
     #[cfg(test)] // The tests check readings against it.
@@ -475,6 +506,57 @@ mod tests {
             };
             assert!(back, "{id} at {}", iso_from_millis(utc));
         }
+    }
+
+    #[test]
+    fn local_day_agrees_with_the_first_instant_each_day_starts_at_around_every_change() {
+        // As zones.test.ts: around every change of every zone from 2020 to 2030, the day an
+        // instant falls in started at or before it, and the next starts after it.
+        let hour = 3_600_000;
+        let start_of = |z: &TimeZone, d: i64, start: i64| match z.read_local(d * DAY + start) {
+            Some(Reading::Unique(u)) => Some(u),
+            Some(Reading::Repeated { earlier, .. }) => Some(earlier),
+            Some(Reading::Skipped { change }) => z.change(change).map(|c| c.at),
+            _ => None,
+        };
+        let r = registry();
+        let mut ids: Vec<&String> = r.zones.keys().collect();
+        ids.sort();
+        let (from, to) = (
+            millis_from_iso("2020-01-01T00:00:00.000Z").expect("an instant"),
+            millis_from_iso("2031-01-01T00:00:00.000Z").expect("an instant"),
+        );
+        let mut checked = 0;
+        for id in ids {
+            let z = zone(id);
+            for c in z.changes(from, to) {
+                for dt in [
+                    -3 * hour,
+                    -hour,
+                    -1,
+                    0,
+                    1,
+                    hour / 2,
+                    hour,
+                    2 * hour,
+                    3 * hour,
+                ] {
+                    let t = c.at + dt;
+                    for h in [0, 1, 2, 3, 4, 5, 6, 9, 12, 23] {
+                        let d = z.local_day(t, h * hour).expect("inside the registry");
+                        let begins = start_of(&z, d, h * hour).expect("a start");
+                        let next = start_of(&z, d + 1, h * hour).expect("the next start");
+                        assert!(
+                            begins <= t && t < next,
+                            "{id} {} from {h}:00: day {d}",
+                            iso_from_millis(t)
+                        );
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert!(checked > 50_000, "{checked}");
     }
 
     #[test]

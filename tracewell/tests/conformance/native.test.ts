@@ -2628,7 +2628,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
           cases++;
         }
       }
-      expect(cases).toBe(20);
+      expect(cases).toBe(28);
     } finally {
       stopNative(nat);
       lite.close();
@@ -6456,6 +6456,285 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       await both('previews the hours there are', (e) =>
         e.previewStep(fresh.id, { ...hourly, gaps: 'omit' } as StepInput),
       );
+    } finally {
+      stopNative(nat);
+      lite.close();
+    }
+  }, 180_000);
+
+  it('counts production days as the TypeScript engine does: zones, day starts, periods, edits, recipes, project files and refusals', async () => {
+    const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
+    const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+    const both = async <T>(what: string, run: (e: EngineClient) => Promise<T>): Promise<[T, T]> => {
+      const [x, y] = [await settled(() => run(nat.client)), await settled(() => run(lite))];
+      expect(x, what).toEqual(y);
+      return [x as T, y as T];
+    };
+    const apply =
+      (datasetId: string, s: unknown, reason = 'Daily report') =>
+      async (e: EngineClient) => {
+        const r = await e.awaitJob<StepResult>(await e.applyStep(datasetId, s as StepInput, reason));
+        return {
+          step: r.step,
+          description: r.description,
+          descriptionText: r.descriptionText,
+          outputRows: r.outputRows,
+        };
+      };
+    const output = (datasetId: string) => async (e: EngineClient) => {
+      const rows: RowWindow['rows'] = [];
+      for (let offset = 0; ; offset += 1000) {
+        const w = await e.getRows({ datasetId, stage: 'output', offset, limit: 1000 });
+        rows.push(...w.rows);
+        if (offset + 1000 >= w.totalRows) return { columns: w.columns, totalRows: w.totalRows, rows };
+      }
+    };
+    const load = (lines: string[], name: string) => async (e: EngineClient) =>
+      e.awaitJob<DatasetSummary>(
+        await e.importFile({ kind: 'bytes', bytes: new TextEncoder().encode(`${lines.join('\n')}\n`), name }),
+      );
+    const edit = (datasetId: string, rowId: number, columnId: string, text: string) => async (e: EngineClient) =>
+      (await e.decide({ kind: 'edit_cell', datasetId, rowId, columnId, value: { text }, reason: 'Meter record' })).map(
+        content,
+      );
+    // Two gas meters read every 7 h 13 min through both of 2026's changes of London's clocks and
+    // the turn of the year: their production days have 23, 24 and 25 hours.
+    const meters = ['Meter,Time,Gas'];
+    let n = 0;
+    for (const [from, to] of [
+      ['2026-03-26T00:00:00Z', '2026-04-02T00:00:00Z'],
+      ['2026-10-21T00:00:00Z', '2026-11-03T00:00:00Z'],
+      ['2026-12-28T00:00:00Z', '2027-01-04T00:00:00Z'],
+    ] as const) {
+      for (let t = Date.parse(from); t < Date.parse(to); t += 7 * 3_600_000 + 13 * 60_000) {
+        meters.push(`M-${(n % 2) + 1},${new Date(t).toISOString().replace('.000Z', 'Z')},${(n * 37) % 101}.${n % 10}`);
+        n++;
+      }
+    }
+    try {
+      for (const e of [nat.client, lite]) await e.newProject({ name: 'Production days', profile: { ...PROFILE } });
+      const [ds] = await both('import', load(meters, 'meters.csv'));
+      const [fresh] = await both('second import', load(meters, 'next.csv'));
+      const schema = await lite.getSchema(ds.id);
+      const col = (name: string) => schema.columns.find((c) => c.name === name)?.id ?? '';
+      const [meter, time, gas] = [col('Meter'), col('Time'), col('Gas')];
+      const step = (more: Record<string, unknown>) => ({
+        kind: 'resample',
+        time,
+        interval: 'day',
+        ...more,
+        by: [meter],
+        aggregations: [
+          { column: gas, method: 'sum' },
+          { column: gas, method: 'first' },
+          { column: time, method: 'last' },
+        ],
+        gaps: 'mark',
+      });
+      // Zones with daylight saving, half-hour and two-hour changes, other names, fixed offsets and
+      // UTC; day starts across the day; every interval of a day or longer.
+      const ways: Record<string, unknown>[] = [
+        { zone: 'Europe/London', dayStart: 6 },
+        { zone: 'Europe/London', dayStart: 1 },
+        { zone: 'Europe/London', dayStart: 0 },
+        { zone: 'Europe/London' },
+        { zone: 'Europe/Jersey', dayStart: 5 },
+        { zone: 'Europe/Brussels', dayStart: 6 },
+        { zone: 'America/Chicago', dayStart: 9 },
+        { zone: 'US/Central', dayStart: 9 },
+        { zone: 'Antarctica/Troll', dayStart: 2 },
+        { zone: 'Australia/Lord_Howe', dayStart: 2 },
+        { zone: 'Asia/Kolkata', dayStart: 6 },
+        { zone: 'Pacific/Kiritimati', dayStart: 23 },
+        { zone: 'UTC+05:45', dayStart: 6 },
+        { zone: 'UTC-03:30', dayStart: 0 },
+        { zone: 'UTC+00:00' },
+        { dayStart: 6 },
+        { dayStart: 0 },
+        {},
+      ];
+      for (const way of ways) {
+        for (const interval of ['day', 'week', 'month', 'quarter', 'year']) {
+          const [p] = await both(`preview ${JSON.stringify(way)} by ${interval}`, (e) =>
+            e.previewStep(ds.id, { ...step(way), interval } as StepInput),
+          );
+          expect(p.ok, `${JSON.stringify(way)} by ${interval}`).toBe(true);
+        }
+        await both(`preview ${JSON.stringify(way)} with empty days left out`, (e) =>
+          e.previewStep(ds.id, { ...step(way), gaps: 'omit' } as StepInput),
+        );
+      }
+      const production = step({ zone: 'Europe/London', dayStart: 6 });
+      const [applied] = await both('apply', apply(ds.id, production));
+      expect(applied.description).toBe(
+        'Resample by day per Meter: Gas (sum), Gas (first), Time (last); empty days marked; days start at 06:00 in Europe/London',
+      );
+      await both('schema', (e) => e.getSchema(ds.id, 'output'));
+      const [days] = await both('rows', output(ds.id));
+      expect(days.totalRows).toBe(applied.outputRows);
+      expect(days.rows.some((r) => r.cells.at(-1) === true)).toBe(true);
+      await both('the entry', async (e) =>
+        content((await e.listAudit({ action: ['step.apply'], order: 'desc', limit: 1 })).items[0] as AuditEntry),
+      );
+      await both('summary', async (e) =>
+        (await e.getProject()).datasets.map((d) => [d.id, d.rowCount, d.outputRowCount, d.steps]),
+      );
+      await both('export', async (e) => {
+        const r = await e.awaitJob<ExportResult>(await e.exportData({ datasetId: ds.id, profile: 'csv' }));
+        return { csv: readZip(r.bytes as Uint8Array).readText('data.csv'), steps: r.manifest.steps };
+      });
+
+      // The recipe repeats the days on new data.
+      const options = { name: 'Production days', export: null };
+      const [a, b] = [
+        await nat.client.saveRecipe({ datasetId: ds.id, ...options }),
+        await lite.saveRecipe({ datasetId: ds.id, ...options }),
+      ];
+      expect({ ...a.recipe, savedAt: '' }).toEqual({ ...b.recipe, savedAt: '' });
+      const file = (r: { bytes: Uint8Array; fileName: string }) => ({
+        kind: 'bytes' as const,
+        bytes: r.bytes,
+        name: r.fileName,
+      });
+      const [px, py] = [await nat.client.planRecipe(fresh.id, file(a)), await lite.planRecipe(fresh.id, file(b))];
+      expect({ ...px, recipe: null }).toEqual({ ...py, recipe: null });
+      expect(px.fits).toBe(true);
+      const [rx, ry] = [
+        await nat.client.awaitJob<RecipeRun>(await nat.client.applyRecipe(fresh.id, file(a), 'Daily figures')),
+        await lite.awaitJob<RecipeRun>(await lite.applyRecipe(fresh.id, file(b), 'Daily figures')),
+      ];
+      expect(rx).toEqual(ry);
+      await both('the recipe output', output(fresh.id));
+
+      // Each engine opens the other's project file, the days alike.
+      const saved = await nat.client.awaitJob<SaveResult>(await nat.client.saveProject());
+      await lite.awaitJob<SaveResult>(await lite.saveProject());
+      const bytes = saved.bytes as Uint8Array;
+      const opener = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+      const { report, opened } = await openNatively(bytes);
+      try {
+        const theirs = await opener.awaitJob<ProjectOpenReport>(
+          await opener.openProject({ kind: 'bytes', bytes, name: saved.fileName }),
+        );
+        expect(theirs.checks.filter((c) => !c.ok)).toEqual([]);
+        expect(report.checks.filter((c) => !c.ok)).toEqual([]);
+        expect(await output(ds.id)(opened.client)).toEqual(await output(ds.id)(opener));
+      } finally {
+        stopNative(opened);
+        opener.close();
+      }
+
+      // A time an edit puts outside the registry's years is left out; a new step is refused for it.
+      await both('a time from 1969', edit(ds.id, 3, time, '1969-12-31T23:00:00Z'));
+      await both('rows without it', output(ds.id));
+      await both('remove', async (e) => content(await e.removeStep(ds.id, applied.step.id, 'Other days')));
+      const [old] = await both('refuses the time from 1969', (e) =>
+        e.applyStep(ds.id, production as StepInput, 'Daily report'),
+      );
+      expect(old).toMatchObject({
+        code: 'INVALID_INPUT',
+        message:
+          'Time holds times outside the years the time-zone registry holds for Europe/London, 1970 to 2037 in UTC: 1 in all, the first 1969-12-31 23:00:00 UTC on row 4.',
+      });
+      await both('previews no days for it', (e) => e.previewStep(ds.id, production as StepInput));
+      await both('a fixed offset holds for it', (e) =>
+        e.previewStep(ds.id, step({ zone: 'UTC+01:00', dayStart: 6 }) as StepInput),
+      );
+      await both('UTC holds for it', (e) => e.previewStep(ds.id, step({ dayStart: 6 }) as StepInput));
+
+      // Local times read first, then counted in days of the zone they were kept in.
+      const kept = [
+        'Meter,Time,Gas',
+        'M-1,2026-10-24 23:30:00,1',
+        'M-1,2026-10-25 00:30:00,2',
+        'M-1,2026-10-25 01:30:00,4',
+        'M-1,2026-10-25 01:15:00,8',
+        'M-1,2026-10-25 01:45:00,16',
+        'M-1,2026-10-25 06:30:00,32',
+      ];
+      const [local] = await both('import local times', load(kept, 'kept.csv'));
+      const localTime = (await lite.getSchema(local.id)).columns.find((c) => c.name === 'Time')?.id ?? '';
+      const localGas = (await lite.getSchema(local.id)).columns.find((c) => c.name === 'Gas')?.id ?? '';
+      await both(
+        'read local times',
+        apply(local.id, { kind: 'local_time', columnId: localTime, zone: 'Europe/London', by: [] }, 'Kept in London'),
+      );
+      const afterReading = {
+        kind: 'resample',
+        time: `${localTime}~utc`,
+        interval: 'day',
+        zone: 'Europe/London',
+        dayStart: 1,
+        by: [],
+        aggregations: [{ column: localGas, method: 'sum' }],
+        gaps: 'mark',
+      };
+      await both('preview days of the instants', (e) => e.previewStep(local.id, afterReading as StepInput));
+      await both('apply days of the instants', apply(local.id, afterReading));
+      const [instants] = await both('days of the instants', output(local.id));
+      // 23:30 and 00:30 BST are in the day of 24 October; from 01:00 BST on, through the hour the
+      // clocks repeated, the day of the 25th.
+      expect(instants.rows.map((r) => r.cells)).toEqual([
+        [{ date: '2026-10-24' }, 3, 2, false],
+        [{ date: '2026-10-25' }, 60, 4, false],
+      ]);
+
+      // Every refusal alike.
+      const [dated] = await both('import dates', load(['Day,Gas', '2026-10-24,5', '2026-10-25,6'], 'days.csv'));
+      const daySchema = await lite.getSchema(dated.id);
+      const dayCol = (name: string) => daySchema.columns.find((c) => c.name === name)?.id ?? '';
+      const base = step({ zone: 'Europe/London', dayStart: 6 });
+      const cases: [string, unknown][] = [
+        [fresh.id, { ...base, interval: 'hour' }],
+        [fresh.id, { ...base, interval: 'hour', zone: undefined }],
+        [fresh.id, { ...base, interval: 'hour', dayStart: undefined }],
+        [fresh.id, { ...base, zone: 'Europe/Londres' }],
+        [fresh.id, { ...base, zone: 'UTC+5:30' }],
+        [fresh.id, { ...base, zone: 'UTC-00:00' }],
+        [fresh.id, { ...base, zone: '' }],
+        [fresh.id, { ...base, zone: 5 }],
+        [fresh.id, { ...base, zone: null }],
+        [fresh.id, { ...base, zone: true }],
+        [fresh.id, { ...base, zone: ['Europe/London'] }],
+        [fresh.id, { ...base, zone: { id: 'Europe/London' } }],
+        [fresh.id, { ...base, dayStart: 24 }],
+        [fresh.id, { ...base, dayStart: -1 }],
+        [fresh.id, { ...base, dayStart: 6.5 }],
+        [fresh.id, { ...base, dayStart: '6' }],
+        [fresh.id, { ...base, dayStart: null }],
+        [fresh.id, { ...base, dayStart: true }],
+        [fresh.id, { ...base, dayStart: [6] }],
+        [fresh.id, { ...base, zone: 'Europe/Londres', dayStart: 24 }],
+        [fresh.id, { ...base, interval: 'fortnight' }],
+        [dated.id, { ...base, time: dayCol('Day'), by: [], aggregations: [{ column: dayCol('Gas'), method: 'sum' }] }],
+        [
+          dated.id,
+          {
+            ...base,
+            time: dayCol('Day'),
+            zone: undefined,
+            by: [],
+            aggregations: [{ column: dayCol('Gas'), method: 'sum' }],
+          },
+        ],
+        [
+          dated.id,
+          {
+            ...base,
+            time: dayCol('Day'),
+            interval: 'hour',
+            by: [],
+            aggregations: [{ column: dayCol('Gas'), method: 'sum' }],
+          },
+        ],
+      ];
+      for (const [datasetId, s] of cases) {
+        const [refused] = await both(`refuses ${JSON.stringify(s)}`, (e) =>
+          e.applyStep(datasetId, s as StepInput, 'Daily report'),
+        );
+        expect(refused, JSON.stringify(s)).toMatchObject({ code: 'INVALID_INPUT' });
+        await both(`previews no ${JSON.stringify(s)}`, (e) => e.previewStep(datasetId, s as StepInput));
+      }
     } finally {
       stopNative(nat);
       lite.close();

@@ -126,12 +126,12 @@ another way (SAD decision D-28).
 
 Help › Calculation methods… lists every method Tracewell computes a figure with (SAD decision
 D-42): unit conversion, the coordinate methods, the reading of local times, calculated columns,
-resampling, the time-series checks, the health score and the methane reconciliation's statistics and
-distances. Each method gives its formula, its sources, the range it applies to and how accurate it
-is there, and where it is used. It also gives its reference cases: an input, the result its source
-expects and the tolerance allowed. Both engines run every case in their tests, so a method that
-drifts from its register fails the build. The register's version and the SHA-256 of its file are
-shown.
+resampling and production days, the time-series checks, the health score and the methane
+reconciliation's statistics and distances. Each method gives its formula, its sources, the range it
+applies to and how accurate it is there, and where it is used. It also gives its reference cases:
+an input, the result its source expects and the tolerance allowed. Both engines run every case in
+their tests, so a method that drifts from its register fails the build. The register's version and
+the SHA-256 of its file are shown.
 
 View › Language… chooses the interface's language. English is the only translation so far; two
 pseudo-languages check that every message is translated (accented, in brackets) and that the
@@ -308,6 +308,12 @@ maximum, first, last or count of each value you choose. Empty periods between a 
 last are listed with no values and marked in a Gap column, or left out; none is ever filled in. A
 sum of a rate is refused, since it is not an amount. The resample is the last step, and exports
 take its periods.
+
+Days can be production or gas days instead (SAD decision D-44). Choose the hour each day starts
+at and the clocks it is counted on: UTC, a time zone (such as Europe/Berlin for the EU gas day at
+06:00, or America/Chicago for 09:00 Central Clock Time), or a fixed offset. A day is named by the
+date it starts on and lasts until the next one starts, so the night the clocks change it has 23 or
+25 hours. Weeks, months, quarters and years are made of those days. Hours stay in UTC.
 
 View › Chart draws number columns of the working data or the output against a date, a date-time or
 a number column, one panel per column on one shared axis (SAD decision D-31). A long series is drawn

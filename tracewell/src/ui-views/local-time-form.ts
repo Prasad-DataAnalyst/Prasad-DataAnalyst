@@ -75,8 +75,11 @@ export function initialLocalTime(schema: TableSchema): LocalTimeForm | null {
   return { column: column.id, mode: 'zone', country: '', zone: '', offset: 'UTC+00:00', by };
 }
 
-/** The form after choosing a country: its only zone is chosen, and a chosen zone outside it is dropped. */
-export function withCountry(f: LocalTimeForm, list: TimeZoneList, country: string): LocalTimeForm {
+/**
+ * A form after choosing a country: its only zone is chosen, and a chosen zone outside it is dropped.
+ * The local-time and resample forms pick zones alike.
+ */
+export function withCountry<F extends { country: string; zone: string }>(f: F, list: TimeZoneList, country: string): F {
   const zones = zonesOf(list, country);
   const only = zones.length === 1 ? (zones[0] as TimeZoneInfo).id : '';
   const kept = zones.some((z) => z.id === f.zone) ? f.zone : only;

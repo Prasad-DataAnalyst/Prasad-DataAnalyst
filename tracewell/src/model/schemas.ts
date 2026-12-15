@@ -657,6 +657,8 @@ const resampleStep = z.strictObject({
   kind: z.literal('resample'),
   time: columnId,
   interval: z.enum(RESAMPLE_INTERVALS),
+  zone: nonEmpty.exactOptional(),
+  dayStart: z.int().min(0).max(23).exactOptional(),
   by: z.array(columnId),
   aggregations: z.array(z.strictObject({ column: columnId, method: z.enum(AGGREGATION_METHODS) })).min(1),
   gaps: z.enum(['mark', 'omit']),

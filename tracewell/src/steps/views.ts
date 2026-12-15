@@ -61,6 +61,7 @@ import { compilePredicate, describePredicate } from './predicate';
 import {
   describeResample,
   requireNothingAfterResample,
+  requireResampleTimes,
   resampledView,
   validateResample,
   type ResampleStep,
@@ -595,6 +596,8 @@ export function requireNextStepBuilds(ds: Dataset, st: StepState, s: StepInput):
   // A resample is last and reads the output so far, and a join only adds columns, so neither breaks
   // an earlier step: what fails is its own.
   if (s.kind === 'resample' || s.kind === 'join') {
+    // Times a resample's zone cannot place in a day are refused before its size (D-44).
+    if (s.kind === 'resample') requireResampleTimes(buildOutputView(ds, st), s);
     buildOutputView(ds, { ...st, steps: [...st.steps, nextStepOf(st, s)] });
     return;
   }

@@ -145,7 +145,7 @@ export function localTimePlanFor(s: LocalTimeStep, schema: TableSchema): LocalTi
 }
 
 /** How a step names its zone: the zone, or the other name and the zone it leads to. */
-function zoneText(zone: TimeZone): string {
+export function zoneText(zone: TimeZone): string {
   return zone.name === zone.id ? zone.id : `${zone.name} (${zone.id})`;
 }
 
@@ -241,12 +241,12 @@ export function readLocalTimes(
 }
 
 /** A local time as messages write it: 2026-03-29 01:30:00. */
-function localText(wall: number): string {
+export function localText(wall: number): string {
   return new Date(wall).toISOString().slice(0, 19).replace('T', ' ');
 }
 
 /** The years the registry holds, as messages write them: 1970 and 2037. */
-function registryYears(): [string, string] {
+export function registryYears(): [string, string] {
   const { from, to } = zoneRegistryRange();
   return [String(new Date(from).getUTCFullYear()), String(new Date(to - 1).getUTCFullYear())];
 }

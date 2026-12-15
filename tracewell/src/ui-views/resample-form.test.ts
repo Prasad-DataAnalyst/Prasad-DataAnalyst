@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { detection, type ColumnSchema, type LogicalType, type QuantityKind, type TableSchema } from '@tw/model';
-import { initialResample, methodsFor, resampleStep, timeColumns, valueFor } from './resample-form';
+import {
+  DAY_STARTS,
+  hasDays,
+  initialResample,
+  methodsFor,
+  resampleStep,
+  timeColumns,
+  valueFor,
+  type ResampleForm,
+} from './resample-form';
 
 function col(
   id: string,
@@ -76,6 +85,11 @@ describe('initialResample', () => {
     expect(initialResample(WELLS)).toEqual({
       time: 'c2',
       interval: 'month',
+      dayStart: 0,
+      clock: 'utc',
+      country: '',
+      zone: '',
+      offset: 'UTC+00:00',
       by: ['c0'],
       values: [{ column: 'c3', method: 'mean' }],
       gaps: 'mark',
@@ -90,10 +104,23 @@ describe('initialResample', () => {
 });
 
 describe('resampleStep', () => {
+  const form: ResampleForm = {
+    time: 'c2',
+    interval: 'week',
+    dayStart: 0,
+    clock: 'utc',
+    country: '',
+    zone: '',
+    offset: 'UTC+00:00',
+    by: ['c0', 'c2'],
+    values: [],
+    gaps: 'omit',
+  };
+  const sum = { ...form, values: [{ column: 'c4', method: 'sum' as const }] };
+
   it('records the step, never with the time column as a series column, and waits for a value', () => {
-    const form = { time: 'c2', interval: 'week' as const, by: ['c0', 'c2'], values: [], gaps: 'omit' as const };
-    expect(resampleStep(form)).toBeNull();
-    expect(resampleStep({ ...form, values: [{ column: 'c4', method: 'sum' }] })).toEqual({
+    expect(resampleStep(form, WELLS)).toBeNull();
+    expect(resampleStep(sum, WELLS)).toEqual({
       kind: 'resample',
       time: 'c2',
       interval: 'week',
@@ -101,5 +128,65 @@ describe('resampleStep', () => {
       aggregations: [{ column: 'c4', method: 'sum' }],
       gaps: 'omit',
     });
+  });
+
+  it("records the hour the days start at and the clocks they are counted on, in the engines' order", () => {
+    const step = resampleStep({ ...sum, dayStart: 6, clock: 'zone', zone: 'Europe/London' }, WELLS);
+    expect(step).toEqual({
+      kind: 'resample',
+      time: 'c2',
+      interval: 'week',
+      zone: 'Europe/London',
+      dayStart: 6,
+      by: ['c0'],
+      aggregations: [{ column: 'c4', method: 'sum' }],
+      gaps: 'omit',
+    });
+    expect(Object.keys(step ?? {})).toEqual([
+      'kind',
+      'time',
+      'interval',
+      'zone',
+      'dayStart',
+      'by',
+      'aggregations',
+      'gaps',
+    ]);
+    expect(resampleStep({ ...sum, clock: 'fixed', offset: 'UTC+05:30', zone: 'Europe/London' }, WELLS)).toMatchObject({
+      zone: 'UTC+05:30',
+    });
+    // UTC's clocks and midnight are the engines' defaults, so neither is recorded.
+    const utc = resampleStep({ ...sum, dayStart: 0, clock: 'utc', zone: 'Europe/London' }, WELLS);
+    expect(utc).not.toHaveProperty('zone');
+    expect(utc).not.toHaveProperty('dayStart');
+    expect(resampleStep({ ...sum, dayStart: 9 }, WELLS)).toMatchObject({ dayStart: 9 });
+  });
+
+  it("waits for a zone on a zone's clocks", () => {
+    expect(resampleStep({ ...sum, clock: 'zone' }, WELLS)).toBeNull();
+  });
+
+  it("records no days for hours, which are UTC's, nor for dates, which have no time of day", () => {
+    const local = { ...sum, dayStart: 6, clock: 'zone' as const, zone: 'Europe/London' };
+    expect(hasDays(local, WELLS)).toBe(true);
+    expect(hasDays({ ...local, interval: 'hour' }, WELLS)).toBe(false);
+    expect(hasDays({ ...local, time: 'c1' }, WELLS)).toBe(false);
+    for (const f of [
+      { ...local, interval: 'hour' as const },
+      { ...local, time: 'c1' },
+    ]) {
+      const step = resampleStep(f, WELLS);
+      expect(step).not.toHaveProperty('zone');
+      expect(step).not.toHaveProperty('dayStart');
+    }
+    // Nor does a zone's clocks without a zone wait for one there.
+    expect(resampleStep({ ...sum, clock: 'zone', interval: 'hour' }, WELLS)).not.toBeNull();
+  });
+
+  it('offers every whole hour of the day', () => {
+    expect(DAY_STARTS).toHaveLength(24);
+    expect(DAY_STARTS[0]).toEqual([0, '00:00']);
+    expect(DAY_STARTS[6]).toEqual([6, '06:00']);
+    expect(DAY_STARTS[23]).toEqual([23, '23:00']);
   });
 });

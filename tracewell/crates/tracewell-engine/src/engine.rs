@@ -2358,11 +2358,12 @@ fn resampler(conn: &Connection, before: &str, r: &Resampled) -> Result<crate::re
         .map(|c| quote_ident(c.id()))
         .collect();
     let mut stmt = conn.prepare(&format!(
-        "SELECT {} FROM ({before}) ORDER BY __rid",
+        "SELECT {}, __rid FROM ({before}) ORDER BY __rid",
         select.join(", ")
     ))?;
     let mut rows = stmt.query([])?;
-    let mut out = crate::resample::Resampler::new(&r.step);
+    let rid = 1 + by.len() + values.len();
+    let mut out = crate::resample::Resampler::new(&r.step, time.name())?;
     while let Some(row) = rows.next()? {
         let at = match time.kind {
             Kind::Date => row
@@ -2381,13 +2382,14 @@ fn resampler(conn: &Connection, before: &str, r: &Resampled) -> Result<crate::re
         for (j, c) in values.iter().enumerate() {
             cells.push(Engine::cell(row, 1 + by.len() + j, c.kind)?);
         }
-        out.push(at, key, &cells);
+        out.push(at, row.get::<_, i64>(rid)?, key, &cells);
     }
     Ok(out)
 }
 
 /// The rows a step list that ends with a resample would make, refused past the most a resample
-/// makes (resampleRows). The steps start with the dataset's own.
+/// makes (resampleRows), and refused first when its zone cannot place a time in a day
+/// (requireResampleTimes). The steps start with the dataset's own.
 fn resample_size(
     conn: &Connection,
     d: &Dataset,
@@ -2396,7 +2398,11 @@ fn resample_size(
 ) -> Result<u64> {
     let stages = crate::steps::build(&d.base_columns(), steps, &Places::of(&d.spec), joins)?;
     match &stages.resample {
-        Some(r) => resampler(conn, &output_before(d, &stages)?, r)?.require_size(),
+        Some(r) => {
+            let periods = resampler(conn, &output_before(d, &stages)?, r)?;
+            periods.require_times()?;
+            periods.require_size()
+        }
         None => Ok(0),
     }
 }
@@ -6483,13 +6489,16 @@ fn commit_step(
         entry.insert("method".into(), m.to_json());
     }
     // The audit log stays English: its entries are evidence, not interface text. A reading of
-    // local times records what it found, and the time-zone registry it read (D-43).
+    // local times records what it found, and the time-zone registry it read (D-43); a resample
+    // whose days are counted in a zone, the registry it counted them by (D-44).
     let mut payload = json!({ "description": description.text });
     if let Some(t) = transformation {
         payload["transformation"] = t;
     }
     if let Some(found) = &local_time {
         payload["localTime"] = found.clone();
+    }
+    if local_time.is_some() || (input["kind"] == "resample" && input.get("zone").is_some()) {
         payload["zoneRegistry"] = json!({
             "version": crate::localtime::registry_version(),
             "sha256": crate::zones::registry().sha256,

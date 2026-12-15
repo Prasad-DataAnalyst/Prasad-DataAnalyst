@@ -182,10 +182,15 @@ pub fn plan(step: &Value, cols: &[StageColumn]) -> Result<Plan> {
 
 /// How a step names its zone: the zone, or the other name and the zone it leads to.
 fn zone_text(plan: &Plan) -> String {
-    if plan.name == plan.id {
-        plan.id.clone()
+    zone_name(&plan.name, &plan.id)
+}
+
+/// How a step names a zone it was given by `name`, which leads to the registry's `id`.
+pub fn zone_name(name: &str, id: &str) -> String {
+    if name == id {
+        id.to_string()
     } else {
-        format!("{} ({})", plan.name, plan.id)
+        format!("{name} ({id})")
     }
 }
 
@@ -413,7 +418,7 @@ fn local_text(wall: i64) -> String {
 }
 
 /// The years the registry holds, as messages write them: 1970 and 2037.
-fn registry_years() -> (String, String) {
+pub fn registry_years() -> (String, String) {
     let r = registry();
     (
         iso_from_millis(r.from)[..4].to_string(),

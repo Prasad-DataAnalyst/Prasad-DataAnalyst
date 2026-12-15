@@ -136,7 +136,7 @@ import {
   requireNothingAfterResample,
   validateStep,
 } from '@tw/steps';
-import { REGISTRY_JSON, REGISTRY_VERSION, ZONES_JSON } from '@tw/units';
+import { REGISTRY_JSON, REGISTRY_VERSION, ZONES_JSON, zoneRegistry } from '@tw/units';
 import { checkOverrideValue, datasetOf, decisionDraft, requireReason, requireStepsBuild } from './decisions';
 import { toIssue } from './issues-state';
 import { JobManager, type JobContext } from './jobs';
@@ -1240,7 +1240,8 @@ export class LocalEngine implements EngineImpl {
       reason,
       ...(method === undefined ? {} : { method }),
       // The audit log stays English: its entries are evidence, not interface text. A reading of
-      // local times records what it found, and the time-zone registry it read (D-43).
+      // local times records what it found, and the time-zone registry it read (D-43); a resample
+      // whose days are counted in a zone, the registry it counted them by (D-44).
       payload:
         transformation !== undefined
           ? asJson({ description: description.text, transformation })
@@ -1250,7 +1251,12 @@ export class LocalEngine implements EngineImpl {
                 localTime,
                 zoneRegistry: { version: localTime.registryVersion, sha256: sha256Hex(ZONES_JSON) },
               })
-            : { description: description.text },
+            : input.kind === 'resample' && input.zone !== undefined
+              ? asJson({
+                  description: description.text,
+                  zoneRegistry: { version: zoneRegistry().version, sha256: sha256Hex(ZONES_JSON) },
+                })
+              : { description: description.text },
     });
     const step = ds.steps.find((x) => x.id === stepId);
     if (step === undefined)

@@ -275,6 +275,15 @@ test('WCAG 2.2 AA: every view, dialog and menu, in the light theme', async ({ ap
   await role.getByTestId('tw-dialog-apply').click();
   await app.giveReason('Aerial survey');
   await expect(role).toBeHidden();
+  // A resample's days on a zone's clocks (SAD decision D-44): the day start, the clocks and the zone.
+  await menu(page, 'Data', 'Resample…');
+  const resample = page.getByTestId('tw-resample-dialog');
+  await resample.getByTestId('tw-resample-day-start').selectOption({ label: '06:00' });
+  await resample.getByTestId('tw-resample-clock-zone').check();
+  await resample.getByTestId('tw-resample-zone').selectOption('Europe/London');
+  await expectConformant(page, "light: Data › Resample…, days on a zone's clocks");
+  await page.keyboard.press('Escape');
+  await expect(resample).toBeHidden();
   await menu(page, 'Methane', 'Reconciliation settings…');
   const settings = page.getByTestId('tw-reconciliation-dialog');
   await settings.getByTestId('tw-reconciliation-from').fill('2026-01-01');

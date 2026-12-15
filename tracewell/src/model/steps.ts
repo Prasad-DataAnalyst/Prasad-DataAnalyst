@@ -77,6 +77,17 @@ export type StepInput =
       /** A date or date-time column of the output so far. */
       time: ColumnId;
       interval: ResampleInterval;
+      /**
+       * The time zone whose local days make the periods of a day or longer (SAD decision D-44): a
+       * zone of the registry, another name of one, or a fixed offset such as UTC+05:30. None counts
+       * the days in UTC. Only a date-time column resampled by the day or longer can name one.
+       */
+      zone?: string;
+      /**
+       * The hour of the local day at which each day starts, 0 to 23, such as 6 for a production day
+       * from 06:00; none starts each day at midnight. A day is named by the date it starts on.
+       */
+      dayStart?: number;
       /** Columns whose values tell series apart (such as a well ID); none resamples all rows as one. */
       by: ColumnId[];
       aggregations: { column: ColumnId; method: AggregationMethod }[];
@@ -95,7 +106,7 @@ export const MAX_CALCULATION_OPS = 20;
 /** The most rows of the other output a join reads. */
 export const MAX_JOIN_ROWS = 1_000_000;
 
-/** Periods start in UTC; a week starts on Monday (ISO 8601). */
+/** Periods start at midnight UTC unless a resample names a zone or a day start; a week starts on Monday (ISO 8601). */
 export type ResampleInterval = 'hour' | 'day' | 'week' | 'month' | 'quarter' | 'year';
 
 /** Over the non-null values of a period: first and last by time, ties by row. */

@@ -13,6 +13,7 @@ export {
   findZone,
   fixedOffsetMinutes,
   fixedOffsetName,
+  localDay,
   offsetAt,
   readLocal,
   zoneChange,

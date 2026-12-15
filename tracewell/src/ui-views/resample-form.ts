@@ -1,7 +1,8 @@
 /**
- * The resample dialog's form (FR-PRC-03, SAD decision D-20), turned into the step it records. Pure,
- * so the dialog and the tests share its rules: the methods offered for a column are the ones the
- * engine accepts for it, and the form starts from the output's time and ID columns.
+ * The resample dialog's form (FR-PRC-03, SAD decisions D-20 and D-44), turned into the step it
+ * records. Pure, so the dialog and the tests share its rules: the methods offered for a column are
+ * the ones the engine accepts for it, the form starts from the output's time and ID columns, and
+ * its days start at midnight UTC until another hour or other clocks are chosen.
  */
 import type { AggregationMethod, ColumnId, ColumnSchema, ResampleInterval, StepInput, TableSchema } from '@tw/model';
 import { msg } from '@tw/ui-shell';
@@ -14,6 +15,16 @@ export interface ResampleValue {
 export interface ResampleForm {
   time: ColumnId;
   interval: ResampleInterval;
+  /** The hour of the day at which each day starts, from 0 to 23. */
+  dayStart: number;
+  /** The clocks the days are counted on: UTC's, a zone of the registry's, or a fixed offset's from UTC. */
+  clock: 'utc' | 'zone' | 'fixed';
+  /** The country whose zones are offered, or '' for every zone. */
+  country: string;
+  /** The zone chosen, or '' until one is. */
+  zone: string;
+  /** The fixed offset chosen, such as UTC+05:30. */
+  offset: string;
   by: ColumnId[];
   values: ResampleValue[];
   gaps: 'mark' | 'omit';
@@ -90,19 +101,47 @@ export function initialResample(schema: TableSchema): ResampleForm | null {
   return {
     time: time.id,
     interval: 'month',
+    dayStart: 0,
+    clock: 'utc',
+    country: '',
+    zone: '',
+    offset: 'UTC+00:00',
     by,
     values: measure === undefined ? [] : [valueFor(measure, 'mean')],
     gaps: 'mark',
   };
 }
 
-/** The step the form records; null until it names a value to aggregate. */
-export function resampleStep(f: ResampleForm): StepInput | null {
+/**
+ * Whether the form's days can start at another hour or on other clocks: not when it counts hours,
+ * which are UTC's, nor when its time column holds dates, which have no time of day.
+ */
+export function hasDays(f: Pick<ResampleForm, 'time' | 'interval'>, schema: TableSchema): boolean {
+  return f.interval !== 'hour' && schema.columns.some((c) => c.id === f.time && c.type.value === 'datetime');
+}
+
+/** The hours a day can start at, as the dialog shows them: 00:00 to 23:00. */
+export const DAY_STARTS: readonly [number, string][] = Array.from({ length: 24 }, (_, h) => [
+  h,
+  `${String(h).padStart(2, '0')}:00`,
+]);
+
+/**
+ * The step the form records; null until it names a value to aggregate and, on a zone's clocks, the
+ * zone. The days are recorded only where the form has them, and as the engines' defaults leave
+ * them out: no zone for UTC's clocks, no day start for midnight.
+ */
+export function resampleStep(f: ResampleForm, schema: TableSchema): StepInput | null {
   if (f.values.length === 0) return null;
+  const days = hasDays(f, schema);
+  const zone = !days || f.clock === 'utc' ? null : f.clock === 'fixed' ? f.offset : f.zone;
+  if (zone === '') return null;
   return {
     kind: 'resample',
     time: f.time,
     interval: f.interval,
+    ...(zone === null ? {} : { zone }),
+    ...(days && f.dayStart !== 0 ? { dayStart: f.dayStart } : {}),
     by: f.by.filter((id) => id !== f.time),
     aggregations: f.values.map((v) => ({ column: v.column, method: v.method })),
     gaps: f.gaps,

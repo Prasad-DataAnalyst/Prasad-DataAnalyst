@@ -1,9 +1,16 @@
 /**
  * Time-series resampling (FR-PRC-03, SAD decision D-20): the output becomes one row per period of
- * each series, with the values the step asks for. Periods start in UTC and a week on Monday; empty
- * periods between a series' first and last are listed with no values and marked, or left out, and
- * never filled in. The native engine (resample.rs) follows the same rules in the same order: the
- * same columns, the same values (sums added in row order) and the same messages.
+ * each series, with the values the step asks for. Periods start at midnight UTC and a week on
+ * Monday; empty periods between a series' first and last are listed with no values and marked, or
+ * left out, and never filled in. The native engine (resample.rs) follows the same rules in the same
+ * order: the same columns, the same values (sums added in row order) and the same messages.
+ *
+ * Production days (SAD decision D-44): a resample by the day or longer may count its days in a time
+ * zone and start each at an hour of the local day, such as the 06:00 production day or the gas day.
+ * A day is named by the local date it starts on, and the weeks, months, quarters and years are made
+ * of those days. In a zone of the registry, a time outside the years it holds is refused when the
+ * step is previewed or applied, and is left out, as a row without a time is, if an edit makes one
+ * afterwards.
  */
 import {
   EngineError,
@@ -25,8 +32,11 @@ import {
   tx,
   typeWord,
   type Msg,
+  type RowId,
 } from '@tw/model';
 import { Overlay, RowSet, TableBuilder, View } from '@tw/table';
+import { findZone, localDay, type TimeZone } from '@tw/units';
+import { registryYears, zoneText } from './localtime';
 
 export type ResampleStep = Extract<StepInput, { kind: 'resample' }>;
 
@@ -74,6 +84,28 @@ export function validateResample(s: ResampleStep, schema: TableSchema): void {
     throw invalid(
       tx`${time.name} holds dates without a time of day, which cannot be resampled by the hour.`,
       tx`Choose a day or a longer interval.`,
+    );
+  }
+  if (s.zone !== undefined || s.dayStart !== undefined) {
+    if (s.interval === 'hour') {
+      throw invalid(
+        tx`An hourly resample counts its hours in UTC, so it takes no time zone or day start.`,
+        tx`Leave out the time zone and the day start, or choose a day or a longer interval.`,
+      );
+    }
+    if (time.type.value === 'date') {
+      throw invalid(
+        tx`${time.name} holds dates without a time of day, so its days need no time zone or day start.`,
+        tx`Leave out the time zone and the day start, or choose a date-time column.`,
+      );
+    }
+  }
+  if (s.zone !== undefined) zoneOf(s.zone);
+  const start: unknown = s.dayStart;
+  if (start !== undefined && !(typeof start === 'number' && Number.isInteger(start) && start >= 0 && start <= 23)) {
+    throw invalid(
+      tx`The day start ${JSON.stringify(start)} is not a whole hour from 0 to 23.`,
+      tx`Choose the hour at which each day starts.`,
     );
   }
   if (!Array.isArray(s.by) || s.by.some((b) => typeof b !== 'string')) {
@@ -225,8 +257,35 @@ const METHOD_WORDS: Readonly<Record<AggregationMethod, Msg>> = {
   count: tx`count`,
 };
 
+/** The zone a resample names; throws when there is none by that name. */
+function zoneOf(name: unknown): TimeZone {
+  const zone = typeof name === 'string' ? findZone(name) : null;
+  if (zone === null) {
+    throw invalid(
+      tx`There is no time zone ${String(name)}.`,
+      tx`Choose a listed time zone, or a fixed offset from UTC such as UTC+05:30.`,
+    );
+  }
+  return zone;
+}
+
+/** How a resample counts its days, as its description states them; null for days from midnight UTC. */
+function daysText(s: ResampleStep): Msg | null {
+  if (s.zone === undefined && s.dayStart === undefined) return null;
+  const start = `${pad(s.dayStart ?? 0, 2)}:00`;
+  if (s.zone === undefined) return tx`days start at ${start} UTC`;
+  const zone = findZone(s.zone);
+  return tx`days start at ${start} in ${zone === null ? s.zone : zoneText(zone)}`;
+}
+
 /** A resample in plain language (describeStep). */
 export function describeResample(s: ResampleStep, schema: TableSchema): Msg {
+  const plain = describePeriods(s, schema);
+  const days = daysText(s);
+  return days === null ? plain : tx`${plain}; ${days}`;
+}
+
+function describePeriods(s: ResampleStep, schema: TableSchema): Msg {
   const name = (id: ColumnId) => schema.columns.find((c) => c.id === id)?.name ?? id;
   const values = chainTexts(
     s.aggregations.map((a) => tx`${name(a.column)} (${METHOD_WORDS[a.method]})`),
@@ -306,12 +365,26 @@ function timeMs(v: CellValue): number | null {
   return null;
 }
 
-/** The period an instant falls in, as a whole number of the interval's units. */
-function periodOf(interval: ResampleInterval, ms: number): number {
-  const days = Math.floor(ms / MS_PER_DAY);
+/** How a resample counts its days: in a zone, or in UTC, each from an hour of the local day. */
+interface Days {
+  zone: TimeZone | null;
+  /** Milliseconds after local midnight at which each day starts. */
+  start: number;
+}
+
+function daysOf(s: ResampleStep): Days {
+  return { zone: s.zone === undefined ? null : zoneOf(s.zone), start: (s.dayStart ?? 0) * MS_PER_HOUR };
+}
+
+/**
+ * The period an instant falls in, as a whole number of the interval's units; null when its day is
+ * not known, outside the years the registry holds for the zone.
+ */
+function periodOf(interval: ResampleInterval, ms: number, rule: Days): number | null {
+  if (interval === 'hour') return Math.floor(ms / MS_PER_HOUR);
+  const days = rule.zone === null ? Math.floor((ms - rule.start) / MS_PER_DAY) : localDay(rule.zone, ms, rule.start);
+  if (days === null) return null;
   switch (interval) {
-    case 'hour':
-      return Math.floor(ms / MS_PER_HOUR);
     case 'day':
       return days;
     case 'week':
@@ -418,10 +491,13 @@ function result(t: Tally | undefined, method: AggregationMethod): CellValue {
  * order, empty ones between its first and last marked or left out. Rows with no time are left out.
  */
 export function resampleRows(view: View, s: ResampleStep): CellValue[][] {
+  const rule = daysOf(s);
   const series = new Map<string, { key: CellValue[]; periods: Map<number, { rows: number; tallies: Tally[] }> }>();
   for (const r of view.rows()) {
     const at = timeMs(view.value(r, s.time));
     if (at === null) continue;
+    const p = periodOf(s.interval, at, rule);
+    if (p === null) continue;
     const key = s.by.map((c) => view.value(r, c));
     const k = canonicalJson(key.map(canonicalCell));
     let one = series.get(k);
@@ -429,7 +505,6 @@ export function resampleRows(view: View, s: ResampleStep): CellValue[][] {
       one = { key, periods: new Map() };
       series.set(k, one);
     }
-    const p = periodOf(s.interval, at);
     let period = one.periods.get(p);
     if (period === undefined) {
       period = { rows: 0, tallies: s.aggregations.map(() => ({ n: 0, sum: 0, best: null, bestAt: 0 })) };
@@ -468,6 +543,32 @@ export function resampleRows(view: View, s: ResampleStep): CellValue[][] {
     }
   }
   return rows;
+}
+
+/**
+ * Refuses a resample whose days are counted in a zone of the registry when the output before it
+ * has times outside the years the registry holds for that zone (SAD decision D-44).
+ */
+export function requireResampleTimes(view: View, s: ResampleStep): void {
+  if (s.zone === undefined || s.interval === 'hour') return;
+  const rule = daysOf(s);
+  if (rule.zone === null || rule.zone.fixed) return;
+  let outside = 0;
+  let first: { row: RowId; at: number } | null = null;
+  for (const r of view.rows()) {
+    const at = timeMs(view.value(r, s.time));
+    if (at === null || periodOf(s.interval, at, rule) !== null) continue;
+    outside++;
+    first ??= { row: r, at };
+  }
+  if (first === null) return;
+  const name = findColumn(view.schema, s.time).name;
+  const [from, to] = registryYears();
+  const instant = `${isoFromMs(first.at).slice(0, 19).replace('T', ' ')} UTC`;
+  throw invalid(
+    tx`${name} holds times outside the years the time-zone registry holds for ${zoneText(rule.zone)}, ${from} to ${to} in UTC: ${String(outside)} in all, the first ${instant} on row ${String(first.row + 1)}.`,
+    tx`Choose a fixed offset such as UTC+01:00, which holds for any year, or exclude those rows.`,
+  );
 }
 
 /** A resample is the last step: no step comes after it. */

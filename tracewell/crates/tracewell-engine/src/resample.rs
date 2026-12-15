@@ -1,8 +1,15 @@
 //! Time-series resampling (FR-PRC-03, SAD decision D-20), as the TypeScript src/steps/resample.ts:
 //! the output becomes one row per period of each series, with the values the step asks for.
-//! Periods start in UTC and a week on Monday; empty periods between a series' first and last are
-//! listed with no values and marked, or left out, and never filled in. The checks run in the same
-//! order with the same messages, and the values are the same: sums are added in row order.
+//! Periods start at midnight UTC and a week on Monday; empty periods between a series' first and
+//! last are listed with no values and marked, or left out, and never filled in. The checks run in
+//! the same order with the same messages, and the values are the same: sums are added in row order.
+//!
+//! Production days (SAD decision D-44): a resample by the day or longer may count its days in a
+//! time zone and start each at an hour of the local day, such as the 06:00 production day or the
+//! gas day. A day is named by the local date it starts on, and the weeks, months, quarters and years
+//! are made of those days. In a zone of the registry, a time outside the years it holds is refused
+//! when the step is previewed or applied, and is left out, as a row without a time is, if an edit
+//! makes one afterwards.
 
 use crate::canonical::{canonical_cell, canonical_json, canonical_number, stringify};
 use crate::checks::type_text;
@@ -11,6 +18,7 @@ use crate::parse::Kind;
 use crate::steps::{StageColumn, user_detection_of};
 use crate::time::{MS_PER_DAY, civil_from_days, date_text, iso_from_millis};
 use crate::tx;
+use crate::zones::{TimeZone, find_zone};
 use serde_json::{Map, Value, json};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -117,6 +125,42 @@ pub fn validate(s: &Value, cols: &[StageColumn]) -> Result<()> {
                 time.name()
             ),
             tx!("Choose a day or a longer interval."),
+        ));
+    }
+    let (zone, start) = (s.get("zone"), s.get("dayStart"));
+    if zone.is_some() || start.is_some() {
+        if interval == "hour" {
+            return Err(invalid(
+                tx!(
+                    "An hourly resample counts its hours in UTC, so it takes no time zone or day start."
+                ),
+                tx!(
+                    "Leave out the time zone and the day start, or choose a day or a longer interval."
+                ),
+            ));
+        }
+        if time.typ() == "date" {
+            return Err(invalid(
+                tx!(
+                    "{} holds dates without a time of day, so its days need no time zone or day start.",
+                    time.name()
+                ),
+                tx!("Leave out the time zone and the day start, or choose a date-time column."),
+            ));
+        }
+    }
+    if zone.is_some() {
+        zone_of(zone)?;
+    }
+    if let Some(h) = start
+        && day_start(h).is_none()
+    {
+        return Err(invalid(
+            tx!(
+                "The day start {} is not a whole hour from 0 to 23.",
+                js_json(Some(h))
+            ),
+            tx!("Choose the hour at which each day starts."),
         ));
     }
     let by = match s.get("by").and_then(Value::as_array) {
@@ -417,8 +461,57 @@ fn method_word(method: &str) -> Text {
     }
 }
 
+/// A zone a resample names (zoneOf): the name it was given, the registry's zone it leads to, and
+/// the zone; refused when there is none by that name.
+fn zone_of(given: Option<&Value>) -> Result<(String, String, TimeZone)> {
+    given
+        .and_then(Value::as_str)
+        .and_then(|name| find_zone(name).map(|(id, zone)| (name.to_string(), id, zone)))
+        .ok_or_else(|| {
+            invalid(
+                tx!("There is no time zone {}.", js_text(given)),
+                tx!("Choose a listed time zone, or a fixed offset from UTC such as UTC+05:30."),
+            )
+        })
+}
+
+/// A day start: a whole hour from 0 to 23, or None.
+fn day_start(v: &Value) -> Option<i64> {
+    v.as_f64()
+        .filter(|h| h.fract() == 0.0 && (0.0..=23.0).contains(h))
+        .map(|h| h as i64)
+}
+
+/// How a resample counts its days, as its description states them; None for days from midnight
+/// UTC.
+fn days_text(s: &Value) -> Option<Text> {
+    let (zone, start) = (s.get("zone"), s.get("dayStart"));
+    if zone.is_none() && start.is_none() {
+        return None;
+    }
+    let start = format!("{:02}:00", start.and_then(day_start).unwrap_or(0));
+    Some(match zone {
+        None => tx!("days start at {} UTC", start),
+        Some(given) => {
+            let name = match zone_of(Some(given)) {
+                Ok((name, id, _)) => crate::localtime::zone_name(&name, &id),
+                Err(_) => js_text(Some(given)),
+            };
+            tx!("days start at {} in {}", start, name)
+        }
+    })
+}
+
 /// A resample in plain language (describeResample), written with `tx!`.
 pub fn describe(s: &Value, cols: &[StageColumn]) -> Text {
+    let plain = describe_periods(s, cols);
+    match days_text(s) {
+        Some(days) => tx!("{}; {}", plain, days),
+        None => plain,
+    }
+}
+
+fn describe_periods(s: &Value, cols: &[StageColumn]) -> Text {
     let name = |v: &Value| {
         let id = v.as_str().unwrap_or_default();
         cols.iter()
@@ -486,11 +579,25 @@ pub fn require_nothing_after(steps: &[Value]) -> Result<()> {
     }
 }
 
-/// The period an instant falls in, as a whole number of the interval's units.
-fn period_of(interval: &str, ms: i64) -> i64 {
-    let days = ms.div_euclid(MS_PER_DAY);
-    match interval {
-        "hour" => ms.div_euclid(MS_PER_HOUR),
+/// How a resample counts its days: in a zone, or in UTC, each from an hour of the local day.
+#[derive(Clone, Copy)]
+struct Days {
+    zone: Option<TimeZone>,
+    /// Milliseconds after local midnight at which each day starts.
+    start: i64,
+}
+
+/// The period an instant falls in, as a whole number of the interval's units; None when its day
+/// is not known, outside the years the registry holds for the zone.
+fn period_of(interval: &str, ms: i64, rule: Days) -> Option<i64> {
+    if interval == "hour" {
+        return Some(ms.div_euclid(MS_PER_HOUR));
+    }
+    let days = match rule.zone {
+        None => (ms - rule.start).div_euclid(MS_PER_DAY),
+        Some(zone) => zone.local_day(ms, rule.start)?,
+    };
+    Some(match interval {
         "day" => days,
         // 1970-01-01 was a Thursday: day -3 is the Monday that starts week 0.
         "week" => (days + 3).div_euclid(7),
@@ -503,7 +610,7 @@ fn period_of(interval: &str, ms: i64) -> i64 {
             (y - 1970) * 4 + (m - 1) / 3
         }
         _ => civil_from_days(days).0 - 1970,
-    }
+    })
 }
 
 /// The cell a period starts at: a date-time for an hour, a date for longer periods.
@@ -627,11 +734,24 @@ pub struct Resampler {
     mark: bool,
     series: Vec<Series>,
     index: HashMap<String, usize>,
+    days: Days,
+    /// The time column's name and the zone's, for the refusal of times outside the registry.
+    time: String,
+    zone: String,
+    /// The rows whose day the zone cannot place, and the first of them: its row and its time.
+    outside: u64,
+    first_outside: Option<(i64, i64)>,
 }
 
 impl Resampler {
-    pub fn new(s: &Value) -> Resampler {
-        Resampler {
+    /// A resampler for the step `s`, whose time column is named `time`.
+    pub fn new(s: &Value, time: &str) -> Result<Resampler> {
+        let zone = match s.get("zone") {
+            Some(given) => Some(zone_of(Some(given))?),
+            None => None,
+        };
+        let start = s.get("dayStart").and_then(day_start).unwrap_or(0) * MS_PER_HOUR;
+        Ok(Resampler {
             interval: s["interval"].as_str().unwrap_or_default().to_string(),
             methods: list(s, "aggregations")
                 .iter()
@@ -640,13 +760,28 @@ impl Resampler {
             mark: s["gaps"] == "mark",
             series: Vec::new(),
             index: HashMap::new(),
-        }
+            days: Days {
+                zone: zone.as_ref().map(|(_, _, z)| *z),
+                start,
+            },
+            time: time.to_string(),
+            zone: zone.map_or_else(String::new, |(name, id, _)| {
+                crate::localtime::zone_name(&name, &id)
+            }),
+            outside: 0,
+            first_outside: None,
+        })
     }
 
-    /// One row: its time in milliseconds since the epoch, its series key and the values it
-    /// aggregates, in the step's order.
-    pub fn push(&mut self, at: Option<i64>, key: Vec<Value>, values: &[Value]) {
+    /// One row: its time in milliseconds since the epoch, its row, its series key and the values
+    /// it aggregates, in the step's order.
+    pub fn push(&mut self, at: Option<i64>, row: i64, key: Vec<Value>, values: &[Value]) {
         let Some(at) = at else {
+            return;
+        };
+        let Some(p) = period_of(&self.interval, at, self.days) else {
+            self.outside += 1;
+            self.first_outside.get_or_insert((row, at));
             return;
         };
         let k = canonical_json(&Value::Array(
@@ -672,17 +807,38 @@ impl Resampler {
             best_at: 0,
         };
         let count = self.methods.len();
-        let period = self.series[i]
-            .periods
-            .entry(period_of(&self.interval, at))
-            .or_insert_with(|| Period {
-                rows: 0,
-                tallies: vec![fresh; count],
-            });
+        let period = self.series[i].periods.entry(p).or_insert_with(|| Period {
+            rows: 0,
+            tallies: vec![fresh; count],
+        });
         period.rows += 1;
         for ((t, m), v) in period.tallies.iter_mut().zip(&self.methods).zip(values) {
             tally(t, m, v, at);
         }
+    }
+
+    /// Refuses a resample whose days are counted in a zone of the registry when a time is outside
+    /// the years the registry holds for that zone (requireResampleTimes).
+    pub fn require_times(&self) -> Result<()> {
+        let Some((row, at)) = self.first_outside else {
+            return Ok(());
+        };
+        let (first, last) = crate::localtime::registry_years();
+        Err(invalid(
+            tx!(
+                "{} holds times outside the years the time-zone registry holds for {}, {} to {} in UTC: {} in all, the first {} on row {}.",
+                self.time,
+                self.zone,
+                first,
+                last,
+                self.outside.to_string(),
+                format!("{} UTC", iso_from_millis(at)[..19].replace('T', " ")),
+                (row + 1).to_string()
+            ),
+            tx!(
+                "Choose a fixed offset such as UTC+01:00, which holds for any year, or exclude those rows."
+            ),
+        ))
     }
 
     /// The rows the resample makes, counting each marked empty period.
@@ -750,18 +906,29 @@ impl Resampler {
 mod tests {
     use super::*;
 
+    /// Days from midnight UTC.
+    const UTC: Days = Days {
+        zone: None,
+        start: 0,
+    };
+
+    /// The period of an instant, which is always known in UTC.
+    fn utc_period(interval: &str, ms: i64) -> i64 {
+        period_of(interval, ms, UTC).expect("a period in UTC")
+    }
+
     #[test]
     fn periods_start_in_utc_and_weeks_on_monday() {
         // 2025-12-03 was a Wednesday; its week starts on Monday 2025-12-01.
         let wednesday = crate::time::days_from_civil(2025, 12, 3) * MS_PER_DAY + 5 * MS_PER_HOUR;
-        let week = period_of("week", wednesday);
+        let week = utc_period("week", wednesday);
         assert_eq!(period_start("week", week), json!({ "date": "2025-12-01" }));
-        let quarter = period_of("quarter", wednesday);
+        let quarter = utc_period("quarter", wednesday);
         assert_eq!(
             period_start("quarter", quarter),
             json!({ "date": "2025-10-01" })
         );
-        let hour = period_of("hour", wednesday);
+        let hour = utc_period("hour", wednesday);
         assert_eq!(
             period_start("hour", hour),
             json!({ "datetime": "2025-12-03T05:00:00.000Z" })
@@ -769,11 +936,11 @@ mod tests {
         // Before the epoch too.
         let old = crate::time::days_from_civil(1969, 12, 31) * MS_PER_DAY;
         assert_eq!(
-            period_start("month", period_of("month", old)),
+            period_start("month", utc_period("month", old)),
             json!({ "date": "1969-12-01" })
         );
         assert_eq!(
-            period_start("week", period_of("week", old)),
+            period_start("week", utc_period("week", old)),
             json!({ "date": "1969-12-29" })
         );
     }
@@ -788,16 +955,17 @@ mod tests {
             ] })
         };
         let feed = |r: &mut Resampler| {
-            r.push(Some(0), vec![], &[json!(1.5), json!(1.5), json!(1.5)]);
-            r.push(Some(10), vec![], &[json!(2.0), json!(2.0), json!(2.0)]);
+            r.push(Some(0), 0, vec![], &[json!(1.5), json!(1.5), json!(1.5)]);
+            r.push(Some(10), 1, vec![], &[json!(2.0), json!(2.0), json!(2.0)]);
             r.push(
                 Some(2 * MS_PER_DAY),
+                2,
                 vec![],
                 &[Value::Null, Value::Null, Value::Null],
             );
-            r.push(None, vec![], &[json!(9.0), json!(9.0), json!(9.0)]);
+            r.push(None, 3, vec![], &[json!(9.0), json!(9.0), json!(9.0)]);
         };
-        let mut marked = Resampler::new(&step("mark"));
+        let mut marked = Resampler::new(&step("mark"), "Time").expect("a resampler");
         feed(&mut marked);
         assert_eq!(marked.total(), 3);
         assert_eq!(
@@ -829,8 +997,125 @@ mod tests {
                 ],
             ]
         );
-        let mut omitted = Resampler::new(&step("omit"));
+        let mut omitted = Resampler::new(&step("omit"), "Time").expect("a resampler");
         feed(&mut omitted);
         assert_eq!(omitted.total(), 2);
+    }
+
+    #[test]
+    fn production_days_start_at_an_hour_of_the_local_day_and_make_the_longer_periods() {
+        let zone = |name: &str| find_zone(name).expect("a zone").1;
+        let london = Days {
+            zone: Some(zone("Europe/London")),
+            start: 6 * MS_PER_HOUR,
+        };
+        let at = |iso: &str| crate::time::millis_from_iso(iso).expect("an instant");
+        let day =
+            |ms: i64, rule: Days| period_start("day", period_of("day", ms, rule).expect("a day"));
+        // 06:00 is 05:00Z in summer; the day from 24 October 2026, when the clocks went back, ends
+        // at 06:00Z the next morning.
+        assert_eq!(
+            day(at("2026-10-24T04:59:59.999Z"), london),
+            json!({ "date": "2026-10-23" })
+        );
+        assert_eq!(
+            day(at("2026-10-24T05:00:00.000Z"), london),
+            json!({ "date": "2026-10-24" })
+        );
+        assert_eq!(
+            day(at("2026-10-25T05:59:59.999Z"), london),
+            json!({ "date": "2026-10-24" })
+        );
+        assert_eq!(
+            day(at("2026-10-25T06:00:00.000Z"), london),
+            json!({ "date": "2026-10-25" })
+        );
+        // A month of production days: 05:30 on 1 November is still the day of 31 October.
+        let early = at("2026-11-01T05:30:00.000Z");
+        let month =
+            |rule: Days| period_start("month", period_of("month", early, rule).expect("a month"));
+        assert_eq!(month(london), json!({ "date": "2026-10-01" }));
+        assert_eq!(month(UTC), json!({ "date": "2026-11-01" }));
+        // A day start in UTC, and a fixed offset, for any year.
+        let six = Days {
+            zone: None,
+            start: 6 * MS_PER_HOUR,
+        };
+        assert_eq!(
+            day(at("1900-01-01T05:59:59.999Z"), six),
+            json!({ "date": "1899-12-31" })
+        );
+        let minus = Days {
+            zone: Some(zone("UTC-03:30")),
+            start: 6 * MS_PER_HOUR,
+        };
+        assert_eq!(
+            day(at("1900-01-01T09:30:00.000Z"), minus),
+            json!({ "date": "1900-01-01" })
+        );
+        // Troll's clocks went back two hours at 01:00Z, from 03:00 to 01:00: a day from 02:00 began
+        // at 00:00Z, so 01:30 on the second pass is in it.
+        let troll = Days {
+            zone: Some(zone("Antarctica/Troll")),
+            start: 2 * MS_PER_HOUR,
+        };
+        assert_eq!(
+            day(at("2026-10-25T01:30:00.000Z"), troll),
+            json!({ "date": "2026-10-25" })
+        );
+        // Outside the registry's years, a zone's day is not known; an hour is always in UTC.
+        assert_eq!(
+            period_of("day", at("1969-12-31T23:00:00.000Z"), london),
+            None
+        );
+        assert_eq!(
+            period_of("hour", at("1969-12-31T23:00:00.000Z"), london),
+            Some(-1)
+        );
+    }
+
+    #[test]
+    fn times_outside_the_registry_are_left_out_and_refused_when_asked() {
+        let step = json!({ "interval": "day", "zone": "Europe/Jersey", "dayStart": 6, "by": [], "gaps": "mark",
+            "aggregations": [{ "column": "c1", "method": "sum" }] });
+        let mut r = Resampler::new(&step, "Time").expect("a resampler");
+        let at = |iso: &str| crate::time::millis_from_iso(iso).expect("an instant");
+        r.push(
+            Some(at("2026-10-24T05:00:00.000Z")),
+            0,
+            vec![],
+            &[json!(1.0)],
+        );
+        r.push(
+            Some(at("1969-12-31T23:00:00.000Z")),
+            4,
+            vec![],
+            &[json!(2.0)],
+        );
+        r.push(
+            Some(at("1969-12-31T22:00:00.000Z")),
+            7,
+            vec![],
+            &[json!(4.0)],
+        );
+        let e = r.require_times().expect_err("a refusal");
+        assert_eq!(
+            e.message,
+            "Time holds times outside the years the time-zone registry holds for Europe/Jersey (Europe/London), 1970 to 2037 in UTC: 2 in all, the first 1969-12-31 23:00:00 UTC on row 5."
+        );
+        assert_eq!(
+            r.rows().expect("rows"),
+            vec![vec![
+                json!({ "date": "2026-10-24" }),
+                json!(1.0),
+                json!(1),
+                json!(false)
+            ]]
+        );
+        let unknown = json!({ "interval": "day", "zone": "Europe/Londres", "by": [], "gaps": "mark", "aggregations": [] });
+        assert_eq!(
+            Resampler::new(&unknown, "Time").err().map(|e| e.message),
+            Some("There is no time zone Europe/Londres.".to_string())
+        );
     }
 }

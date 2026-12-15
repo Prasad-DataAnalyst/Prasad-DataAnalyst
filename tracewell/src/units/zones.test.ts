@@ -6,6 +6,7 @@ import {
   findZone,
   fixedOffsetMinutes,
   fixedOffsetName,
+  localDay,
   offsetAt,
   readLocal,
   zoneChange,
@@ -267,5 +268,98 @@ describe('the changes of a zone', () => {
   it('refuses a change the zone has not', () => {
     expect(() => zoneChange(zone('Asia/Kolkata'), 0)).toThrow(EngineError);
     expect(() => zoneChange(zone('Europe/London'), -1)).toThrow(EngineError);
+  });
+});
+
+describe('the local day an instant falls in', () => {
+  const DAY = 24 * HOUR;
+  /** A date as days since 1970-01-01. */
+  const day = (date: string) => Date.parse(`${date}T00:00:00Z`) / DAY;
+  const at = (iso: string) => Date.parse(iso);
+
+  it('starts each day at an hour of the local day, and names it by the date it starts on', () => {
+    const london = zone('Europe/London');
+    // A production day from 06:00: 05:00Z in summer, 06:00Z in winter.
+    expect(localDay(london, at('2026-07-01T04:59:59.999Z'), 6 * HOUR)).toBe(day('2026-06-30'));
+    expect(localDay(london, at('2026-07-01T05:00:00Z'), 6 * HOUR)).toBe(day('2026-07-01'));
+    expect(localDay(london, at('2026-12-01T05:59:59.999Z'), 6 * HOUR)).toBe(day('2026-11-30'));
+    expect(localDay(london, at('2026-12-01T06:00:00Z'), 6 * HOUR)).toBe(day('2026-12-01'));
+    // From midnight, the local date: 23:30Z on 1 July is 00:30 on 2 July in London.
+    expect(localDay(london, at('2026-07-01T23:30:00Z'), 0)).toBe(day('2026-07-02'));
+    // The day after the clocks went back has 25 hours: 05:00Z on 24 October to 06:00Z on the 25th.
+    expect(localDay(london, at('2026-10-25T05:59:59.999Z'), 6 * HOUR)).toBe(day('2026-10-24'));
+    expect(localDay(london, at('2026-10-25T06:00:00Z'), 6 * HOUR)).toBe(day('2026-10-25'));
+  });
+
+  it('starts a day the clocks jumped over at the jump, and one they went back over at the earlier time', () => {
+    const london = zone('Europe/London');
+    // 29 March 2026: at 01:00Z the clocks jumped from 01:00 GMT to 02:00 BST, over 01:30.
+    const jump = at('2026-03-29T01:00:00Z');
+    expect(localDay(london, jump - 1, 1.5 * HOUR)).toBe(day('2026-03-28'));
+    expect(localDay(london, jump, 1.5 * HOUR)).toBe(day('2026-03-29'));
+    // 25 October 2026: at 01:00Z they went back from 02:00 BST to 01:00 GMT, so a day from 01:00
+    // starts at 01:00 BST (00:00Z) and runs on through 01:00 GMT.
+    expect(localDay(london, at('2026-10-24T23:59:59.999Z'), HOUR)).toBe(day('2026-10-24'));
+    expect(localDay(london, at('2026-10-25T00:00:00Z'), HOUR)).toBe(day('2026-10-25'));
+    expect(localDay(london, at('2026-10-25T01:30:00Z'), HOUR)).toBe(day('2026-10-25'));
+    // Troll's clocks went back two hours at 01:00Z, from 03:00 to 01:00: a day from 02:00 began
+    // at 00:00Z, so 01:30 on the second pass is in it although 01:30 is before 02:00.
+    const troll = zone('Antarctica/Troll');
+    expect(localDay(troll, at('2026-10-24T23:59:59.999Z'), 2 * HOUR)).toBe(day('2026-10-24'));
+    expect(localDay(troll, at('2026-10-25T00:00:00Z'), 2 * HOUR)).toBe(day('2026-10-25'));
+    expect(localDay(troll, at('2026-10-25T01:30:00Z'), 2 * HOUR)).toBe(day('2026-10-25'));
+    expect(localDay(troll, at('2026-10-25T02:00:00Z'), 2 * HOUR)).toBe(day('2026-10-25'));
+  });
+
+  it('counts days at a fixed offset for any year, and in a zone only within the registry', () => {
+    const minus = zone('UTC-03:30');
+    expect(localDay(minus, at('1900-01-01T09:29:59.999Z'), 6 * HOUR)).toBe(day('1899-12-31'));
+    expect(localDay(minus, at('1900-01-01T09:30:00Z'), 6 * HOUR)).toBe(day('1900-01-01'));
+    const london = zone('Europe/London');
+    const { from, to } = zoneRegistryRange();
+    expect(localDay(london, from - 1, 0)).toBeNull();
+    expect(localDay(london, from, 0)).toBe(0);
+    expect(localDay(london, to - 1, 6 * HOUR)).toBe(day('2037-12-31'));
+    expect(localDay(london, to, 0)).toBeNull();
+  });
+
+  it('agrees with the first instant each day starts at, around every change of every zone from 2020 to 2030', () => {
+    /** The first instant whose local time is `d` at `start`: the jump, or the earlier of two. */
+    const startOf = (z: TimeZone, d: number, start: number): number | null => {
+      const r = readLocal(z, d * DAY + start);
+      switch (r.kind) {
+        case 'unique':
+          return r.utc;
+        case 'repeated':
+          return r.earlier;
+        case 'skipped':
+          return zoneChange(z, r.change).at;
+        case 'outside':
+          return null;
+      }
+    };
+    const wrong: string[] = [];
+    let checked = 0;
+    for (const info of zoneRegistry().zones) {
+      const z = zone(info.id);
+      for (const c of zoneChanges(z, Date.UTC(2020, 0, 1), Date.UTC(2031, 0, 1))) {
+        for (const dt of [-3 * HOUR, -HOUR, -1, 0, 1, HOUR / 2, HOUR, 2 * HOUR, 3 * HOUR]) {
+          const t = c.at + dt;
+          for (const h of [0, 1, 2, 3, 4, 5, 6, 9, 12, 23]) {
+            const d = localDay(z, t, h * HOUR);
+            const begins = d === null ? null : startOf(z, d, h * HOUR);
+            const next = d === null ? null : startOf(z, d + 1, h * HOUR);
+            if (d === null || begins === null || next === null) {
+              wrong.push(`${info.id} ${new Date(t).toISOString()} from ${h}:00: no day`);
+            } else if (!(begins <= t && t < next)) {
+              wrong.push(`${info.id} ${new Date(t).toISOString()} from ${h}:00: day ${d}`);
+            }
+            checked++;
+          }
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+    expect(checked).toBeGreaterThan(50_000);
   });
 });

@@ -62,6 +62,7 @@ interface Loaded {
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
+const DAY = 24 * 60 * MINUTE;
 const FIXED = /^UTC([+-])(\d{2}):(\d{2})$/;
 /** The fixed offsets a zone name may give: UTC−12:00 to UTC+14:00 in quarter hours, as clocks have kept. */
 const FIXED_MIN = -12 * 60;
@@ -244,6 +245,32 @@ export function offsetAt(zone: TimeZone, utc: number): number | null {
   const { from, to } = registry();
   if (utc < from || utc >= to) return null;
   return s.offsets[lastAtOrBefore(s.starts, utc)] as number;
+}
+
+/**
+ * The local day the instant `utc` falls in when each of `zone`'s days starts `start` milliseconds
+ * after its local midnight (SAD decision D-44): the days since 1970-01-01 of the local date the day
+ * starts on, or null outside the registry's years. A day starts at the first instant whose local
+ * time is its date at `start`: where the clocks jumped forward over that time, at the jump; where
+ * they went back over it, at the earlier of the two.
+ */
+export function localDay(zone: TimeZone, utc: number, start: number): number | null {
+  const { segments: s, offset: fixed } = readingOf(zone);
+  if (s === null) return Math.floor((utc + fixed - start) / DAY);
+  const { from, to } = registry();
+  if (utc < from || utc >= to) return null;
+  const i = lastAtOrBefore(s.starts, utc);
+  const offset = s.offsets[i] as number;
+  const wall = utc + offset;
+  const day = Math.floor((wall - start) / DAY);
+  if (i > 0) {
+    // After the clocks went back, the local times up to the one they went back from come again: a
+    // day whose start was among them began before they went back, on the clocks' first pass.
+    const before = s.offsets[i - 1] as number;
+    const backFrom = (s.starts[i] as number) + before;
+    if (offset < before && wall < backFrom && (day + 1) * DAY + start < backFrom) return day + 1;
+  }
+  return day;
 }
 
 /** The changes of `zone`'s clocks at instants from `from` to `to` inclusive, in order; none for a fixed offset. */

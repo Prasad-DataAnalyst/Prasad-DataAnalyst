@@ -101,8 +101,10 @@ import {
 } from './local-time-form';
 import { MethodsDialog } from './MethodsDialog';
 import {
+  DAY_STARTS,
   INTERVAL_LABELS,
   METHOD_LABELS,
+  hasDays,
   initialResample,
   methodsFor,
   resampleStep,
@@ -1281,7 +1283,9 @@ export function ResampleDialog(p: { engine: EngineClient; datasetId: DatasetId; 
   const s = schema.data;
   const [form, setForm] = useState<ResampleForm | null>(null);
   const current = form ?? (s === null ? null : initialResample(s));
-  const step = current === null ? null : resampleStep(current);
+  const days = current !== null && s !== null && hasDays(current, s);
+  const list = useEngineQuery<TimeZoneList>(engine, days ? 'time-zones' : null, () => engine.listTimeZones(), []).data;
+  const step = current === null || s === null ? null : resampleStep(current, s);
   const preview = useStepPreview(engine, datasetId, step);
   const reason = useReasonPrompt();
   const columns = s?.columns ?? [];
@@ -1325,7 +1329,7 @@ export function ResampleDialog(p: { engine: EngineClient; datasetId: DatasetId; 
     >
       <p className="tw-hint">
         {t(
-          'The output becomes one row per period of each series. Periods start at midnight UTC and weeks on Monday. Empty periods are never filled in. A resample is the last step: remove it to add another.',
+          "The output becomes one row per period of each series. Hours are UTC's; days start at midnight UTC unless another hour or a time zone's clocks are chosen, and weeks start on Monday. Empty periods are never filled in. A resample is the last step: remove it to add another.",
         )}
       </p>
       {s !== null && current === null && (
@@ -1362,7 +1366,62 @@ export function ResampleDialog(p: { engine: EngineClient; datasetId: DatasetId; 
                 ))}
               </select>
             </label>
+            {days && (
+              <label className="tw-field">
+                <span>{t('Each day starts at')}</span>
+                <select
+                  data-testid={TID.resampleDayStart}
+                  value={current.dayStart}
+                  onChange={(e) => update({ dayStart: Number(e.target.value) })}
+                >
+                  {DAY_STARTS.map(([hour, text]) => (
+                    <option key={hour} value={hour}>
+                      {text}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
           </div>
+          {days && (
+            <fieldset className="tw-section">
+              <legend>{t('The clocks the days are counted on')}</legend>
+              <div className="tw-choice-row">
+                {(
+                  [
+                    ['utc', msg('UTC')],
+                    ['zone', msg('A time zone, with its daylight saving time')],
+                    ['fixed', msg('A fixed offset from UTC, all year')],
+                  ] as const
+                ).map(([clock, text]) => (
+                  <label key={clock}>
+                    <input
+                      type="radio"
+                      name="tw-resample-clock"
+                      data-testid={TID.resampleClock(clock)}
+                      checked={current.clock === clock}
+                      onChange={() => update({ clock })}
+                    />{' '}
+                    {t(text)}
+                  </label>
+                ))}
+              </div>
+              {current.clock !== 'utc' && (
+                <ClockFields<ResampleForm>
+                  mode={current.clock}
+                  form={current}
+                  list={list}
+                  ids={{ country: TID.resampleCountry, zone: TID.resampleZone, offset: TID.resampleOffset }}
+                  onChange={setForm}
+                />
+              )}
+              <p className="tw-hint">
+                {t(
+                  'A day is named by the date it starts on and lasts until the next one starts, so a day in which the clocks change has 23 or 25 hours. Where the clocks jump over the hour a day starts at, it starts at the jump; where they go back over it, at the first of the two.',
+                )}
+              </p>
+            </fieldset>
+          )}
           <fieldset className="tw-section">
             <legend>{t('One series per')}</legend>
             {columns
@@ -1462,7 +1521,13 @@ export function ResampleDialog(p: { engine: EngineClient; datasetId: DatasetId; 
         </>
       )}
       <div data-testid={TID.resamplePreview} aria-live="polite" className="tw-preview-box">
-        {current !== null && step === null && <p className="tw-fail">{t('Add a value to aggregate.')}</p>}
+        {current !== null && step === null && (
+          <p className="tw-fail">
+            {current.values.length === 0
+              ? t('Add a value to aggregate.')
+              : t('Choose the time zone whose clocks the days are counted on.')}
+          </p>
+        )}
         {preview !== null && !preview.ok && <ErrorNote error={preview.error} />}
         {preview?.ok === true && (
           <p>
@@ -1483,6 +1548,90 @@ export function ResampleDialog(p: { engine: EngineClient; datasetId: DatasetId; 
 
 // ---------------------------------------------------------------------------------------------
 // Local time
+
+/**
+ * The clocks a dialog reads times on or counts days on (SAD decisions D-43 and D-44): a zone of the
+ * registry listTimeZones gives, found by country, or a fixed offset from UTC, with what each holds.
+ */
+function ClockFields<F extends { country: string; zone: string; offset: string }>(p: {
+  mode: 'zone' | 'fixed';
+  form: F;
+  list: TimeZoneList | null;
+  ids: { country: string; zone: string; offset: string };
+  onChange(form: F): void;
+}): React.JSX.Element {
+  const t = useT();
+  const { form, list } = p;
+  return (
+    <>
+      {p.mode === 'zone' ? (
+        <div className="tw-form-grid">
+          <label className="tw-field">
+            <span>{t('Country')}</span>
+            <select
+              data-testid={p.ids.country}
+              value={form.country}
+              onChange={(e) => list !== null && p.onChange(withCountry(form, list, e.target.value))}
+            >
+              <option value="">{t('Every country')}</option>
+              {(list === null ? [] : zoneCountries(list)).map(([code, name]) => (
+                <option key={code} value={code}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="tw-field tw-field-wide">
+            <span>{t('Time zone')}</span>
+            <select
+              data-testid={p.ids.zone}
+              value={form.zone}
+              onChange={(e) => p.onChange({ ...form, zone: e.target.value })}
+            >
+              <option value="" disabled>
+                {t('Choose a time zone')}
+              </option>
+              {(list === null ? [] : zonesOf(list, form.country)).map((z) => (
+                <option key={z.id} value={z.id}>
+                  {z.comment === '' ? z.id : `${z.id} — ${z.comment}`} ({offsetsText(z)})
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      ) : (
+        <div className="tw-form-grid">
+          <label className="tw-field">
+            <span>{t('Offset from UTC')}</span>
+            <select
+              data-testid={p.ids.offset}
+              value={form.offset}
+              onChange={(e) => p.onChange({ ...form, offset: e.target.value })}
+            >
+              {FIXED_OFFSETS.map((o) => (
+                <option key={o} value={o}>
+                  {o}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
+      {p.mode === 'fixed' ? (
+        <p className="tw-hint">{t('A fixed offset holds for any year, and its clocks never change.')}</p>
+      ) : (
+        list !== null && (
+          <p className="tw-hint">
+            {t(
+              'Time zones of the IANA Time Zone Database, release {version}, each with the offsets its present rules keep. It holds their clocks from {from} to {to}; times outside those years are refused.',
+              { version: list.version, from: list.from.slice(0, 4), to: String(Number(list.to.slice(0, 4)) - 1) },
+            )}
+          </p>
+        )
+      )}
+    </>
+  );
+}
 
 /**
  * Reads a column of times kept without their offset from UTC as the local times of a time zone
@@ -1588,73 +1737,13 @@ export function LocalTimeDialog(p: { engine: EngineClient; datasetId: DatasetId;
                 </label>
               ))}
             </div>
-            {current.mode === 'zone' ? (
-              <div className="tw-form-grid">
-                <label className="tw-field">
-                  <span>{t('Country')}</span>
-                  <select
-                    data-testid={TID.localTimeCountry}
-                    value={current.country}
-                    onChange={(e) => list !== null && setForm(withCountry(current, list, e.target.value))}
-                  >
-                    <option value="">{t('Every country')}</option>
-                    {(list === null ? [] : zoneCountries(list)).map(([code, name]) => (
-                      <option key={code} value={code}>
-                        {name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="tw-field tw-field-wide">
-                  <span>{t('Time zone')}</span>
-                  <select
-                    data-testid={TID.localTimeZone}
-                    value={current.zone}
-                    onChange={(e) => update({ zone: e.target.value })}
-                  >
-                    <option value="" disabled>
-                      {t('Choose a time zone')}
-                    </option>
-                    {(list === null ? [] : zonesOf(list, current.country)).map((z) => (
-                      <option key={z.id} value={z.id}>
-                        {z.comment === '' ? z.id : `${z.id} — ${z.comment}`} ({offsetsText(z)})
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-            ) : (
-              <div className="tw-form-grid">
-                <label className="tw-field">
-                  <span>{t('Offset from UTC')}</span>
-                  <select
-                    data-testid={TID.localTimeOffset}
-                    value={current.offset}
-                    onChange={(e) => update({ offset: e.target.value })}
-                  >
-                    {FIXED_OFFSETS.map((o) => (
-                      <option key={o} value={o}>
-                        {o}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-            )}
-            {list !== null && (
-              <p className="tw-hint">
-                {current.mode === 'zone'
-                  ? t(
-                      'Time zones of the IANA Time Zone Database, release {version}, each with the offsets its present rules keep. It holds their clocks from {from} to {to}; times outside those years are refused.',
-                      {
-                        version: list.version,
-                        from: list.from.slice(0, 4),
-                        to: String(Number(list.to.slice(0, 4)) - 1),
-                      },
-                    )
-                  : t('A fixed offset holds for any year, and its clocks never change.')}
-              </p>
-            )}
+            <ClockFields<LocalTimeForm>
+              mode={current.mode}
+              form={current}
+              list={list}
+              ids={{ country: TID.localTimeCountry, zone: TID.localTimeZone, offset: TID.localTimeOffset }}
+              onChange={setForm}
+            />
           </fieldset>
           {current.mode === 'zone' && (
             <fieldset className="tw-section">
