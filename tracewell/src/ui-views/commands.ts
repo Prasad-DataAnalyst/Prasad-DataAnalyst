@@ -512,6 +512,16 @@ export function defaultCommands(): Command[] {
       },
     },
     {
+      id: 'data.localTime',
+      label: msg('Local time…'),
+      menu: 'data',
+      enabled: hasData,
+      run: (ctx) => {
+        const id = activeDataset(ctx.store);
+        if (id !== null) openDialog({ kind: 'localTime', datasetId: id });
+      },
+    },
+    {
       id: 'data.calculate',
       label: msg('Calculate column…'),
       menu: 'data',

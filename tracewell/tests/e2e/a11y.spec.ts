@@ -145,6 +145,7 @@ async function dialogConformant(page: Page, name: string, item: string, where: s
 const DIALOGS: [string, string][] = [
   ['Data', 'Convert units…'],
   ['Data', 'Transform coordinates…'],
+  ['Data', 'Local time…'],
   ['Data', 'Calculate column…'],
   ['Data', 'Filter…'],
   ['Data', 'Columns…'],

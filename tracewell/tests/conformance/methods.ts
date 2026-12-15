@@ -67,6 +67,10 @@ function withIds(step: Step, id: (name: JsonValue | undefined) => string): StepI
     }
     case 'calculate':
       return { ...step, expression: expressionWithIds(step['expression'], id) } as unknown as StepInput;
+    case 'local_time': {
+      const { column, ...rest } = step;
+      return { ...rest, columnId: id(column), by: asList(step['by'], 'by').map(id) } as unknown as StepInput;
+    }
     case 'resample':
       return {
         ...step,

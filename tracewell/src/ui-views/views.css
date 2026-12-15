@@ -861,6 +861,17 @@
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
   gap: 10px;
 }
+/* A field whose options are long, such as a time zone with its offsets. */
+.tw-form-grid .tw-field-wide {
+  grid-column: span 2;
+}
+/* Choices side by side, apart enough to tell whose label is whose. */
+.tw-choice-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 20px;
+  margin: 2px 0 6px;
+}
 /* Help › Calculation methods (FR-PRC-05) */
 .tw-calc-method-category h3 {
   margin: 16px 0 6px;

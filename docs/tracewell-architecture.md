@@ -493,7 +493,7 @@ The log shows every redo as the change it is, with its reason, after the revert 
 
 **Consequences.**
 
-- The template holds 3,013 messages, 1,597 of them the engines' (both engines write 1,122 of them, the built-in rule packs' 153 texts, the quantity table's 21 names, the methane technology library's 8 names and notes and the register of calculation methods' 141 texts included; the others belong to work one engine does alone, such as the TypeScript engine's own file readers). The browser tests check them in both editions:
+- The template holds 3,077 messages, 1,638 of them the engines' (both engines write 1,156 of them, the built-in rule packs' 153 texts, the quantity table's 21 names, the methane technology library's 8 names and notes and the register of calculation methods' 153 texts included; the others belong to work one engine does alone, such as the TypeScript engine's own file readers). The browser tests check them in both editions:
   - in the accented pseudo-language, every message of the frame and of the views' panels is translated, the palette finds a command by its translated name, and the language and the recovery screen follow it after a reload;
   - in the right-to-left one, the docks, menus, splitters and grid are mirrored and their keys follow the eye;
   - the accessibility audit runs again right to left;
@@ -958,7 +958,7 @@ The log shows every redo as the change it is, with its reason, after the revert 
   - data quality: the health score;
   - methane: the random numbers (xoshiro128\*\*), normal draws (Marsaglia's polar method), an uncertainty's lognormal spread, percentiles, a site's same-basis reconciliation and attribution's tangent plane.
 
-  The TypeScript engine imports the file as text, and the native engine includes it when it is built, so both serve the same bytes. A released register is never edited; a change is a new version, as with the unit registry.
+  The TypeScript engine imports the file as text, and the native engine includes it when it is built, so both serve the same bytes. A released register is never edited; a change is a new version, as with the unit registry. Release 2026.2 (`src/engine/methods-2026.2.json`) adds the reading of local times in an eighth category, time zones (decision D-43); release 2026.1 stays as it was released.
 - **What a method states.** Its ID, name and category, and the requirements it meets (FR-PRC-01 for unit conversion, for example). Then:
   - what it does, and its formula, with the order of operations where both engines must follow it;
   - its sources, each a citation with the figure, table or clause used;
@@ -1062,7 +1062,14 @@ The log shows every redo as the change it is, with its reason, after the revert 
   - filters, resamples and exports;
   - recipes, project files and refusals.
 - The TW-TIME-004 note on a column is resolved once its times are read as instants.
-- The template holds 32 more messages (decision D-29).
+- Data › Local time… opens a dialog (section 15). It offers the date-time columns whose times name no zone, and the clocks they were kept in:
+  - a time zone, found by country, each shown with the offsets its present rules keep (Europe/London (UTC+00:00 GMT, UTC+01:00 BST)); a country with one zone chooses it;
+  - or a fixed offset, from UTC-12:00 to UTC+14:00 in quarter hours.
+
+  No zone is chosen at first, since a wrong one would move every time. For a zone, the user ticks the series columns, the ID columns ticked at first; a fixed offset repeats nothing, so it records none. The preview gives the step's description, the counts the reading found and the first rows as the clocks showed them and as instants, or the engine's refusal with its reason. Applying asks for a reason, and the project tree names the step by its zone.
+- Release 2026.2 of the register of calculation methods (decision D-42) adds the method *Local times read as instants*, in the category time zones, with seven dataset cases: London's clocks going back, read per well; a log kept newest first; Sydney's hour and Lord Howe Island's half hour; a fixed offset in 1900; and the refusals of a skipped time and of a time before the registry's first year. Their instants come from Python's `zoneinfo`, a fixed offset's from the rule itself. The register holds 19 methods and 53 cases, 20 of them dataset cases, which both engines run and the parity suite compares.
+- The template holds 64 more messages (decision D-29).
+- The browser tests read a plant's log in both editions: London's zone chosen by country, each tag a series, the preview's counts and rows, and each instant in the grid through the repeated hour. Then a skipped time is refused with its reason and the same times are read at a fixed offset. The accessibility test checks the dialog.
 
 **Rejected.**
 
@@ -1071,6 +1078,7 @@ The log shows every redo as the change it is, with its reason, after the revert 
 - Moving a skipped time forward by the change. That time never happened, and an invented instant would hide a logger set to the wrong zone.
 - The database's whole history. It no longer keeps apart the history before 1970 of zones whose clocks have agreed since (`zone1970.tab`), and times after 2037 depend on rules that may still change. A fixed offset reads both.
 - Names without a region (`GB`, `EST`, `GMT`). The database keeps them for compatibility, and some name an offset rather than a place; a fixed offset says the same thing plainly.
+- A zone chosen for the user, such as the computer's own. Data from a plant in another country would be moved by the wrong rules with no sign of doubt, so the dialog chooses none until the user does.
 
 ## 4. Long-term architecture
 
@@ -1991,6 +1999,7 @@ Every bug found becomes a new fixture (PRD §16).
 | `export-excel.spec.ts`, `export-csv.spec.ts`, `export-geojson.spec.ts` | Download the package → Node verifies `CHECKSUMS.sha256` → Python oracle and LibreOffice round trip → in-app report says Validated                  |
 | `export-bi.spec.ts`                                                    | Power BI and Tableau (decision D-41): every read-back check passed in both editions; `check_bi.py` reads the byte-order marks, every value in the profile's forms with its digest, the field list against the manifest with the latitude and longitude roles, and the script's types |
 | `methods.spec.ts`                                                      | Calculation methods (decision D-42): in both editions, the register's version and SHA-256, its categories, a unit conversion's formula, sources, uses, cases and file, and the tangent plane's cases, tolerances and input |
+| `local-time.spec.ts`                                                   | Local times (decision D-43): in both editions, a plant's log read in London's zone, chosen by country, each tag a series; the preview's counts and rows; each instant in the grid through the repeated hour; a skipped time refused with its reason, then the times read at a fixed offset |
 | `project-roundtrip.spec.ts`                                            | Save `.twp` → reload page → open → same issues, audit and digests                                                                                  |
 | `project-tamper.spec.ts`                                               | Modified original → read-only with TW-PRJ-001; edited audit line → TW-PRJ-002                                                                      |
 | `a11y.spec.ts`                                                         | WCAG 2.2 AA (decision D-26): axe's A and AA rules at any impact on every view, dialog and menu in both themes and densities; 24-pixel targets; focus ring 3:1, never covered; panels and map without dragging; reflow at 320 pixels; text spacing; keyboard-only golden path |
@@ -2153,7 +2162,7 @@ Layout follows PRD §11.2. This is the default layout; panels can be docked else
 | File   | New project, Open project…, Save project, Import file…, Export…, Project area…, Conventions…, Switch profile…                                               |
 | Edit   | Edit cell, Undo last change… (Ctrl+Z; a revert with a reason), Redo last undone change… (Ctrl+Y; the change made again, decision D-28)                      |
 | View   | Project, Properties, Issues, Log and Jobs panels; Map, Issues register, Command palette… (Ctrl+Shift+P), Light/Dark theme, Compact/Comfortable density, Panels…, Panel sizes…, Layouts…, Language… |
-| Data   | Run checks, Install rule-pack…, Mapping templates…, Recipes…, Convert units…, Transform coordinates…, Calculate column…, Join columns…, Filter…, Columns…, Resample…, Contract…, Exclude rows…, Override detection… |
+| Data   | Run checks, Install rule-pack…, Mapping templates…, Recipes…, Convert units…, Transform coordinates…, Local time…, Calculate column…, Join columns…, Filter…, Columns…, Resample…, Contract…, Exclude rows…, Override detection… |
 | Review | Compare… (two datasets, stages or periods); Sign off dataset… (a Reviewer only); issues are commented on and assigned from their details                    |
 | Methane | Technology library… (FR-MET-01; decision D-34); Dataset role…, Sites and sources (FR-MET-02; decision D-35); Reconciliation settings…, Reconcile (FR-MET-04 to FR-MET-07, FR-MET-13; decision D-36); Attribution settings…, Attribute (FR-MET-03; decision D-38) |
 | Help   | Keyboard shortcuts, Calculation methods… (FR-PRC-05; decision D-42), Open-source licences, About Tracewell (owner's name); the last two link to the bill of materials and licence texts (decision D-24) |

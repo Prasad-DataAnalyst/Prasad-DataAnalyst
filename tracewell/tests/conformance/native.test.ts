@@ -2628,7 +2628,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
           cases++;
         }
       }
-      expect(cases).toBe(13);
+      expect(cases).toBe(20);
     } finally {
       stopNative(nat);
       lite.close();

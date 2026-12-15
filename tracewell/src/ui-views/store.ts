@@ -22,6 +22,7 @@ import type { RedoStack } from './redo';
 export type DialogRequest =
   | { kind: 'convert'; datasetId: DatasetId; columnId?: ColumnId }
   | { kind: 'transform'; datasetId: DatasetId }
+  | { kind: 'localTime'; datasetId: DatasetId }
   | { kind: 'filter'; datasetId: DatasetId }
   | { kind: 'columns'; datasetId: DatasetId }
   | { kind: 'resample'; datasetId: DatasetId }

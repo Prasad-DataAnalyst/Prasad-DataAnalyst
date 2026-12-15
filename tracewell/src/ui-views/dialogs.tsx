@@ -1,6 +1,6 @@
 /**
- * The dialogs commands and column menus open: unit conversion, coordinate transformation,
- * calculated columns, joins, filter, columns, resampling, detection overrides, project area,
+ * The dialogs commands and column menus open: unit conversion, coordinate transformation, local
+ * times, calculated columns, joins, filter, columns, resampling, detection overrides, project area,
  * contracts, sites and assets, the Open report, licences, comments and the first-start profile.
  * Each one previews its effect where the engine can, and every change asks for a reason.
  */
@@ -44,6 +44,7 @@ import {
   type StepPreview,
   type StepResult,
   type TableSchema,
+  type TimeZoneList,
   type UnitInfo,
   type UserProfile,
 } from '@tw/model';
@@ -86,6 +87,18 @@ import {
   TechnologyLibraryDialog,
 } from './MethaneDialogs';
 import { initialJoin, joinStep, type JoinForm } from './join-form';
+import {
+  FIXED_OFFSETS,
+  initialLocalTime,
+  localTimeColumns,
+  localTimeStep,
+  offsetsText,
+  wallText,
+  withCountry,
+  zoneCountries,
+  zonesOf,
+  type LocalTimeForm,
+} from './local-time-form';
 import { MethodsDialog } from './MethodsDialog';
 import {
   INTERVAL_LABELS,
@@ -125,6 +138,8 @@ export function DialogHost(p: { engine: EngineClient }): React.JSX.Element | nul
       );
     case 'transform':
       return <TransformCrsDialog engine={p.engine} datasetId={d.datasetId} onClose={closeDialog} />;
+    case 'localTime':
+      return <LocalTimeDialog engine={p.engine} datasetId={d.datasetId} onClose={closeDialog} />;
     case 'filter':
       return <FilterDialog engine={p.engine} datasetId={d.datasetId} onClose={closeDialog} />;
     case 'columns':
@@ -1459,6 +1474,254 @@ export function ResampleDialog(p: { engine: EngineClient; datasetId: DatasetId; 
               { b: (inner) => <strong>{inner}</strong> },
             )}
           </p>
+        )}
+      </div>
+      {reason.element}
+    </Modal>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Local time
+
+/**
+ * Reads a column of times kept without their offset from UTC as the local times of a time zone
+ * (SAD decision D-43): a zone of the registry listTimeZones gives, found by country, or a fixed
+ * offset from UTC. No zone is chosen at first, since a wrong one would move every time. The
+ * preview counts the times read, the ones the clocks showed twice and the changes of the clocks
+ * between the first and the last, and shows the first rows as the clocks showed them and as instants.
+ */
+export function LocalTimeDialog(p: { engine: EngineClient; datasetId: DatasetId; onClose(): void }): React.JSX.Element {
+  const t = useT();
+  const { engine, datasetId } = p;
+  const schema = useSchema(engine, datasetId, 'working');
+  const s = schema.data;
+  const list = useEngineQuery<TimeZoneList>(engine, 'time-zones', () => engine.listTimeZones(), []).data;
+  const [form, setForm] = useState<LocalTimeForm | null>(null);
+  const current = form ?? (s === null ? null : initialLocalTime(s));
+  const step = current === null ? null : localTimeStep(current);
+  const preview = useStepPreview(engine, datasetId, step);
+  const reason = useReasonPrompt();
+  const update = (patch: Partial<LocalTimeForm>) => {
+    if (current !== null) setForm({ ...current, ...patch });
+  };
+  const column = s?.columns.find((c) => c.id === current?.column);
+  const apply = async () => {
+    if (step === null || preview?.ok !== true) return;
+    const label = t('Read {column} as local times', { column: column?.name ?? '' });
+    const why = await reason.ask(label, engineText(preview.description, preview.descriptionText, t));
+    if (why === null) return;
+    if (await applyStep(engine, datasetId, step, why, label)) p.onClose();
+  };
+  const summary = preview?.ok === true ? preview.localTime : undefined;
+  return (
+    <Modal
+      title={t('Read local times')}
+      testId={TID.localTimeDialog}
+      wide
+      onClose={p.onClose}
+      actions={
+        <>
+          <button type="button" data-testid={TID.dialogCancel} onClick={p.onClose}>
+            {t('Cancel')}
+          </button>
+          <button
+            type="button"
+            className="tw-primary"
+            data-testid={TID.dialogApply}
+            disabled={preview?.ok !== true}
+            onClick={() => void apply()}
+          >
+            {t('Read times…')}
+          </button>
+        </>
+      }
+    >
+      <p className="tw-hint">
+        {t(
+          'Reads times kept without their offset from UTC as the local times of a time zone, and replaces the column with the instants they were. A time the clocks showed twice, in the hour they went back, is read by the order of its series; a time they skipped is refused.',
+        )}
+      </p>
+      {s !== null && current === null && (
+        <p className="tw-fail">
+          {t(
+            'The working table has no date-time column whose times name no time zone: times that carry Z or an offset are instants already.',
+          )}
+        </p>
+      )}
+      {current !== null && s !== null && (
+        <>
+          <div className="tw-form-grid">
+            <label className="tw-field">
+              <span>{t('Time column')}</span>
+              <select
+                data-testid={TID.localTimeColumn}
+                value={current.column}
+                onChange={(e) => update({ column: e.target.value })}
+              >
+                {localTimeColumns(s).map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <fieldset className="tw-section">
+            <legend>{t('The clocks that kept the times')}</legend>
+            <div className="tw-choice-row">
+              {(
+                [
+                  ['zone', msg('A time zone, with its daylight saving time')],
+                  ['fixed', msg('A fixed offset from UTC, all year')],
+                ] as const
+              ).map(([mode, text]) => (
+                <label key={mode}>
+                  <input
+                    type="radio"
+                    name="tw-local-time-mode"
+                    data-testid={TID.localTimeMode(mode)}
+                    checked={current.mode === mode}
+                    onChange={() => update({ mode })}
+                  />{' '}
+                  {t(text)}
+                </label>
+              ))}
+            </div>
+            {current.mode === 'zone' ? (
+              <div className="tw-form-grid">
+                <label className="tw-field">
+                  <span>{t('Country')}</span>
+                  <select
+                    data-testid={TID.localTimeCountry}
+                    value={current.country}
+                    onChange={(e) => list !== null && setForm(withCountry(current, list, e.target.value))}
+                  >
+                    <option value="">{t('Every country')}</option>
+                    {(list === null ? [] : zoneCountries(list)).map(([code, name]) => (
+                      <option key={code} value={code}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="tw-field tw-field-wide">
+                  <span>{t('Time zone')}</span>
+                  <select
+                    data-testid={TID.localTimeZone}
+                    value={current.zone}
+                    onChange={(e) => update({ zone: e.target.value })}
+                  >
+                    <option value="" disabled>
+                      {t('Choose a time zone')}
+                    </option>
+                    {(list === null ? [] : zonesOf(list, current.country)).map((z) => (
+                      <option key={z.id} value={z.id}>
+                        {z.comment === '' ? z.id : `${z.id} — ${z.comment}`} ({offsetsText(z)})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            ) : (
+              <div className="tw-form-grid">
+                <label className="tw-field">
+                  <span>{t('Offset from UTC')}</span>
+                  <select
+                    data-testid={TID.localTimeOffset}
+                    value={current.offset}
+                    onChange={(e) => update({ offset: e.target.value })}
+                  >
+                    {FIXED_OFFSETS.map((o) => (
+                      <option key={o} value={o}>
+                        {o}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            )}
+            {list !== null && (
+              <p className="tw-hint">
+                {current.mode === 'zone'
+                  ? t(
+                      'Time zones of the IANA Time Zone Database, release {version}, each with the offsets its present rules keep. It holds their clocks from {from} to {to}; times outside those years are refused.',
+                      {
+                        version: list.version,
+                        from: list.from.slice(0, 4),
+                        to: String(Number(list.to.slice(0, 4)) - 1),
+                      },
+                    )
+                  : t('A fixed offset holds for any year, and its clocks never change.')}
+              </p>
+            )}
+          </fieldset>
+          {current.mode === 'zone' && (
+            <fieldset className="tw-section">
+              <legend>{t('One series per')}</legend>
+              <div className="tw-choice-row">
+                {s.columns
+                  .filter((c) => c.id !== current.column)
+                  .map((c) => (
+                    <label key={c.id}>
+                      <input
+                        type="checkbox"
+                        data-testid={TID.localTimeSeries(c.id)}
+                        checked={current.by.includes(c.id)}
+                        onChange={(e) =>
+                          update({
+                            by: e.target.checked ? [...current.by, c.id] : current.by.filter((id) => id !== c.id),
+                          })
+                        }
+                      />{' '}
+                      {c.name}
+                    </label>
+                  ))}
+              </div>
+              <p className="tw-hint">
+                {t(
+                  'A time the clocks showed twice is read by the order of the rows of its series: a time before one already read starts the second pass. Tick the columns that tell series apart, such as a tag or a well; with none ticked, all rows are one series.',
+                )}
+              </p>
+            </fieldset>
+          )}
+        </>
+      )}
+      <div data-testid={TID.localTimePreview} aria-live="polite" className="tw-preview-box">
+        {current !== null && step === null && <p>{t('Choose the time zone the times were kept in.')}</p>}
+        {preview !== null && !preview.ok && <ErrorNote error={preview.error} />}
+        {preview?.ok === true && (
+          <>
+            <p>
+              <strong>{engineText(preview.description, preview.descriptionText, t)}</strong>
+            </p>
+            {summary !== undefined && (
+              <p data-testid={TID.localTimeCounts}>
+                {t(
+                  '{read, plural, one {# time read} other {# times read}}; {repeated, plural, =0 {none the clocks showed twice} one {# the clocks showed twice, {later} of them read as the later instant} other {# the clocks showed twice, {later} of them read as the later instant}}; {changes, plural, =0 {no change of the clocks} one {# change of the clocks} other {# changes of the clocks}} from the first to the last.',
+                  { read: summary.read, repeated: summary.repeated, later: summary.later, changes: summary.changes },
+                )}
+              </p>
+            )}
+            <table className="tw-table tw-sample">
+              <thead>
+                <tr>
+                  <th scope="col">{t('Row')}</th>
+                  <th scope="col">{t('As the clocks showed it')}</th>
+                  <th scope="col">{t('Instant (UTC)')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {preview.sample.slice(0, 8).map((x) => (
+                  <tr key={x.rowId}>
+                    <td className="tw-num">{x.rowId + 1}</td>
+                    <td className="tw-mono">{wallText(x.before)}</td>
+                    <td className="tw-mono">{formatCell(x.after, 'datetime')}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
         )}
       </div>
       {reason.element}

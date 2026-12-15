@@ -16,6 +16,7 @@ import type { CellValue } from './values';
 export const METHOD_CATEGORIES = [
   'units',
   'coordinates',
+  'time',
   'calculation',
   'resampling',
   'checks',

@@ -11,6 +11,7 @@ import { msg, type Translate } from '@tw/ui-shell';
 export const CATEGORY_TEXT: Readonly<Record<MethodCategory, string>> = {
   units: msg('Units'),
   coordinates: msg('Coordinates'),
+  time: msg('Time zones'),
   calculation: msg('Calculated columns'),
   resampling: msg('Resampling'),
   checks: msg('Checks'),
