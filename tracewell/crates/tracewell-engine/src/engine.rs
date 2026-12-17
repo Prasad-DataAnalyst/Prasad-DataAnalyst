@@ -19,7 +19,7 @@ use crate::overrides::{Outcome, ReadEnv, original_file, override_of};
 use crate::parse::Kind;
 use crate::parse::Raw;
 use crate::pause::{PAUSABLE_JOBS, Pause};
-use crate::rules::{Draft, Installed, PackSet, RowSet, check_packs, find_rule};
+use crate::rules::{Draft, Installed, PackSet, Release, RowSet, find_rule};
 use crate::steps::{Places, Resampled, StageColumn, Stages};
 use crate::time::{Clock, IdSource, MS_PER_DAY, date_text, iso_from_millis};
 use crate::tx;
@@ -910,7 +910,7 @@ impl Engine {
             reconciliation: Value::Null,
             investigations: Vec::new(),
             attribution: Value::Null,
-            packs: PackSet::default(),
+            packs: PackSet::latest(),
             pack_texts: HashMap::new(),
             reverted: HashSet::new(),
             next_step: 1,
@@ -921,7 +921,12 @@ impl Engine {
             "new".into(),
             json!({ "name": name, "unitSystem": unit_system }),
         );
-        d.insert("payload".into(), json!({ "profile": profile }));
+        // The releases of the built-in packs the project runs (SAD decision D-47).
+        let releases = references(crate::rules::latest_releases().as_slice());
+        d.insert(
+            "payload".into(),
+            json!({ "profile": profile, "rulePacks": releases }),
+        );
         let entry = self.append(d, None)?;
         if let Some(p) = self.project.as_mut() {
             p.created_at = entry["at"].as_str().unwrap_or_default().into();
@@ -963,6 +968,8 @@ impl Engine {
             "projectArea": p.project_area,
             "conventions": p.conventions,
             "contracts": p.contracts,
+            "builtinPacks": references(p.packs.builtin()),
+            "newerBuiltinPacks": references(p.packs.newer_builtin().as_slice()),
             "installedPacks": p.packs.installed().map(|i| i.info.clone()).collect::<Vec<_>>(),
             "methane": crate::methane::summary(
                 &p.technologies,
@@ -2802,7 +2809,7 @@ fn edited(d: &Dataset, column: &str) -> Result<Change> {
 
 /// An issue of the system rule pack about the whole project or one dataset (systemIssue).
 fn system_issue(rule_id: &str, dataset_id: &str, message: &str, detail: Value) -> Option<Draft> {
-    let pack = check_packs().iter().find(|p| p.id == "tracewell.system")?;
+    let pack = crate::rules::latest_pack("tracewell.system")?;
     let rule = pack.rules.iter().find(|r| r.id == rule_id)?;
     // The detail is the engine's English; the rule's sentence around it is translated (D-29).
     let text = crate::rules::rule_text(
@@ -3242,6 +3249,8 @@ fn apply_decision(
             );
             p.packs.install(Installed::new(info, pack));
         }
+        // Later check runs, and the checks a later change runs again, run the new releases (D-47).
+        "rulepack.update" => p.packs.set_builtin(releases_named(&e["new"], seq)?),
         "entry.revert" => {
             let Some(target) = reverted else {
                 return Ok(());
@@ -4286,6 +4295,29 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
             }
             e.insert("old".into(), existing.unwrap_or(Value::Null));
             e.insert("new".into(), next);
+            e.insert("reason".into(), json!(reason));
+            e
+        }
+        "update_rule_packs" => {
+            let reason = reason_of(&d["reason"])?;
+            let latest = crate::rules::latest_releases();
+            if p.packs.newer_builtin().is_empty() {
+                let packs = latest
+                    .iter()
+                    .map(|r| format!("{} {}", r.pack.id, r.pack.version))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Err(EngineError::invalid(
+                    tx!(
+                        "The project already runs the latest releases of the built-in rule packs: {}.",
+                        packs
+                    ),
+                    tx!("Run the checks as they are; there is no later release to move to."),
+                ));
+            }
+            let mut e = draft("rulepack.update", json!({}));
+            e.insert("old".into(), Value::from(references(p.packs.builtin())));
+            e.insert("new".into(), Value::from(references(latest.as_slice())));
             e.insert("reason".into(), json!(reason));
             e
         }
@@ -5481,13 +5513,18 @@ impl Engine {
 }
 
 impl Engine {
-    /// The rule packs the checks run (listRulePacks): the built-in ones as shipped, then those
-    /// installed in the open project.
+    /// The rule packs the checks run (listRulePacks): the open project's releases of the built-in
+    /// ones, then those installed in it; the latest releases when no project is open.
     pub fn list_rule_packs(&self) -> Result<Value> {
-        let mut packs = [crate::rules::GENERIC_DQ_JSON, crate::rules::SYSTEM_JSON]
+        let latest = crate::rules::latest_releases();
+        let builtin = self
+            .project
+            .as_ref()
+            .map_or(latest.as_slice(), |p| p.packs.builtin());
+        let mut packs = builtin
             .iter()
-            .map(|text| {
-                serde_json::from_str::<Value>(text)
+            .map(|r| {
+                serde_json::from_str::<Value>(r.text)
                     .map_err(|_| EngineError::internal(tx!("A built-in rule pack is not JSON.")))
             })
             .collect::<Result<Vec<_>>>()?;
@@ -6575,6 +6612,35 @@ fn column_namer(d: &Dataset) -> impl Fn(&str) -> String + use<> {
 
 /// The rule packs a check.run entry records, as the log holds them: what a dataset was last
 /// checked with.
+/// The references of releases of the built-in packs, as entries and summaries record them.
+fn references(releases: &[&Release]) -> Vec<Value> {
+    releases.iter().map(|r| r.pack.reference()).collect()
+}
+
+/// The releases of the built-in packs that entry `seq` names (releasesNamed, SAD decision D-47). A
+/// project made with a later version of Tracewell may name a release this one does not carry: it
+/// cannot be replayed.
+fn releases_named(refs: &Value, seq: u64) -> Result<Vec<&'static Release>> {
+    refs.as_array()
+        .into_iter()
+        .flatten()
+        .map(|r| {
+            crate::rules::builtin_release(r).ok_or_else(|| {
+                EngineError::new(
+                    "PROJECT_INVALID",
+                    tx!(
+                        "Entry {} runs release {} of the rule pack {}, which this version of Tracewell does not carry.",
+                        seq,
+                        r["version"].as_str().unwrap_or_default(),
+                        r["id"].as_str().unwrap_or_default()
+                    ),
+                    tx!("Open the project with the version of Tracewell that saved it, or a later one."),
+                )
+            })
+        })
+        .collect()
+}
+
 fn recorded_packs(run: &Value) -> Vec<Value> {
     run["payload"]["packs"]
         .as_array()
@@ -8118,11 +8184,11 @@ pub fn save_project(shared: &Arc<Shared>, target: &Value) -> Result<Value> {
             let packs = rule_packs_of(&p.log);
             let mut rule_packs = Vec::new();
             for r in packs {
-                // An installed pack's canonical JSON, else a built-in pack's file (packJson).
+                // An installed pack's canonical JSON, else a built-in release's file (packJson).
                 let text = match p.pack_texts.get(r["sha256"].as_str().unwrap_or("")) {
                     Some(text) => text.clone(),
-                    None => crate::rules::pack_json(r["id"].as_str().unwrap_or(""))
-                        .map(String::from)
+                    None => crate::rules::builtin_release(&r)
+                        .map(|release| release.text.to_string())
                         .ok_or_else(|| {
                             EngineError::internal(tx!(
                                 "The rule pack {} is neither built in nor installed.",
@@ -8894,7 +8960,15 @@ impl Reopen<'_> {
                     p.unit_system = e["new"]["unitSystem"].as_str().unwrap_or("SI").to_string();
                     p.created_at = e["at"].as_str().unwrap_or_default().to_string();
                     p.profile = e["payload"]["profile"].clone();
-                    Ok(())
+                    // A project made before decision D-47 records no releases: it ran the first ones.
+                    match e["payload"].get("rulePacks") {
+                        None => {
+                            p.packs.set_builtin(crate::rules::first_releases());
+                            Ok(())
+                        }
+                        Some(refs) => releases_named(refs, e["seq"].as_u64().unwrap_or(0))
+                            .map(|releases| p.packs.set_builtin(releases)),
+                    }
                 }
                 "source.add" => {
                     progress(&tx!("Restoring the datasets"), 0);
@@ -8941,6 +9015,7 @@ impl Reopen<'_> {
                 | "project.investigation"
                 | "project.attribution"
                 | "rulepack.install"
+                | "rulepack.update"
                 | "issue.assign"
                 | "dataset.signoff"
                 | "entry.revert"

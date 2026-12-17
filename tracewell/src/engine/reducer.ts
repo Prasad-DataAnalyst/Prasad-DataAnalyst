@@ -50,7 +50,7 @@ import {
   type UserProfile,
   tx,
 } from '@tw/model';
-import { GENERIC_DQ, SYSTEM_RULES, runRules } from '@tw/rules';
+import { builtinRelease, FIRST_RELEASES, runRules, type BuiltinRelease } from '@tw/rules';
 import { isWorkingStep, readJoin, type JoinSource } from '@tw/steps';
 import { Overlay, RowSet } from '@tw/table';
 import { mergeCheckRun } from './issues-state';
@@ -70,12 +70,27 @@ export interface ReduceEnv {
   prepared?: Prepared;
 }
 
-/** Every rule pack a check run uses, in the order they run. */
-export const CHECK_PACKS = [GENERIC_DQ, SYSTEM_RULES];
-
-/** The packs a check run runs: the built-in packs, then the installed ones in install order. */
+/** The packs a check run runs: the project's releases of the built-in packs, then the installed ones in install order. */
 export function checkPacksOf(state: ProjectState): RulePack[] {
-  return [GENERIC_DQ, SYSTEM_RULES, ...state.installedPacks.map((i) => i.pack)];
+  return [...state.builtinPacks.map((r) => r.pack), ...state.installedPacks.map((i) => i.pack)];
+}
+
+/**
+ * The releases of the built-in packs that entry `seq` names (SAD decision D-47). A project made with
+ * a later version of Tracewell may name a release this one does not carry: it cannot be replayed.
+ */
+export function releasesNamed(refs: readonly RulePackRef[], seq: AuditSeq): BuiltinRelease[] {
+  return refs.map((ref) => {
+    const found = builtinRelease(ref);
+    if (found === undefined) {
+      throw new EngineError(
+        'PROJECT_INVALID',
+        tx`Entry ${seq} runs release ${ref.version} of the rule pack ${ref.id}, which this version of Tracewell does not carry.`,
+        tx`Open the project with the version of Tracewell that saved it, or a later one.`,
+      );
+    }
+    return found;
+  });
 }
 
 /** The conventions a dataset works to: its contract's, else the project's (FR-CNV-02). */
@@ -94,9 +109,9 @@ export function installedFor(state: ProjectState, ds: DatasetState): ProjectStat
   );
 }
 
-/** The packs a dataset's check runs run: the built-in packs, then the installed ones that apply. */
+/** The packs a dataset's check runs run: the project's releases of the built-in packs, then the installed ones that apply. */
 export function packsFor(state: ProjectState, ds: DatasetState): RulePack[] {
-  return [GENERIC_DQ, SYSTEM_RULES, ...installedFor(state, ds).map((i) => i.pack)];
+  return [...state.builtinPacks.map((r) => r.pack), ...installedFor(state, ds).map((i) => i.pack)];
 }
 
 /** Which installed packs apply to each dataset, to tell when a change of conventions changes it. */
@@ -326,7 +341,10 @@ export async function applyEntry(state: ProjectState, e: AuditEntry, env: Reduce
       state.name = n.name;
       state.unitSystem = n.unitSystem;
       state.createdAt = e.at;
-      state.profile = payload<{ profile: UserProfile }>(e).profile;
+      const p = payload<{ profile: UserProfile; rulePacks?: RulePackRef[] }>(e);
+      state.profile = p.profile;
+      // A project made before decision D-47 records no releases: it ran the first ones.
+      state.builtinPacks = p.rulePacks === undefined ? FIRST_RELEASES : releasesNamed(p.rulePacks, e.seq);
       return;
     }
     case 'source.add': {
@@ -504,6 +522,10 @@ export async function applyEntry(state: ProjectState, e: AuditEntry, env: Reduce
       ];
       return;
     }
+    case 'rulepack.update':
+      // Later check runs, and the checks a later change runs again, run the new releases (D-47).
+      state.builtinPacks = releasesNamed(e.new as unknown as RulePackRef[], e.seq);
+      return;
     case 'export.create': {
       state.exports.push(payload<{ record: ExportRecord }>(e).record);
       return;

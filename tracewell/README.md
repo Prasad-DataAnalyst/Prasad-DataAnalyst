@@ -363,6 +363,15 @@ edition takes its text from `VITE_RULEPACK_POLICY` when it is built. Publishers 
 `node scripts/sign-rulepack.mjs sign <pack.json> --key <key.pem> --publisher <name> --out <pack.twrules>`.
 The project records each pack it installs, so it opens with the same rules anywhere.
 
+The built-in rule-packs are released side by side, and a project keeps the releases it was made
+with, so its checks report the same issues on any later version of Tracewell (SAD decision D-47).
+The status bar names them and says when a later release exists; Data › Update built-in rule-packs…
+moves the project to the latest releases, with a reason the log keeps, and the next check run uses
+them. Release 0.2.0 of the generic pack adds a check for clock changes: in date-times written
+without a time zone, a log kept in local clock time skips an hour when its clocks go forward and
+repeats one when they go back, and the check flags the readings after each such step, naming the
+offsets of the change.
+
 Save the project (Ctrl+S) as a `.twp` file. Opening it (Ctrl+O) verifies every checksum and the audit
 chain and rebuilds the data from the original files; if anything fails, the project opens read-only.
 Work is also journalled in the browser after every change: if the page closes before you save, the

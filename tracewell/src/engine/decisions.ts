@@ -51,6 +51,7 @@ import {
   tx,
   typeWord,
 } from '@tw/model';
+import { LATEST_RELEASES } from '@tw/rules';
 import { buildOutputView } from '@tw/steps';
 import { locator } from '@tw/table';
 import { getUnit } from '@tw/units';
@@ -1352,6 +1353,29 @@ function investigationDraft(state: ProjectState, d: Extract<Decision, { kind: 's
   };
 }
 
+/**
+ * Moves the project to the latest releases of the built-in packs this version carries (SAD decision
+ * D-47): later check runs run them. Refused when the project runs them already.
+ */
+function updateRulePacksDraft(state: ProjectState, d: Extract<Decision, { kind: 'update_rule_packs' }>): AuditDraft {
+  const reason = requireReason(d.reason);
+  if (LATEST_RELEASES.every((r) => state.builtinPacks.includes(r))) {
+    const packs = LATEST_RELEASES.map((r) => `${r.ref.id} ${r.ref.version}`).join(', ');
+    throw new EngineError(
+      'INVALID_INPUT',
+      tx`The project already runs the latest releases of the built-in rule packs: ${packs}.`,
+      tx`Run the checks as they are; there is no later release to move to.`,
+    );
+  }
+  return {
+    action: 'rulepack.update',
+    target: {},
+    old: state.builtinPacks.map((r) => ({ ...r.ref })) as unknown as JsonValue,
+    new: LATEST_RELEASES.map((r) => ({ ...r.ref })) as unknown as JsonValue,
+    reason,
+  };
+}
+
 export function decisionDraft(state: ProjectState, d: Decision): AuditDraft {
   switch (d.kind) {
     case 'edit_cell':
@@ -1388,6 +1412,8 @@ export function decisionDraft(state: ProjectState, d: Decision): AuditDraft {
       return investigationDraft(state, d);
     case 'set_attribution':
       return attributionDraft(state, d);
+    case 'update_rule_packs':
+      return updateRulePacksDraft(state, d);
     case 'revert':
       return revertDraft(state, d);
   }

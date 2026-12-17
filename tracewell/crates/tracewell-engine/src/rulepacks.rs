@@ -7,7 +7,7 @@
 
 use crate::canonical::{array_index, canonical_json, sha256_hex, stringify};
 use crate::error::{EngineError, Result};
-use crate::rules::{PackSet, base64_decode, check_packs, ogmp_pack};
+use crate::rules::{PackSet, base64_decode, ogmp_pack, releases};
 use crate::tx;
 use crate::units::is_js_space;
 use ed25519_dalek::{Signature, VerifyingKey};
@@ -79,7 +79,7 @@ const RULE_CATEGORIES: [&str; 10] = [
     "export",
 ];
 /// Check primitives that take no parameters.
-const SIMPLE_CHECK_KINDS: [&str; 22] = [
+const SIMPLE_CHECK_KINDS: [&str; 23] = [
     "not_null",
     "duplicate_rows",
     "duplicate_key",
@@ -93,6 +93,7 @@ const SIMPLE_CHECK_KINDS: [&str; 22] = [
     "ts_order",
     "tz_specified",
     "date_ambiguous",
+    "clock_change",
     "geometry_valid",
     "coord_range",
     "latlon_swapped",
@@ -543,8 +544,10 @@ pub fn verify(bytes: &[u8], policy: &Policy, packs: &PackSet) -> Result<Verified
             tx!(FIX_FILE),
         ));
     }
-    let others: Vec<(&str, Vec<&str>)> = check_packs()
+    // Every release of the built-in packs, whichever a project runs (D-47), and the OGMP pack.
+    let others: Vec<(&str, Vec<&str>)> = releases()
         .iter()
+        .map(|r| &r.pack)
         .chain([ogmp_pack()])
         .map(|p| {
             (

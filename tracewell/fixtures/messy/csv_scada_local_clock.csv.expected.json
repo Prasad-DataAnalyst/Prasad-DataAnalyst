@@ -1,0 +1,15 @@
+{
+  "file": "csv_scada_local_clock.csv",
+  "format": "csv",
+  "detections": {"encoding": "utf-8", "delimiter": ",", "decimalSeparator": ".", "skipLines": 0, "headerRows": 1},
+  "confidence": {"encoding": "high", "delimiter": "high", "decimalSeparator": "high", "skipLines": "high", "headerRows": "high"},
+  "rowCount": 50,
+  "columns": [
+    {"name": "Meter", "type": "string", "unit": null, "role": "id", "assumed": ["role"]},
+    {"name": "Timestamp", "type": "datetime", "unit": null, "role": "time", "assumed": ["timezone"]},
+    {"name": "Pressure", "type": "number", "unit": "barg", "role": "measure"},
+    {"name": "Flow", "type": "number", "unit": "MMscf/d", "role": "measure"}
+  ],
+  "issues": {"TW-DQ-003": 2, "TW-IMP-005": 1, "TW-TIME-001": 2, "TW-TIME-004": 1, "TW-TIME-008": 2},
+  "notes": []
+}

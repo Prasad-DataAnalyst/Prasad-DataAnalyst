@@ -99,6 +99,11 @@ export type Decision =
    */
   | { kind: 'set_attribution'; settings: AttributionSettings; reason: string }
   /**
+   * Moves the project to the latest releases of the built-in rule packs this version carries (SAD
+   * decision D-47, protocol 0.45): later check runs run them. Recorded as rulepack.update.
+   */
+  | { kind: 'update_rule_packs'; reason: string }
+  /**
    * Allowed targets: cell.edit, issue.accept, rows.exclude, step.apply, detection.override,
    * project.area, project.conventions, contract.set, dataset.contract, dataset.place,
    * project.technology, dataset.methane, project.reconciliation, project.investigation,

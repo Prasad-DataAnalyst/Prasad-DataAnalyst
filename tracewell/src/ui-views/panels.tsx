@@ -42,6 +42,7 @@ const ACTION_TEXT: Record<AuditAction, string> = {
   'project.investigation': msg('Investigation log changed'),
   'project.attribution': msg('Attribution settings changed'),
   'rulepack.install': msg('Rule-pack installed'),
+  'rulepack.update': msg('Built-in rule-packs updated'),
   'dataset.signoff': msg('Signed off'),
   'export.create': msg('Exported'),
   'project.save': msg('Project saved'),

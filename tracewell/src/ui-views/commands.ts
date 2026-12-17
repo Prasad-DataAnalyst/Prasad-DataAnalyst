@@ -454,6 +454,25 @@ export function defaultCommands(): Command[] {
       },
     },
     {
+      // Later releases of the built-in packs run only once an Analyst moves the project to them (D-47).
+      id: 'data.updaterules',
+      label: msg('Update built-in rule-packs…'),
+      menu: 'data',
+      enabled: (s) => writable(s) && (s.project?.newerBuiltinPacks.length ?? 0) > 0,
+      run: async (ctx) => {
+        const newer = ctx.store.project?.newerBuiltinPacks ?? [];
+        if (newer.length === 0) return;
+        const reason = await ctx.requestReason(
+          t('Run the checks with {packs} from now on', {
+            packs: newer.map((r) => `${r.id} ${r.version}`).join(', '),
+          }),
+        );
+        if (reason === null) return;
+        await ctx.engine.decide({ kind: 'update_rule_packs', reason });
+        ctx.store.showPanel('log');
+      },
+    },
+    {
       id: 'data.templates',
       label: msg('Mapping templates…'),
       menu: 'data',

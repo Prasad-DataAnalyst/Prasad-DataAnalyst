@@ -956,6 +956,47 @@ function historianWideCsv() {
   return { name: 'csv_historian_pi_wide.csv', bytes: utf8(delimited(rows)) };
 }
 
+/**
+ * A gas terminal's SCADA log in local clock time, written without a time zone: two meters read
+ * every hour, each across a change of the United Kingdom's clocks in 2026. FT-101 runs from noon
+ * on 28 March to noon on 29 March, when the clocks went forward and 01:00 never showed; FT-102
+ * from noon on 24 October to noon on 25 October, when they went back and 01:00 showed twice.
+ */
+function scadaLocalClockCsv() {
+  const rand = mulberry32(2_903);
+  const HOUR = 3_600_000;
+  const meters = [
+    // The first reading in UTC, the readings, and the instant the clocks changed, with the offsets
+    // in hours before and after it.
+    { id: 'FT-101', from: Date.UTC(2026, 2, 28, 12), count: 24, change: Date.UTC(2026, 2, 29, 1), before: 0, after: 1 },
+    { id: 'FT-102', from: Date.UTC(2026, 9, 24, 11), count: 26, change: Date.UTC(2026, 9, 25, 1), before: 1, after: 0 },
+  ];
+  const rows = [['Meter', 'Timestamp', 'Pressure (barg)', 'Flow (MMscf/d)']];
+  for (const m of meters) {
+    const instants = range(m.count).map((i) => m.from + i * HOUR);
+    const hourOfDay = instants.map((t) => new Date(t).getUTCHours());
+    const pressure = quietSeries({
+      base: hourOfDay.map((h) => 68.4 + 0.5 * Math.sin((2 * Math.PI * h) / 24)),
+      amplitude: 0.05,
+      digits: 2,
+      rand,
+    });
+    const flow = quietSeries({
+      base: hourOfDay.map((h) => 42.5 + 0.6 * Math.cos((2 * Math.PI * h) / 24)),
+      amplitude: 0.05,
+      digits: 2,
+      rand,
+    });
+    instants.forEach((t, i) => {
+      const offset = (t < m.change ? m.before : m.after) * HOUR;
+      const local = new Date(t + offset).toISOString().slice(0, 16).replace('T', ' ');
+      rows.push([m.id, local, at(pressure, i), at(flow, i)]);
+    });
+  }
+  assertSeries('SCADA local clock', rows.slice(1), { id: 0, time: 1, measures: [2, 3] });
+  return { name: 'csv_scada_local_clock.csv', bytes: utf8(delimited(rows)) };
+}
+
 /** Units written inside the cells, mixed within a column, and a numeric column with no unit at all. */
 function mixedUnitsCsv() {
   const rows = [
@@ -2428,6 +2469,7 @@ export function buildTextFixtures() {
     physicalImpossibleCsv(),
     historianLongCsv(),
     historianWideCsv(),
+    scadaLocalClockCsv(),
     wellsWgs84(),
     legacyCrs27700(),
     invalidGeometries(),

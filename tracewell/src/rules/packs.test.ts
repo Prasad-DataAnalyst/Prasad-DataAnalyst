@@ -1,13 +1,18 @@
+import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { sha256Hex } from '@tw/io';
 import { isCoverageKind, type RulePack } from '@tw/model';
 import { ctxOf, viewOf } from './__fixtures__/dataset';
 import {
   BUILTIN_PACK_JSON,
+  BUILTIN_RELEASES,
   CHECKS,
+  FIRST_RELEASES,
   GENERIC_DQ,
+  LATEST_RELEASES,
   OGMP_COVERAGE,
   SYSTEM_RULES,
+  builtinRelease,
   findRule,
   parseRulePack,
   rulePackRef,
@@ -15,13 +20,56 @@ import {
 } from './index';
 
 const ALL = [GENERIC_DQ, SYSTEM_RULES];
+const PACKS_DIR = new URL('./packs/', import.meta.url);
 
 describe('built-in packs', () => {
   it('parse and carry the planned ids and versions', () => {
-    expect([GENERIC_DQ.id, GENERIC_DQ.version]).toEqual(['tracewell.generic-dq', '0.1.0']);
+    expect([GENERIC_DQ.id, GENERIC_DQ.version]).toEqual(['tracewell.generic-dq', '0.2.0']);
     expect([SYSTEM_RULES.id, SYSTEM_RULES.version]).toEqual(['tracewell.system', '0.1.0']);
-    expect(GENERIC_DQ.rules).toHaveLength(22);
+    expect(GENERIC_DQ.rules).toHaveLength(23);
     expect(SYSTEM_RULES.rules).toHaveLength(13);
+  });
+
+  it('are released side by side, a project made before D-47 running the first releases', () => {
+    const refs = (rs: typeof BUILTIN_RELEASES): string[] => rs.map((r) => `${r.ref.id} ${r.ref.version}`);
+    expect(refs(BUILTIN_RELEASES)).toEqual([
+      'tracewell.generic-dq 0.1.0',
+      'tracewell.generic-dq 0.2.0',
+      'tracewell.system 0.1.0',
+    ]);
+    expect(refs(FIRST_RELEASES)).toEqual(['tracewell.generic-dq 0.1.0', 'tracewell.system 0.1.0']);
+    expect(refs(LATEST_RELEASES)).toEqual(['tracewell.generic-dq 0.2.0', 'tracewell.system 0.1.0']);
+    expect(LATEST_RELEASES.map((r) => r.pack)).toEqual([GENERIC_DQ, SYSTEM_RULES]);
+    // A later release keeps every rule of the one before unchanged, and adds the clock-change rule.
+    const [first, latest] = BUILTIN_RELEASES.slice(0, 2).map((r) => r.pack.rules);
+    const added = latest?.findIndex((r) => r.id === 'TW-TIME-008') ?? -1;
+    expect(latest?.[added - 1]?.id).toBe('TW-TIME-007');
+    expect(latest?.filter((_, i) => i !== added)).toEqual(first);
+    expect(latest?.[added]?.check).toEqual({ kind: 'clock_change' });
+  });
+
+  it('carry each release file of the packs folder, by its exact text, and find a release by its whole reference', () => {
+    const files = readdirSync(PACKS_DIR)
+      .filter((f) => f.endsWith('.json') && !f.startsWith('ogmp-'))
+      .sort();
+    expect(files).toEqual(['generic-dq-0.1.0.json', 'generic-dq-0.2.0.json', 'system-0.1.0.json']);
+    files.forEach((f, i) => {
+      const text = readFileSync(new URL(f, PACKS_DIR), 'utf8');
+      const r = BUILTIN_RELEASES[i];
+      if (r === undefined) throw new Error(`no release for ${f}`);
+      expect(r.text, f).toBe(text);
+      expect(r.ref, f).toEqual({ id: r.pack.id, version: r.pack.version, sha256: sha256Hex(text) });
+      expect(f).toBe(`${r.pack.id.replace('tracewell.', '')}-${r.pack.version}.json`);
+      expect(builtinRelease({ ...r.ref })).toBe(r);
+    });
+    const first = BUILTIN_RELEASES[0]?.ref;
+    expect(builtinRelease({ id: 'tracewell.generic-dq', version: '0.1.0', sha256: first?.sha256 ?? '' })).toBe(
+      BUILTIN_RELEASES[0],
+    );
+    expect(builtinRelease({ id: 'tracewell.generic-dq', version: '0.1.0', sha256: '0'.repeat(64) })).toBeUndefined();
+    expect(
+      builtinRelease({ id: 'tracewell.generic-dq', version: '0.9.0', sha256: first?.sha256 ?? '' }),
+    ).toBeUndefined();
   });
 
   it('have unique, well-formed rule IDs', () => {
@@ -30,11 +78,11 @@ describe('built-in packs', () => {
     for (const id of ids) expect(id).toMatch(/^TW-(DQ|UNIT|TIME|GEO|IMP|PRJ|EXP)-\d{3}$/);
   });
 
-  it('explain and cite every rule', () => {
-    for (const r of ALL.flatMap((p) => p.rules)) {
+  it('explain and cite every rule of every release', () => {
+    for (const r of BUILTIN_RELEASES.flatMap((p) => p.pack.rules)) {
       expect(r.explanation.length, r.id).toBeGreaterThan(40);
       expect(r.source.length, r.id).toBeGreaterThan(5);
-      expect(r.message, r.id).not.toMatch(/\{(?!column|count|unit|min|max|detail)\w+\}/);
+      expect(r.message, r.id).not.toMatch(/\{(?!column|count|unit|min|max|detail|from|to)\w+\}/);
     }
   });
 
@@ -44,7 +92,7 @@ describe('built-in packs', () => {
 
   it('hash their exact text into the pack reference', () => {
     const text = BUILTIN_PACK_JSON['tracewell.generic-dq'];
-    expect(rulePackRef(GENERIC_DQ, text)).toEqual({ id: GENERIC_DQ.id, version: '0.1.0', sha256: sha256Hex(text) });
+    expect(rulePackRef(GENERIC_DQ, text)).toEqual({ id: GENERIC_DQ.id, version: '0.2.0', sha256: sha256Hex(text) });
   });
 
   it('are frozen', () => {

@@ -122,7 +122,7 @@ import {
 import { supportedCrs } from '@tw/geo';
 import { TECHNOLOGY_LIBRARY } from '@tw/methane';
 import { originalPath, suggestedFileName } from '@tw/project';
-import { BUILTIN_PACK_JSON, GENERIC_DQ, OGMP_COVERAGE, SYSTEM_RULES, rulePackRef, verifyRulePackFile } from '@tw/rules';
+import { BUILTIN_RELEASES, LATEST_RELEASES, OGMP_COVERAGE, verifyRulePackFile } from '@tw/rules';
 import {
   conversionFor,
   crsTransformationOf,
@@ -298,6 +298,7 @@ const DECISION_OPERATIONS: Readonly<Record<Decision['kind'], Operation>> = {
   set_reconciliation: 'set_reconciliation',
   set_investigation: 'set_investigation',
   set_attribution: 'set_attribution',
+  update_rule_packs: 'update_rule_packs',
   revert: 'revert',
 };
 
@@ -334,13 +335,12 @@ function mediaTypeOf(format: SourceFormat, bytes: Uint8Array): string {
 }
 
 /**
- * The rule packs a check run runs: the built-in packs, then the installed ones; for a dataset,
- * only the installed packs whose conventions its own agree with (FR-CNV-02).
+ * The rule packs a check run runs: the project's releases of the built-in packs (D-47), then the
+ * installed ones; for a dataset, only the installed packs whose conventions its own agree with (FR-CNV-02).
  */
 function packRefsOf(state: ProjectState, ds?: DatasetState): RulePackRef[] {
   return [
-    rulePackRef(GENERIC_DQ, BUILTIN_PACK_JSON['tracewell.generic-dq']),
-    rulePackRef(SYSTEM_RULES, BUILTIN_PACK_JSON['tracewell.system']),
+    ...state.builtinPacks.map((r) => ({ ...r.ref })),
     ...(ds === undefined ? state.installedPacks : installedFor(state, ds)).map((i) => ({
       id: i.info.id,
       version: i.info.version,
@@ -418,7 +418,8 @@ export class LocalEngine implements EngineImpl {
         action: 'project.create',
         target: {},
         new: { name: o.name.trim(), unitSystem: o.unitSystem ?? 'SI' },
-        payload: asJson({ profile }),
+        // The releases of the built-in packs its check runs run (D-47): the latest this version carries.
+        payload: asJson({ profile, rulePacks: LATEST_RELEASES.map((r) => r.ref) }),
       });
       this.state = state;
       this.changed(EVERYTHING);
@@ -1137,8 +1138,7 @@ export class LocalEngine implements EngineImpl {
       const state = this.writable();
       const bytes = await this.readAll(file);
       const v = await verifyRulePackFile(bytes, this.o.policy, state.installedPacks, [
-        GENERIC_DQ,
-        SYSTEM_RULES,
+        ...BUILTIN_RELEASES.map((r) => r.pack),
         OGMP_COVERAGE,
       ]);
       const previous = state.installedPacks.find((i) => i.info.id === v.pack.id)?.info ?? null;
@@ -1314,7 +1314,7 @@ export class LocalEngine implements EngineImpl {
   }
 
   async listRulePacks(): Promise<RulePack[]> {
-    return structuredClone(this.state === null ? [GENERIC_DQ, SYSTEM_RULES] : checkPacksOf(this.state));
+    return structuredClone(this.state === null ? LATEST_RELEASES.map((r) => r.pack) : checkPacksOf(this.state));
   }
 
   // -------------------------------------------------------------------------------------------
@@ -1757,6 +1757,8 @@ export class LocalEngine implements EngineImpl {
       projectArea: state.projectArea === null ? null : [...state.projectArea],
       conventions: structuredClone(state.conventions),
       contracts: structuredClone(state.contracts),
+      builtinPacks: state.builtinPacks.map((r) => ({ ...r.ref })),
+      newerBuiltinPacks: LATEST_RELEASES.filter((r) => !state.builtinPacks.includes(r)).map((r) => ({ ...r.ref })),
       installedPacks: state.installedPacks.map((i) => ({ ...i.info })),
       methane: {
         library: structuredClone(TECHNOLOGY_LIBRARY) as ProjectSummary['methane']['library'],

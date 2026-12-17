@@ -7,7 +7,7 @@
  */
 import { sha256Hex } from '@tw/io';
 import { schemas, type MethodRegister, type MethodRegisterFile } from '@tw/model';
-import registerText from './methods-2026.4.json?raw';
+import registerText from './methods-2026.5.json?raw';
 
 function deepFreeze<T>(v: T): T {
   if (typeof v === 'object' && v !== null && !Object.isFrozen(v)) {

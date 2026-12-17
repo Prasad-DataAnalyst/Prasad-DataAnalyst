@@ -22,7 +22,7 @@ import {
   tx,
 } from '@tw/model';
 import { readTwp, writeTwp } from '@tw/project';
-import { BUILTIN_PACK_JSON, systemIssue } from '@tw/rules';
+import { builtinRelease, systemIssue } from '@tw/rules';
 import { viewDigest } from '@tw/table';
 import { REGISTRY_JSON, REGISTRY_VERSION } from '@tw/units';
 import { cancelledError } from './jobs';
@@ -43,11 +43,11 @@ export function datasetDigests(state: ProjectState): DatasetDigest[] {
   }));
 }
 
-/** A pack's text as the project file stores it: a built-in pack's file, an installed pack's canonical JSON. */
+/** A pack's text as the project file stores it: a built-in release's file, an installed pack's canonical JSON. */
 function packJson(state: ProjectState, ref: RulePackRef): string {
   const installed = state.packsBySha.get(ref.sha256);
   if (installed !== undefined) return canonicalJson(installed as unknown as JsonValue);
-  const json = (BUILTIN_PACK_JSON as Record<string, string | undefined>)[ref.id];
+  const json = builtinRelease(ref)?.text;
   if (json === undefined) {
     throw new EngineError(
       'INTERNAL',

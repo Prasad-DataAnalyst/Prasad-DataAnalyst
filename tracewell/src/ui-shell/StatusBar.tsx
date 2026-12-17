@@ -37,21 +37,21 @@ export function conventionsShort(c: Conventions | undefined, t: Translate = tran
   return parts.length === 0 ? t('not set') : parts.join(' · ');
 }
 
-/**
- * The rule-packs for the status bar: those the check runs used (the built-in ones before any run),
- * then installed ones no run has used yet.
- */
-export function rulesShort(p: ProjectSummary | null, t: Translate = translateNow): string {
-  const used = (p?.rulePacks ?? []).map((r) => `${r.id.replace(/^tracewell\./, '')} ${r.version}`);
-  const names = used.length === 0 ? [t('built-in')] : used;
-  for (const i of p?.installedPacks ?? []) {
-    const name = `${i.id} ${i.version}`;
-    if (!names.includes(name)) names.push(name);
-  }
-  return names.join(', ');
+/** A rule-pack as the status bar names it: the built-in ones without their `tracewell.` prefix. */
+function packName(r: { id: string; version: string }): string {
+  return `${r.id.replace(/^tracewell\./, '')} ${r.version}`;
 }
 
-/** Who signed each installed rule-pack, for the status bar's tooltip. */
+/**
+ * The rule-packs for the status bar: those the project's check runs run, its releases of the
+ * built-in packs (SAD decision D-47) and then the installed ones.
+ */
+export function rulesShort(p: ProjectSummary | null, t: Translate = translateNow): string {
+  if (p === null) return t('built-in');
+  return [...p.builtinPacks, ...p.installedPacks].map(packName).join(', ');
+}
+
+/** Who signed each installed rule-pack, and the later built-in releases, for the status bar's tooltip. */
 export function installedPacksText(p: ProjectSummary | null, t: Translate = translateNow): string | undefined {
   const lines = (p?.installedPacks ?? []).map((i) =>
     t('{pack} {version}: {title}, {count, plural, one {# rule} other {# rules}}, signed by {publisher} (key {key})', {
@@ -63,6 +63,14 @@ export function installedPacksText(p: ProjectSummary | null, t: Translate = tran
       key: i.keyId,
     }),
   );
+  const newer = p?.newerBuiltinPacks ?? [];
+  if (newer.length > 0) {
+    lines.push(
+      t('Newer releases this version carries: {packs}. Data › Update built-in rule-packs… moves the project to them.', {
+        packs: newer.map(packName).join(', '),
+      }),
+    );
+  }
   return lines.length === 0 ? undefined : lines.join('\n');
 }
 
@@ -94,7 +102,9 @@ export function StatusBar(p: {
         </span>
       )}
       <span data-testid="tw-status-rules" title={installedPacksText(project, t)}>
-        {t('Rules {packs}', { packs: rulesShort(project, t) })}
+        {(project?.newerBuiltinPacks.length ?? 0) > 0
+          ? t('Rules {packs} (newer releases available)', { packs: rulesShort(project, t) })
+          : t('Rules {packs}', { packs: rulesShort(project, t) })}
       </span>
       <span>{t('Units {system}', { system: project?.unitSystem ?? 'SI' })}</span>
       <span

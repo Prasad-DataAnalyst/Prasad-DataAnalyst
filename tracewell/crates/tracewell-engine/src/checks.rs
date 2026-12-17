@@ -180,6 +180,74 @@ impl Series<'_> {
     }
 }
 
+/// A pair of offsets some zone's clocks change between, as the clock-change check tallies it: the
+/// flagged steps a change between them matches, and the zones whose changes do.
+struct OffsetPair {
+    lo: i64,
+    hi: i64,
+    steps: usize,
+    zones: HashSet<&'static str>,
+}
+
+/// The step a series keeps (regularStep): the median of its positive steps, when it has at least
+/// two and at least half of them equal it; None for a series too short or too irregular.
+fn regular_step(steps: &[i64]) -> Option<i64> {
+    let mut positive: Vec<i64> = steps.iter().copied().filter(|d| *d > 0).collect();
+    if positive.len() < 2 {
+        return None;
+    }
+    positive.sort_unstable();
+    let mid = positive.len() / 2;
+    let step = positive[mid];
+    if positive.len() % 2 == 0 && positive[mid - 1] != step {
+        return None;
+    }
+    let same = positive.iter().filter(|d| **d == step).count();
+    (2 * same >= positive.len()).then_some(step)
+}
+
+/// One series' (row, time) pairs in file order, for the clock-change check: flags the rows after
+/// a step a change of clocks explains, and tallies the offsets the changes are between.
+fn clock_steps(series: &[(u64, i64)], rows: &mut RowSet, pairs: &mut Vec<OffsetPair>) {
+    let steps: Vec<i64> = series.windows(2).map(|w| w[1].1 - w[0].1).collect();
+    let Some(step) = regular_step(&steps) else {
+        return;
+    };
+    for (i, delta) in steps.iter().enumerate() {
+        let shift = delta - step;
+        if shift == 0 {
+            continue;
+        }
+        let (a, b) = (series[i].1, series[i + 1].1);
+        let changes = crate::zones::clock_changes_between(shift, a, b - shift);
+        if changes.is_empty() {
+            continue;
+        }
+        rows.insert(series[i + 1].0);
+        let mut seen: Vec<(i64, i64)> = Vec::new();
+        for c in changes {
+            let (lo, hi) = (c.before.min(c.after), c.before.max(c.after));
+            let k = match pairs.iter().position(|p| p.lo == lo && p.hi == hi) {
+                Some(k) => k,
+                None => {
+                    pairs.push(OffsetPair {
+                        lo,
+                        hi,
+                        steps: 0,
+                        zones: HashSet::new(),
+                    });
+                    pairs.len() - 1
+                }
+            };
+            if !seen.contains(&(lo, hi)) {
+                pairs[k].steps += 1;
+                seen.push((lo, hi));
+            }
+            pairs[k].zones.insert(c.zone);
+        }
+    }
+}
+
 /// A column type's name, as the views name it, kept for translation (typeWord).
 /// A logical type's name as a part to translate (typeWord); a type the protocol does not know is
 /// shown as written.
@@ -949,6 +1017,76 @@ impl CheckCtx<'_> {
         Ok(self.series_draft(rule, pack, &s, rows))
     }
 
+    /// Times without a time zone that skip or repeat a stretch exactly where some zone's clocks
+    /// change (clockChange, SAD decision D-47). A series that keeps a regular step d and has a step
+    /// d + shift (shift not 0) between the local times a and b is flagged at b when some zone's
+    /// clocks change by shift at a local time in (a, b - shift]: read in that zone, the two times
+    /// are d apart. The message names the pair of offsets that most flagged steps match, then the
+    /// one most zones keep, then the lowest.
+    fn clock_change(&self, rule: &Rule, pack: &Pack) -> Result<Vec<Draft>> {
+        let Some(s) = self.series() else {
+            return Ok(vec![]);
+        };
+        if s.time.typ != "datetime" || !matches!(s.time.timezone, Some((_, true))) {
+            return Ok(vec![]);
+        }
+        let sql = format!(
+            "SELECT __rid, {g} AS g, {t}::BIGINT AS t FROM {v} WHERE {time} IS NOT NULL ORDER BY g, __rid",
+            g = s.group(),
+            t = s.ms(),
+            v = self.view,
+            time = s.time.q()
+        );
+        let mut rows = RowSet::new(self.row_count);
+        let mut pairs: Vec<OffsetPair> = Vec::new();
+        let mut series: Vec<(u64, i64)> = Vec::new();
+        let mut previous: Option<Key> = None;
+        each_batch(self.conn, &sql, |batch| {
+            let rids = batch.column(0).as_primitive::<Int64Type>().clone();
+            let group = batch.column(1).clone();
+            let times = batch.column(2).as_primitive::<Int64Type>().clone();
+            for i in 0..batch.num_rows() {
+                if previous.as_ref().is_none_or(|p| !p.same(&group, i)) {
+                    clock_steps(&series, &mut rows, &mut pairs);
+                    series.clear();
+                    previous = Some(Key::at(&group, i));
+                }
+                series.push((rids.value(i) as u64, times.value(i)));
+            }
+            Ok(())
+        })?;
+        clock_steps(&series, &mut rows, &mut pairs);
+        if rows.count() == 0 {
+            return Ok(vec![]);
+        }
+        pairs.sort_by(|x, y| {
+            y.steps
+                .cmp(&x.steps)
+                .then(y.zones.len().cmp(&x.zones.len()))
+                .then(x.lo.cmp(&y.lo))
+                .then(x.hi.cmp(&y.hi))
+        });
+        let (from, to) = pairs.first().map_or((String::new(), String::new()), |p| {
+            (
+                crate::zones::utc_offset_name(p.lo),
+                crate::zones::utc_offset_name(p.hi),
+            )
+        });
+        Ok(vec![self.draft(
+            rule,
+            pack,
+            &s.columns(),
+            "rows",
+            rows,
+            vec![
+                ("column", Var::Text(s.time.name.clone())),
+                ("from", Var::Text(from)),
+                ("to", Var::Text(to)),
+            ],
+            None,
+        )])
+    }
+
     fn tz_specified(&self, rule: &Rule, pack: &Pack, cols: &[&Col]) -> Vec<Draft> {
         cols.iter()
             .filter(|c| c.typ == "datetime")
@@ -1450,6 +1588,7 @@ impl CheckCtx<'_> {
             "ts_gap" => self.ts_gap(rule, pack)?,
             "tz_specified" => self.tz_specified(rule, pack, cols),
             "date_ambiguous" => self.date_ambiguous(rule, pack, cols),
+            "clock_change" => self.clock_change(rule, pack)?,
             "flatline" => self.flatline(rule, pack, cols)?,
             "spike" => self.spike(rule, pack, cols)?,
             "coord_range" => self.coord_range(rule, pack)?,
@@ -1509,7 +1648,9 @@ impl CheckCtx<'_> {
             "flatline" | "spike" if series => Scope::Whole,
             "flatline" | "spike" => own(),
             "duplicate_rows" => whole_if(!changed.is_empty()),
-            "duplicate_key" | "ts_duplicate" | "ts_order" | "ts_gap" => whole_if(series),
+            "duplicate_key" | "ts_duplicate" | "ts_order" | "ts_gap" | "clock_change" => {
+                whole_if(series)
+            }
             "coord_range" | "latlon_swapped" | "within_area" => whole_if(places),
             _ => Scope::Whole,
         }
@@ -1600,7 +1741,8 @@ mod tests {
         // A pack of the OGMP pack's coverage rules and one rule a check run runs (decision D-39).
         let mut json: Value = serde_json::from_str(crate::rules::OGMP_JSON).unwrap();
         json["id"] = json!("acme.mixed");
-        let mut dataset_rule: Value = serde_json::from_str(crate::rules::GENERIC_DQ_JSON).unwrap();
+        let mut dataset_rule: Value =
+            serde_json::from_str(crate::rules::GENERIC_DQ_0_2_0_JSON).unwrap();
         dataset_rule = dataset_rule["rules"][0].take();
         dataset_rule["id"] = json!("ACME-001");
         json["rules"].as_array_mut().unwrap().push(dataset_rule);
@@ -1621,6 +1763,91 @@ mod tests {
                 .iter()
                 .all(crate::rules::Rule::is_coverage)
         );
+    }
+
+    /// Local clock times as a logger without a time zone writes them, read as UTC, rows 0, 1, ...
+    fn clock_series(walls: &[&str]) -> Vec<(u64, i64)> {
+        walls
+            .iter()
+            .enumerate()
+            .map(|(i, w)| {
+                let t = crate::time::millis_from_iso(&format!("{w}:00.000Z")).unwrap();
+                (i as u64, t)
+            })
+            .collect()
+    }
+
+    fn clock_flags(walls: &[&str]) -> (Vec<u64>, Vec<OffsetPair>) {
+        let mut rows = RowSet::new(walls.len() as u64);
+        let mut pairs = Vec::new();
+        clock_steps(&clock_series(walls), &mut rows, &mut pairs);
+        (rows.iter().collect(), pairs)
+    }
+
+    #[test]
+    fn flags_the_times_after_a_skipped_or_repeated_stretch_where_clocks_change() {
+        const HOUR: i64 = 3_600_000;
+        // London's clocks go forward from 01:00 to 02:00 on 29 March 2026, and back on 25 October.
+        let (rows, pairs) = clock_flags(&[
+            "2026-03-28T22:00",
+            "2026-03-28T23:00",
+            "2026-03-29T00:00",
+            "2026-03-29T02:00",
+            "2026-03-29T03:00",
+        ]);
+        assert_eq!(rows, [3]);
+        assert_eq!(pairs.len(), 1);
+        assert_eq!((pairs[0].lo, pairs[0].hi, pairs[0].steps), (0, HOUR, 1));
+        let mut zones: Vec<&str> = pairs[0].zones.iter().copied().collect();
+        zones.sort_unstable();
+        assert_eq!(
+            zones,
+            [
+                "Atlantic/Canary",
+                "Atlantic/Faroe",
+                "Atlantic/Madeira",
+                "Europe/Dublin",
+                "Europe/Lisbon",
+                "Europe/London"
+            ]
+        );
+        let (rows, _) = clock_flags(&[
+            "2026-10-25T00:00",
+            "2026-10-25T01:00",
+            "2026-10-25T01:00",
+            "2026-10-25T02:00",
+        ]);
+        assert_eq!(rows, [2]);
+        // Lord Howe Island's clocks move by half an hour, from 02:00 to 02:30 on 4 October 2026.
+        let (rows, pairs) = clock_flags(&[
+            "2026-10-04T01:00",
+            "2026-10-04T01:30",
+            "2026-10-04T02:30",
+            "2026-10-04T03:00",
+        ]);
+        assert_eq!(rows, [2]);
+        assert_eq!(
+            (pairs[0].lo, pairs[0].hi),
+            (10 * HOUR + HOUR / 2, 11 * HOUR)
+        );
+        // An hour missing on 15 March 2026, when no zone's clocks change.
+        let (rows, pairs) = clock_flags(&[
+            "2026-03-15T00:00",
+            "2026-03-15T01:00",
+            "2026-03-15T03:00",
+            "2026-03-15T04:00",
+        ]);
+        assert!(rows.is_empty() && pairs.is_empty());
+    }
+
+    #[test]
+    fn keeps_a_regular_step_only_when_most_steps_are_it() {
+        assert_eq!(regular_step(&[60, 60, 120, 60]), Some(60));
+        assert_eq!(regular_step(&[60, 0, -60, 60]), Some(60));
+        assert_eq!(regular_step(&[60]), None);
+        assert_eq!(regular_step(&[30, 60, 90, 120]), None);
+        assert_eq!(regular_step(&[30, 90, 60, 60, 120, 180]), None);
+        assert_eq!(regular_step(&[60, 60, 90, 120]), None);
     }
 
     #[test]

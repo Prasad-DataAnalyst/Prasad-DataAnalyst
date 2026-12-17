@@ -46,6 +46,8 @@ export type AuditAction =
   /** How measurements are attributed to equipment, set (FR-MET-03). */
   | 'project.attribution'
   | 'rulepack.install'
+  /** The project moved to the latest releases of the built-in rule packs (SAD decision D-47). */
+  | 'rulepack.update'
   | 'dataset.signoff'
   | 'export.create'
   | 'project.save'

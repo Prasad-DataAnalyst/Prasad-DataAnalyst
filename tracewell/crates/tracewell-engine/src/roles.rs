@@ -14,7 +14,7 @@ pub const ROLES: [&str; 3] = ["Analyst", "Reviewer", "Viewer"];
 pub const ASSIGNEE_MAX_LENGTH: usize = 100;
 
 /// Every operation a role can be refused: what it is, and the roles that may do it (OPERATIONS).
-const OPERATIONS: [(&str, &str, &[&str]); 30] = [
+const OPERATIONS: [(&str, &str, &[&str]); 31] = [
     ("create_project", "create projects", &["Analyst"]),
     ("import", "import files", &["Analyst"]),
     ("check", "run checks", &["Analyst"]),
@@ -24,6 +24,11 @@ const OPERATIONS: [(&str, &str, &[&str]); 30] = [
     ("save_recipe", "save recipes", &["Analyst"]),
     ("export", "export data", &["Analyst"]),
     ("install_rulepack", "install rule-packs", &["Analyst"]),
+    (
+        "update_rule_packs",
+        "update the built-in rule-packs",
+        &["Analyst"],
+    ),
     ("save_template", "save mapping templates", &["Analyst"]),
     ("delete_template", "delete mapping templates", &["Analyst"]),
     ("save", "save the project", &["Analyst", "Reviewer"]),
@@ -68,7 +73,7 @@ const OPERATIONS: [(&str, &str, &[&str]); 30] = [
 ];
 
 /// The decisions, each the operation of its own name (DECISION_OPERATIONS).
-const DECISION_KINDS: [&str; 18] = [
+const DECISION_KINDS: [&str; 19] = [
     "edit_cell",
     "accept_issue",
     "exclude_rows",
@@ -86,6 +91,7 @@ const DECISION_KINDS: [&str; 18] = [
     "set_reconciliation",
     "set_investigation",
     "set_attribution",
+    "update_rule_packs",
     "revert",
 ];
 

@@ -166,6 +166,7 @@ const SIMPLE_CHECK_KINDS = members<SimpleCheckKind>()([
   'ts_order',
   'tz_specified',
   'date_ambiguous',
+  'clock_change',
   'geometry_valid',
   'coord_range',
   'latlon_swapped',
@@ -217,6 +218,7 @@ const AUDIT_ACTIONS = members<AuditAction>()([
   'project.investigation',
   'project.attribution',
   'rulepack.install',
+  'rulepack.update',
   'dataset.signoff',
   'export.create',
   'project.save',
@@ -779,6 +781,7 @@ const decision = z.discriminatedUnion('kind', [
     reason: z.string(),
   }),
   z.strictObject({ kind: z.literal('set_attribution'), settings: attributionSettings, reason: z.string() }),
+  z.strictObject({ kind: z.literal('update_rule_packs'), reason: z.string() }),
   z.strictObject({ kind: z.literal('revert'), seq: auditSeq, reason: z.string() }),
 ]);
 

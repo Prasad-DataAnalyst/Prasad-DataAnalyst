@@ -8,9 +8,10 @@ export type { ConvertCheck } from './convert';
 export { applyConversion, checkConvertible, compatibleUnits, conversionMethod } from './convert';
 export { parseHeaderUnit, splitValueUnit } from './header';
 export { defaultTargetUnit, physicalBounds, quantityLabel, quantityText, sameFamily } from './quantities';
-export type { LocalReading, TimeZone, ZoneChange } from './zones';
+export type { ClockChange, LocalReading, TimeZone, ZoneChange } from './zones';
 export {
   ZONES_JSON,
+  clockChangesBetween,
   dayStartInstant,
   findZone,
   fixedOffsetMinutes,
@@ -18,6 +19,7 @@ export {
   localDay,
   offsetAt,
   readLocal,
+  utcOffsetName,
   zoneChange,
   zoneChanges,
   zoneRegistry,

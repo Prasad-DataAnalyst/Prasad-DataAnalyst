@@ -42,6 +42,7 @@ export type Operation =
   | 'save_recipe'
   | 'export'
   | 'install_rulepack'
+  | 'update_rule_packs'
   | 'save_template'
   | 'delete_template'
   | 'save'
@@ -74,6 +75,7 @@ export const OPERATIONS: Readonly<Record<Operation, { what: string; roles: reado
   save_recipe: { what: 'save recipes', roles: ['Analyst'] },
   export: { what: 'export data', roles: ['Analyst'] },
   install_rulepack: { what: 'install rule-packs', roles: ['Analyst'] },
+  update_rule_packs: { what: 'update the built-in rule-packs', roles: ['Analyst'] },
   save_template: { what: 'save mapping templates', roles: ['Analyst'] },
   delete_template: { what: 'delete mapping templates', roles: ['Analyst'] },
   save: { what: 'save the project', roles: ['Analyst', 'Reviewer'] },

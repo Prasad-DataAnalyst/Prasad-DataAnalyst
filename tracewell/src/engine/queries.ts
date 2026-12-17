@@ -1,5 +1,5 @@
 /** The issues register as the UI reads it: filtered, sorted and paged issues, and their occurrences. */
-import { findRule, issueId } from '@tw/rules';
+import { findRule, issueId, SYSTEM_RULES } from '@tw/rules';
 import {
   EngineError,
   locatorFields,
@@ -21,7 +21,7 @@ import { locatorText, RowSet } from '@tw/table';
 import { allUnits, compatibleUnits, getUnit, unitInfo } from '@tw/units';
 import { datasetOf } from './decisions';
 import { issueCounts, issueTexts, occurrenceState, severityRank, toIssue } from './issues-state';
-import { CHECK_PACKS, checkPacksOf } from './reducer';
+import { checkPacksOf } from './reducer';
 import { deltaOf } from './recipes';
 import type { DatasetState, IssueState, ProjectState } from './state';
 import { workingView } from './views';
@@ -40,7 +40,7 @@ function page<T>(items: T[], offset: number, limit: number): Page<T> {
 
 /** A finding about the project file: open until the project is opened from an intact file. */
 function systemToIssue(d: IssueDraft, seq: number): Issue {
-  const rule = findRule(CHECK_PACKS, d.ruleId)?.rule;
+  const rule = findRule([SYSTEM_RULES], d.ruleId)?.rule;
   return {
     id: issueId(d),
     ruleId: d.ruleId,

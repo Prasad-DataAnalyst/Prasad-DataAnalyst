@@ -322,6 +322,72 @@ export function zoneChange(zone: TimeZone, index: number): ZoneChange {
   return { index, at, before: s.offsets[index] as number, after: s.offsets[index + 1] as number };
 }
 
+/**
+ * A change of a zone's clocks as the clock-change check matches it (SAD decision D-47): the local
+ * time it happened at, as the clocks showed it just before, counted as if UTC; the offsets before
+ * and after, in milliseconds east of UTC; and the zone.
+ */
+export interface ClockChange {
+  wall: number;
+  before: number;
+  after: number;
+  zone: string;
+}
+
+let CHANGES: ReadonlyMap<number, readonly ClockChange[]> | null = null;
+
+/** Every change of the registry's zones' clocks by its shift (after − before), each shift's by local time, then zone. */
+function changesByShift(): ReadonlyMap<number, readonly ClockChange[]> {
+  if (CHANGES !== null) return CHANGES;
+  const { file, zones } = registry();
+  const groups = new Map<number, ClockChange[]>();
+  for (const zone of file.zones) {
+    const s = zones.get(zone.id) as Segments;
+    for (let i = 1; i < s.starts.length; i++) {
+      const before = s.offsets[i - 1] as number;
+      const after = s.offsets[i] as number;
+      if (after === before) continue;
+      const change = { wall: (s.starts[i] as number) + before, before, after, zone: zone.id };
+      const group = groups.get(after - before);
+      if (group === undefined) groups.set(after - before, [change]);
+      else group.push(change);
+    }
+  }
+  for (const group of groups.values()) {
+    group.sort((a, b) => a.wall - b.wall || (a.zone < b.zone ? -1 : a.zone > b.zone ? 1 : 0));
+  }
+  CHANGES = groups;
+  return groups;
+}
+
+/**
+ * The changes of clocks by `shift` milliseconds (after − before) whose local time is after `from`
+ * and at or before `to`, both local times counted as if UTC; in order of local time, then zone.
+ */
+export function clockChangesBetween(shift: number, from: number, to: number): readonly ClockChange[] {
+  const group = changesByShift().get(shift);
+  if (group === undefined) return [];
+  let lo = 0;
+  let hi = group.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if ((group[mid] as ClockChange).wall > from) hi = mid;
+    else lo = mid + 1;
+  }
+  const out: ClockChange[] = [];
+  for (let i = lo; i < group.length && (group[i] as ClockChange).wall <= to; i++) out.push(group[i] as ClockChange);
+  return out;
+}
+
+/** An offset from UTC in milliseconds as UTC+01:00 or UTC-00:44:30, its seconds written only when it has some. */
+export function utcOffsetName(ms: number): string {
+  const sign = ms < 0 ? '-' : '+';
+  const total = Math.abs(ms) / SECOND;
+  const two = (n: number): string => String(n).padStart(2, '0');
+  const hm = `UTC${sign}${two(Math.floor(total / 3600))}:${two(Math.floor(total / 60) % 60)}`;
+  return total % 60 === 0 ? hm : `${hm}:${two(total % 60)}`;
+}
+
 /** The first instant the registry holds and the instant after its last, in milliseconds. */
 export function zoneRegistryRange(): { from: number; to: number } {
   const { from, to } = registry();

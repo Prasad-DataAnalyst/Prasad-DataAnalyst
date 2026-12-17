@@ -3,6 +3,7 @@ import { EngineError, schemas } from '@tw/model';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
+  clockChangesBetween,
   dayStartInstant,
   findZone,
   fixedOffsetMinutes,
@@ -10,6 +11,7 @@ import {
   localDay,
   offsetAt,
   readLocal,
+  utcOffsetName,
   zoneChange,
   zoneChanges,
   zoneRegistry,
@@ -269,6 +271,47 @@ describe('the changes of a zone', () => {
   it('refuses a change the zone has not', () => {
     expect(() => zoneChange(zone('Asia/Kolkata'), 0)).toThrow(EngineError);
     expect(() => zoneChange(zone('Europe/London'), -1)).toThrow(EngineError);
+  });
+});
+
+describe('the changes of every zone, by how far the clocks move', () => {
+  it('finds the changes by a shift at local times after one time and up to another', () => {
+    const found = clockChangesBetween(HOUR, wall('2026-03-29T00:00:00'), wall('2026-03-29T01:00:00'));
+    expect(found.map((c) => c.zone)).toEqual([
+      'Atlantic/Canary',
+      'Atlantic/Faroe',
+      'Atlantic/Madeira',
+      'Europe/Dublin',
+      'Europe/Lisbon',
+      'Europe/London',
+    ]);
+    for (const c of found) expect([c.wall, c.before, c.after]).toEqual([wall('2026-03-29T01:00:00'), 0, HOUR]);
+    expect(clockChangesBetween(HOUR, wall('2026-03-29T01:00:00'), wall('2026-03-29T01:59:59'))).toEqual([]);
+    expect(
+      clockChangesBetween(-HOUR, wall('2026-10-25T01:00:00'), wall('2026-10-25T02:00:00')).map((c) => c.zone),
+    ).toContain('Europe/London');
+    expect(clockChangesBetween(7 * 60_000, Date.UTC(1970, 0, 1), Date.UTC(2038, 0, 1))).toEqual([]);
+  });
+
+  it('holds each change of each zone from 2020 to 2030 once, at its local time', () => {
+    for (const { id } of zoneRegistry().zones) {
+      for (const c of zoneChanges(zone(id), Date.UTC(2020, 0, 1), Date.UTC(2031, 0, 1))) {
+        if (c.after === c.before) continue;
+        const local = c.at + c.before;
+        const mine = clockChangesBetween(c.after - c.before, local - 1, local).filter((x) => x.zone === id);
+        expect(mine, `${id} ${new Date(c.at).toISOString()}`).toEqual([
+          { wall: local, before: c.before, after: c.after, zone: id },
+        ]);
+      }
+    }
+  });
+
+  it('names an offset as a fixed offset is named, with its seconds when it has some', () => {
+    expect(utcOffsetName(0)).toBe('UTC+00:00');
+    expect(utcOffsetName(5.5 * HOUR)).toBe('UTC+05:30');
+    expect(utcOffsetName(-3.5 * HOUR)).toBe('UTC-03:30');
+    expect(utcOffsetName(-(44 * 60 + 30) * 1000)).toBe('UTC-00:44:30');
+    expect(utcOffsetName(14 * HOUR)).toBe(fixedOffsetName(14 * 60));
   });
 });
 

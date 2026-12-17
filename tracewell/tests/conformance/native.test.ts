@@ -87,6 +87,7 @@ import { parquetWriteBuffer } from 'hyparquet-writer';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ENGINE_FACTORIES, PROFILE, START, engineWithPolicy } from './harness';
 import { PACK, publisherKey, signPack } from './rulepack-signing';
+import { beforeD47 } from './releases';
 import { checkDatasetCase, runDatasetCase } from './methods';
 import { NATIVE_BINARY, nativeBuilt, startNative, stopNative, type NativeProcess } from './native-process';
 
@@ -2628,7 +2629,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
           cases++;
         }
       }
-      expect(cases).toBe(34);
+      expect(cases).toBe(41);
     } finally {
       stopNative(nat);
       lite.close();
@@ -8452,7 +8453,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       await both('refuses a rule ID of an installed pack', (e) => install(e, signed({ ...PACK, id: 'acme.other' })));
       const [first] = await both('checks with the installed pack', (e) => checked(e, ds.id));
       expect(first.packs.map((p) => `${p.id} ${p.version}`)).toEqual([
-        'tracewell.generic-dq 0.1.0',
+        'tracewell.generic-dq 0.2.0',
         'tracewell.system 0.1.0',
         'acme.methane 1.0.0',
       ]);
@@ -8484,7 +8485,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
         expect(
           manifest.rulePacks.map((r) => `${r.id} ${r.version}`),
           from,
-        ).toEqual(['tracewell.generic-dq 0.1.0', 'tracewell.system 0.1.0', 'acme.methane 1.0.0', 'acme.methane 1.1.0']);
+        ).toEqual(['tracewell.generic-dq 0.2.0', 'tracewell.system 0.1.0', 'acme.methane 1.0.0', 'acme.methane 1.1.0']);
         const opener = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
         const { report, opened } = await openNatively(bytes);
         try {
@@ -8513,6 +8514,109 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       stopNative(nat);
       lite.close();
       rmSync(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it('runs the releases a project was saved with, and moves it to the latest, as the TypeScript engine does (D-47)', async () => {
+    // A SCADA log kept in local clock time, in a project as a version before D-47 saved it.
+    const maker = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+    let bytes: Uint8Array;
+    try {
+      await maker.newProject({ name: 'Releases', profile: { ...PROFILE } });
+      const csv = { kind: 'path' as const, path: fixturePath('csv_scada_local_clock.csv') };
+      await maker.awaitJob<DatasetSummary>(await maker.importFile(csv));
+      bytes = beforeD47((await maker.awaitJob<SaveResult>(await maker.saveProject())).bytes as Uint8Array);
+    } finally {
+      maker.close();
+    }
+    const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+    const { report, opened } = await openNatively(bytes);
+    const nat = opened.client;
+    const both = async <T>(what: string, run: (e: EngineClient) => Promise<T>): Promise<[T, T]> => {
+      const [x, y] = [await settled(() => run(nat)), await settled(() => run(lite))];
+      expect(x, what).toEqual(y);
+      return [x as T, y as T];
+    };
+    const named = (packs: readonly { id: string; version: string }[]) => packs.map((p) => `${p.id} ${p.version}`);
+    const releases = async (e: EngineClient) => {
+      const p = await e.getProject();
+      return { builtin: named(p.builtinPacks), newer: named(p.newerBuiltinPacks), refs: p.builtinPacks };
+    };
+    try {
+      const tsReport = await lite.awaitJob<ProjectOpenReport>(
+        await lite.openProject({ kind: 'bytes', bytes, name: 'Releases.twp' }),
+      );
+      expect(tsReport.checks.filter((c) => !c.ok)).toEqual([]);
+      expect(report.checks.filter((c) => !c.ok)).toEqual([]);
+      const [first] = await both('the releases it runs', releases);
+      expect(first.builtin).toEqual(['tracewell.generic-dq 0.1.0', 'tracewell.system 0.1.0']);
+      expect(first.newer).toEqual(['tracewell.generic-dq 0.2.0']);
+      await both('lists the packs it runs', (e) => e.listRulePacks());
+      const id = (await lite.getProject()).datasets[0]?.id as string;
+      const checks = async (e: EngineClient) => {
+        const run = await e.awaitJob<CheckSummary>(await e.runChecks(id));
+        return { packs: named(run.packs), byRule: run.byRule };
+      };
+      const [before] = await both('checks with the first releases', checks);
+      expect(before.byRule['TW-TIME-008'] ?? 0).toBe(0);
+
+      await both('refuses an update without a reason', (e) => e.decide({ kind: 'update_rule_packs', reason: ' ' }));
+      const [entries] = await both('moves to the latest releases', async (e) =>
+        (await e.decide({ kind: 'update_rule_packs', reason: 'Adopt the clock-change rule' })).map(content),
+      );
+      expect(entries[0]).toMatchObject({ action: 'rulepack.update', target: {}, old: first.refs });
+      const [latest] = await both('the releases it runs now', releases);
+      expect(latest.builtin).toEqual(['tracewell.generic-dq 0.2.0', 'tracewell.system 0.1.0']);
+      expect(latest.newer).toEqual([]);
+      await both('refuses a second update', (e) => e.decide({ kind: 'update_rule_packs', reason: 'Again' }));
+      await both('refuses to revert the update', (e) =>
+        e.decide({ kind: 'revert', seq: entries[0]?.seq ?? 0, reason: 'Back to the first releases' }),
+      );
+      await both('lists the packs it runs now', (e) => e.listRulePacks());
+      const [after] = await both('checks with the latest releases', checks);
+      expect(after.packs).toEqual(['tracewell.generic-dq 0.2.0', 'tracewell.system 0.1.0']);
+      expect(after.byRule['TW-TIME-008']).toBeGreaterThan(0);
+      await sameState(nat, lite);
+      await both('the log', async (e) => (await e.listAudit({ offset: 0, limit: 100 })).items.map(content));
+
+      // Each engine's file keeps both releases of the generic pack and opens in the other engine.
+      for (const [from, engine] of [
+        ['native', nat],
+        ['TypeScript', lite],
+      ] as const) {
+        const saved = await engine.awaitJob<SaveResult>(await engine.saveProject());
+        const savedBytes = saved.bytes as Uint8Array;
+        const manifest = JSON.parse(readZip(savedBytes).readText('manifest.json')) as ProjectManifest;
+        expect(named(manifest.rulePacks), from).toEqual([
+          'tracewell.generic-dq 0.1.0',
+          'tracewell.system 0.1.0',
+          'tracewell.generic-dq 0.2.0',
+        ]);
+        const opener = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+        const again = await openNatively(savedBytes);
+        try {
+          const theirs = await opener.awaitJob<ProjectOpenReport>(
+            await opener.openProject({ kind: 'bytes', bytes: savedBytes, name: saved.fileName }),
+          );
+          expect(
+            theirs.checks.filter((c) => !c.ok),
+            from,
+          ).toEqual([]);
+          expect(
+            again.report.checks.filter((c) => !c.ok),
+            from,
+          ).toEqual([]);
+          expect((await releases(again.opened.client)).builtin, from).toEqual(latest.builtin);
+          expect((await releases(opener)).builtin, from).toEqual(latest.builtin);
+          await sameState(again.opened.client, opener);
+        } finally {
+          stopNative(again.opened);
+          opener.close();
+        }
+      }
+    } finally {
+      stopNative(opened);
+      lite.close();
     }
   }, 120_000);
 

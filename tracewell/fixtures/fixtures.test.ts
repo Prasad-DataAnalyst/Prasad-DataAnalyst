@@ -129,9 +129,9 @@ function rawExpectation(name: FixtureName): unknown {
 // The library and its checksums
 
 describe('the messy-file library', () => {
-  it('lists 41 distinct fixtures', () => {
-    expect(new Set(FIXTURE_NAMES).size).toBe(41);
-    expect(DELIMITED).toHaveLength(17);
+  it('lists 42 distinct fixtures', () => {
+    expect(new Set(FIXTURE_NAMES).size).toBe(42);
+    expect(DELIMITED).toHaveLength(18);
     expect(XLSX).toHaveLength(6);
     expect(GEOJSON).toHaveLength(5);
   });
@@ -237,7 +237,15 @@ const DETECTIONS_BY_FORMAT: Record<FixtureExpectation['format'], string[]> = {
 };
 
 /** Rules flagging rows across the whole dataset: their count can never exceed the row count. */
-const DATASET_ROW_RULES = ['TW-DQ-002', 'TW-DQ-003', 'TW-TIME-001', 'TW-TIME-002', 'TW-TIME-003', 'TW-IMP-001'];
+const DATASET_ROW_RULES = [
+  'TW-DQ-002',
+  'TW-DQ-003',
+  'TW-TIME-001',
+  'TW-TIME-002',
+  'TW-TIME-003',
+  'TW-TIME-008',
+  'TW-IMP-001',
+];
 const GEO_ROW_RULES = ['TW-GEO-001', 'TW-GEO-002', 'TW-GEO-003', 'TW-GEO-006'];
 /** Rules raised once per dataset. */
 const DATASET_RULES = ['TW-IMP-002', 'TW-IMP-003', 'TW-IMP-004', 'TW-IMP-005', 'TW-GEO-004'];

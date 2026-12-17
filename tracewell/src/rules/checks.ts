@@ -28,7 +28,7 @@ import {
   likelySwapped,
   positionsOf,
 } from '@tw/geo';
-import { physicalBounds, splitValueUnit } from '@tw/units';
+import { clockChangesBetween, physicalBounds, splitValueUnit, utcOffsetName } from '@tw/units';
 import type { ColumnData, View } from '@tw/table';
 import type { RuleContext } from './context';
 import { flatlineRuns, hampelOutliers } from './hampel';
@@ -384,6 +384,78 @@ const tsGap: CheckFn = (rule, pack, _columns, ctx) => {
   return seriesDraft(rule, pack, ctx, s, rows);
 };
 
+/**
+ * The step a series keeps: the median of its positive steps, when it has at least two and at least
+ * half of them equal it; null for a series too short or too irregular to have one.
+ */
+function regularStep(steps: readonly number[]): number | null {
+  const positive = steps.filter((d) => d > 0).sort((a, b) => a - b);
+  if (positive.length < 2) return null;
+  const mid = positive.length >> 1;
+  const step = positive[mid] as number;
+  if (positive.length % 2 === 0 && positive[mid - 1] !== step) return null;
+  const same = positive.filter((d) => d === step).length;
+  return 2 * same >= positive.length ? step : null;
+}
+
+/**
+ * Times without a time zone that skip or repeat a stretch exactly where some zone's clocks change
+ * (SAD decision D-47). A series that keeps a regular step d and has a step d + Δ (Δ ≠ 0) between
+ * the local times a and b is flagged at b when some zone's clocks change by Δ at a local time in
+ * (a, b − Δ]: read in that zone, the two times are d apart. The message names the pair of offsets
+ * that most flagged steps match, then the one most zones keep, then the lowest.
+ */
+const clockChange: CheckFn = (rule, pack, _columns, ctx) => {
+  const s = seriesColumns(ctx.view);
+  if (s?.time.type.value !== 'datetime' || s.time.timezone?.assumed !== true) return [];
+  const rows: RowId[] = [];
+  const pairs = new Map<string, { lo: number; hi: number; steps: number; zones: Set<string> }>();
+  for (const g of groupsInFileOrder(ctx.view, s)) {
+    const steps = g.slice(1).map((r, i) => r.t - (g[i] as TimedRow).t);
+    const step = regularStep(steps);
+    if (step === null) continue;
+    steps.forEach((delta, i) => {
+      const shift = delta - step;
+      if (shift === 0) return;
+      const a = (g[i] as TimedRow).t;
+      const b = (g[i + 1] as TimedRow).t;
+      const changes = clockChangesBetween(shift, a, b - shift);
+      if (changes.length === 0) return;
+      rows.push((g[i + 1] as TimedRow).row);
+      const seen = new Set<string>();
+      for (const c of changes) {
+        const lo = Math.min(c.before, c.after);
+        const hi = Math.max(c.before, c.after);
+        const key = `${lo} ${hi}`;
+        let pair = pairs.get(key);
+        if (pair === undefined) {
+          pair = { lo, hi, steps: 0, zones: new Set() };
+          pairs.set(key, pair);
+        }
+        if (!seen.has(key)) pair.steps++;
+        seen.add(key);
+        pair.zones.add(c.zone);
+      }
+    });
+  }
+  if (rows.length === 0) return [];
+  const best = [...pairs.values()].sort(
+    (x, y) => y.steps - x.steps || y.zones.size - x.zones.size || x.lo - y.lo || x.hi - y.hi,
+  )[0];
+  return [
+    draft(rule, pack, ctx.view, {
+      columns: s.id === null ? [s.time] : [s.id, s.time],
+      scope: 'rows',
+      rows,
+      vars: {
+        column: s.time.name,
+        from: best === undefined ? '' : utcOffsetName(best.lo),
+        to: best === undefined ? '' : utcOffsetName(best.hi),
+      },
+    }),
+  ];
+};
+
 const tzSpecified: CheckFn = (rule, pack, columns, ctx) =>
   columns
     .filter((c) => c.type.value === 'datetime' && c.timezone?.assumed === true)
@@ -618,6 +690,7 @@ export const CHECKS: Record<CheckKind, CheckFn> = {
   ts_gap: tsGap,
   tz_specified: tzSpecified,
   date_ambiguous: dateAmbiguous,
+  clock_change: clockChange,
   flatline,
   spike,
   geometry_valid: geometryValid,

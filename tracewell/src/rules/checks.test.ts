@@ -220,6 +220,126 @@ describe('tz_specified', () => {
   });
 });
 
+describe('clock_change', () => {
+  const DT: Col = {
+    name: 'time',
+    type: 'datetime',
+    role: 'time',
+    timezone: { value: 'naive-assumed-utc', assumed: true },
+  };
+  /** Local clock times as a logger without a time zone writes them, read as UTC. */
+  const at = (...walls: string[]): Cell[][] => walls.map((w) => [{ datetime: `${w}:00.000Z` }]);
+  const LONDON_SPRING = [
+    '2026-03-28T22:00',
+    '2026-03-28T23:00',
+    '2026-03-29T00:00',
+    '2026-03-29T02:00',
+    '2026-03-29T03:00',
+  ];
+  const LONDON_AUTUMN = [
+    '2026-10-25T00:00',
+    '2026-10-25T01:00',
+    '2026-10-25T01:00',
+    '2026-10-25T02:00',
+    '2026-10-25T03:00',
+  ];
+
+  it('flags the time after a skipped hour and after a repeated one, naming the offsets the clocks change between', () => {
+    const spring = run('clock_change', [DT], at(...LONDON_SPRING));
+    expect(rowsOf(spring)).toEqual([3]);
+    expect(spring[0]?.message).toBe(
+      '1 rows follow times in time that skip or repeat as clocks change between UTC+00:00 and UTC+01:00.',
+    );
+    expect(spring[0]).toMatchObject({ ruleId: 'TW-TIME-008', scope: 'rows', columns: ['c0'], severity: 'warning' });
+    expect(rowsOf(run('clock_change', [DT], at(...LONDON_AUTUMN)))).toEqual([2]);
+    const both = run('clock_change', [DT], at(...LONDON_SPRING, ...LONDON_AUTUMN));
+    expect(rowsOf(both)).toEqual([3, 7]);
+    expect(both[0]?.message).toContain('2 rows follow');
+  });
+
+  it('matches every zone of the registry, a change of half an hour too, and readings between the changes', () => {
+    // Lord Howe Island moves its clocks by 30 minutes, from 02:00 to 02:30, on 4 October 2026.
+    const lordHowe = run(
+      'clock_change',
+      [DT],
+      at('2026-10-04T01:00', '2026-10-04T01:30', '2026-10-04T02:30', '2026-10-04T03:00'),
+    );
+    expect(rowsOf(lordHowe)).toEqual([2]);
+    expect(lordHowe[0]?.message).toContain('between UTC+10:30 and UTC+11:00.');
+    // Readings at 10 and 40 past the hour across New York's change at 02:00 on 8 March 2026.
+    const newYork = run(
+      'clock_change',
+      [DT],
+      at('2026-03-08T00:40', '2026-03-08T01:10', '2026-03-08T01:40', '2026-03-08T03:10', '2026-03-08T03:40'),
+    );
+    expect(rowsOf(newYork)).toEqual([3]);
+    // Many zones change at 02:00 that night; the offsets most of them keep are named.
+    expect(newYork[0]?.message).toContain('between UTC-05:00 and UTC-04:00.');
+    // Sydney's clocks go back from 03:00 to 02:00 on 5 April 2026, as Adelaide's, Norfolk Island's
+    // and New Zealand's do from their own 03:00.
+    const sydney = run(
+      'clock_change',
+      [DT],
+      at('2026-04-05T01:00', '2026-04-05T02:00', '2026-04-05T02:00', '2026-04-05T03:00'),
+    );
+    expect(rowsOf(sydney)).toEqual([2]);
+    expect(sydney[0]?.message).toContain('between UTC+10:00 and UTC+11:00.');
+  });
+
+  it('looks at each series by itself, in file order, and names the time column', () => {
+    const rows: Cell[][] = [];
+    const regular = [
+      '2026-03-28T22:00',
+      '2026-03-28T23:00',
+      '2026-03-29T00:00',
+      '2026-03-29T01:00',
+      '2026-03-29T02:00',
+    ];
+    LONDON_SPRING.forEach((w, i) =>
+      rows.push(['A', { datetime: `${w}:00.000Z` }], ['B', { datetime: `${regular[i]}:00.000Z` }]),
+    );
+    const d = run('clock_change', [ID, DT], rows);
+    expect(rowsOf(d)).toEqual([6]);
+    expect(d[0]?.columns).toEqual(['c0', 'c1']);
+    expect(d[0]?.message).toContain('times in time that');
+  });
+
+  it('raises nothing for times with a time zone, for dates, for an ordinary gap, or for an irregular series', () => {
+    expect(run('clock_change', [{ ...DT, timezone: { value: 'utc', assumed: false } }], at(...LONDON_SPRING))).toEqual(
+      [],
+    );
+    const days = LONDON_SPRING.map((w) => [{ date: w.slice(0, 10) }]);
+    expect(run('clock_change', [DATE], days)).toEqual([]);
+    // An hour missing on 15 March 2026, when no zone's clocks change.
+    expect(
+      run('clock_change', [DT], at('2026-03-15T00:00', '2026-03-15T01:00', '2026-03-15T03:00', '2026-03-15T04:00')),
+    ).toEqual([]);
+    // Fewer than two positive steps; two middle steps that differ; fewer than half of the steps the usual one.
+    expect(run('clock_change', [DT], at('2026-03-29T00:00', '2026-03-29T02:00'))).toEqual([]);
+    expect(
+      run(
+        'clock_change',
+        [DT],
+        at('2026-03-28T23:30', '2026-03-29T00:00', '2026-03-29T02:00', '2026-03-29T03:00', '2026-03-29T04:30'),
+      ),
+    ).toEqual([]);
+    expect(
+      run(
+        'clock_change',
+        [DT],
+        at(
+          '2026-03-28T21:00',
+          '2026-03-28T22:00',
+          '2026-03-28T23:30',
+          '2026-03-29T00:00',
+          '2026-03-29T02:00',
+          '2026-03-29T05:00',
+        ),
+      ),
+    ).toEqual([]);
+  });
+});
+
 describe('date_ambiguous', () => {
   it('raises for an assumed day/month order only', () => {
     const D: Col = { ...DATE, dateFormat: { value: 'dmy', assumed: true } };

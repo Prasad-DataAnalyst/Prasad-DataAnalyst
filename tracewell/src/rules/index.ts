@@ -3,13 +3,19 @@
 
 export {
   BUILTIN_PACK_JSON,
+  BUILTIN_RELEASES,
+  CHECK_PACK_IDS,
+  FIRST_RELEASES,
   GENERIC_DQ,
+  LATEST_RELEASES,
   OGMP_COVERAGE,
   SYSTEM_RULES,
+  builtinRelease,
   findRule,
   parseRulePack,
   rulePackRef,
 } from './packs';
+export type { BuiltinRelease } from './packs';
 export type { RuleContext, RuleNote } from './context';
 export type { CheckFn } from './checks';
 export { CHECKS } from './checks';

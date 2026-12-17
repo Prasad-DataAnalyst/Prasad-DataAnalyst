@@ -54,7 +54,7 @@ test('a rule-pack signed with the publisher tool installs only where the policy 
   await app.open();
   await app.importFixture('csv_null_markers.csv');
   const rules = page.getByTestId('tw-status-rules');
-  await expect(rules).toHaveText('Rules built-in');
+  await expect(rules).toHaveText('Rules generic-dq 0.2.0, system 0.1.0');
   if (engine === 'native') {
     // The desktop engine reads the administrator's policy file at each install.
     const policy = { format: 'tracewell-policy', formatVersion: '0.1', trustedKeys: [{ name: 'ACME', publicKey }] };
@@ -70,10 +70,10 @@ test('a rule-pack signed with the publisher tool installs only where the policy 
     await expect(page.getByRole('alert')).toContainText(
       /The rule-pack is signed by "ACME Ltd" \(key [0-9a-f]{16}\), a publisher the policy does not trust\./,
     );
-    await expect(rules).toHaveText('Rules built-in');
+    await expect(rules).toHaveText('Rules generic-dq 0.2.0, system 0.1.0');
     return;
   }
-  await expect(rules).toHaveText('Rules built-in, acme.methane 1.0.0');
+  await expect(rules).toHaveText('Rules generic-dq 0.2.0, system 0.1.0, acme.methane 1.0.0');
   await expect(rules).toHaveAttribute(
     'title',
     /ACME methane reporting, 1 rule, signed by ACME Ltd \(key [0-9a-f]{16}\)/,
@@ -81,7 +81,7 @@ test('a rule-pack signed with the publisher tool installs only where the policy 
   await page.getByRole('tab', { name: 'Log' }).click();
   await expect(page.getByText('Rule-pack installed').first()).toBeVisible();
   await app.runChecks();
-  await expect(rules).toHaveText('Rules generic-dq 0.1.0, system 0.1.0, acme.methane 1.0.0');
+  await expect(rules).toHaveText('Rules generic-dq 0.2.0, system 0.1.0, acme.methane 1.0.0');
   const counts = await app.issueCounts();
   expect(counts['ACME-001']).toBeGreaterThan(0);
 });

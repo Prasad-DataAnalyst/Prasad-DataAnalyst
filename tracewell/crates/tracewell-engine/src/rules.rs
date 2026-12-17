@@ -1,13 +1,17 @@
 //! Rule packs, row sets and issue drafts (SAD sections 7.7 and 7.8), as the TypeScript rules
 //! module: the packs are the same JSON files, byte for byte, so their SHA-256 in a project means
-//! the same rules whichever engine ran them.
+//! the same rules whichever engine ran them. A release of a built-in pack is never changed: a new
+//! release is a new file beside it (SAD decision D-47), and both engines carry every release.
 
 use crate::canonical::{canonical_number, sha256_hex};
 use crate::error::{Text, TextArg, TextValue};
 use serde_json::{Value, json};
 use std::sync::{Arc, OnceLock};
 
-pub const GENERIC_DQ_JSON: &str = include_str!("../../../src/rules/packs/generic-dq-0.1.0.json");
+pub const GENERIC_DQ_0_1_0_JSON: &str =
+    include_str!("../../../src/rules/packs/generic-dq-0.1.0.json");
+pub const GENERIC_DQ_0_2_0_JSON: &str =
+    include_str!("../../../src/rules/packs/generic-dq-0.2.0.json");
 pub const SYSTEM_JSON: &str = include_str!("../../../src/rules/packs/system-0.1.0.json");
 /// The coverage OGMP 2.0 expects (FR-MET-11, SAD decision D-39): rules a reconciliation checks
 /// over its sites, which check runs do not run.
@@ -90,19 +94,65 @@ impl Pack {
     }
 }
 
-/// The packs a check run uses, in the order they run.
-/** The exact text of a built-in pack, as a project file stores it. */
-pub fn pack_json(id: &str) -> Option<&'static str> {
-    [GENERIC_DQ_JSON, SYSTEM_JSON]
-        .into_iter()
-        .zip(check_packs())
-        .find(|(_, p)| p.id == id)
-        .map(|(text, _)| text)
+/// The built-in packs a check run runs, in the order they run (CHECK_PACK_IDS).
+pub const CHECK_PACK_IDS: [&str; 2] = ["tracewell.generic-dq", "tracewell.system"];
+
+/// A release of a built-in pack (BuiltinRelease): the pack, and its file's exact text, which a
+/// project file stores.
+pub struct Release {
+    pub pack: Pack,
+    pub text: &'static str,
 }
 
-pub fn check_packs() -> &'static [Pack] {
-    static PACKS: OnceLock<Vec<Pack>> = OnceLock::new();
-    PACKS.get_or_init(|| vec![Pack::parse(GENERIC_DQ_JSON), Pack::parse(SYSTEM_JSON)])
+/// Every release of the built-in packs a check run runs, each pack's oldest first
+/// (BUILTIN_RELEASES, SAD decision D-47).
+pub fn releases() -> &'static [Release] {
+    static RELEASES: OnceLock<Vec<Release>> = OnceLock::new();
+    RELEASES.get_or_init(|| {
+        [GENERIC_DQ_0_1_0_JSON, GENERIC_DQ_0_2_0_JSON, SYSTEM_JSON]
+            .into_iter()
+            .map(|text| Release {
+                pack: Pack::parse(text),
+                text,
+            })
+            .collect()
+    })
+}
+
+/// The releases a project created now runs: the latest of each built-in pack (LATEST_RELEASES).
+pub fn latest_releases() -> Vec<&'static Release> {
+    CHECK_PACK_IDS
+        .iter()
+        .filter_map(|id| releases().iter().rev().find(|r| r.pack.id == *id))
+        .collect()
+}
+
+/// The releases of a project whose creation recorded none (FIRST_RELEASES): one made before
+/// decision D-47, when the first releases were the only ones.
+pub fn first_releases() -> Vec<&'static Release> {
+    CHECK_PACK_IDS
+        .iter()
+        .filter_map(|id| releases().iter().find(|r| r.pack.id == *id))
+        .collect()
+}
+
+/// The release a reference names (its ID, version and SHA-256), or None when this version does
+/// not carry it (builtinRelease).
+pub fn builtin_release(r: &Value) -> Option<&'static Release> {
+    releases().iter().find(|x| {
+        r["id"] == x.pack.id.as_str()
+            && r["version"] == x.pack.version.as_str()
+            && r["sha256"] == x.pack.sha256.as_str()
+    })
+}
+
+/// The latest release of a built-in pack, by its ID.
+pub fn latest_pack(id: &str) -> Option<&'static Pack> {
+    releases()
+        .iter()
+        .rev()
+        .map(|r| &r.pack)
+        .find(|p| p.id == id)
 }
 
 /// The built-in pack of the coverage OGMP 2.0 expects.
@@ -111,9 +161,11 @@ pub fn ogmp_pack() -> &'static Pack {
     PACK.get_or_init(|| Pack::parse(OGMP_JSON))
 }
 
+/// A rule of the latest releases of the built-in packs.
 pub fn find_rule(rule_id: &str) -> Option<(&'static Pack, &'static Rule)> {
-    check_packs()
-        .iter()
+    latest_releases()
+        .into_iter()
+        .map(|r| &r.pack)
         .find_map(|p| p.rules.iter().find(|r| r.id == rule_id).map(|r| (p, r)))
 }
 
@@ -134,18 +186,57 @@ impl Installed {
 }
 
 /// The packs a project's check runs use, in the order they run (reducer.ts checkPacksOf): the
-/// built-in packs, then the installed ones in install order. Cloning it is cheap, so a check run
-/// on another thread takes its own.
-#[derive(Clone, Default)]
+/// project's releases of the built-in packs, then the installed ones in install order. Cloning it
+/// is cheap, so a check run on another thread takes its own.
+#[derive(Clone)]
 pub struct PackSet {
+    builtin: Vec<&'static Release>,
     installed: Vec<Arc<Installed>>,
 }
 
+/// The packs of a project before its creation is replayed, as emptyProject has them: the first
+/// releases, which a project made before decision D-47 keeps.
+impl Default for PackSet {
+    fn default() -> Self {
+        PackSet {
+            builtin: first_releases(),
+            installed: Vec::new(),
+        }
+    }
+}
+
 impl PackSet {
+    /// The packs of a project created now: the latest releases.
+    pub fn latest() -> PackSet {
+        PackSet {
+            builtin: latest_releases(),
+            installed: Vec::new(),
+        }
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = &Pack> {
-        check_packs()
+        self.builtin
             .iter()
+            .map(|r| &r.pack)
             .chain(self.installed.iter().map(|i| &i.pack))
+    }
+
+    /// The releases of the built-in packs the project runs.
+    pub fn builtin(&self) -> &[&'static Release] {
+        &self.builtin
+    }
+
+    /// Runs other releases of the built-in packs from now on (D-47).
+    pub fn set_builtin(&mut self, releases: Vec<&'static Release>) {
+        self.builtin = releases;
+    }
+
+    /// The latest releases the project does not run yet (newerBuiltinPacks).
+    pub fn newer_builtin(&self) -> Vec<&'static Release> {
+        latest_releases()
+            .into_iter()
+            .filter(|r| !self.builtin.iter().any(|b| std::ptr::eq(*b, *r)))
+            .collect()
     }
 
     pub fn installed(&self) -> impl Iterator<Item = &Installed> {
@@ -167,6 +258,7 @@ impl PackSet {
     /// state no conventions, and those whose conventions agree.
     pub fn agreeing(&self, conventions: &Value) -> PackSet {
         PackSet {
+            builtin: self.builtin.clone(),
             installed: self
                 .installed
                 .iter()
@@ -567,12 +659,57 @@ mod tests {
     }
 
     #[test]
-    fn loads_both_packs_byte_for_byte() {
-        let packs = check_packs();
-        assert_eq!(packs[0].id, "tracewell.generic-dq");
-        assert_eq!(packs[1].id, "tracewell.system");
-        assert_eq!(packs[0].sha256, sha256_hex(GENERIC_DQ_JSON.as_bytes()));
+    fn loads_every_release_byte_for_byte_side_by_side() {
+        let name = |rs: Vec<&Release>| -> Vec<String> {
+            rs.iter()
+                .map(|r| format!("{} {}", r.pack.id, r.pack.version))
+                .collect()
+        };
+        assert_eq!(
+            name(releases().iter().collect()),
+            [
+                "tracewell.generic-dq 0.1.0",
+                "tracewell.generic-dq 0.2.0",
+                "tracewell.system 0.1.0"
+            ]
+        );
+        assert_eq!(
+            name(first_releases()),
+            ["tracewell.generic-dq 0.1.0", "tracewell.system 0.1.0"]
+        );
+        assert_eq!(
+            name(latest_releases()),
+            ["tracewell.generic-dq 0.2.0", "tracewell.system 0.1.0"]
+        );
+        for r in releases() {
+            assert_eq!(r.pack.sha256, sha256_hex(r.text.as_bytes()));
+            assert!(builtin_release(&r.pack.reference()).is_some_and(|x| std::ptr::eq(x, r)));
+        }
+        let mut other = releases()[0].pack.reference();
+        other["sha256"] = json!("0".repeat(64));
+        assert!(builtin_release(&other).is_none());
+        assert_eq!(
+            releases()[0].pack.sha256,
+            sha256_hex(GENERIC_DQ_0_1_0_JSON.as_bytes())
+        );
+        // The latest releases hold the clock-change rule; a project made before D-47 runs without it.
+        assert!(find_rule("TW-TIME-008").is_some());
         assert!(find_rule("TW-DQ-005").is_some());
+        let first = PackSet::default();
+        assert!(first.find_rule("TW-TIME-008").is_none());
+        assert_eq!(
+            first
+                .newer_builtin()
+                .iter()
+                .map(|r| r.pack.version.as_str())
+                .collect::<Vec<_>>(),
+            ["0.2.0"]
+        );
+        assert!(PackSet::latest().newer_builtin().is_empty());
+        assert_eq!(
+            latest_pack("tracewell.system").map(|p| p.rules.len()),
+            Some(13)
+        );
     }
 
     #[test]

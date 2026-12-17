@@ -215,6 +215,70 @@ pub fn fixed_offset_name(minutes: i64) -> String {
     format!("UTC{sign}{:02}:{:02}", abs / 60, abs % 60)
 }
 
+/// A change of a zone's clocks as the clock-change check matches it (ClockChange, SAD decision
+/// D-47): the local time it happened at, as the clocks showed it just before, counted as if UTC;
+/// the offsets before and after, in milliseconds east of UTC; and the zone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClockChange {
+    pub wall: i64,
+    pub before: i64,
+    pub after: i64,
+    pub zone: &'static str,
+}
+
+/// Every change of the registry's zones' clocks by its shift (after - before), each shift's by
+/// local time, then zone (changesByShift).
+fn changes_by_shift() -> &'static HashMap<i64, Vec<ClockChange>> {
+    static CHANGES: OnceLock<HashMap<i64, Vec<ClockChange>>> = OnceLock::new();
+    CHANGES.get_or_init(|| {
+        let mut groups: HashMap<i64, Vec<ClockChange>> = HashMap::new();
+        for (id, s) in &registry().zones {
+            for i in 1..s.starts.len() {
+                let (before, after) = (s.offsets[i - 1], s.offsets[i]);
+                if before == after {
+                    continue;
+                }
+                groups.entry(after - before).or_default().push(ClockChange {
+                    wall: s.starts[i] + before,
+                    before,
+                    after,
+                    zone: id.as_str(),
+                });
+            }
+        }
+        // Zone names are ASCII, so their byte order is the order JavaScript compares them in.
+        for group in groups.values_mut() {
+            group.sort_by(|a, b| a.wall.cmp(&b.wall).then_with(|| a.zone.cmp(b.zone)));
+        }
+        groups
+    })
+}
+
+/// The changes of clocks by `shift` milliseconds (after - before) whose local time is after `from`
+/// and at or before `to`, both local times counted as if UTC; in order of local time, then zone
+/// (clockChangesBetween).
+pub fn clock_changes_between(shift: i64, from: i64, to: i64) -> &'static [ClockChange] {
+    let Some(group) = changes_by_shift().get(&shift) else {
+        return &[];
+    };
+    let lo = group.partition_point(|c| c.wall <= from);
+    let hi = group.partition_point(|c| c.wall <= to).max(lo);
+    &group[lo..hi]
+}
+
+/// An offset from UTC in milliseconds as UTC+01:00 or UTC-00:44:30, its seconds written only when
+/// it has some (utcOffsetName).
+pub fn utc_offset_name(ms: i64) -> String {
+    let sign = if ms < 0 { '-' } else { '+' };
+    let total = ms.abs() / SECOND;
+    let hm = format!("UTC{sign}{:02}:{:02}", total / 3600, total / 60 % 60);
+    if total % 60 == 0 {
+        hm
+    } else {
+        format!("{hm}:{:02}", total % 60)
+    }
+}
+
 /// The zone a name gives, with the registry's name for it: a zone of the registry, another name
 /// of one (US/Central leads to America/Chicago), or a fixed offset (UTC+05:30, its own name).
 pub fn find_zone(name: &str) -> Option<(String, TimeZone)> {
@@ -780,6 +844,72 @@ mod tests {
                 "UTC+01:00"
             ]
         );
+    }
+
+    #[test]
+    fn finds_the_changes_of_every_zone_by_shift_and_local_time() {
+        let found = clock_changes_between(
+            HOUR,
+            wall("2026-03-29T00:00:00"),
+            wall("2026-03-29T01:00:00"),
+        );
+        assert_eq!(
+            found.iter().map(|c| c.zone).collect::<Vec<_>>(),
+            [
+                "Atlantic/Canary",
+                "Atlantic/Faroe",
+                "Atlantic/Madeira",
+                "Europe/Dublin",
+                "Europe/Lisbon",
+                "Europe/London"
+            ]
+        );
+        for c in found {
+            assert_eq!(
+                (c.wall, c.before, c.after),
+                (wall("2026-03-29T01:00:00"), 0, HOUR)
+            );
+        }
+        assert!(
+            clock_changes_between(
+                HOUR,
+                wall("2026-03-29T01:00:00"),
+                wall("2026-03-29T01:59:59")
+            )
+            .is_empty()
+        );
+        assert!(clock_changes_between(7 * MINUTE, 0, 2_200_000_000_000).is_empty());
+        // Each change of each zone from 2020 to 2030, once, at its local time.
+        let (from, to) = (wall("2020-01-01T00:00:00"), wall("2031-01-01T00:00:00"));
+        for id in registry().zones.keys() {
+            for c in zone(id).changes(from, to) {
+                if c.after == c.before {
+                    continue;
+                }
+                let local = c.at + c.before;
+                let mine: Vec<_> = clock_changes_between(c.after - c.before, local - 1, local)
+                    .iter()
+                    .filter(|x| x.zone == id)
+                    .collect();
+                assert_eq!(mine.len(), 1, "{id} {}", c.at);
+                assert_eq!(
+                    (mine[0].wall, mine[0].before, mine[0].after),
+                    (local, c.before, c.after)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn names_an_offset_with_its_seconds_when_it_has_some() {
+        assert_eq!(utc_offset_name(0), "UTC+00:00");
+        assert_eq!(utc_offset_name(5 * HOUR + 30 * MINUTE), "UTC+05:30");
+        assert_eq!(utc_offset_name(-(3 * HOUR + 30 * MINUTE)), "UTC-03:30");
+        assert_eq!(
+            utc_offset_name(-(44 * MINUTE + 30 * SECOND)),
+            "UTC-00:44:30"
+        );
+        assert_eq!(utc_offset_name(14 * HOUR), fixed_offset_name(14 * 60));
     }
 
     #[test]

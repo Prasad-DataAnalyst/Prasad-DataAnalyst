@@ -137,6 +137,17 @@ function ProjectProps(p: { project: ProjectSummary }): React.JSX.Element {
         <dd>{pr.projectArea === null ? t('not set') : pr.projectArea.join(', ')}</dd>
         <dt>{t('Conventions')}</dt>
         <dd>{conventionsText(pr.conventions) ?? t('not set')}</dd>
+        <dt>{t('Built-in rule-packs')}</dt>
+        <dd data-testid={TID.builtinPacks}>
+          {pr.builtinPacks.map((r) => `${r.id} ${r.version}`).join(', ')}
+          {pr.newerBuiltinPacks.length > 0 && (
+            <div className="tw-muted">
+              {t('Newer releases available: {packs}', {
+                packs: pr.newerBuiltinPacks.map((r) => `${r.id} ${r.version}`).join(', '),
+              })}
+            </div>
+          )}
+        </dd>
         <dt>{t('Installed rule-packs')}</dt>
         <dd>
           {pr.installedPacks.length === 0

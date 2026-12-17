@@ -141,6 +141,11 @@ export function decide(project: StubProject, input: unknown): Applied {
         tx`The stub engine does not attribute methane measurements.`,
         tx`Use the Lite or the desktop engine to attribute measurements to equipment.`,
       );
+    case 'update_rule_packs':
+      throw invalid(
+        tx`The stub engine has one rule pack, which has no later release.`,
+        tx`Use the Lite or the desktop engine to update the built-in rule packs.`,
+      );
     case 'revert':
       return revert(project, d);
   }

@@ -32,6 +32,7 @@ import {
   type StepId,
   type UserProfile,
 } from '@tw/model';
+import { FIRST_RELEASES, type BuiltinRelease } from '@tw/rules';
 import type { JoinTable } from '@tw/steps';
 import { Overlay, RowSet, type Dataset } from '@tw/table';
 
@@ -99,6 +100,11 @@ export interface ProjectState {
   investigations: Investigation[];
   /** How measurements are attributed to equipment, as the last project.attribution entry set it (FR-MET-03). */
   attribution: AttributionSettings | null;
+  /**
+   * The releases of the built-in packs check runs run (SAD decision D-47): those project.create
+   * recorded, the first ones when it recorded none, and the latest after a rulepack.update entry.
+   */
+  builtinPacks: readonly BuiltinRelease[];
   /** Rule-packs installed from signed files, in install order (a newer version replaces its pack). */
   installedPacks: { info: InstalledRulePack; pack: RulePack }[];
   /** Every pack version installed in the project, by SHA-256, so a project file can store what check runs used. */
@@ -133,6 +139,7 @@ export function emptyProject(id: ProjectId, log: AuditLog = new AuditLog(id)): P
     reconciliation: null,
     investigations: [],
     attribution: null,
+    builtinPacks: FIRST_RELEASES,
     installedPacks: [],
     packsBySha: new Map(),
     readOnly: false,

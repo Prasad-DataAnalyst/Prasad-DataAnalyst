@@ -338,6 +338,9 @@ export class StubProject {
       projectArea: this.area === null ? null : [...this.area],
       conventions: structuredClone(this.conventions),
       contracts: [],
+      // The stub runs its own pack, the only one it has (STUB_RULE_PACK).
+      builtinPacks: [STUB_RULE_PACK_REF],
+      newerBuiltinPacks: [],
       installedPacks: [],
       // The stub keeps no technology library, no reconciliation, no investigation and no
       // attribution settings (it refuses their decisions).

@@ -30,6 +30,7 @@ export const LIBRARY_CSV_NAMES = [
   'csv_physical_impossible.csv',
   'csv_historian_pi_long.csv',
   'csv_historian_pi_wide.csv',
+  'csv_scada_local_clock.csv',
 ] as const;
 
 /** The parts of a library expectation this module is responsible for. */

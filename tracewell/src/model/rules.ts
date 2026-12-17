@@ -29,6 +29,8 @@ export type CheckSpec =
   | { kind: 'ts_gap'; factor: number }
   | { kind: 'tz_specified' }
   | { kind: 'date_ambiguous' }
+  // Times without a time zone that skip or repeat where a zone's clocks change (SAD decision D-47).
+  | { kind: 'clock_change' }
   | { kind: 'flatline'; minRun: number }
   | { kind: 'spike'; window: number; k: number }
   | { kind: 'geometry_valid' }

@@ -123,6 +123,13 @@ export interface ProjectSummary {
   conventions: Conventions;
   /** The project's contracts, in the order they were added (FR-CNV-02, protocol 0.17). */
   contracts: Contract[];
+  /**
+   * The releases of the built-in rule packs the project's check runs run, in the order they run
+   * (SAD decision D-47, protocol 0.45): those it was created with, or the latest since it was updated.
+   */
+  builtinPacks: RulePackRef[];
+  /** Later releases of those packs that this version of Tracewell carries and the project does not run yet. */
+  newerBuiltinPacks: RulePackRef[];
   /** Rule-packs installed from signed files, in the order they were installed; checks run them after the built-in packs. */
   installedPacks: InstalledRulePack[];
   /** The methane technology library: the built-in one and the project's, as edited (FR-MET-01, protocol 0.25). */
