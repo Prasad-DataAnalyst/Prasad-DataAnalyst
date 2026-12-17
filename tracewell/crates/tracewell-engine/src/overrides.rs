@@ -120,7 +120,7 @@ pub fn check_override_value(property: &str, value: &Value) -> Result<()> {
             _ => bad("list of null markers"),
         },
         "dateFormat" => match text {
-            Some("iso" | "dmy" | "mdy" | "ymd-slash" | "excel-serial") => Ok(()),
+            Some("iso" | "dmy" | "mdy" | "ymd-slash" | "d-mon-y" | "excel-serial") => Ok(()),
             _ => bad("date format"),
         },
         "timezone" => match text {

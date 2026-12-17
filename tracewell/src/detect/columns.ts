@@ -6,6 +6,7 @@ import {
   detection,
   type CellValue,
   type ColumnPlan,
+  type ColumnRole,
   type Detection,
   type LogicalType,
   type QuantityKind,
@@ -167,6 +168,60 @@ function planColumn(named: NamedColumn, index: number, values: RawField[], o: De
   return plan;
 }
 
+/** Words that name what a series is of: a historian's tag or point, a well, a meter. */
+const SERIES_WORDS: ReadonlySet<string> = new Set(['tag', 'tagname', 'point', 'pointname', 'well', 'meter']);
+
+/** A name made only of series words and 'name': 'Tag', 'TagName', 'Point name', 'Well'; not 'Meter type'. */
+function namesSeries(name: string): boolean {
+  const tokens = nameTokens(name);
+  return tokens.some((t) => SERIES_WORDS.has(t)) && tokens.every((t) => SERIES_WORDS.has(t) || t === 'name');
+}
+
+interface KeyCandidate {
+  plan: ColumnPlan;
+  distinct: number;
+}
+
+/** A text column named for a series whose values repeat; null otherwise. */
+function keyCandidate(plan: ColumnPlan, values: RawField[], o: DetectOptions): KeyCandidate | null {
+  if (plan.type.value !== 'string' || plan.role.value !== 'text' || plan.role.method !== 'type') return null;
+  if (!namesSeries(plan.name)) return null;
+  const present = parsedValues(plan, values, o)
+    .filter((v) => v !== null)
+    .map(String);
+  const distinct = new Set(present).size;
+  return present.length >= 2 && distinct < present.length ? { plan, distinct } : null;
+}
+
+/**
+ * The series key of a table that has times but no identifier: a text column named for a tag,
+ * point, well or meter whose values repeat beside the times, as in a historian's long export
+ * (Tag, Timestamp, Value). The time rules then check each series on its own. Of two such
+ * columns, the one with more distinct values, the finer series, is the key. Assumed.
+ */
+function withSeriesKey(plans: ColumnPlan[], rows: RawRow[], o: DetectOptions): ColumnPlan[] {
+  const time = plans.find((p) => p.role.value === 'time' && (p.type.value === 'date' || p.type.value === 'datetime'));
+  if (time === undefined || plans.some((p) => p.role.value === 'id')) return plans;
+  let best: KeyCandidate | null = null;
+  for (const plan of plans) {
+    const c = keyCandidate(
+      plan,
+      rows.map((r) => r.fields[plan.sourceIndex] ?? null),
+      o,
+    );
+    if (c !== null && (best === null || c.distinct > best.distinct)) best = c;
+  }
+  if (best === null) return plans;
+  const key = best.plan;
+  const role = detection<ColumnRole>(
+    'id',
+    'medium',
+    'series-key',
+    `The name suggests a series and its values repeat beside the times in ${time.name}.`,
+  );
+  return plans.map((p) => (p === key ? { ...p, role } : p));
+}
+
 function geometryPlan(index: number, name: string): ColumnPlan {
   return {
     id: `c${index}`,
@@ -189,7 +244,7 @@ function columnWidth(header: string[][], sample: RawRow[]): number {
 
 /**
  * Plans every column of a table: name and unit from the header, type, null markers, date format,
- * timezone and role from the sample. Column ids are c0..cN by source position; with
+ * timezone and role from the sample, and a series key when the table has times but no identifier. Column ids are c0..cN by source position; with
  * `geometryColumn` a final geometry column follows the fields.
  */
 export function detectColumns(header: string[][], sample: RawRow[], o: DetectOptions): ColumnPlan[] {
@@ -198,13 +253,17 @@ export function detectColumns(header: string[][], sample: RawRow[], o: DetectOpt
   const flat = flattenHeader(header);
   const named = Array.from({ length: width }, (_, i) => headerColumn(header, flat[i] ?? placeholderName(i), i));
   const names = uniqueNames([...named.map((c) => c.name), ...(o.geometryColumn === true ? ['geometry'] : [])]);
-  const plans = named.map((column, i) =>
-    planColumn(
-      { ...column, name: names[i] ?? column.name },
-      i,
-      rows.map((r) => r.fields[i] ?? null),
-      o,
+  const plans = withSeriesKey(
+    named.map((column, i) =>
+      planColumn(
+        { ...column, name: names[i] ?? column.name },
+        i,
+        rows.map((r) => r.fields[i] ?? null),
+        o,
+      ),
     ),
+    rows,
+    o,
   );
   if (o.geometryColumn === true) plans.push(geometryPlan(width, names[width] ?? 'geometry'));
   return plans;

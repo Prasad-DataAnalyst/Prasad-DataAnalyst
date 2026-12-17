@@ -201,6 +201,46 @@
       "name": "free text",
       "values": ["routine test", "after choke change"],
       "expect": { "type": "string", "confidence": "high" }
+    },
+    {
+      "name": "PI System timestamps: day, month name, two-digit year",
+      "values": ["17-Dec-26 00:00:00", "17-Dec-26 01:00:00", "18-Dec-26 00:00:00.5"],
+      "expect": {
+        "type": "datetime",
+        "confidence": "high",
+        "dateFormat": "d-mon-y",
+        "dateFormatConfidence": "medium",
+        "dateFormatAssumed": true,
+        "timezone": "naive-assumed-utc",
+        "timezoneAssumed": true
+      }
+    },
+    {
+      "name": "day, month name, four-digit year",
+      "values": ["17-Dec-2026", "1 January 2027", "28 feb 2027"],
+      "expect": {
+        "type": "date",
+        "confidence": "high",
+        "dateFormat": "d-mon-y",
+        "dateFormatConfidence": "high",
+        "dateFormatAssumed": false
+      }
+    },
+    {
+      "name": "mostly month-name dates, one ISO date kept as text",
+      "values": ["17-Dec-2026", "18-Dec-2026", "19-Dec-2026", "20-Dec-2026", "2026-12-21"],
+      "expect": {
+        "type": "date",
+        "confidence": "medium",
+        "assumed": true,
+        "dateFormat": "d-mon-y",
+        "dateFormatConfidence": "high"
+      }
+    },
+    {
+      "name": "a word that is not a month stays text",
+      "values": ["17-Dez-2026", "18-Dez-2026"],
+      "expect": { "type": "string", "confidence": "high" }
     }
   ]
 }

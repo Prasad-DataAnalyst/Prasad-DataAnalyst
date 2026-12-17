@@ -352,7 +352,8 @@ export function checkOverrideValue(property: OverridableProperty, value: JsonVal
       if (!Array.isArray(value) || value.some((v) => typeof v !== 'string')) throw bad('list of null markers');
       return;
     case 'dateFormat':
-      if (!['iso', 'dmy', 'mdy', 'ymd-slash', 'excel-serial'].includes(value as string)) throw bad('date format');
+      if (!['iso', 'dmy', 'mdy', 'ymd-slash', 'd-mon-y', 'excel-serial'].includes(value as string))
+        throw bad('date format');
       return;
     case 'timezone':
       if (!['utc', 'offset', 'naive-assumed-utc'].includes(value as string)) throw bad('time zone setting');

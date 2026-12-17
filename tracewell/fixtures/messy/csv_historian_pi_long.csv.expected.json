@@ -1,0 +1,14 @@
+{
+  "file": "csv_historian_pi_long.csv",
+  "format": "csv",
+  "detections": {"encoding": "utf-8", "delimiter": ",", "decimalSeparator": ".", "skipLines": 0, "headerRows": 1},
+  "confidence": {"encoding": "high", "delimiter": "high", "decimalSeparator": "high", "skipLines": "high", "headerRows": "high"},
+  "rowCount": 67,
+  "columns": [
+    {"name": "Tag", "type": "string", "unit": null, "role": "id", "assumed": ["role"]},
+    {"name": "Timestamp", "type": "datetime", "unit": null, "role": "time", "assumed": ["dateFormat", "timezone"]},
+    {"name": "Value", "type": "number", "unit": null, "role": "measure"}
+  ],
+  "issues": {"TW-DQ-001": 5, "TW-DQ-006": 5, "TW-IMP-005": 1, "TW-TIME-003": 1, "TW-TIME-004": 1, "TW-UNIT-001": 1},
+  "notes": []
+}

@@ -28,6 +28,8 @@ export const LIBRARY_CSV_NAMES = [
   'csv_mixed_units_in_cells.csv',
   'csv_pipe_delimited.csv',
   'csv_physical_impossible.csv',
+  'csv_historian_pi_long.csv',
+  'csv_historian_pi_wide.csv',
 ] as const;
 
 /** The parts of a library expectation this module is responsible for. */

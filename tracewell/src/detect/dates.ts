@@ -19,11 +19,14 @@ interface TimeOfDay {
 
 /** The pieces of a date text as written, before day/month order is decided. */
 export interface DateParts {
-  family: 'iso' | 'ymd-slash' | 'day-month';
+  /** 'day-name' is a day, a month name and a year ('17-Dec-26'); its month is known from the name. */
+  family: 'iso' | 'ymd-slash' | 'day-name' | 'day-month';
   year: number;
   /** For 'day-month', the first and second numbers as written; otherwise month and day. */
   first: number;
   second: number;
+  /** Whether the year was written with two digits, and so its century assumed (see fullYear). */
+  shortYear: boolean;
   time: TimeOfDay | null;
 }
 
@@ -32,6 +35,40 @@ const MAX_DATE_TEXT = 48;
 const ISO_DATE = /^(\d{4})-(\d{1,2})-(\d{1,2})(.*)$/su;
 const YMD_SLASH = /^(\d{4})([/.])(\d{1,2})\2(\d{1,2})(.*)$/su;
 const DAY_MONTH = /^(\d{1,2})([/.-])(\d{1,2})\2(\d{4})(.*)$/su;
+/** A day, a month name and a year: '17-Dec-26 00:00:00' (the PI System's time format), '17 December 2026'. */
+const DAY_NAME = /^(\d{1,2})([-/ ])([A-Za-z]{3,9})\2(\d{4}|\d{2})(.*)$/su;
+
+/**
+ * English month names, abbreviated and in full, as the C (POSIX) locale's strptime %b reads them:
+ * either form, with case ignored.
+ */
+const MONTH_NAMES: ReadonlyMap<string, number> = new Map(
+  [
+    'january',
+    'february',
+    'march',
+    'april',
+    'may',
+    'june',
+    'july',
+    'august',
+    'september',
+    'october',
+    'november',
+    'december',
+  ].flatMap((name, i): [string, number][] => [
+    [name, i + 1],
+    [name.slice(0, 3), i + 1],
+  ]),
+);
+
+/**
+ * The year a two-digit year stands for, by POSIX strptime %y: 69 to 99 are 1969 to 1999, and
+ * 00 to 68 are 2000 to 2068. A fixed rule, so a reading never depends on the day it runs.
+ */
+export function fullYear(twoDigits: number): number {
+  return twoDigits >= 69 ? 1900 + twoDigits : 2000 + twoDigits;
+}
 
 const TIME =
   /^(?:T|\s+)(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?(?:\s*([AaPp])[Mm])?\s*(Z|UTC|GMT|[+-]\d{2}(?::?\d{2})?)?$/su;
@@ -99,7 +136,16 @@ function partsFrom(
 ): DateParts | null {
   const time = parseTimeSuffix(rest ?? '');
   if (time === undefined) return null;
-  return { family, year: Number(year), first: Number(first), second: Number(second), time };
+  return { family, year: Number(year), first: Number(first), second: Number(second), shortYear: false, time };
+}
+
+/** Parts of a day, month name and year; null when the name is not a month's. */
+function dayNameParts(m: RegExpExecArray): DateParts | null {
+  const month = MONTH_NAMES.get((m[3] ?? '').toLowerCase());
+  const digits = m[4] ?? '';
+  const parts = month === undefined ? null : partsFrom('day-name', digits, String(month), m[1], m[5]);
+  if (parts === null || digits.length !== 2) return parts;
+  return { ...parts, year: fullYear(parts.year), shortYear: true };
 }
 
 /** Splits a date text into its written parts, or null when it is not one of the known layouts. */
@@ -112,13 +158,20 @@ export function dateParts(text: string): DateParts | null {
   if (ymd !== null) return partsFrom('ymd-slash', ymd[1], ymd[3], ymd[4], ymd[5]);
   const dm = DAY_MONTH.exec(t);
   if (dm !== null) return partsFrom('day-month', dm[4], dm[1], dm[3], dm[5]);
-  return null;
+  const dn = DAY_NAME.exec(t);
+  return dn === null ? null : dayNameParts(dn);
+}
+
+/** The family of written parts a format reads. */
+function familyOf(f: DateFormat): DateParts['family'] {
+  if (f === 'dmy' || f === 'mdy') return 'day-month';
+  if (f === 'd-mon-y') return 'day-name';
+  return f === 'iso' ? 'iso' : 'ymd-slash';
 }
 
 /** Month and day of the parts under a format, or null when the parts do not fit that format. */
 export function monthDay(p: DateParts, f: DateFormat): { month: number; day: number } | null {
-  const wanted: DateParts['family'] = f === 'dmy' || f === 'mdy' ? 'day-month' : f === 'iso' ? 'iso' : 'ymd-slash';
-  if (f === 'excel-serial' || p.family !== wanted) return null;
+  if (f === 'excel-serial' || p.family !== familyOf(f)) return null;
   const [month, day] = f === 'dmy' ? [p.second, p.first] : [p.first, p.second];
   return isValidDay(p.year, month, day) ? { month, day } : null;
 }

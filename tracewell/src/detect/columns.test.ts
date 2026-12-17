@@ -115,6 +115,65 @@ describe('detectColumns', () => {
     expect(plans[0]?.type).toMatchObject({ value: 'date', confidence: 'high' });
     expect(plans[0]?.nullMarkers.value).toEqual(['-9999']);
   });
+
+  it('reads a historian export: month-name times, states among readings, and the tag as series key', () => {
+    const plans = detectColumns(
+      [['Tag', 'Timestamp', 'Value']],
+      rows(
+        ['FIC-101.PV', '17-Dec-26 00:00:00', '12.5'],
+        ['FIC-101.PV', '17-Dec-26 01:00:00', 'I/O Timeout'],
+        ['FIC-101.PV', '17-Dec-26 02:00:00', '12.7'],
+        ['PT-201.PV', '17-Dec-26 00:00:00', '41.2'],
+        ['PT-201.PV', '17-Dec-26 01:00:00', 'Shutdown'],
+        ['PT-201.PV', '17-Dec-26 02:00:00', '41.0'],
+      ),
+      DOT,
+    );
+    expect(plans.map((p) => [p.name, p.type.value, p.role.value])).toEqual([
+      ['Tag', 'string', 'id'],
+      ['Timestamp', 'datetime', 'time'],
+      ['Value', 'number', 'measure'],
+    ]);
+    expect(plans[0]?.role).toMatchObject({
+      confidence: 'medium',
+      method: 'series-key',
+      assumed: true,
+      evidence: 'The name suggests a series and its values repeat beside the times in Timestamp.',
+    });
+    expect(plans[1]?.dateFormat).toMatchObject({ value: 'd-mon-y', method: 'two-digit-year', assumed: true });
+    expect(plans[2]?.nullMarkers).toMatchObject({
+      value: ['I/O Timeout', 'Shutdown'],
+      confidence: 'high',
+      method: 'historian-state',
+    });
+  });
+
+  it('takes the finer of two series columns as the key, and only names made of series words', () => {
+    const plans = detectColumns(
+      [['Well', 'Meter type', 'Meter', 'Date', 'Gas']],
+      rows(
+        ['A-1', 'orifice', 'M1', '2026-01-01', '1'],
+        ['A-1', 'orifice', 'M2', '2026-01-01', '2'],
+        ['A-1', 'orifice', 'M1', '2026-01-02', '3'],
+        ['A-1', 'orifice', 'M2', '2026-01-02', '4'],
+      ),
+      DOT,
+    );
+    expect(plans.map((p) => p.role.value)).toEqual(['text', 'text', 'id', 'time', 'measure']);
+  });
+
+  it('adds no series key beside an identifier, without times, or when the values never repeat', () => {
+    const withId = detectColumns(
+      [['well_id', 'Tag', 'Date']],
+      rows(['W1', 'T', '2026-01-01'], ['W1', 'T', '2026-01-02']),
+      DOT,
+    );
+    expect(withId.map((p) => p.role.value)).toEqual(['id', 'text', 'time']);
+    const noTime = detectColumns([['Tag', 'Value']], rows(['T', '1'], ['T', '2']), DOT);
+    expect(noTime.map((p) => p.role.value)).toEqual(['text', 'measure']);
+    const distinct = detectColumns([['Tag', 'Date']], rows(['T1', '2026-01-01'], ['T2', '2026-01-02']), DOT);
+    expect(distinct.map((p) => p.role.value)).toEqual(['text', 'time']);
+  });
 });
 
 describe('collectAssumptions', () => {

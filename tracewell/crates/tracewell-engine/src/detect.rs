@@ -169,6 +169,50 @@ const TEXT_NULL_MARKERS: [&str; 7] = ["", "NA", "N/A", "#N/A", "NULL", "null", "
 const SENTINELS: [f64; 2] = [-999.25, -9999.0];
 const SENTINEL_MIN_COUNT: usize = 2;
 
+/// Digital states that a PI System records in place of a value (its System State Set), matched on
+/// the exact trimmed text and only in a column that also holds numbers (markers.ts
+/// HISTORIAN_STATES).
+const HISTORIAN_STATES: [&str; 15] = [
+    "Arc Off-line",
+    "Bad",
+    "Bad Input",
+    "Calc Failed",
+    "Comm Fail",
+    "Configure",
+    "Equip Fail",
+    "I/O Timeout",
+    "Invalid Data",
+    "No Data",
+    "Over Range",
+    "Pt Created",
+    "Scan Off",
+    "Shutdown",
+    "Under Range",
+];
+
+/// A value that reads as a number other than a sentinel, in either locale or as a native number
+/// (isReading).
+fn is_reading(raw: &Raw) -> bool {
+    let value = match raw {
+        Raw::Number(n) => Some(*n),
+        Raw::Text(t) => {
+            let text = js_trim(t);
+            parse_number(text, '.', "").or_else(|| parse_number(text, ',', ""))
+        }
+        _ => None,
+    };
+    value.is_some_and(|v| !SENTINELS.contains(&v))
+}
+
+/// 'a', 'a and b', 'a, b and c' (listed).
+fn listed(items: &[String]) -> String {
+    match items.split_last() {
+        None => String::new(),
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
 /// The marker a field matches (matchNullMarker): its trimmed text, or a marker that is the same
 /// number, written differently or stored as a native number.
 pub fn match_null_marker(raw: &Raw, markers: &[String], decimal: char) -> Option<String> {
@@ -189,12 +233,13 @@ pub fn match_null_marker(raw: &Raw, markers: &[String], decimal: char) -> Option
         .cloned()
 }
 
-/// The default marker a field is a candidate for, before frequency is considered.
-fn candidate_marker(raw: &Raw) -> Option<String> {
+/// The marker a field is a candidate for, before frequency is considered; historian states only
+/// in a column with readings.
+fn candidate_marker(raw: &Raw, readings: bool) -> Option<String> {
     match raw {
         Raw::Text(t) => {
             let text = js_trim(t);
-            if TEXT_NULL_MARKERS.contains(&text) {
+            if TEXT_NULL_MARKERS.contains(&text) || (readings && HISTORIAN_STATES.contains(&text)) {
                 return Some(text.to_string());
             }
             let value = parse_number(text, '.', "").or_else(|| parse_number(text, ',', ""))?;
@@ -213,12 +258,13 @@ fn is_sentinel(marker: &str) -> bool {
     !marker.is_empty() && marker.parse::<f64>().is_ok_and(|v| SENTINELS.contains(&v))
 }
 
-/// The null markers of a column's sample (detectNullMarkers): the text markers found, and the
-/// numeric sentinels that repeat.
+/// The null markers of a column's sample (detectNullMarkers): the text markers found, historian
+/// states among numbers, and the numeric sentinels that repeat.
 pub fn detect_null_markers(values: &[&Raw]) -> Value {
     let mut tallies: Vec<(String, usize, usize)> = Vec::new();
+    let readings = values.iter().any(|r| is_reading(r));
     for (index, raw) in values.iter().enumerate() {
-        let Some(marker) = candidate_marker(raw) else {
+        let Some(marker) = candidate_marker(raw, readings) else {
             continue;
         };
         match tallies.iter_mut().find(|t| t.0 == marker) {
@@ -262,8 +308,37 @@ pub fn detect_null_markers(values: &[&Raw]) -> Value {
         .filter(|t| is_sentinel(&t.0))
         .map(|t| t.0.as_str())
         .collect();
+    let states: Vec<String> = adopted
+        .iter()
+        .filter(|t| HISTORIAN_STATES.contains(&t.0.as_str()))
+        .map(|t| format!("'{}'", t.0))
+        .collect();
+    let recorded = if states.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " {} {} that a PI System records in place of a reading.",
+            listed(&states),
+            if states.len() == 1 {
+                "is a state"
+            } else {
+                "are states"
+            }
+        )
+    };
     if sentinels.is_empty() {
-        return det(json!(markers), "high", "marker-list", found, false);
+        let method = if states.is_empty() {
+            "marker-list"
+        } else {
+            "historian-state"
+        };
+        return det(
+            json!(markers),
+            "high",
+            method,
+            format!("{found}{recorded}"),
+            false,
+        );
     }
     let assumed = format!(
         "{} repeat and are assumed to mean \"no value\".",
@@ -273,7 +348,7 @@ pub fn detect_null_markers(values: &[&Raw]) -> Value {
         json!(markers),
         "medium",
         "sentinel-frequency",
-        format!("{found} {assumed}"),
+        format!("{found}{recorded} {assumed}"),
         false,
     )
 }
@@ -427,11 +502,30 @@ fn type_detection(typ: &str, fits: usize, total: usize) -> Value {
     )
 }
 
+/// Day, month name, year: the name settles the month; a two-digit year's century is assumed
+/// (types.ts dayNameFormat).
+fn day_name_format(parts: &[&crate::parse::DateParts]) -> Value {
+    let written = "Dates are written day, month name, year.";
+    if !parts.iter().any(|p| p.short_year) {
+        return det(json!("d-mon-y"), "high", "value-pattern", written, false);
+    }
+    det(
+        json!("d-mon-y"),
+        "medium",
+        "two-digit-year",
+        format!(
+            "{written} Years written with two digits are read as 1969 to 2068: 69 to 99 as 1969 to 1999, 00 to 68 as 2000 to 2068."
+        ),
+        false,
+    )
+}
+
 fn format_of(name: &str) -> DateFormat {
     match name {
         "dmy" => DateFormat::Dmy,
         "mdy" => DateFormat::Mdy,
         "ymd-slash" => DateFormat::YmdSlash,
+        "d-mon-y" => DateFormat::DMonY,
         "excel-serial" => DateFormat::ExcelSerial,
         _ => DateFormat::Iso,
     }
@@ -512,8 +606,9 @@ fn analyse_dates(kinds: &[Kind]) -> DateAnalysis {
         })
         .collect();
     let tally = |f: u8| texts.iter().filter(|p| p.family == f).count();
-    // Ties go to the earlier, less ambiguous family: ISO, year/month/day, then day and month.
-    let family = [0u8, 1, 2]
+    // Ties go to the earlier, less ambiguous family: ISO, year/month/day, day and month name, then
+    // day and month (types.ts FAMILY_ORDER).
+    let family = [0u8, 1, 3, 2]
         .into_iter()
         .fold(0u8, |best, f| if tally(f) > tally(best) { f } else { best });
     let in_family: Vec<&crate::parse::DateParts> = texts
@@ -523,6 +618,7 @@ fn analyse_dates(kinds: &[Kind]) -> DateAnalysis {
         .collect();
     let date_format = match family {
         2 => resolve_day_month(&in_family),
+        3 => day_name_format(&in_family),
         1 => det(
             json!("ymd-slash"),
             "high",
@@ -1097,8 +1193,87 @@ fn plan_column(
     plan
 }
 
+/// Words that name what a series is of: a historian's tag or point, a well, a meter
+/// (columns.ts SERIES_WORDS).
+const SERIES_WORDS: [&str; 6] = ["tag", "tagname", "point", "pointname", "well", "meter"];
+
+/// A name made only of series words and 'name': 'Tag', 'TagName', 'Well'; not 'Meter type'
+/// (namesSeries).
+fn names_series(name: &str) -> bool {
+    let tokens = name_tokens(name);
+    tokens.iter().any(|t| SERIES_WORDS.contains(&t.as_str()))
+        && tokens
+            .iter()
+            .all(|t| SERIES_WORDS.contains(&t.as_str()) || t == "name")
+}
+
+/// The number of distinct values of a text column named for a series whose values repeat; None
+/// otherwise (keyCandidate).
+fn key_candidate(plan: &Value, values: &[&Raw], o: &DetectOptions) -> Option<usize> {
+    if plan["type"]["value"] != "string"
+        || plan["role"]["value"] != "text"
+        || plan["role"]["method"] != "type"
+        || !names_series(plan["name"].as_str().unwrap_or(""))
+    {
+        return None;
+    }
+    let parser = column_parser(plan, o.decimal, &o.thousands).ok()?;
+    let present: Vec<String> = values
+        .iter()
+        .filter_map(|v| match parser.parse_raw(v) {
+            Parsed::Value(cell, _) => Some(crate::engine::cell_json(&cell)),
+            Parsed::Failed(_) => None,
+        })
+        .filter(|v| !v.is_null())
+        .map(|v| cell_text(&v))
+        .collect();
+    let distinct = present.iter().collect::<HashSet<_>>().len();
+    (present.len() >= 2 && distinct < present.len()).then_some(distinct)
+}
+
+/// The series key of a table that has times but no identifier: a text column named for a tag,
+/// point, well or meter whose values repeat beside the times; of two, the one with more distinct
+/// values. Assumed (withSeriesKey).
+fn with_series_key(plans: &mut [Value], rows: &[Vec<Raw>], o: &DetectOptions) {
+    let Some(time) = plans
+        .iter()
+        .find(|p| {
+            p["role"]["value"] == "time"
+                && matches!(p["type"]["value"].as_str(), Some("date" | "datetime"))
+        })
+        .map(|p| p["name"].as_str().unwrap_or("").to_string())
+    else {
+        return;
+    };
+    if plans.iter().any(|p| p["role"]["value"] == "id") {
+        return;
+    }
+    let mut best: Option<(usize, usize)> = None;
+    for (i, plan) in plans.iter().enumerate() {
+        let source = plan["sourceIndex"].as_u64().unwrap_or(0) as usize;
+        let values: Vec<&Raw> = rows
+            .iter()
+            .map(|r| r.get(source).unwrap_or(&Raw::Null))
+            .collect();
+        if let Some(distinct) = key_candidate(plan, &values, o)
+            && best.is_none_or(|(_, d)| distinct > d)
+        {
+            best = Some((i, distinct));
+        }
+    }
+    if let Some((i, _)) = best {
+        plans[i]["role"] = det(
+            json!("id"),
+            "medium",
+            "series-key",
+            format!("The name suggests a series and its values repeat beside the times in {time}."),
+            false,
+        );
+    }
+}
+
 /// The column plans of a table (detectColumns): names and units from the header, everything else
-/// from the first SAMPLE_LIMIT rows.
+/// from the first SAMPLE_LIMIT rows, and a series key when the table has times but no identifier.
 pub fn detect_columns(
     header: &[Vec<String>],
     sample: &[Vec<Raw>],
@@ -1158,6 +1333,7 @@ pub fn detect_columns(
             )
         })
         .collect();
+    with_series_key(&mut plans, rows, o);
     if o.geometry_column {
         plans.push(geometry_plan(
             width,

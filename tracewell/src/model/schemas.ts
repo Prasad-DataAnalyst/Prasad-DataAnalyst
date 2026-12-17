@@ -87,7 +87,7 @@ const COLUMN_ROLES = members<ColumnRole>()([
   'unit',
   'text',
 ]);
-const DATE_FORMATS = members<DateFormat>()(['iso', 'dmy', 'mdy', 'ymd-slash', 'excel-serial']);
+const DATE_FORMATS = members<DateFormat>()(['iso', 'dmy', 'mdy', 'ymd-slash', 'd-mon-y', 'excel-serial']);
 const TIMEZONE_MODES = members<TimezoneMode>()(['utc', 'offset', 'naive-assumed-utc']);
 const SOURCE_FORMATS = members<SourceFormat>()([
   'csv',

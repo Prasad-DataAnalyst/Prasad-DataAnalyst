@@ -1,0 +1,17 @@
+{
+  "file": "csv_historian_pi_wide.csv",
+  "format": "csv",
+  "detections": {"encoding": "utf-8", "delimiter": ",", "decimalSeparator": ".", "skipLines": 0, "headerRows": 1},
+  "confidence": {"encoding": "high", "delimiter": "high", "decimalSeparator": "high", "skipLines": "high", "headerRows": "high"},
+  "rowCount": 24,
+  "columns": [
+    {"name": "Timestamp", "type": "datetime", "unit": null, "role": "time", "assumed": ["dateFormat", "timezone"]},
+    {"name": "FIC-101.PV", "type": "number", "unit": null, "role": "measure"},
+    {"name": "PT-201.PV", "type": "number", "unit": null, "role": "measure"},
+    {"name": "TI-301.PV", "type": "number", "unit": null, "role": "measure"},
+    {"name": "XV-401.ST", "type": "string", "unit": null, "role": "text"},
+    {"name": "FI-501.PV", "type": "string", "unit": null, "role": "text"}
+  ],
+  "issues": {"TW-DQ-001": 5, "TW-DQ-006": 5, "TW-IMP-005": 1, "TW-TIME-004": 1, "TW-UNIT-001": 3},
+  "notes": []
+}

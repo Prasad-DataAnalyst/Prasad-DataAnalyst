@@ -117,6 +117,14 @@ asks for your name, which is recorded with every change. Then follow the process
    D-41) holds a CSV file in forms both programs read without guessing, a list of each column's
    type in each program, and a Power Query script that loads the file with those types.
 
+Historian exports are read as their engineers read them (SAD decision D-46). Times written with a
+month name, such as `17-Dec-26 00:00:00` in a PI System export, are dates and times; a two-digit year
+is read as 1969 to 2068, as POSIX reads it, and the preview says so. The states a historian records
+when a scan fails, such as `I/O Timeout`, `Shutdown` or `Bad`, are missing values in a column of
+readings, and the checks report them. In a long export (Tag, Timestamp, Value), the tag is the series
+key, so each tag's times are checked on their own: the times the tags share are not duplicates, and
+one tag's missing hours show as its gap.
+
 View › Command palette… (Ctrl+Shift+P) finds any command by a few letters of its menu or name and
 runs it from the keyboard; a command that cannot run now is listed and marked, never hidden.
 

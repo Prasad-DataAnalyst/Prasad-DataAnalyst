@@ -144,6 +144,13 @@ describe('parseDate', () => {
     ['59', 'excel-serial', '1900-02-28'],
     ['61', 'excel-serial', '1900-03-01'],
     ['2024-02-29', 'iso', '2024-02-29'],
+    ['17-Dec-2026', 'd-mon-y', '2026-12-17'],
+    ['17 December 2026', 'd-mon-y', '2026-12-17'],
+    ['5/sep/2026', 'd-mon-y', '2026-09-05'],
+    ['01-JAN-69', 'd-mon-y', '1969-01-01'],
+    ['31-Dec-68', 'd-mon-y', '2068-12-31'],
+    ['29-Feb-24', 'd-mon-y', '2024-02-29'],
+    ['17-Dec-26 00:00:00', 'd-mon-y', '2026-12-17'],
   ] as const)('%s as %s is %s', (text, f, expected) => {
     expect(parseDate(text, f)).toEqual({ date: expected });
   });
@@ -158,6 +165,13 @@ describe('parseDate', () => {
     ['45292.5', 'excel-serial'],
     ['0000-01-01', 'iso'],
     ['yesterday', 'iso'],
+    ['29-Feb-25', 'd-mon-y'],
+    ['17-Sept-2026', 'd-mon-y'],
+    ['17-Dez-2026', 'd-mon-y'],
+    ['17-Dec/2026', 'd-mon-y'],
+    ['17-Dec-202', 'd-mon-y'],
+    ['17-Dec-2026', 'dmy'],
+    ['17/12/2026', 'd-mon-y'],
   ] as const)('refuses %s as %s', (text, f) => {
     expect(parseDate(text, f)).toBeNull();
   });
@@ -178,6 +192,10 @@ describe('parseDateTime', () => {
     ['2026-01-31', 'iso', '2026-01-31T00:00:00.000Z'],
     ['45292.25', 'excel-serial', '2024-01-01T06:00:00.000Z'],
     ['0099-03-01T00:00:00Z', 'iso', '0099-03-01T00:00:00.000Z'],
+    ['17-Dec-26 00:00:00', 'd-mon-y', '2026-12-17T00:00:00.000Z'],
+    ['17-Dec-26 13:45:07.1234', 'd-mon-y', '2026-12-17T13:45:07.123Z'],
+    ['3 March 1999 2:05 PM', 'd-mon-y', '1999-03-03T14:05:00.000Z'],
+    ['17-dec-2026T10:00:00Z', 'd-mon-y', '2026-12-17T10:00:00.000Z'],
   ] as const)('%s as %s is %s', (text, f, expected) => {
     expect(parseDateTime(text, f, 'naive-assumed-utc')).toEqual({ datetime: expected });
   });

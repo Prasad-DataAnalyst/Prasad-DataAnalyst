@@ -129,9 +129,9 @@ function rawExpectation(name: FixtureName): unknown {
 // The library and its checksums
 
 describe('the messy-file library', () => {
-  it('lists 39 distinct fixtures', () => {
-    expect(new Set(FIXTURE_NAMES).size).toBe(39);
-    expect(DELIMITED).toHaveLength(15);
+  it('lists 41 distinct fixtures', () => {
+    expect(new Set(FIXTURE_NAMES).size).toBe(41);
+    expect(DELIMITED).toHaveLength(17);
     expect(XLSX).toHaveLength(6);
     expect(GEOJSON).toHaveLength(5);
   });
@@ -272,7 +272,8 @@ function conventionProblems(e: FixtureExpectation): string[] {
     'TW-TIME-004 per datetime column with assumed zone',
   );
   check(assumedCount(e, 'timezone') === assumedCount(e, 'timezone', 'datetime'), 'time zones only on datetime columns');
-  check(issue('TW-TIME-005') === assumedCount(e, 'dateFormat'), 'TW-TIME-005 per column with assumed day/month order');
+  // A d-mon-y column's format is assumed for its two-digit years, which names no day/month order.
+  check(issue('TW-TIME-005') <= assumedCount(e, 'dateFormat'), 'TW-TIME-005 per column with assumed day/month order');
   const unitless = e.columns.filter((c) => c.role === 'measure' && c.unit === null).length;
   check(issue('TW-UNIT-001') === unitless, 'TW-UNIT-001 per measure column without a unit');
   for (const code of ['TW-IMP-001', 'TW-IMP-002', 'TW-IMP-003', 'TW-IMP-004'] as const) {

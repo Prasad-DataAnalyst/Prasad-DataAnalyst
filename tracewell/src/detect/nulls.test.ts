@@ -42,6 +42,29 @@ describe('detectNullMarkers', () => {
     expect(detectNullMarkers([null, null, '3']).value).toEqual([]);
   });
 
+  it('adopts historian states among readings, with high confidence and their meaning', () => {
+    const d = detectNullMarkers(['12.5', 'I/O Timeout', 'Shutdown', '12.7', 'I/O Timeout', 13]);
+    expect(d.value).toEqual(['I/O Timeout', 'Shutdown']);
+    expect(d.confidence).toBe('high');
+    expect(d.method).toBe('historian-state');
+    expect(d.evidence).toBe(
+      "Found 'I/O Timeout' (2×), 'Shutdown' (1×) in the sample. 'I/O Timeout' and 'Shutdown' are states that a PI System records in place of a reading.",
+    );
+  });
+
+  it('does not adopt historian states without readings, or written differently', () => {
+    expect(detectNullMarkers(['Shutdown', 'Bad', 'Shutdown']).value).toEqual([]);
+    expect(detectNullMarkers(['-9999', 'Bad', '-9999']).value).toEqual(['-9999']);
+    expect(detectNullMarkers(['1', 'shutdown', 'BAD', 'Bad Quality']).value).toEqual([]);
+  });
+
+  it('keeps sentinel frequency as the method when states and sentinels are both adopted', () => {
+    const d = detectNullMarkers(['1', '-999.25', 'Bad', '-999.25', 'N/A']);
+    expect(d.value).toEqual(['-999.25', 'Bad', 'N/A']);
+    expect(d.method).toBe('sentinel-frequency');
+    expect(d.evidence).toContain("'Bad' is a state that a PI System records in place of a reading.");
+  });
+
   it('csv_null_markers.csv: only the Pressure plan assumes its null markers', () => {
     const { plans } = planFixture('csv_null_markers.csv');
     expect(planNamed(plans, 'Pressure').nullMarkers.assumed).toBe(true);

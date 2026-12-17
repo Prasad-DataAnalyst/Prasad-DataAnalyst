@@ -1,0 +1,32 @@
+{
+  "fixture": "csv_historian_pi_wide.csv",
+  "format": "csv",
+  "options": { "decimalSeparator": ".", "thousandsSeparator": "" },
+  "header": [["Timestamp", "FIC-101.PV", "PT-201.PV", "TI-301.PV", "XV-401.ST", "FI-501.PV"]],
+  "sampleRows": [
+    { "srcLoc": 2, "fields": ["17-Dec-26 00:00:00", "1251.2", "68.35", "41.60", "OPEN", "Scan Off"] },
+    { "srcLoc": 3, "fields": ["17-Dec-26 01:00:00", "1253.7", "68.55", "41.82", "OPEN", "Scan Off"] },
+    { "srcLoc": 4, "fields": ["17-Dec-26 02:00:00", "1258.3", "68.70", "42.21", "OPEN", "Scan Off"] },
+    { "srcLoc": 5, "fields": ["17-Dec-26 03:00:00", "I/O Timeout", "68.83", "42.44", "OPEN", "Scan Off"] },
+    { "srcLoc": 6, "fields": ["17-Dec-26 04:00:00", "I/O Timeout", "68.86", "42.65", "OPEN", "Scan Off"] },
+    { "srcLoc": 7, "fields": ["17-Dec-26 05:00:00", "1263.4", "69.00", "42.55", "OPEN", "Scan Off"] },
+    { "srcLoc": 8, "fields": ["17-Dec-26 06:00:00", "1266.8", "69.06", "42.71", "OPEN", "Scan Off"] },
+    { "srcLoc": 9, "fields": ["17-Dec-26 07:00:00", "1263.9", "68.93", "42.57", "OPEN", "Scan Off"] },
+    { "srcLoc": 10, "fields": ["17-Dec-26 08:00:00", "1264.8", "68.99", "42.61", "CLOSED", "Scan Off"] },
+    { "srcLoc": 11, "fields": ["17-Dec-26 09:00:00", "1261.4", "68.81", "42.38", "CLOSED", "Scan Off"] },
+    { "srcLoc": 12, "fields": ["17-Dec-26 10:00:00", "1256.7", "Shutdown", "42.21", "CLOSED", "Scan Off"] },
+    { "srcLoc": 13, "fields": ["17-Dec-26 11:00:00", "1255.1", "68.57", "41.76", "CLOSED", "Scan Off"] },
+    { "srcLoc": 14, "fields": ["17-Dec-26 12:00:00", "1248.3", "68.33", "41.60", "OPEN", "Scan Off"] },
+    { "srcLoc": 15, "fields": ["17-Dec-26 13:00:00", "1246.5", "68.18", "Bad", "OPEN", "Scan Off"] },
+    { "srcLoc": 16, "fields": ["17-Dec-26 14:00:00", "1243.1", "68.15", "Comm Fail", "OPEN", "Scan Off"] },
+    { "srcLoc": 17, "fields": ["17-Dec-26 15:00:00", "1238.9", "68.02", "40.80", "OPEN", "Scan Off"] },
+    { "srcLoc": 18, "fields": ["17-Dec-26 16:00:00", "1235.6", "67.92", "40.53", "OPEN", "Scan Off"] },
+    { "srcLoc": 19, "fields": ["17-Dec-26 17:00:00", "1237.1", "67.90", "40.25", "OPEN", "Scan Off"] },
+    { "srcLoc": 20, "fields": ["17-Dec-26 18:00:00", "1235.3", "67.81", "40.34", "OPEN", "Scan Off"] },
+    { "srcLoc": 21, "fields": ["17-Dec-26 19:00:00", "1235.9", "67.77", "40.32", "OPEN", "Scan Off"] },
+    { "srcLoc": 22, "fields": ["17-Dec-26 20:00:00", "1236.2", "67.88", "40.37", "OPEN", "Scan Off"] },
+    { "srcLoc": 23, "fields": ["17-Dec-26 21:00:00", "1238.7", "68.01", "40.58", "OPEN", "Scan Off"] },
+    { "srcLoc": 24, "fields": ["17-Dec-26 22:00:00", "1241.9", "68.11", "40.82", "OPEN", "Scan Off"] },
+    { "srcLoc": 25, "fields": ["17-Dec-26 23:00:00", "1247.3", "68.23", "41.07", "OPEN", "Scan Off"] }
+  ]
+}

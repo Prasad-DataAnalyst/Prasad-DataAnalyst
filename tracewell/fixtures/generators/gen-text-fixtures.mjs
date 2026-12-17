@@ -855,6 +855,107 @@ function swapWithNext(rows, hour) {
   rows[i + 1] = a;
 }
 
+// ---------------------------------------------------------------------------------------------
+// Historian exports
+
+const PI_START = '2026-12-17T00:00:00Z';
+const PI_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/**
+ * The hour `hours` after PI_START in the PI System's time format, 'DD-MMM-YY hh:mm:ss'.
+ * @param {number} hours
+ */
+function piTime(hours) {
+  const d = new Date(Date.parse(PI_START) + hours * 3_600_000);
+  /** @param {number} n */
+  const two = (n) => String(n).padStart(2, '0');
+  const date = `${two(d.getUTCDate())}-${PI_MONTHS[d.getUTCMonth()] ?? ''}-${two(d.getUTCFullYear() % 100)}`;
+  return `${date} ${two(d.getUTCHours())}:${two(d.getUTCMinutes())}:${two(d.getUTCSeconds())}`;
+}
+
+/**
+ * @typedef {{ tag: string; level: number; swing: number; amplitude: number; digits: number;
+ *   states?: Record<number, string>; missing?: readonly number[] }} PiTag
+ *   level and swing shape a daily wave; states maps an hour to the digital state written there
+ */
+
+/** Hourly tags of one day: a flow, a pressure and a temperature, with the states their scans recorded. */
+const PI_TAGS = /** @type {const} */ ({
+  flow: { tag: 'FIC-101.PV', level: 1250, swing: 15, amplitude: 2, digits: 1 },
+  pressure: { tag: 'PT-201.PV', level: 68.4, swing: 0.6, amplitude: 0.08, digits: 2 },
+  temperature: { tag: 'TI-301.PV', level: 41.5, swing: 1.2, amplitude: 0.15, digits: 2 },
+});
+
+/**
+ * One tag's values by hour: quiet readings, generated for the hours that hold one so the spike
+ * test reads them exactly as the rules will once the states are empty, then the states.
+ * @param {PiTag} t
+ * @param {() => number} rand
+ * @returns {Map<number, string>}
+ */
+function piValues(t, rand) {
+  const states = t.states ?? {};
+  const hours = range(24).filter((h) => !(t.missing ?? []).includes(h));
+  const readings = hours.filter((h) => states[h] === undefined);
+  const values = quietSeries({
+    base: readings.map((h) => t.level + t.swing * Math.sin((2 * Math.PI * h) / 24)),
+    amplitude: t.amplitude,
+    digits: t.digits,
+    rand,
+  });
+  const byHour = new Map(readings.map((h, i) => [h, at(values, i)]));
+  return new Map(hours.map((h) => [h, states[h] ?? byHour.get(h) ?? '']));
+}
+
+/** @param {string} text */
+function isPiState(text) {
+  return Number.isNaN(Number(text));
+}
+
+/**
+ * A historian's long export, one row per tag and time: times in the PI System's format with
+ * two-digit years, digital states in place of failed readings, and a pressure tag that was not
+ * archived for five hours.
+ */
+function historianLongCsv() {
+  const rand = mulberry32(1_217);
+  /** @type {PiTag[]} */
+  const tags = [
+    { ...PI_TAGS.flow, states: { 5: 'I/O Timeout', 6: 'I/O Timeout' } },
+    { ...PI_TAGS.pressure, states: { 12: 'Shutdown' }, missing: [15, 16, 17, 18, 19] },
+    { ...PI_TAGS.temperature, states: { 11: 'Bad', 12: 'Scan Off' } },
+  ];
+  const rows = [['Tag', 'Timestamp', 'Value']];
+  for (const t of tags) for (const [h, v] of piValues(t, rand)) rows.push([t.tag, piTime(h), v]);
+  const readings = rows.slice(1).filter((r) => !isPiState(r[2] ?? ''));
+  assertSeries('historian long', readings, { id: 0, time: 1, measures: [2] });
+  return { name: 'csv_historian_pi_long.csv', bytes: utf8(delimited(rows)) };
+}
+
+/**
+ * The same kind of data written one column per tag, as a spreadsheet add-in samples it: states
+ * among the readings, a valve's open/closed tag, and a tag that was not scanning all day.
+ */
+function historianWideCsv() {
+  const rand = mulberry32(2_612);
+  /** @type {PiTag[]} */
+  const tags = [
+    { ...PI_TAGS.flow, states: { 3: 'I/O Timeout', 4: 'I/O Timeout' } },
+    { ...PI_TAGS.pressure, states: { 10: 'Shutdown' } },
+    { ...PI_TAGS.temperature, states: { 13: 'Bad', 14: 'Comm Fail' } },
+  ];
+  const columns = tags.map((t) => piValues(t, rand));
+  const rows = [['Timestamp', ...tags.map((t) => t.tag), 'XV-401.ST', 'FI-501.PV']];
+  for (const h of range(24))
+    rows.push([piTime(h), ...columns.map((c) => c.get(h) ?? ''), h >= 8 && h <= 11 ? 'CLOSED' : 'OPEN', 'Scan Off']);
+  // Without an identifier the rules read the whole table as one series.
+  tags.forEach((_, i) => {
+    const readings = rows.slice(1).flatMap((r) => (isPiState(r[i + 1] ?? '') ? [] : [['', ...r]]));
+    assertSeries(`historian wide column ${i + 1}`, readings, { id: 0, time: 1, measures: [i + 2] });
+  });
+  return { name: 'csv_historian_pi_wide.csv', bytes: utf8(delimited(rows)) };
+}
+
 /** Units written inside the cells, mixed within a column, and a numeric column with no unit at all. */
 function mixedUnitsCsv() {
   const rows = [
@@ -2128,7 +2229,10 @@ function plumePpb(/** @type {number} */ r, /** @type {number} */ c) {
   if (down < -1.5) return 0;
   const spread = 1.2 + 0.35 * Math.max(down, 0);
   const across = r - 4 - 0.4 * down;
-  return (850 / (1 + 0.25 * Math.max(down, 0))) * Math.exp(-(across * across) / (2 * spread * spread) - (down < 0 ? down * down : 0));
+  return (
+    (850 / (1 + 0.25 * Math.max(down, 0))) *
+    Math.exp(-(across * across) / (2 * spread * spread) - (down < 0 ? down * down : 0))
+  );
 }
 
 /**
@@ -2190,7 +2294,12 @@ function geotiffMethanePlume() {
   const images = [
     { width: 24, height: 18, subfile: 0, cell: plumeCell },
     // An overview cell spans two full-resolution cells each way; its values are taken at its centre.
-    { width: 12, height: 9, subfile: 1, cell: (/** @type {number} */ r, /** @type {number} */ c) => plumeCell(2 * r + 0.5, 2 * c + 0.5) },
+    {
+      width: 12,
+      height: 9,
+      subfile: 1,
+      cell: (/** @type {number} */ r, /** @type {number} */ c) => plumeCell(2 * r + 0.5, 2 * c + 0.5),
+    },
   ];
   const tiles = images.map((im) => {
     /** @type {Uint8Array[]} */
@@ -2207,7 +2316,8 @@ function geotiffMethanePlume() {
     return [...b];
   };
   const shorts = (/** @type {number[]} */ v) => v.flatMap((x) => [x & 0xff, (x >>> 8) & 0xff]);
-  const longs = (/** @type {number[]} */ v) => v.flatMap((x) => [x & 0xff, (x >>> 8) & 0xff, (x >>> 16) & 0xff, (x >>> 24) & 0xff]);
+  const longs = (/** @type {number[]} */ v) =>
+    v.flatMap((x) => [x & 0xff, (x >>> 8) & 0xff, (x >>> 16) & 0xff, (x >>> 24) & 0xff]);
   /** @typedef {{ tag: number; type: number; count: number; bytes: number[] }} Entry */
   /** @type {(im: typeof images[number], offsets: number[], counts: number[]) => Entry[]} */
   const entriesOf = (im, offsets, counts) => {
@@ -2234,7 +2344,12 @@ function geotiffMethanePlume() {
         { tag: 33550, type: 12, count: 3, bytes: doubles([0.0005, 0.0005, 0]) },
         { tag: 33922, type: 12, count: 6, bytes: doubles([0, 0, 0, 1.735, 57.515, 0]) },
         // GTModelType geographic, GTRasterType PixelIsArea, GeographicType 4326, GeogCitation.
-        { tag: 34735, type: 3, count: 20, bytes: shorts([1, 1, 0, 4, 1024, 0, 1, 2, 1025, 0, 1, 1, 2048, 0, 1, 4326, 2049, 34737, 7, 0]) },
+        {
+          tag: 34735,
+          type: 3,
+          count: 20,
+          bytes: shorts([1, 1, 0, 4, 1024, 0, 1, 2, 1025, 0, 1, 1, 2048, 0, 1, 4326, 2049, 34737, 7, 0]),
+        },
         { tag: 34737, type: 2, count: 8, bytes: ascii('WGS 84|') },
         { tag: 42113, type: 2, count: 6, bytes: ascii('-9999') },
       );
@@ -2244,7 +2359,12 @@ function geotiffMethanePlume() {
   // Directory sizes do not depend on the offsets they hold, so the layout is found first.
   const blockSize = (/** @type {Entry[]} */ e) =>
     2 + e.length * 12 + 4 + e.reduce((n, x) => n + (x.bytes.length > 4 ? x.bytes.length + (x.bytes.length % 2) : 0), 0);
-  const dummy = (/** @type {number} */ i) => entriesOf(/** @type {typeof images[number]} */ (images[i]), new Array((tiles[i] ?? []).length).fill(0), new Array((tiles[i] ?? []).length).fill(0));
+  const dummy = (/** @type {number} */ i) =>
+    entriesOf(
+      /** @type {typeof images[number]} */ (images[i]),
+      new Array((tiles[i] ?? []).length).fill(0),
+      new Array((tiles[i] ?? []).length).fill(0),
+    );
   const ifdAt = [8, 8 + blockSize(dummy(0))];
   let dataAt = /** @type {number} */ (ifdAt[1]) + blockSize(dummy(1));
   /** @type {number[][]} */
@@ -2260,7 +2380,11 @@ function geotiffMethanePlume() {
   const out = [0x49, 0x49, 42, 0, ...longs([8])];
   images.forEach((im, i) => {
     const at = /** @type {number} */ (ifdAt[i]);
-    const e = entriesOf(im, offsets[i] ?? [], (tiles[i] ?? []).map((t) => t.length));
+    const e = entriesOf(
+      im,
+      offsets[i] ?? [],
+      (tiles[i] ?? []).map((t) => t.length),
+    );
     let extra = at + 2 + e.length * 12 + 4;
     /** @type {number[]} */
     const tail = [];
@@ -2302,6 +2426,8 @@ export function buildTextFixtures() {
     mixedUnitsCsv(),
     pipeCsv(),
     physicalImpossibleCsv(),
+    historianLongCsv(),
+    historianWideCsv(),
     wellsWgs84(),
     legacyCrs27700(),
     invalidGeometries(),

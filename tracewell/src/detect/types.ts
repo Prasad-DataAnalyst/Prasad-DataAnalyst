@@ -97,7 +97,7 @@ interface DateAnalysis {
   timezone?: Detection<TimezoneMode>;
 }
 
-const FAMILY_ORDER: DateParts['family'][] = ['iso', 'ymd-slash', 'day-month'];
+const FAMILY_ORDER: DateParts['family'][] = ['iso', 'ymd-slash', 'day-name', 'day-month'];
 
 function chooseFamily(texts: DateParts[]): DateParts['family'] {
   const tally = (f: DateParts['family']): number => texts.filter((p) => p.family === f).length;
@@ -147,8 +147,21 @@ function resolveDayMonth(parts: DateParts[]): Detection<DateFormat> {
   );
 }
 
+/** Day, month name, year: the name settles the month; a two-digit year's century is assumed (POSIX). */
+function dayNameFormat(parts: DateParts[]): Detection<DateFormat> {
+  const written = 'Dates are written day, month name, year.';
+  if (!parts.some((p) => p.shortYear)) return detection<DateFormat>('d-mon-y', 'high', 'value-pattern', written);
+  return detection<DateFormat>(
+    'd-mon-y',
+    'medium',
+    'two-digit-year',
+    `${written} Years written with two digits are read as 1969 to 2068: 69 to 99 as 1969 to 1999, 00 to 68 as 2000 to 2068.`,
+  );
+}
+
 function formatFor(family: DateParts['family'], parts: DateParts[], natives: number): Detection<DateFormat> {
   if (family === 'day-month') return resolveDayMonth(parts);
+  if (family === 'day-name') return dayNameFormat(parts);
   if (family === 'ymd-slash')
     return detection<DateFormat>('ymd-slash', 'high', 'value-pattern', 'Dates are written year/month/day.');
   const evidence =

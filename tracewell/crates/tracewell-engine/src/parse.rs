@@ -24,6 +24,8 @@ pub enum DateFormat {
     Dmy,
     Mdy,
     YmdSlash,
+    /// A day, an English month name and a year: '17-Dec-26', '17 December 2026'.
+    DMonY,
     ExcelSerial,
 }
 
@@ -391,11 +393,48 @@ pub struct TimeOfDay {
 
 /// A date's parts as written (dates.ts DateParts).
 pub struct DateParts {
-    pub family: u8, // 0 iso, 1 ymd-slash, 2 day-month
+    pub family: u8, // 0 iso, 1 ymd-slash, 2 day-month, 3 day-name
     pub year: i64,
     pub first: i64,
     pub second: i64,
+    /// The year was written with two digits, so its century is assumed (full_year).
+    pub short_year: bool,
     pub time: Option<TimeOfDay>,
+}
+
+/// English month names as the C (POSIX) locale's strptime %b reads them: abbreviated or in full,
+/// with case ignored (dates.ts MONTH_NAMES).
+const MONTH_NAMES: [&str; 12] = [
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+];
+
+fn month_number(name: &str) -> Option<i64> {
+    let lower = name.to_ascii_lowercase();
+    let i = MONTH_NAMES
+        .iter()
+        .position(|m| *m == lower || m[..3] == lower)?;
+    Some(i as i64 + 1)
+}
+
+/// The year a two-digit year stands for, by POSIX strptime %y: 69 to 99 are 1969 to 1999, and
+/// 00 to 68 are 2000 to 2068 (dates.ts fullYear).
+pub fn full_year(two_digits: i64) -> i64 {
+    if two_digits >= 69 {
+        1900 + two_digits
+    } else {
+        2000 + two_digits
+    }
 }
 
 fn take_digits(s: &str, min: usize, max: usize) -> Option<(i64, &str)> {
@@ -508,6 +547,7 @@ pub fn date_parts(text: &str) -> Option<DateParts> {
             year,
             first,
             second,
+            short_year: false,
             time,
         })
     };
@@ -530,6 +570,31 @@ pub fn date_parts(text: &str) -> Option<DateParts> {
     }
     let (first, r) = take_digits(t, 1, 2)?;
     let sep = r.chars().next()?;
+    // Day, month name, year (dates.ts DAY_NAME): the letters run to the same separator again,
+    // and the year is four digits when four are written, else two.
+    if matches!(sep, '-' | '/' | ' ') && r[1..].starts_with(|c: char| c.is_ascii_alphabetic()) {
+        let after = &r[1..];
+        let letters = after.bytes().take_while(u8::is_ascii_alphabetic).count();
+        if !(3..=9).contains(&letters) {
+            return None;
+        }
+        let month = month_number(&after[..letters])?;
+        let r = after[letters..].strip_prefix(sep)?;
+        let digits = r.bytes().take_while(u8::is_ascii_digit).count();
+        let len = match digits {
+            4.. => 4,
+            2 | 3 => 2,
+            _ => return None,
+        };
+        let written: i64 = r[..len].parse().ok()?;
+        let short_year = len == 2;
+        let year = if short_year {
+            full_year(written)
+        } else {
+            written
+        };
+        return parts(3, year, month, first, &r[len..]).map(|p| DateParts { short_year, ..p });
+    }
     if !matches!(sep, '/' | '.' | '-') {
         return None;
     }
@@ -564,6 +629,7 @@ pub fn month_day(p: &DateParts, f: DateFormat) -> Option<(i64, i64)> {
         DateFormat::Dmy | DateFormat::Mdy => 2,
         DateFormat::Iso => 0,
         DateFormat::YmdSlash => 1,
+        DateFormat::DMonY => 3,
         DateFormat::ExcelSerial => return None,
     };
     if p.family != wanted {
@@ -667,6 +733,48 @@ mod tests {
         );
         assert_eq!(p.parse(Some("   ")), Parsed::Value(Cell::Null, None));
         assert_eq!(p.parse(Some("abc")), Parsed::Failed("abc".into()));
+    }
+
+    #[test]
+    fn parses_day_month_name_year_with_posix_two_digit_years() {
+        let date = |t: &str| parse_date(t, DateFormat::DMonY).map(date_text);
+        assert_eq!(date("17-Dec-2026").as_deref(), Some("2026-12-17"));
+        assert_eq!(date("17 December 2026").as_deref(), Some("2026-12-17"));
+        assert_eq!(date("5/sep/2026").as_deref(), Some("2026-09-05"));
+        assert_eq!(date("01-JAN-69").as_deref(), Some("1969-01-01"));
+        assert_eq!(date("31-Dec-68").as_deref(), Some("2068-12-31"));
+        assert_eq!(date("29-Feb-24").as_deref(), Some("2024-02-29"));
+        assert_eq!(date("17-Dec-26 00:00:00").as_deref(), Some("2026-12-17"));
+        for refused in [
+            "29-Feb-25",
+            "17-Sept-2026",
+            "17-Dez-2026",
+            "17-Dec/2026",
+            "17-Dec-202",
+            "17/12/2026",
+            "17.Dec.2026",
+        ] {
+            assert_eq!(date(refused), None, "{refused}");
+        }
+        assert_eq!(parse_date("17-Dec-2026", DateFormat::Dmy), None);
+        let instant = |t: &str| parse_datetime(t, DateFormat::DMonY).map(iso_from_millis);
+        assert_eq!(
+            instant("17-Dec-26 13:45:07.1234").as_deref(),
+            Some("2026-12-17T13:45:07.123Z")
+        );
+        assert_eq!(
+            instant("3 March 1999 2:05 PM").as_deref(),
+            Some("1999-03-03T14:05:00.000Z")
+        );
+        assert_eq!(
+            instant("17-dec-2026T10:00:00Z").as_deref(),
+            Some("2026-12-17T10:00:00.000Z")
+        );
+        let p = date_parts("17-Dec-26").expect("parts");
+        assert_eq!(
+            (p.family, p.year, p.first, p.second, p.short_year),
+            (3, 2026, 12, 17, true)
+        );
     }
 
     #[test]
