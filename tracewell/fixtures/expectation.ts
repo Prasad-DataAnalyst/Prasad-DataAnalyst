@@ -83,6 +83,7 @@ const ROLES: ReadonlySet<string> = new Set<ColumnRole>([
   'geometry',
   'unit',
   'text',
+  'quality',
 ]);
 /** The detections a column schema holds (SAD section 7.4), which are the ones a column can assume. */
 const COLUMN_DETECTIONS: ReadonlySet<string> = new Set([

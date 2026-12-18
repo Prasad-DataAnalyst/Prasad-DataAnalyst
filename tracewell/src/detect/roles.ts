@@ -11,6 +11,7 @@ import {
   type Detection,
   type LogicalType,
 } from '@tw/model';
+import { opcQualityLevel, qualityWordLevel } from '@tw/units';
 import { nameTokens } from './names';
 
 /** Full words name the axis outright; abbreviations need the values to agree. */
@@ -34,6 +35,14 @@ const ID_LIKE_WORDS: ReadonlySet<string> = new Set([
   'ref',
   'reference',
 ]);
+
+/**
+ * Words that name the quality of each reading (SAD decision D-49): `Quality`, `_QUALITY`
+ * (Kepware), `OPCQuality` and `QualityDetail` (AVEVA Historian), `dataintegrity` (Ignition).
+ */
+const QUALITY_WORDS: ReadonlySet<string> = new Set(['quality', 'qual', 'opcquality', 'integrity', 'dataintegrity']);
+/** Words that name it too when every value is a quality word: OPC UA's `StatusCode`, a plain `Status`. */
+const STATUS_WORDS: ReadonlySet<string> = new Set(['status', 'statuscode']);
 
 /** An identifier column has mostly distinct values; below this many the share means little. */
 const CARDINALITY_MIN_VALUES = 5;
@@ -102,6 +111,47 @@ function spatialRole(tokens: string[], values: CellValue[]): Detection<ColumnRol
   return null;
 }
 
+/**
+ * A quality column: named for quality and without a unit, holding OPC DA qualities, at least one
+ * good, or holding quality words alone. The checks then read it as each row's quality, not as a
+ * measurement.
+ */
+function qualityRole(
+  tokens: string[],
+  type: LogicalType,
+  values: CellValue[],
+  unit: string | null,
+): Detection<ColumnRole> | null {
+  if (unit !== null) return null;
+  const present = values.filter((v) => v !== null);
+  if (present.length === 0) return null;
+  const quality = tokens.some((t) => QUALITY_WORDS.has(t));
+  if (type === 'integer' && quality) {
+    const levels = present.map((v) => (typeof v === 'number' ? opcQualityLevel(v) : null));
+    if (levels.some((l) => l === null)) return null;
+    const good = levels.filter((l) => l === 'good').length;
+    if (good === 0) return null;
+    return detection<ColumnRole>(
+      'quality',
+      'high',
+      'opc-quality',
+      `The name says quality and every value is an OPC DA quality code; ${good} of ${present.length} say the reading is good.`,
+    );
+  }
+  if (type === 'string' && (quality || tokens.some((t) => STATUS_WORDS.has(t)))) {
+    const levels = present.map((v) => (typeof v === 'string' ? qualityWordLevel(v) : null));
+    if (levels.some((l) => l === null)) return null;
+    const good = levels.filter((l) => l === 'good').length;
+    return detection<ColumnRole>(
+      'quality',
+      'high',
+      'quality-words',
+      `The name says quality or status and every value is a quality, Good, Uncertain or Bad, as OPC UA names them; ${good} of ${present.length} are good.`,
+    );
+  }
+  return null;
+}
+
 function fallbackRole(type: LogicalType, unit: string | null): Detection<ColumnRole> {
   if (isNumeric(type)) {
     const evidence = unit === null ? 'Numeric values are measurements.' : `Numeric values in ${unit} are measurements.`;
@@ -111,8 +161,9 @@ function fallbackRole(type: LogicalType, unit: string | null): Detection<ColumnR
 }
 
 /**
- * The role of a column. Order matters: geometry and time follow from the type; latitude,
- * longitude, easting and northing from the name (checked against the values); identifiers from
+ * The role of a column. Order matters: geometry and time follow from the type; a quality from the
+ * name and every value; latitude, longitude, easting and northing from the name (checked against
+ * the values); identifiers from
  * the name, or an id-like name with mostly distinct values; other numbers are measures and the
  * rest text.
  */
@@ -126,6 +177,8 @@ export function detectRole(
   if (type === 'date' || type === 'datetime')
     return detection<ColumnRole>('time', 'high', 'type', 'The column holds dates or times.');
   const tokens = nameTokens(name);
+  const quality = qualityRole(tokens, type, values, unit);
+  if (quality !== null) return quality;
   const spatial = isNumeric(type) ? spatialRole(tokens, values) : null;
   if (spatial !== null) return spatial;
   if (type === 'string' && tokens.some((t) => UNIT_WORDS.has(t)))

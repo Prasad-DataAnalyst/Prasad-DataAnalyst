@@ -55,7 +55,7 @@ const DETECTION_ORDER: [&str; 7] = [
 const LOGICAL_TYPES: [&str; 7] = [
     "string", "integer", "number", "boolean", "date", "datetime", "geometry",
 ];
-const ROLES: [&str; 10] = [
+const ROLES: [&str; 11] = [
     "measure",
     "id",
     "time",
@@ -66,6 +66,7 @@ const ROLES: [&str; 10] = [
     "geometry",
     "unit",
     "text",
+    "quality",
 ];
 
 pub fn is_column_property(property: &str) -> bool {
@@ -120,7 +121,10 @@ pub fn check_override_value(property: &str, value: &Value) -> Result<()> {
             _ => bad("list of null markers"),
         },
         "dateFormat" => match text {
-            Some("iso" | "dmy" | "mdy" | "ymd-slash" | "d-mon-y" | "excel-serial") => Ok(()),
+            Some(
+                "iso" | "dmy" | "mdy" | "ymd-slash" | "d-mon-y" | "excel-serial" | "unix-s"
+                | "unix-ms",
+            ) => Ok(()),
             _ => bad("date format"),
         },
         "timezone" => match text {

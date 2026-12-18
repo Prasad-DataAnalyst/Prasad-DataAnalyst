@@ -19,6 +19,8 @@ export type FixtureName =
   | 'csv_historian_pi_long.csv'
   | 'csv_historian_pi_wide.csv'
   | 'csv_scada_local_clock.csv'
+  | 'csv_scada_unix_ms_opc_quality.csv'
+  | 'csv_scada_unix_s_status_words.csv'
   | 'xlsx_merged_two_row_header_units.xlsx'
   | 'xlsx_text_and_serial_dates.xlsx'
   | 'xlsx_two_tables_one_sheet.xlsx'
@@ -64,6 +66,8 @@ export const FIXTURE_NAMES: readonly FixtureName[] = Object.freeze([
   'csv_historian_pi_long.csv',
   'csv_historian_pi_wide.csv',
   'csv_scada_local_clock.csv',
+  'csv_scada_unix_ms_opc_quality.csv',
+  'csv_scada_unix_s_status_words.csv',
   'xlsx_merged_two_row_header_units.xlsx',
   'xlsx_text_and_serial_dates.xlsx',
   'xlsx_two_tables_one_sheet.xlsx',

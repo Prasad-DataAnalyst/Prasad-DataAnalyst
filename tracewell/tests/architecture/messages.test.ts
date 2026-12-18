@@ -55,6 +55,7 @@ describe('the interface messages', () => {
     expect(messages.get('{0} rows have no value in {1}.')).toEqual([
       'src/rules/packs/generic-dq-0.1.0.json',
       'src/rules/packs/generic-dq-0.2.0.json',
+      'src/rules/packs/generic-dq-0.3.0.json',
     ]);
   });
 

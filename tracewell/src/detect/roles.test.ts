@@ -91,6 +91,44 @@ describe('detectRole rules', () => {
   });
 });
 
+describe('detectRole on quality columns (D-49)', () => {
+  it('finds OPC DA quality codes, and quality words under a quality or status name', () => {
+    expect(detectRole('Quality', 'integer', [192, 24, 68, null], null)).toMatchObject({
+      value: 'quality',
+      confidence: 'high',
+      method: 'opc-quality',
+      assumed: false,
+      evidence: 'The name says quality and every value is an OPC DA quality code; 1 of 3 say the reading is good.',
+    });
+    expect(detectRole('OPCQuality', 'integer', [192], null).value).toBe('quality');
+    expect(detectRole('Value.Quality', 'integer', [216, 0], null).value).toBe('quality');
+    expect(
+      detectRole('StatusCode', 'string', ['Good', 'BadCommunicationError', 'Uncertain_LastUsableValue', 'GOOD'], null),
+    ).toMatchObject({
+      value: 'quality',
+      confidence: 'high',
+      method: 'quality-words',
+      evidence:
+        'The name says quality or status and every value is a quality, Good, Uncertain or Bad, as OPC UA names them; 2 of 4 are good.',
+    });
+    expect(detectRole('qual', 'string', ['Bad', 'Bad'], null).value).toBe('quality');
+  });
+
+  it('needs the name, a good code among OPC codes, every value a quality and no unit', () => {
+    expect(detectRole('Value', 'integer', [192, 0], null).value).toBe('measure');
+    expect(detectRole('Quality', 'integer', [0, 24, 68], null).value).toBe('measure');
+    expect(detectRole('Quality', 'integer', [192, 300], null).value).toBe('measure');
+    expect(detectRole('Quality', 'integer', [192, 128], null).value).toBe('measure');
+    expect(detectRole('Quality', 'integer', [192], '%').value).toBe('measure');
+    expect(detectRole('Quality', 'number', [192.5], null).value).toBe('measure');
+    expect(detectRole('Status', 'integer', [192], null).value).toBe('measure');
+    expect(detectRole('Status', 'string', ['Good', 'Shut-in'], null).value).toBe('text');
+    expect(detectRole('Status', 'string', ['Goodwill'], null).value).toBe('text');
+    expect(detectRole('Remark', 'string', ['Good', 'Bad'], null).value).toBe('text');
+    expect(detectRole('Quality', 'string', [null], null).value).toBe('text');
+  });
+});
+
 describe('detectLatLonCrs', () => {
   it('assumes EPSG:4326 for a latitude/longitude pair', () => {
     const { plans } = planFixture('csv_well_daily_golden.csv');

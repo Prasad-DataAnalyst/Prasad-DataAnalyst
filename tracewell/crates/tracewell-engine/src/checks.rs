@@ -10,8 +10,10 @@ use crate::error::{EngineError, Result, Text};
 use crate::import::quote_ident;
 use crate::import::quote_text;
 use crate::parse::Kind;
+use crate::quality::{Level, opc_level, opc_text, word_level};
 use crate::rules::{Draft, Pack, PackSet, RowSet, Rule, Var, rule_text};
 use crate::stream::each_batch;
+use crate::time::{date_text, iso_from_millis};
 use crate::tx;
 use crate::units::{is_js_space, js_trim, physical_bounds, split_value_unit};
 use duckdb::Connection;
@@ -748,6 +750,65 @@ impl CheckCtx<'_> {
                 "rows",
                 rows,
                 vec![("detail", Var::Text(shown))],
+                None,
+            ));
+        }
+        Ok(out)
+    }
+
+    /// Rows whose quality column marks their reading bad or uncertain (SAD decision D-49), read
+    /// as quality.ts reads them: an OPC DA quality by its two highest bits, a quality word by the
+    /// word it starts with. Any other value counts as bad, since nothing says the reading is good;
+    /// an empty cell says nothing and is left to TW-DQ-001.
+    fn source_quality(&self, rule: &Rule, pack: &Pack, cols: &[&Col]) -> Result<Vec<Draft>> {
+        let want = if rule.check["level"] == "uncertain" {
+            Level::Uncertain
+        } else {
+            Level::Bad
+        };
+        let mut out = Vec::new();
+        for c in cols.iter().filter(|c| c.kind != Kind::Geometry) {
+            let mut rows = RowSet::new(self.row_count);
+            // The first distinct texts, enough to list three examples and say whether there are more.
+            let mut shown: Vec<String> = Vec::new();
+            let sql = format!(
+                "SELECT __rid, {c} FROM {v} WHERE {c} IS NOT NULL ORDER BY __rid",
+                c = c.q(),
+                v = self.view
+            );
+            each_batch(self.conn, &sql, |batch| {
+                let ids = batch.column(0).as_primitive::<Int64Type>();
+                let values = batch.column(1);
+                for i in 0..batch.num_rows() {
+                    let (level, text) = match Key::at(values, i) {
+                        Key::Num(x) => (opc_level(x), opc_text(x)),
+                        Key::Text(t) => (word_level(&t), t),
+                        Key::Bool(b) => (None, b.to_string()),
+                        Key::Int(n) if c.kind == Kind::Date => (None, date_text(n)),
+                        Key::Int(n) => (None, iso_from_millis(n)),
+                        Key::Null => continue,
+                    };
+                    if level.unwrap_or(Level::Bad) != want {
+                        continue;
+                    }
+                    rows.insert(ids.value(i) as u64);
+                    if shown.len() < 4 && !shown.contains(&text) {
+                        shown.push(text);
+                    }
+                }
+                Ok(())
+            })?;
+            if rows.count() == 0 {
+                continue;
+            }
+            let detail = examples(shown.iter().map(String::as_str), 3);
+            out.push(self.draft(
+                rule,
+                pack,
+                &[c],
+                "rows",
+                rows,
+                vec![("detail", Var::Text(detail))],
                 None,
             ));
         }
@@ -1581,6 +1642,7 @@ impl CheckCtx<'_> {
             "below_detection_limit" => self.type_conformance(rule, pack, cols, true)?,
             "physical_range" => self.physical_range(rule, pack, cols)?,
             "null_marker" => self.null_marker(rule, pack, cols)?,
+            "source_quality" => self.source_quality(rule, pack, cols)?,
             "unit_known" => self.unit_known(rule, pack, cols),
             "unit_consistent" => self.unit_consistent(rule, pack, cols)?,
             "ts_duplicate" => self.ts_duplicate(rule, pack)?,
@@ -1641,6 +1703,7 @@ impl CheckCtx<'_> {
             | "below_detection_limit"
             | "physical_range"
             | "null_marker"
+            | "source_quality"
             | "unit_consistent"
             | "geometry_valid"
             | "geometry_present" => own(),

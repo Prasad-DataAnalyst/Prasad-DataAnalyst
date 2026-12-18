@@ -171,7 +171,7 @@ function familyOf(f: DateFormat): DateParts['family'] {
 
 /** Month and day of the parts under a format, or null when the parts do not fit that format. */
 export function monthDay(p: DateParts, f: DateFormat): { month: number; day: number } | null {
-  if (f === 'excel-serial' || p.family !== familyOf(f)) return null;
+  if (f === 'excel-serial' || isUnixFormat(f) || p.family !== familyOf(f)) return null;
   const [month, day] = f === 'dmy' ? [p.second, p.first] : [p.first, p.second];
   return isValidDay(p.year, month, day) ? { month, day } : null;
 }
@@ -194,7 +194,8 @@ function utcMillis(year: number, month: number, day: number, t: TimeOfDay | null
 
 /** The canonical datetime text of an instant, or null outside years 0001–9999. */
 export function isoFromMillis(ms: number): string | null {
-  if (!Number.isFinite(ms)) return null;
+  // Beyond ±8.64e15 ms a Date is invalid and toISOString throws.
+  if (!Number.isFinite(ms) || Math.abs(ms) > 8.64e15) return null;
   const iso = new Date(ms).toISOString();
   return /^\d{4}-/.test(iso) && !iso.startsWith('0000') ? iso : null;
 }
@@ -206,6 +207,45 @@ export function excelSerialToMillis(serial: number): number | null {
   // Serials before 60 sit before Excel's phantom leap day, so they are one day further from the epoch.
   const days = serial < 60 ? serial - EXCEL_EPOCH_OFFSET_DAYS + 1 : serial - EXCEL_EPOCH_OFFSET_DAYS;
   return Math.round(days * MS_PER_DAY);
+}
+
+/** Unix time (SAD decision D-49): whole seconds or milliseconds since 1970-01-01T00:00:00Z. */
+export type UnixFormat = 'unix-s' | 'unix-ms';
+
+export function isUnixFormat(f: DateFormat): f is UnixFormat {
+  return f === 'unix-s' || f === 'unix-ms';
+}
+
+/** A whole number as Unix time is written: digits, a minus sign at most, sixteen digits at most. */
+const UNIX_TEXT = /^-?\d{1,16}$/;
+
+/**
+ * The whole number a Unix time is written as, stored as a number or as text, or null: a fraction,
+ * an exponent or a number beyond 2^53 is not one.
+ */
+export function unixNumber(raw: number | string): number | null {
+  if (typeof raw === 'number') return Number.isSafeInteger(raw) ? raw : null;
+  const t = raw.trim();
+  if (!UNIX_TEXT.test(t)) return null;
+  const n = Number(t);
+  return Number.isSafeInteger(n) ? n : null;
+}
+
+/** Epoch milliseconds of a Unix time, or null when it is not a whole number or not an instant of years 0001–9999. */
+export function unixMillis(raw: number | string, f: UnixFormat): number | null {
+  const n = unixNumber(raw);
+  if (n === null) return null;
+  const ms = f === 'unix-s' ? n * 1000 : n;
+  return Number.isSafeInteger(ms) && isoFromMillis(ms) !== null ? ms : null;
+}
+
+/** The cell a Unix time reads as: a date-time, or a date when the instant is a UTC midnight. */
+export function unixCell(raw: number | string, f: UnixFormat, withTime: boolean): DateCell | DateTimeCell | null {
+  const ms = unixMillis(raw, f);
+  const iso = ms === null ? null : isoFromMillis(ms);
+  if (ms === null || iso === null) return null;
+  if (withTime) return { datetime: iso };
+  return ms % MS_PER_DAY === 0 ? { date: iso.slice(0, 10) } : null;
 }
 
 function serialFromText(text: string): number | null {
@@ -222,6 +262,7 @@ function isMidnight(t: TimeOfDay | null): boolean {
  * midnight, which is how many tools write dates; any other time means the value is a datetime.
  */
 export function parseDate(text: string, f: DateFormat): DateCell | null {
+  if (isUnixFormat(f)) return unixCell(text, f, false) as DateCell | null;
   if (f === 'excel-serial') {
     const serial = serialFromText(text);
     if (serial === null || !Number.isInteger(serial)) return null;
@@ -244,6 +285,7 @@ export function parseDate(text: string, f: DateFormat): DateCell | null {
 export function parseDateTime(text: string, f: DateFormat, tz: TimezoneMode): DateTimeCell | null {
   // Every mode reads naive values as UTC (see above); the parameter keeps the call sites explicit.
   void tz;
+  if (isUnixFormat(f)) return unixCell(text, f, true) as DateTimeCell | null;
   if (f === 'excel-serial') {
     const serial = serialFromText(text);
     const ms = serial === null ? null : excelSerialToMillis(serial);

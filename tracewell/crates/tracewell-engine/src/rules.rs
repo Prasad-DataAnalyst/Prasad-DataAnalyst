@@ -12,6 +12,8 @@ pub const GENERIC_DQ_0_1_0_JSON: &str =
     include_str!("../../../src/rules/packs/generic-dq-0.1.0.json");
 pub const GENERIC_DQ_0_2_0_JSON: &str =
     include_str!("../../../src/rules/packs/generic-dq-0.2.0.json");
+pub const GENERIC_DQ_0_3_0_JSON: &str =
+    include_str!("../../../src/rules/packs/generic-dq-0.3.0.json");
 pub const SYSTEM_0_1_0_JSON: &str = include_str!("../../../src/rules/packs/system-0.1.0.json");
 pub const SYSTEM_0_2_0_JSON: &str = include_str!("../../../src/rules/packs/system-0.2.0.json");
 /// The coverage OGMP 2.0 expects (FR-MET-11, SAD decision D-39): rules a reconciliation checks
@@ -113,6 +115,7 @@ pub fn releases() -> &'static [Release] {
         [
             GENERIC_DQ_0_1_0_JSON,
             GENERIC_DQ_0_2_0_JSON,
+            GENERIC_DQ_0_3_0_JSON,
             SYSTEM_0_1_0_JSON,
             SYSTEM_0_2_0_JSON,
         ]
@@ -676,6 +679,7 @@ mod tests {
             [
                 "tracewell.generic-dq 0.1.0",
                 "tracewell.generic-dq 0.2.0",
+                "tracewell.generic-dq 0.3.0",
                 "tracewell.system 0.1.0",
                 "tracewell.system 0.2.0"
             ]
@@ -686,7 +690,7 @@ mod tests {
         );
         assert_eq!(
             name(latest_releases()),
-            ["tracewell.generic-dq 0.2.0", "tracewell.system 0.2.0"]
+            ["tracewell.generic-dq 0.3.0", "tracewell.system 0.2.0"]
         );
         for r in releases() {
             assert_eq!(r.pack.sha256, sha256_hex(r.text.as_bytes()));
@@ -699,18 +703,22 @@ mod tests {
             releases()[0].pack.sha256,
             sha256_hex(GENERIC_DQ_0_1_0_JSON.as_bytes())
         );
-        // The latest releases hold the clock-change rule; a project made before D-47 runs without it.
+        // The latest releases hold the clock-change rule and the source-quality rules (D-49); a
+        // project made before D-47 runs without them.
         assert!(find_rule("TW-TIME-008").is_some());
+        assert!(find_rule("TW-DQ-008").is_some());
+        assert!(find_rule("TW-DQ-009").is_some());
         assert!(find_rule("TW-DQ-005").is_some());
         let first = PackSet::default();
         assert!(first.find_rule("TW-TIME-008").is_none());
+        assert!(first.find_rule("TW-DQ-008").is_none());
         assert_eq!(
             first
                 .newer_builtin()
                 .iter()
                 .map(|r| format!("{} {}", r.pack.id, r.pack.version))
                 .collect::<Vec<_>>(),
-            ["tracewell.generic-dq 0.2.0", "tracewell.system 0.2.0"]
+            ["tracewell.generic-dq 0.3.0", "tracewell.system 0.2.0"]
         );
         // The system pack's second release names any table a sheet's import took (D-48).
         let imp = |set: &PackSet| set.find_rule("TW-IMP-002").map(|(_, r)| r.message.clone());

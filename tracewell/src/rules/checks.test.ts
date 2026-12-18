@@ -340,6 +340,67 @@ describe('clock_change', () => {
   });
 });
 
+describe('source_quality', () => {
+  const OPC: Col = { name: 'Quality', type: 'integer', role: 'quality' };
+  const WORDS: Col = { name: 'Status', type: 'string', role: 'quality' };
+  function check(level: 'bad' | 'uncertain', cols: Col[], rows: Cell[][]): IssueDraft[] {
+    const rule = GENERIC_DQ.rules.find((r) => r.check.kind === 'source_quality' && r.check.level === level);
+    if (rule === undefined) throw new Error(`no source_quality rule for ${level}`);
+    const view = viewOf(cols, rows);
+    return CHECKS.source_quality(rule, GENERIC_DQ, selectColumns(rule.appliesTo, view.schema), ctxOf(view));
+  }
+
+  it('flags the rows an OPC DA quality marks bad, and those it marks uncertain, naming the codes', () => {
+    const rows: Cell[][] = [
+      [1, 192],
+      [2, 24],
+      [3, 68],
+      [4, 24],
+      [5, 0],
+      [6, null],
+      [7, 216],
+      [8, 88],
+      [9, 4],
+    ];
+    const cols: Col[] = [NUM, OPC];
+    const bad = check('bad', cols, rows);
+    expect(rowsOf(bad)).toEqual([1, 3, 4, 8]);
+    expect(bad[0]).toMatchObject({ ruleId: 'TW-DQ-008', scope: 'rows', columns: ['c1'], severity: 'error' });
+    expect(bad[0]?.message).toBe(
+      '4 rows have a quality in Quality that marks their reading bad: 24 (Bad: Comm Failure), 0 (Bad), 4 (Bad: Configuration Error).',
+    );
+    const uncertain = check('uncertain', cols, rows);
+    expect(rowsOf(uncertain)).toEqual([2, 7]);
+    expect(uncertain[0]).toMatchObject({ ruleId: 'TW-DQ-009', severity: 'warning' });
+    expect(uncertain[0]?.message).toBe(
+      '2 rows have a quality in Quality that marks their reading uncertain: 68 (Uncertain: Last Usable Value), 88 (Uncertain: Sub-Normal).',
+    );
+  });
+
+  it('reads quality words, and counts any other value of a quality column as bad', () => {
+    const rows: Cell[][] = [
+      ['Good'],
+      ['BadCommunicationError'],
+      ['Uncertain_LastUsableValue'],
+      ['OK'],
+      [null],
+      [{ raw: '?' }],
+    ];
+    expect(rowsOf(check('bad', [WORDS], rows))).toEqual([1, 3]);
+    expect(check('bad', [WORDS], rows)[0]?.message).toBe(
+      '2 rows have a quality in Status that marks their reading bad: BadCommunicationError, OK.',
+    );
+    expect(rowsOf(check('uncertain', [WORDS], rows))).toEqual([2]);
+    expect(rowsOf(check('bad', [OPC], [[192], [300], [128]]))).toEqual([1, 2]);
+  });
+
+  it('raises nothing when every reading is good, and looks only at quality columns', () => {
+    expect(check('bad', [OPC], [[192], [216]])).toEqual([]);
+    expect(check('uncertain', [OPC], [[192], [216]])).toEqual([]);
+    expect(check('bad', [{ ...OPC, role: 'measure' }], [[24]])).toEqual([]);
+  });
+});
+
 describe('date_ambiguous', () => {
   it('raises for an assumed day/month order only', () => {
     const D: Col = { ...DATE, dateFormat: { value: 'dmy', assumed: true } };

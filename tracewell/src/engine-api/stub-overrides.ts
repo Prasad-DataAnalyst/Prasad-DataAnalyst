@@ -52,6 +52,7 @@ const ROLES: Record<Exclude<ColumnRole, 'geometry'>, true> = {
   northing: true,
   unit: true,
   text: true,
+  quality: true,
 };
 const TIMEZONES: Record<TimezoneMode, true> = { utc: true, offset: true, 'naive-assumed-utc': true };
 

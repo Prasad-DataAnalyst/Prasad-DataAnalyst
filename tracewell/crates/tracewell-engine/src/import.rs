@@ -113,6 +113,8 @@ fn date_format(t: Option<&str>) -> DateFormat {
         Some("ymd-slash") => DateFormat::YmdSlash,
         Some("d-mon-y") => DateFormat::DMonY,
         Some("excel-serial") => DateFormat::ExcelSerial,
+        Some("unix-s") => DateFormat::UnixS,
+        Some("unix-ms") => DateFormat::UnixMs,
         _ => DateFormat::Iso,
     }
 }

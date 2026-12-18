@@ -133,6 +133,16 @@ none, and a cell's lineage names its sheet. A table's last row that says it is a
 sums of the rows above it is left out, so totals are not counted twice. The preview offers both as
 settings: read the sheets as one or the chosen sheet alone, and keep or leave out the totals rows.
 
+SCADA exports are read as their engineers read them too (SAD decision D-49). Whole numbers under a
+header that names a time, such as `t_stamp` or `epoch`, are Unix times when they all fall in the
+years 1990 to 2099 as seconds or as milliseconds since 1970-01-01 00:00 UTC: they are read as
+date-times in UTC, and the preview says which and the span they cover. The column that gives each
+reading's quality is read as one: OPC DA quality codes (`192` is good) under a header that names
+quality, such as `Quality` or `dataintegrity`, or OPC UA status names (`Good`,
+`UncertainLastUsableValue`, `BadCommunicationError`) under one that names quality or status. The
+checks then flag the readings their source marked bad, as errors, and those it marked uncertain, as
+warnings, naming the qualities they found.
+
 View › Command palette… (Ctrl+Shift+P) finds any command by a few letters of its menu or name and
 runs it from the keyboard; a command that cannot run now is listed and marked, never hidden.
 
@@ -378,7 +388,8 @@ moves the project to the latest releases, with a reason the log keeps, and the n
 them. Release 0.2.0 of the generic pack adds a check for clock changes: in date-times written
 without a time zone, a log kept in local clock time skips an hour when its clocks go forward and
 repeats one when they go back, and the check flags the readings after each such step, naming the
-offsets of the change.
+offsets of the change. Release 0.3.0 adds the checks of the readings a quality column marks bad or
+uncertain (SAD decision D-49).
 
 Save the project (Ctrl+S) as a `.twp` file. Opening it (Ctrl+O) verifies every checksum and the audit
 chain and rebuilds the data from the original files; if anything fails, the project opens read-only.

@@ -69,13 +69,13 @@ describe('the releases of the built-in rule packs a project runs', () => {
     const [run] = (await engine.listAudit({ action: ['check.run'] })).items;
     expect(run?.payload).toMatchObject({ packs: LATEST });
     expect((await engine.listRulePacks()).map((p) => `${p.id} ${p.version}`)).toEqual([
-      'tracewell.generic-dq 0.2.0',
+      'tracewell.generic-dq 0.3.0',
       'tracewell.system 0.2.0',
     ]);
     await expect(engine.decide({ kind: 'update_rule_packs', reason: 'Newest rules' })).rejects.toMatchObject({
       code: 'INVALID_INPUT',
       message:
-        'The project already runs the latest releases of the built-in rule packs: tracewell.generic-dq 0.2.0, tracewell.system 0.2.0.',
+        'The project already runs the latest releases of the built-in rule packs: tracewell.generic-dq 0.3.0, tracewell.system 0.2.0.',
       fix: 'Run the checks as they are; there is no later release to move to.',
     });
   });
@@ -120,7 +120,7 @@ describe('the releases of the built-in rule packs a project runs', () => {
     expect(stored.rulePacks.map((p) => `${p.ref.id} ${p.ref.version}`)).toEqual([
       'tracewell.generic-dq 0.1.0',
       'tracewell.system 0.1.0',
-      'tracewell.generic-dq 0.2.0',
+      'tracewell.generic-dq 0.3.0',
       'tracewell.system 0.2.0',
     ]);
     expect(stored.rulePacks.map((p) => p.json)).toEqual([

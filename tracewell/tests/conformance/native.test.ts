@@ -2721,7 +2721,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
           cases++;
         }
       }
-      expect(cases).toBe(41);
+      expect(cases).toBe(47);
     } finally {
       stopNative(nat);
       lite.close();
@@ -7960,6 +7960,197 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
     }
   }, 240_000);
 
+  it('reads SCADA exports as the TypeScript engine does: Unix times, quality codes, checks, overrides, edits and refusals', async () => {
+    const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
+    const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+    const both = async <T>(what: string, run: (e: EngineClient) => Promise<T>): Promise<[T, T]> => {
+      const [x, y] = [await settled(() => run(nat.client)), await settled(() => run(lite))];
+      expect(x, what).toEqual(y);
+      return [x as T, y as T];
+    };
+    const file = (lines: string[], name: string) => ({
+      kind: 'bytes' as const,
+      bytes: new TextEncoder().encode(`${lines.join('\n')}\n`),
+      name,
+    });
+    const load = (lines: string[], name: string) => async (e: EngineClient) =>
+      e.awaitJob<DatasetSummary>(await e.importFile(file(lines, name)));
+    const columnOf = async (datasetId: string, name: string) => {
+      const id = (await lite.getSchema(datasetId)).columns.find((c) => c.name === name)?.id;
+      if (id === undefined) throw new Error(`${datasetId} has no column ${name}.`);
+      return id;
+    };
+    const checks = (datasetId: string) => async (e: EngineClient) =>
+      (await e.awaitJob<CheckSummary>(await e.runChecks(datasetId))).issues;
+    const decide = (d: unknown) => async (e: EngineClient) => (await e.decide(d as Decision)).map(content);
+    const override = (datasetId: string, columnId: string, property: string, value: unknown) =>
+      decide({ kind: 'override_detection', datasetId, columnId, property, value, reason: 'As the SCADA manual says' });
+    const edit = (datasetId: string, rowId: number, columnId: string, text: string) =>
+      decide({ kind: 'edit_cell', datasetId, rowId, columnId, value: { text }, reason: 'Operator log' });
+    const found = new Map<string, string>();
+    try {
+      for (const e of [nat.client, lite]) await e.newProject({ name: 'SCADA', profile: { ...PROFILE } });
+      // A flow tag exported with Unix seconds and OPC DA quality codes: good, a substatus of each
+      // level, a code whose substatus has no name, and more bad codes than a check's detail names.
+      const seconds = [
+        'Tag,t_stamp,Value,Quality',
+        'FT-101,1782864000,41.2,192',
+        'FT-101,1782864060,41.5,24',
+        'FT-101,1782864120,,68',
+        'FT-101,1782864180,42.0,216',
+        'FT-101,1782864240,41.9,0',
+        'FT-101,1782864300,41.7,193',
+        'FT-101,1782864360,41.6,84',
+        'FT-101,1782864420,41.4,28',
+        'FT-101,1782864480,41.3,72',
+        'FT-101,1782864540,41.1,8',
+        'FT-101,,41.0,192',
+      ];
+      // A pressure tag exported with Unix milliseconds and OPC UA status words, as written.
+      const millis = [
+        'Tag,Time,Value,Status',
+        'PT-201,1782864000000,12.5,Good',
+        'PT-201,1782864000250,12.6,BadCommunicationError',
+        'PT-201,1782864001500,12.4,Uncertain_LastUsableValue',
+        'PT-201,1782864002000,12.7,GoodLocalOverride',
+        'PT-201,1782864003000,12.8,good',
+        'PT-201,1782864004000,12.9,UNCERTAIN',
+        'PT-201,1782864005000,,Bad',
+        'PT-201,1782864006000,13.0,',
+      ];
+      // Columns that are not read as Unix times or qualities: whole numbers before 1990, seconds
+      // mixed with milliseconds, a fraction, a unit, no time word, serial dates; a quality code
+      // with no level, quality codes none of them good, a status that is not a quality word, a
+      // quality with a unit, a word that only starts as one. The last column is milliseconds.
+      const edges = [
+        'timestamp,epoch,t_stamp,Time (s),Count,Date,Quality,Status,Quality (%),statuscode,unix',
+        '315532800,1782864000,1782864000.5,1782864000,1782864000,46000,128,Good,192,Goodness,4102444799999',
+        '315619200,1782864000000,1782864060,1782864060,1782864060,46001,192,Running,192,Good,631152000000',
+      ];
+      const codes = ['Sample,Quality,Flag', 'S1,0,192', 'S2,24,300', 'S3,68,0'];
+      const sources: [string[], string][] = [
+        [seconds, 'flow.csv'],
+        [millis, 'pressure.csv'],
+        [edges, 'edges.csv'],
+        [codes, 'codes.csv'],
+      ];
+      const read: Record<string, string[]> = {};
+      for (const [lines, name] of sources) {
+        const [preview] = await both(`preview ${name}`, (e) => e.sniff(file(lines, name)));
+        read[name] = preview.columns.map(
+          (c) => `${c.name}: ${c.type.value} ${c.role.value}${c.dateFormat ? ` ${c.dateFormat.value}` : ''}`,
+        );
+      }
+      expect(read['flow.csv']).toEqual([
+        'Tag: string id',
+        't_stamp: datetime time unix-s',
+        'Value: number measure',
+        'Quality: integer quality',
+      ]);
+      expect(read['pressure.csv']).toEqual([
+        'Tag: string id',
+        'Time: datetime time unix-ms',
+        'Value: number measure',
+        'Status: string quality',
+      ]);
+      expect((read['edges.csv'] ?? []).filter((c) => / (unix|quality)/.test(c))).toEqual([
+        'unix: datetime time unix-ms',
+      ]);
+      const [flow] = await both('import flow.csv', load(seconds, 'flow.csv'));
+      const [pressure] = await both('import pressure.csv', load(millis, 'pressure.csv'));
+      const [edge] = await both('import edges.csv', load(edges, 'edges.csv'));
+      const [code] = await both('import codes.csv', load(codes, 'codes.csv'));
+      for (const d of [flow, pressure, edge, code]) {
+        await both(`checks of ${d.name}`, checks(d.id));
+        await sameDataset(nat.client, lite, d.id, d.name, found);
+      }
+
+      // Overrides: a column made a quality, numbers read as Unix times, a date that is only a
+      // date at midnight UTC, and the formats and roles the engines do not have.
+      const [count, stamp, unix, epoch, flag] = [
+        await columnOf(edge.id, 'Count'),
+        await columnOf(edge.id, 'Time'),
+        await columnOf(edge.id, 'unix'),
+        await columnOf(edge.id, 'epoch'),
+        await columnOf(code.id, 'Flag'),
+      ];
+      const changes: [string, string, string, unknown][] = [
+        [edge.id, count, 'role', 'quality'],
+        [code.id, flag, 'role', 'quality'],
+        [edge.id, stamp, 'type', 'datetime'],
+        [edge.id, stamp, 'dateFormat', 'unix-s'],
+        [edge.id, unix, 'type', 'date'],
+        [edge.id, epoch, 'type', 'datetime'],
+        [edge.id, epoch, 'dateFormat', 'unix-ms'],
+      ];
+      for (const [d, c, property, value] of changes) {
+        const [made] = await both(`override ${property} of ${c} in ${d}`, override(d, c, property, value));
+        expect(made, `override ${property} of ${c} in ${d}`).not.toHaveProperty('code');
+        await both(`checks after the ${property} of ${c}`, checks(d));
+      }
+      const refusals: [string, string, string][] = [
+        [stamp, 'dateFormat', 'unix-us'],
+        [count, 'role', 'qualty'],
+      ];
+      for (const [c, property, value] of refusals) {
+        const [refused] = await both(`refuses ${value}`, override(edge.id, c, property, value));
+        expect(refused, `refuses ${value}`).toHaveProperty('code');
+      }
+      for (const d of [edge, code]) await sameDataset(nat.client, lite, d.id, d.name, found);
+
+      // Edits: times written as Unix numbers, codes and words of each level, and what a Unix time
+      // column or a quality code column cannot hold, refused alike.
+      const [time, quality, value, status] = [
+        await columnOf(flow.id, 't_stamp'),
+        await columnOf(flow.id, 'Quality'),
+        await columnOf(pressure.id, 'Value'),
+        await columnOf(pressure.id, 'Status'),
+      ];
+      const edits: [string, number, string, string, boolean][] = [
+        [flow.id, 10, time, '1782864600', true],
+        [flow.id, 2, time, '2026-07-01 00:02:00', false],
+        [flow.id, 3, time, '-1', true],
+        [flow.id, 1, quality, '192', true],
+        [flow.id, 4, quality, '130', true],
+        [flow.id, 6, quality, 'Bad', false],
+        [flow.id, 7, quality, '', true],
+        [pressure.id, 0, status, 'Bad_SensorFailure', true],
+        [pressure.id, 7, status, 'Uncertain', true],
+        [pressure.id, 6, value, '12.1', true],
+      ];
+      for (const [d, rowId, c, text, ok] of edits) {
+        const why = `edit row ${rowId} of ${c} in ${d}`;
+        const [made] = await both(why, edit(d, rowId, c, text));
+        if (ok) expect(made, why).not.toHaveProperty('code');
+        else expect(made, why).toHaveProperty('code');
+        await both(`checks after editing row ${rowId} of ${c}`, checks(d));
+      }
+      for (const d of [flow, pressure]) await sameDataset(nat.client, lite, d.id, d.name, found);
+      expect([...found].map(([path, order]) => `${path}: ${order}`)).toEqual([]);
+
+      // Both engines open the native engine's project file to the same state.
+      const saved = await nat.client.awaitJob<SaveResult>(await nat.client.saveProject());
+      const bytes = saved.bytes as Uint8Array;
+      const opener = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+      const { report, opened } = await openNatively(bytes);
+      try {
+        const tsReport = await opener.awaitJob<ProjectOpenReport>(
+          await opener.openProject({ kind: 'bytes', bytes, name: saved.fileName }),
+        );
+        expect(tsReport.checks.filter((c) => !c.ok)).toEqual([]);
+        expect(report.checks.filter((c) => !c.ok)).toEqual([]);
+        await sameState(opened.client, opener);
+        await sameState(opened.client, nat.client);
+      } finally {
+        stopNative(opened);
+        opener.close();
+      }
+    } finally {
+      stopNative(nat);
+      lite.close();
+    }
+  }, 240_000);
+
   it('holds profiles to their roles, assigns issues and records sign-offs as the TypeScript engine does', async () => {
     const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
     const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
@@ -8480,6 +8671,10 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
         ['another format version', JSON.stringify({ ...envelope, formatVersion: '0.2' })],
         ['a file without its signature', JSON.stringify({ ...envelope, signature: 1 })],
         ['an unknown check', signed({ ...PACK, rules: [{ ...rule, check: { kind: 'no_such_check' } }] })],
+        [
+          'a quality level the source-quality check does not have',
+          signed({ ...PACK, rules: [{ ...rule, check: { kind: 'source_quality', level: 'good' } }] }),
+        ],
         ['a system rule', signed({ ...PACK, rules: [{ ...rule, check: { kind: 'system' } }] })],
         ['an empty selector', signed({ ...PACK, rules: [{ ...rule, appliesTo: {} }] })],
         [
@@ -8545,7 +8740,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       await both('refuses a rule ID of an installed pack', (e) => install(e, signed({ ...PACK, id: 'acme.other' })));
       const [first] = await both('checks with the installed pack', (e) => checked(e, ds.id));
       expect(first.packs.map((p) => `${p.id} ${p.version}`)).toEqual([
-        'tracewell.generic-dq 0.2.0',
+        'tracewell.generic-dq 0.3.0',
         'tracewell.system 0.2.0',
         'acme.methane 1.0.0',
       ]);
@@ -8577,7 +8772,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
         expect(
           manifest.rulePacks.map((r) => `${r.id} ${r.version}`),
           from,
-        ).toEqual(['tracewell.generic-dq 0.2.0', 'tracewell.system 0.2.0', 'acme.methane 1.0.0', 'acme.methane 1.1.0']);
+        ).toEqual(['tracewell.generic-dq 0.3.0', 'tracewell.system 0.2.0', 'acme.methane 1.0.0', 'acme.methane 1.1.0']);
         const opener = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
         const { report, opened } = await openNatively(bytes);
         try {
@@ -8642,7 +8837,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       expect(report.checks.filter((c) => !c.ok)).toEqual([]);
       const [first] = await both('the releases it runs', releases);
       expect(first.builtin).toEqual(['tracewell.generic-dq 0.1.0', 'tracewell.system 0.1.0']);
-      expect(first.newer).toEqual(['tracewell.generic-dq 0.2.0', 'tracewell.system 0.2.0']);
+      expect(first.newer).toEqual(['tracewell.generic-dq 0.3.0', 'tracewell.system 0.2.0']);
       await both('lists the packs it runs', (e) => e.listRulePacks());
       const id = (await lite.getProject()).datasets[0]?.id as string;
       const checks = async (e: EngineClient) => {
@@ -8658,7 +8853,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       );
       expect(entries[0]).toMatchObject({ action: 'rulepack.update', target: {}, old: first.refs });
       const [latest] = await both('the releases it runs now', releases);
-      expect(latest.builtin).toEqual(['tracewell.generic-dq 0.2.0', 'tracewell.system 0.2.0']);
+      expect(latest.builtin).toEqual(['tracewell.generic-dq 0.3.0', 'tracewell.system 0.2.0']);
       expect(latest.newer).toEqual([]);
       await both('refuses a second update', (e) => e.decide({ kind: 'update_rule_packs', reason: 'Again' }));
       await both('refuses to revert the update', (e) =>
@@ -8666,7 +8861,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       );
       await both('lists the packs it runs now', (e) => e.listRulePacks());
       const [after] = await both('checks with the latest releases', checks);
-      expect(after.packs).toEqual(['tracewell.generic-dq 0.2.0', 'tracewell.system 0.2.0']);
+      expect(after.packs).toEqual(['tracewell.generic-dq 0.3.0', 'tracewell.system 0.2.0']);
       expect(after.byRule['TW-TIME-008']).toBeGreaterThan(0);
       await sameState(nat, lite);
       await both('the log', async (e) => (await e.listAudit({ offset: 0, limit: 100 })).items.map(content));
@@ -8682,7 +8877,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
         expect(named(manifest.rulePacks), from).toEqual([
           'tracewell.generic-dq 0.1.0',
           'tracewell.system 0.1.0',
-          'tracewell.generic-dq 0.2.0',
+          'tracewell.generic-dq 0.3.0',
           'tracewell.system 0.2.0',
         ]);
         const opener = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();

@@ -24,9 +24,9 @@ const PACKS_DIR = new URL('./packs/', import.meta.url);
 
 describe('built-in packs', () => {
   it('parse and carry the planned ids and versions', () => {
-    expect([GENERIC_DQ.id, GENERIC_DQ.version]).toEqual(['tracewell.generic-dq', '0.2.0']);
+    expect([GENERIC_DQ.id, GENERIC_DQ.version]).toEqual(['tracewell.generic-dq', '0.3.0']);
     expect([SYSTEM_RULES.id, SYSTEM_RULES.version]).toEqual(['tracewell.system', '0.2.0']);
-    expect(GENERIC_DQ.rules).toHaveLength(23);
+    expect(GENERIC_DQ.rules).toHaveLength(25);
     expect(SYSTEM_RULES.rules).toHaveLength(13);
   });
 
@@ -35,21 +35,32 @@ describe('built-in packs', () => {
     expect(refs(BUILTIN_RELEASES)).toEqual([
       'tracewell.generic-dq 0.1.0',
       'tracewell.generic-dq 0.2.0',
+      'tracewell.generic-dq 0.3.0',
       'tracewell.system 0.1.0',
       'tracewell.system 0.2.0',
     ]);
     expect(refs(FIRST_RELEASES)).toEqual(['tracewell.generic-dq 0.1.0', 'tracewell.system 0.1.0']);
-    expect(refs(LATEST_RELEASES)).toEqual(['tracewell.generic-dq 0.2.0', 'tracewell.system 0.2.0']);
+    expect(refs(LATEST_RELEASES)).toEqual(['tracewell.generic-dq 0.3.0', 'tracewell.system 0.2.0']);
     expect(LATEST_RELEASES.map((r) => r.pack)).toEqual([GENERIC_DQ, SYSTEM_RULES]);
     // A later release keeps every rule of the one before unchanged, and adds the clock-change rule.
-    const [first, latest] = BUILTIN_RELEASES.slice(0, 2).map((r) => r.pack.rules);
-    const added = latest?.findIndex((r) => r.id === 'TW-TIME-008') ?? -1;
-    expect(latest?.[added - 1]?.id).toBe('TW-TIME-007');
-    expect(latest?.filter((_, i) => i !== added)).toEqual(first);
-    expect(latest?.[added]?.check).toEqual({ kind: 'clock_change' });
+    const [first, second, third] = BUILTIN_RELEASES.slice(0, 3).map((r) => r.pack.rules);
+    const added = second?.findIndex((r) => r.id === 'TW-TIME-008') ?? -1;
+    expect(second?.[added - 1]?.id).toBe('TW-TIME-007');
+    expect(second?.filter((_, i) => i !== added)).toEqual(first);
+    expect(second?.[added]?.check).toEqual({ kind: 'clock_change' });
+    // The third adds the source-quality rules after TW-DQ-007 (D-49), the rest unchanged.
+    const bad = third?.findIndex((r) => r.id === 'TW-DQ-008') ?? -1;
+    expect(third?.[bad - 1]?.id).toBe('TW-DQ-007');
+    expect(third?.slice(bad, bad + 2).map((r) => [r.id, r.severity, r.check, r.appliesTo])).toEqual([
+      ['TW-DQ-008', 'error', { kind: 'source_quality', level: 'bad' }, { roles: ['quality'] }],
+      ['TW-DQ-009', 'warning', { kind: 'source_quality', level: 'uncertain' }, { roles: ['quality'] }],
+    ]);
+    expect(third?.filter((_, i) => i !== bad && i !== bad + 1)).toEqual(second);
     // The system pack's second release changes only TW-IMP-002's words: the table a sheet's import
     // takes need not be its first (D-48).
-    const [system1, system2] = BUILTIN_RELEASES.slice(2).map((r) => r.pack.rules);
+    const [system1, system2] = BUILTIN_RELEASES.filter((r) => r.pack.id === 'tracewell.system').map(
+      (r) => r.pack.rules,
+    );
     const changed = (system2 ?? []).flatMap((r, i) =>
       JSON.stringify(r) === JSON.stringify(system1?.[i]) ? [] : [r.id],
     );
@@ -64,7 +75,13 @@ describe('built-in packs', () => {
     const files = readdirSync(PACKS_DIR)
       .filter((f) => f.endsWith('.json') && !f.startsWith('ogmp-'))
       .sort();
-    expect(files).toEqual(['generic-dq-0.1.0.json', 'generic-dq-0.2.0.json', 'system-0.1.0.json', 'system-0.2.0.json']);
+    expect(files).toEqual([
+      'generic-dq-0.1.0.json',
+      'generic-dq-0.2.0.json',
+      'generic-dq-0.3.0.json',
+      'system-0.1.0.json',
+      'system-0.2.0.json',
+    ]);
     files.forEach((f, i) => {
       const text = readFileSync(new URL(f, PACKS_DIR), 'utf8');
       const r = BUILTIN_RELEASES[i];
@@ -104,7 +121,7 @@ describe('built-in packs', () => {
 
   it('hash their exact text into the pack reference', () => {
     const text = BUILTIN_PACK_JSON['tracewell.generic-dq'];
-    expect(rulePackRef(GENERIC_DQ, text)).toEqual({ id: GENERIC_DQ.id, version: '0.2.0', sha256: sha256Hex(text) });
+    expect(rulePackRef(GENERIC_DQ, text)).toEqual({ id: GENERIC_DQ.id, version: '0.3.0', sha256: sha256Hex(text) });
   });
 
   it('are frozen', () => {

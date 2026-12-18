@@ -12,7 +12,7 @@ import {
   type RawField,
   type TimezoneMode,
 } from '@tw/model';
-import { excelSerialToMillis, isoFromMillis, parseDate, parseDateTime } from './dates';
+import { excelSerialToMillis, isUnixFormat, isoFromMillis, parseDate, parseDateTime, unixCell } from './dates';
 import { matchNullMarker } from './markers';
 import { parseNumber } from './numbers';
 import type { DetectOptions } from './options';
@@ -62,14 +62,20 @@ function toDate(raw: Exclude<RawField, null>, f: DateFormat): CellValue | undefi
   // A spreadsheet datetime at midnight is a date written with a zero time.
   if (isDateTimeCell(raw))
     return raw.datetime.endsWith('T00:00:00.000Z') ? { date: raw.datetime.slice(0, 10) } : undefined;
-  if (typeof raw === 'number') return f === 'excel-serial' ? serialDate(raw, false) : undefined;
+  if (typeof raw === 'number') {
+    if (isUnixFormat(f)) return unixCell(raw, f, false) ?? undefined;
+    return f === 'excel-serial' ? serialDate(raw, false) : undefined;
+  }
   return typeof raw === 'string' ? (parseDate(raw, f) ?? undefined) : undefined;
 }
 
 function toDateTime(raw: Exclude<RawField, null>, f: DateFormat, tz: TimezoneMode): CellValue | undefined {
   if (isDateTimeCell(raw)) return raw;
   if (isDateCell(raw)) return { datetime: `${raw.date}T00:00:00.000Z` };
-  if (typeof raw === 'number') return f === 'excel-serial' ? serialDate(raw, true) : undefined;
+  if (typeof raw === 'number') {
+    if (isUnixFormat(f)) return unixCell(raw, f, true) ?? undefined;
+    return f === 'excel-serial' ? serialDate(raw, true) : undefined;
+  }
   return typeof raw === 'string' ? (parseDateTime(raw, f, tz) ?? undefined) : undefined;
 }
 

@@ -88,6 +88,7 @@ const ROLES = new Set([
   'geometry',
   'unit',
   'text',
+  'quality',
 ]);
 
 export function reasonLength(text: string): number {
@@ -353,7 +354,7 @@ export function checkOverrideValue(property: OverridableProperty, value: JsonVal
       if (!Array.isArray(value) || value.some((v) => typeof v !== 'string')) throw bad('list of null markers');
       return;
     case 'dateFormat':
-      if (!['iso', 'dmy', 'mdy', 'ymd-slash', 'd-mon-y', 'excel-serial'].includes(value as string))
+      if (!['iso', 'dmy', 'mdy', 'ymd-slash', 'd-mon-y', 'excel-serial', 'unix-s', 'unix-ms'].includes(value as string))
         throw bad('date format');
       return;
     case 'timezone':

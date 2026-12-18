@@ -86,8 +86,18 @@ const COLUMN_ROLES = members<ColumnRole>()([
   'geometry',
   'unit',
   'text',
+  'quality',
 ]);
-const DATE_FORMATS = members<DateFormat>()(['iso', 'dmy', 'mdy', 'ymd-slash', 'd-mon-y', 'excel-serial']);
+const DATE_FORMATS = members<DateFormat>()([
+  'iso',
+  'dmy',
+  'mdy',
+  'ymd-slash',
+  'd-mon-y',
+  'excel-serial',
+  'unix-s',
+  'unix-ms',
+]);
 const TIMEZONE_MODES = members<TimezoneMode>()(['utc', 'offset', 'naive-assumed-utc']);
 const SOURCE_FORMATS = members<SourceFormat>()([
   'csv',
@@ -150,7 +160,7 @@ const IMPORT_NOTE_CODES = members<ImportNoteCode>()(['TW-IMP-001', 'TW-IMP-002',
 /** Check primitives that take no parameters. */
 type SimpleCheckKind = Exclude<
   CheckSpec,
-  { kind: 'ts_gap' | 'flatline' | 'spike' | 'import_note' | 'site_sampling' | 'site_follow_up' }
+  { kind: 'ts_gap' | 'flatline' | 'spike' | 'import_note' | 'source_quality' | 'site_sampling' | 'site_follow_up' }
 >['kind'];
 const SIMPLE_CHECK_KINDS = members<SimpleCheckKind>()([
   'not_null',
@@ -574,6 +584,7 @@ const checkSpec = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('ts_gap'), factor: positive }),
   z.strictObject({ kind: z.literal('flatline'), minRun: z.int().min(2) }),
   z.strictObject({ kind: z.literal('spike'), window: z.int().min(1), k: positive }),
+  z.strictObject({ kind: z.literal('source_quality'), level: z.enum(['bad', 'uncertain']) }),
   z.strictObject({ kind: z.literal('import_note'), code: z.enum([...IMPORT_NOTE_CODES, 'TW-IMP-005', 'TW-IMP-006']) }),
   z.strictObject({ kind: z.literal('site_sampling'), minimums: samplingMinimums }),
   z.strictObject({ kind: z.literal('site_follow_up'), minVisits: z.int().min(2).max(1000) }),

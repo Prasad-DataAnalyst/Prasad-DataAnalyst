@@ -23,7 +23,7 @@ describe('runRules', () => {
   it('reports progress over every runnable rule and skips system rules', async () => {
     const seen: [number, number][] = [];
     const drafts = await runRules([GENERIC_DQ, SYSTEM_RULES], ctxOf(view, { onProgress: (d, t) => seen.push([d, t]) }));
-    expect(seen.at(-1)).toEqual([29, 29]);
+    expect(seen.at(-1)).toEqual([31, 31]);
     expect(drafts.map((d) => d.ruleId)).toContain('TW-DQ-001');
   });
 

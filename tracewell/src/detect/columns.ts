@@ -14,7 +14,7 @@ import {
   type RawRow,
 } from '@tw/model';
 import { getUnit, parseHeaderUnit } from '@tw/units';
-import { EXCEL_MAX_SERIAL } from './dates';
+import { EXCEL_MAX_SERIAL, isoFromMillis, unixNumber, type UnixFormat } from './dates';
 import { detectNullMarkers, matchNullMarker } from './markers';
 import {
   flattenHeader,
@@ -99,7 +99,61 @@ function asSerialDates(nums: number[]): TypeInference | null {
   return result;
 }
 
-/** Header hints that values alone cannot give: serial dates and 1/0 booleans. */
+/**
+ * Unix times read from a time-named column (SAD decision D-49): whole seconds or milliseconds
+ * from 1990-01-01 to before 2100-01-01. Seconds there have 9 or 10 digits and milliseconds 12 or
+ * 13, so the two never meet, nor Excel serials, which end at 2,958,465.
+ */
+const UNIX_FROM_S = 631_152_000;
+const UNIX_TO_S = 4_102_444_800;
+
+function unixFormatOf(values: RawField[]): { format: UnixFormat; least: number; most: number } | null {
+  let least = Infinity;
+  let most = -Infinity;
+  for (const v of values) {
+    if (v === null || (typeof v === 'string' && v.trim() === '')) continue;
+    const n = typeof v === 'number' || typeof v === 'string' ? unixNumber(v) : null;
+    if (n === null) return null;
+    least = Math.min(least, n);
+    most = Math.max(most, n);
+  }
+  if (least === Infinity) return null;
+  if (least >= UNIX_FROM_S && most < UNIX_TO_S) return { format: 'unix-s', least, most };
+  if (least >= UNIX_FROM_S * 1000 && most < UNIX_TO_S * 1000) return { format: 'unix-ms', least, most };
+  return null;
+}
+
+/** Whole numbers under a date-like header in the years Unix times are read from become date-times in UTC, assumed. */
+function asUnixTimes(values: RawField[]): TypeInference | null {
+  const found = unixFormatOf(values);
+  if (found === null) return null;
+  const scale = found.format === 'unix-s' ? 1000 : 1;
+  const words = found.format === 'unix-s' ? 'seconds' : 'milliseconds';
+  const from = isoFromMillis(found.least * scale) ?? '';
+  const to = isoFromMillis(found.most * scale) ?? '';
+  return {
+    type: detection<LogicalType>(
+      'datetime',
+      'medium',
+      'unix-time',
+      `Whole numbers in a time-named column are read as ${words} since 1970-01-01 00:00 UTC (Unix time): ${from} to ${to}.`,
+    ),
+    dateFormat: detection(
+      found.format,
+      'high',
+      'value-pattern',
+      `Values are whole ${words} since 1970-01-01 00:00 UTC, from the years 1990 to 2099.`,
+    ),
+    timezone: detection(
+      'utc',
+      'high',
+      'unix-time',
+      'Unix time counts from 1970-01-01 00:00 UTC, so the times are UTC.',
+    ),
+  };
+}
+
+/** Header hints that values alone cannot give: serial dates, Unix times and 1/0 booleans. */
 function refineByName(
   inferred: TypeInference,
   tokens: string[],
@@ -111,7 +165,7 @@ function refineByName(
   if (type !== 'integer' && type !== 'number') return inferred;
   const nums = numericValues(values, o);
   if (nums === null) return inferred;
-  if (!hasUnit && hasDateHint(tokens)) return asSerialDates(nums) ?? inferred;
+  if (!hasUnit && hasDateHint(tokens)) return asSerialDates(nums) ?? asUnixTimes(values) ?? inferred;
   if (type === 'integer' && hasBooleanHint(tokens) && nums.every((n) => n === 0 || n === 1))
     return {
       type: detection<LogicalType>('boolean', 'medium', 'name-and-values', 'Only 1 and 0 under a yes/no style header.'),

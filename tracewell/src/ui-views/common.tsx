@@ -95,6 +95,7 @@ export const COLUMN_ROLE_TEXT: Readonly<Record<ColumnRole, string>> = {
   geometry: msg('geometry'),
   unit: msg('unit'),
   text: msg('text'),
+  quality: msg('quality'),
 };
 
 export const CONFIDENCE_TEXT: Readonly<Record<Confidence, string>> = {

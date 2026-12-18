@@ -78,6 +78,20 @@ describe('makeParser', () => {
     expect(serial('45292')).toEqual({ ok: true, value: { date: '2024-01-01' } });
   });
 
+  it('reads Unix times written as text or stored as numbers (D-49)', () => {
+    const seconds = makeParser(plan('datetime', { dateFormat: detection('unix-s', 'high', 'test', '') }), DOT);
+    expect(seconds('1782864010')).toEqual({ ok: true, value: { datetime: '2026-07-01T00:00:10.000Z' } });
+    expect(seconds(1782864010)).toEqual({ ok: true, value: { datetime: '2026-07-01T00:00:10.000Z' } });
+    expect(seconds(1782864010.5)).toEqual({ ok: false, raw: '1782864010.5' });
+    expect(seconds({ datetime: '2026-07-01T00:00:10.000Z' })).toEqual({
+      ok: true,
+      value: { datetime: '2026-07-01T00:00:10.000Z' },
+    });
+    const millis = makeParser(plan('date', { dateFormat: detection('unix-ms', 'high', 'test', '') }), DOT);
+    expect(millis(1782864000000)).toEqual({ ok: true, value: { date: '2026-07-01' } });
+    expect(millis('1782864000250')).toEqual({ ok: false, raw: '1782864000250' });
+  });
+
   it('reads datetimes with their zone, and naive ones as UTC', () => {
     const parse = makeParser(
       plan('datetime', {
@@ -151,6 +165,9 @@ describe('parseDate', () => {
     ['31-Dec-68', 'd-mon-y', '2068-12-31'],
     ['29-Feb-24', 'd-mon-y', '2024-02-29'],
     ['17-Dec-26 00:00:00', 'd-mon-y', '2026-12-17'],
+    ['1782864000', 'unix-s', '2026-07-01'],
+    ['1782864000000', 'unix-ms', '2026-07-01'],
+    [' -86400 ', 'unix-s', '1969-12-31'],
   ] as const)('%s as %s is %s', (text, f, expected) => {
     expect(parseDate(text, f)).toEqual({ date: expected });
   });
@@ -172,6 +189,11 @@ describe('parseDate', () => {
     ['17-Dec-202', 'd-mon-y'],
     ['17-Dec-2026', 'dmy'],
     ['17/12/2026', 'd-mon-y'],
+    ['1782864010', 'unix-s'],
+    ['1782864000.0', 'unix-s'],
+    ['+1782864000', 'unix-s'],
+    ['1.782864e9', 'unix-s'],
+    ['2026-07-01', 'unix-s'],
   ] as const)('refuses %s as %s', (text, f) => {
     expect(parseDate(text, f)).toBeNull();
   });
@@ -196,6 +218,11 @@ describe('parseDateTime', () => {
     ['17-Dec-26 13:45:07.1234', 'd-mon-y', '2026-12-17T13:45:07.123Z'],
     ['3 March 1999 2:05 PM', 'd-mon-y', '1999-03-03T14:05:00.000Z'],
     ['17-dec-2026T10:00:00Z', 'd-mon-y', '2026-12-17T10:00:00.000Z'],
+    ['1782864010', 'unix-s', '2026-07-01T00:00:10.000Z'],
+    ['0001782864010', 'unix-s', '2026-07-01T00:00:10.000Z'],
+    ['1782864000250', 'unix-ms', '2026-07-01T00:00:00.250Z'],
+    ['-62135596800', 'unix-s', '0001-01-01T00:00:00.000Z'],
+    ['253402300799999', 'unix-ms', '9999-12-31T23:59:59.999Z'],
   ] as const)('%s as %s is %s', (text, f, expected) => {
     expect(parseDateTime(text, f, 'naive-assumed-utc')).toEqual({ datetime: expected });
   });
@@ -207,6 +234,13 @@ describe('parseDateTime', () => {
     ['2026-01-31T10:00:00+15:00', 'iso'],
     ['2026-01-31T13:00 PM', 'iso'],
     ['2026-01-31T10:00:00 nonsense', 'iso'],
+    ['-62135596801', 'unix-s'],
+    ['253402300800', 'unix-s'],
+    ['9007199254740993', 'unix-ms'],
+    ['12345678901234567', 'unix-ms'],
+    ['9000000000000000', 'unix-ms'],
+    ['-9000000000000000', 'unix-ms'],
+    ['1782864000.5', 'unix-s'],
   ] as const)('refuses %s as %s', (text, f) => {
     expect(parseDateTime(text, f, 'utc')).toBeNull();
   });

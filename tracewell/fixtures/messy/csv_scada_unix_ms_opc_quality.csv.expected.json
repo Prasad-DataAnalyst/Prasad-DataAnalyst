@@ -1,0 +1,15 @@
+{
+  "file": "csv_scada_unix_ms_opc_quality.csv",
+  "format": "csv",
+  "detections": {"encoding": "utf-8", "delimiter": ",", "decimalSeparator": ".", "skipLines": 0, "headerRows": 1},
+  "confidence": {"encoding": "high", "delimiter": "high", "decimalSeparator": "high", "skipLines": "high", "headerRows": "high"},
+  "rowCount": 40,
+  "columns": [
+    {"name": "Tag", "type": "string", "unit": null, "role": "id", "assumed": ["role"]},
+    {"name": "t_stamp", "type": "datetime", "unit": null, "role": "time", "assumed": ["type"]},
+    {"name": "Value", "type": "number", "unit": null, "role": "measure"},
+    {"name": "Quality", "type": "integer", "unit": null, "role": "quality"}
+  ],
+  "issues": {"TW-DQ-008": 2, "TW-DQ-009": 2, "TW-IMP-005": 1, "TW-UNIT-001": 1},
+  "notes": []
+}

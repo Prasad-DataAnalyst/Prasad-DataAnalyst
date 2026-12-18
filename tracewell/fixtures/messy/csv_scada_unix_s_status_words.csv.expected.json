@@ -1,0 +1,16 @@
+{
+  "file": "csv_scada_unix_s_status_words.csv",
+  "format": "csv",
+  "detections": {"encoding": "utf-8", "delimiter": ",", "decimalSeparator": ".", "skipLines": 0, "headerRows": 1},
+  "confidence": {"encoding": "high", "delimiter": "high", "decimalSeparator": "high", "skipLines": "high", "headerRows": "high"},
+  "rowCount": 24,
+  "columns": [
+    {"name": "epoch", "type": "datetime", "unit": null, "role": "time", "assumed": ["type"]},
+    {"name": "Meter", "type": "string", "unit": null, "role": "id", "assumed": ["role"]},
+    {"name": "Flow", "type": "number", "unit": "MMscf/d", "role": "measure"},
+    {"name": "Pressure", "type": "number", "unit": "barg", "role": "measure"},
+    {"name": "Status", "type": "string", "unit": null, "role": "quality"}
+  ],
+  "issues": {"TW-DQ-001": 3, "TW-DQ-008": 2, "TW-DQ-009": 1, "TW-IMP-005": 1},
+  "notes": []
+}

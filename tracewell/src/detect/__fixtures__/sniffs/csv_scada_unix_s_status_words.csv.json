@@ -1,0 +1,107 @@
+{
+  "fixture": "csv_scada_unix_s_status_words.csv",
+  "format": "csv",
+  "options": {
+    "decimalSeparator": ".",
+    "thousandsSeparator": ""
+  },
+  "header": [["epoch", "Meter", "Flow (MMscf/d)", "Pressure (barg)", "Status"]],
+  "sampleRows": [
+    {
+      "srcLoc": 2,
+      "fields": ["1782864000", "M-101", "39.14", "61.80", "Good"]
+    },
+    {
+      "srcLoc": 3,
+      "fields": ["1782864000", "M-102", "44.64", "64.30", "Good"]
+    },
+    {
+      "srcLoc": 4,
+      "fields": ["1782867600", "M-101", "39.09", "61.94", "Good"]
+    },
+    {
+      "srcLoc": 5,
+      "fields": ["1782867600", "M-102", "44.61", "64.42", "Good"]
+    },
+    {
+      "srcLoc": 6,
+      "fields": ["1782871200", "M-101", "38.99", "61.98", "Good"]
+    },
+    {
+      "srcLoc": 7,
+      "fields": ["1782871200", "M-102", "44.52", "64.48", "Good"]
+    },
+    {
+      "srcLoc": 8,
+      "fields": ["1782874800", "M-101", "38.93", "62.05", "Good"]
+    },
+    {
+      "srcLoc": 9,
+      "fields": ["1782874800", "M-102", "44.47", "64.60", "Good"]
+    },
+    {
+      "srcLoc": 10,
+      "fields": ["1782878400", "M-101", "", "", "BadCommunicationError"]
+    },
+    {
+      "srcLoc": 11,
+      "fields": ["1782878400", "M-102", "44.35", "64.64", "Good"]
+    },
+    {
+      "srcLoc": 12,
+      "fields": ["1782882000", "M-101", "38.72", "62.16", "UncertainLastUsableValue"]
+    },
+    {
+      "srcLoc": 13,
+      "fields": ["1782882000", "M-102", "44.24", "64.73", "Good"]
+    },
+    {
+      "srcLoc": 14,
+      "fields": ["1782885600", "M-101", "38.58", "62.24", "Good"]
+    },
+    {
+      "srcLoc": 15,
+      "fields": ["1782885600", "M-102", "44.06", "64.73", "Good"]
+    },
+    {
+      "srcLoc": 16,
+      "fields": ["1782889200", "M-101", "38.44", "62.17", "Good"]
+    },
+    {
+      "srcLoc": 17,
+      "fields": ["1782889200", "M-102", "44.01", "", "BadSensorFailure"]
+    },
+    {
+      "srcLoc": 18,
+      "fields": ["1782892800", "M-101", "38.34", "62.12", "Good"]
+    },
+    {
+      "srcLoc": 19,
+      "fields": ["1782892800", "M-102", "43.89", "64.65", "Good"]
+    },
+    {
+      "srcLoc": 20,
+      "fields": ["1782896400", "M-101", "38.29", "62.09", "GoodLocalOverride"]
+    },
+    {
+      "srcLoc": 21,
+      "fields": ["1782896400", "M-102", "43.76", "64.60", "Good"]
+    },
+    {
+      "srcLoc": 22,
+      "fields": ["1782900000", "M-101", "38.12", "61.99", "Good"]
+    },
+    {
+      "srcLoc": 23,
+      "fields": ["1782900000", "M-102", "43.68", "64.51", "Good"]
+    },
+    {
+      "srcLoc": 24,
+      "fields": ["1782903600", "M-101", "38.16", "61.89", "Good"]
+    },
+    {
+      "srcLoc": 25,
+      "fields": ["1782903600", "M-102", "43.57", "64.40", "Good"]
+    }
+  ]
+}

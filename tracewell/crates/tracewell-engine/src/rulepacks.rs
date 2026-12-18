@@ -27,7 +27,7 @@ const FIX_FILE: &str =
     "Get the rule-pack file again from its publisher, made with the Tracewell signing tool.";
 
 // The rule-pack format, as model/schemas.ts lists it.
-const COLUMN_ROLES: [&str; 10] = [
+const COLUMN_ROLES: [&str; 11] = [
     "measure",
     "id",
     "time",
@@ -38,6 +38,7 @@ const COLUMN_ROLES: [&str; 10] = [
     "geometry",
     "unit",
     "text",
+    "quality",
 ];
 const LOGICAL_TYPES: [&str; 7] = [
     "string", "integer", "number", "boolean", "date", "datetime", "geometry",
@@ -352,6 +353,9 @@ fn check_ok(v: &Value) -> bool {
         }
         Some("import_note") => {
             exactly(o, &["kind", "code"], &[]) && one_of(o.get("code"), &IMPORT_NOTE_CODES)
+        }
+        Some("source_quality") => {
+            exactly(o, &["kind", "level"], &[]) && one_of(o.get("level"), &["bad", "uncertain"])
         }
         Some("site_sampling") => {
             exactly(o, &["kind", "minimums"], &[]) && minimums_ok(o.get("minimums"))
@@ -760,6 +764,17 @@ mod tests {
         ));
         assert!(!with(
             &|p| p["rules"][0]["check"] = json!({ "kind": "no_such_check" })
+        ));
+        // The source-quality check of decision D-49, on the quality role.
+        assert!(with(&|p| {
+            p["rules"][0]["appliesTo"] = json!({ "roles": ["quality"] });
+            p["rules"][0]["check"] = json!({ "kind": "source_quality", "level": "uncertain" });
+        }));
+        assert!(!with(
+            &|p| p["rules"][0]["check"] = json!({ "kind": "source_quality", "level": "good" })
+        ));
+        assert!(!with(
+            &|p| p["rules"][0]["check"] = json!({ "kind": "source_quality" })
         ));
         // The coverage checks of decision D-39, as schemas.test.ts accepts and rejects them.
         let sizes = |n: u64| {

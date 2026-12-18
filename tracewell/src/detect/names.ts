@@ -59,7 +59,10 @@ export function nameTokens(name: string): string[] {
     .filter((t) => t !== '');
 }
 
-/** Words that name a date or time, used only to read numbers as Excel serial dates. */
+/**
+ * Words that name a date or time, used only to read numbers as Excel serial dates or as Unix
+ * times: `t_stamp` (Ignition), `epoch` and `unix` name the second (SAD decision D-49).
+ */
 const DATE_WORDS: ReadonlySet<string> = new Set([
   'date',
   'datetime',
@@ -69,6 +72,10 @@ const DATE_WORDS: ReadonlySet<string> = new Set([
   'datum',
   'spud',
   'dated',
+  'stamp',
+  'tstamp',
+  'epoch',
+  'unix',
 ]);
 
 export function hasDateHint(tokens: string[]): boolean {

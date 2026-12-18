@@ -108,6 +108,7 @@ const expectationSchema = z
               'geometry',
               'unit',
               'text',
+              'quality',
             ]),
             assumed: z
               .array(z.enum(['dateFormat', 'decimalSeparator', 'nullMarkers', 'role', 'timezone', 'type', 'unit']))
@@ -138,9 +139,9 @@ function rawExpectation(name: FixtureName): unknown {
 // The library and its checksums
 
 describe('the messy-file library', () => {
-  it('lists 43 distinct fixtures', () => {
-    expect(new Set(FIXTURE_NAMES).size).toBe(43);
-    expect(DELIMITED).toHaveLength(18);
+  it('lists 45 distinct fixtures', () => {
+    expect(new Set(FIXTURE_NAMES).size).toBe(45);
+    expect(DELIMITED).toHaveLength(20);
     expect(XLSX).toHaveLength(7);
     expect(GEOJSON).toHaveLength(5);
   });

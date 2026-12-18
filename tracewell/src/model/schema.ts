@@ -4,8 +4,19 @@ import type { ColumnId, DatasetId, FileId, StepId } from './ids';
 import type { JsonLayout } from './formats';
 import type { LogicalType } from './values';
 
+/** 'quality': each row's quality code from the system that recorded it (SAD decision D-49). */
 export type ColumnRole =
-  'measure' | 'id' | 'time' | 'latitude' | 'longitude' | 'easting' | 'northing' | 'geometry' | 'unit' | 'text';
+  | 'measure'
+  | 'id'
+  | 'time'
+  | 'latitude'
+  | 'longitude'
+  | 'easting'
+  | 'northing'
+  | 'geometry'
+  | 'unit'
+  | 'text'
+  | 'quality';
 
 export type QuantityKind =
   | 'length'
@@ -30,8 +41,12 @@ export type QuantityKind =
   | 'velocity'
   | 'dimensionless';
 
-/** How dates are written: 'd-mon-y' is a day, an English month name and a year ('17-Dec-26', '17 December 2026'). */
-export type DateFormat = 'iso' | 'dmy' | 'mdy' | 'ymd-slash' | 'd-mon-y' | 'excel-serial';
+/**
+ * How dates are written: 'd-mon-y' is a day, an English month name and a year ('17-Dec-26',
+ * '17 December 2026'); 'unix-s' and 'unix-ms' are whole seconds or milliseconds since
+ * 1970-01-01T00:00:00Z, Unix time (SAD decision D-49).
+ */
+export type DateFormat = 'iso' | 'dmy' | 'mdy' | 'ymd-slash' | 'd-mon-y' | 'excel-serial' | 'unix-s' | 'unix-ms';
 
 /** How datetimes without an explicit zone are read; naive values are taken as UTC (rule TW-TIME-004). */
 export type TimezoneMode = 'utc' | 'offset' | 'naive-assumed-utc';

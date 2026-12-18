@@ -28,7 +28,14 @@ import {
   likelySwapped,
   positionsOf,
 } from '@tw/geo';
-import { clockChangesBetween, physicalBounds, splitValueUnit, utcOffsetName } from '@tw/units';
+import {
+  clockChangesBetween,
+  physicalBounds,
+  qualityLevel,
+  qualityText,
+  splitValueUnit,
+  utcOffsetName,
+} from '@tw/units';
 import type { ColumnData, View } from '@tw/table';
 import type { RuleContext } from './context';
 import { flatlineRuns, hampelOutliers } from './hampel';
@@ -671,6 +678,29 @@ const importNote: CheckFn = (rule, pack, _columns, ctx) => {
   ];
 };
 
+// ---------------------------------------------------------------------------------------------
+// The quality of each reading, as its source recorded it (SAD decision D-49)
+
+/**
+ * Rows whose quality column marks their reading bad, or uncertain: an OPC DA quality by its two
+ * highest bits, a quality word by the word it starts with. Any other value counts as bad, since
+ * nothing says the reading is good; an empty cell says nothing and is left to TW-DQ-001.
+ */
+const sourceQuality: CheckFn = (rule, pack, columns, ctx) => {
+  if (rule.check.kind !== 'source_quality') return [];
+  const level = rule.check.level;
+  return perColumn(rule, pack, columns, ctx, (c) => {
+    const shown: string[] = [];
+    const rows = visibleRows(ctx.view).filter((r) => {
+      const v = ctx.view.value(r, c.id);
+      if (v === null || isGeometryCell(v) || (qualityLevel(v) ?? 'bad') !== level) return false;
+      shown.push(qualityText(v));
+      return true;
+    });
+    return { rows, vars: { detail: examples(shown) } };
+  });
+};
+
 const systemOnly: CheckFn = () => [];
 /** A coverage rule looks at a reconciliation's sites, so a check run finds nothing by it (D-39). */
 const coverageOnly: CheckFn = () => [];
@@ -691,6 +721,7 @@ export const CHECKS: Record<CheckKind, CheckFn> = {
   tz_specified: tzSpecified,
   date_ambiguous: dateAmbiguous,
   clock_change: clockChange,
+  source_quality: sourceQuality,
   flatline,
   spike,
   geometry_valid: geometryValid,

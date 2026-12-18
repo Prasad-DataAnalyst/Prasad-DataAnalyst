@@ -1888,8 +1888,20 @@ function choiceText(property: OverridableProperty, code: string, t: Translate): 
 
 const CHOICES: Partial<Record<OverridableProperty, string[]>> = {
   type: ['string', 'integer', 'number', 'boolean', 'date', 'datetime', 'geometry'],
-  role: ['measure', 'id', 'time', 'latitude', 'longitude', 'easting', 'northing', 'geometry', 'unit', 'text'],
-  dateFormat: ['iso', 'dmy', 'mdy', 'ymd-slash', 'd-mon-y', 'excel-serial'],
+  role: [
+    'measure',
+    'id',
+    'time',
+    'latitude',
+    'longitude',
+    'easting',
+    'northing',
+    'geometry',
+    'unit',
+    'text',
+    'quality',
+  ],
+  dateFormat: ['iso', 'dmy', 'mdy', 'ymd-slash', 'd-mon-y', 'excel-serial', 'unix-s', 'unix-ms'],
   timezone: ['utc', 'offset', 'naive-assumed-utc'],
 };
 

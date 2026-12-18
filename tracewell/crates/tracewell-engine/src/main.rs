@@ -64,6 +64,7 @@ mod parse;
 mod pause;
 mod pdf;
 mod project;
+mod quality;
 mod recipes;
 mod reconcile;
 mod recovery;

@@ -47,6 +47,7 @@ const ROLES: ColumnRole[] = [
   'geometry',
   'unit',
   'text',
+  'quality',
 ];
 const ENCODINGS: CsvOptions['encoding'][] = ['utf-8', 'windows-1252', 'utf-16le', 'utf-16be'];
 const DELIMITERS: { value: CsvOptions['delimiter']; label: string }[] = [

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use std::sync::OnceLock;
 
 /// The register, byte for byte; never edited once released (a change is a new version).
-pub const REGISTER_JSON: &str = include_str!("../../../src/engine/methods-2026.5.json");
+pub const REGISTER_JSON: &str = include_str!("../../../src/engine/methods-2026.6.json");
 
 /// The register as listMethods gives it: its file's version and SHA-256, and its methods in order.
 pub fn register() -> &'static Value {
@@ -345,7 +345,7 @@ mod tests {
     fn the_register_is_read_from_its_file_with_the_sha256_of_the_file() {
         let r = register();
         let file: Value = serde_json::from_str(REGISTER_JSON).unwrap();
-        assert_eq!(r["version"], "2026.5");
+        assert_eq!(r["version"], "2026.6");
         assert_eq!(r["sha256"], sha256_hex(REGISTER_JSON.as_bytes()));
         assert_eq!(r["basis"], file["basis"]);
         assert_eq!(r["methods"], file["methods"]);

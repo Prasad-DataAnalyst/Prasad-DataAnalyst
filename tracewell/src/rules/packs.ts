@@ -8,6 +8,7 @@ import { sha256Hex } from '@tw/io';
 import { EngineError, schemas, type RuleDef, type RulePack, type RulePackRef, tx } from '@tw/model';
 import generic010Text from './packs/generic-dq-0.1.0.json?raw';
 import generic020Text from './packs/generic-dq-0.2.0.json?raw';
+import generic030Text from './packs/generic-dq-0.3.0.json?raw';
 import ogmpText from './packs/ogmp-0.1.0.json?raw';
 import system010Text from './packs/system-0.1.0.json?raw';
 import system020Text from './packs/system-0.2.0.json?raw';
@@ -59,6 +60,7 @@ export const CHECK_PACK_IDS: readonly string[] = Object.freeze(['tracewell.gener
 export const BUILTIN_RELEASES: readonly BuiltinRelease[] = Object.freeze([
   release(generic010Text),
   release(generic020Text),
+  release(generic030Text),
   release(system010Text),
   release(system020Text),
 ]);

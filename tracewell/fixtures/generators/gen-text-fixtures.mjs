@@ -997,6 +997,130 @@ function scadaLocalClockCsv() {
   return { name: 'csv_scada_local_clock.csv', bytes: utf8(delimited(rows)) };
 }
 
+/**
+ * A compressor station's historian table, exported as SCADA tables are: each reading in its own
+ * row with its tag, its time in milliseconds since 1970-01-01 00:00 UTC (Unix time), and the OPC
+ * DA quality the server gave it. Two tags read every minute for twenty minutes from 00:00 UTC on
+ * 1 July 2026. PT-301 lost its link for two readings (24, Bad: Comm Failure), which hold the last
+ * good value, and was overridden once by an operator (216, Good: Local Override); TT-301 gave two
+ * readings of last usable value (68, Uncertain: Last Usable Value), which hold its last value too.
+ */
+function scadaUnixMsOpcQualityCsv() {
+  const rand = mulberry32(4_901);
+  const MINUTE = 60_000;
+  const from = Date.UTC(2026, 6, 1);
+  const tags = [
+    {
+      tag: 'PT-301',
+      base: 68.4,
+      swing: 0.4,
+      qualities: new Map([
+        [6, 24],
+        [7, 24],
+        [15, 216],
+      ]),
+    },
+    {
+      tag: 'TT-301',
+      base: 45.2,
+      swing: 0.6,
+      qualities: new Map([
+        [12, 68],
+        [13, 68],
+      ]),
+    },
+  ];
+  const minutes = range(20);
+  const values = tags.map((t) => {
+    // A held reading repeats the last one the server read well.
+    const held = [...t.qualities].filter(([, q]) => q !== 216).map(([i]) => i);
+    const copies = new Map(held.map((i) => [i, { from: Math.min(...held) - 1 }]));
+    return quietSeries({
+      base: minutes.map((m) => t.base + t.swing * Math.sin((2 * Math.PI * m) / 20)),
+      amplitude: 0.03,
+      digits: 2,
+      rand,
+      copies,
+    });
+  });
+  const rows = [['Tag', 't_stamp', 'Value', 'Quality']];
+  for (const m of minutes)
+    tags.forEach((t, i) =>
+      rows.push([t.tag, String(from + m * MINUTE), at(values[i] ?? [], m), String(t.qualities.get(m) ?? 192)]),
+    );
+  assertSeries('SCADA Unix milliseconds', rows.slice(1), { id: 0, time: 1, measures: [2] });
+  return { name: 'csv_scada_unix_ms_opc_quality.csv', bytes: utf8(delimited(rows)) };
+}
+
+/**
+ * Two meter runs' flow computers, exported with their times in seconds since 1970-01-01 00:00 UTC
+ * (Unix time) and an OPC UA status name for each reading. Each meter reads every hour for twelve
+ * hours from 00:00 UTC on 1 July 2026. M-101 did not answer at 04:00 (BadCommunicationError), so
+ * that row has no values, gave its next reading as the last usable one (UncertainLastUsableValue)
+ * and was overridden by an operator at 09:00 (GoodLocalOverride); M-102's pressure sensor failed
+ * at 07:00 (BadSensorFailure), so its pressure is empty there.
+ */
+function scadaUnixSStatusWordsCsv() {
+  const rand = mulberry32(4_902);
+  const HOUR = 3_600;
+  const from = Date.UTC(2026, 6, 1) / 1000;
+  const meters = [
+    {
+      id: 'M-101',
+      flow: 38.6,
+      pressure: 61.8,
+      statuses: new Map([
+        [4, 'BadCommunicationError'],
+        [5, 'UncertainLastUsableValue'],
+        [9, 'GoodLocalOverride'],
+      ]),
+      empty: [4],
+      emptyPressure: [4],
+    },
+    {
+      id: 'M-102',
+      flow: 44.1,
+      pressure: 64.3,
+      statuses: new Map([[7, 'BadSensorFailure']]),
+      empty: [],
+      emptyPressure: [7],
+    },
+  ];
+  const hours = range(12);
+  const series = meters.map((s) => ({
+    flow: quietSeries({
+      base: hours.map((h) => s.flow + 0.5 * Math.cos((2 * Math.PI * h) / 24)),
+      amplitude: 0.05,
+      digits: 2,
+      rand,
+    }),
+    pressure: quietSeries({
+      base: hours.map((h) => s.pressure + 0.4 * Math.sin((2 * Math.PI * h) / 24)),
+      amplitude: 0.05,
+      digits: 2,
+      rand,
+    }),
+  }));
+  const rows = [['epoch', 'Meter', 'Flow (MMscf/d)', 'Pressure (barg)', 'Status']];
+  for (const h of hours)
+    meters.forEach((s, i) => {
+      const { flow, pressure } = series[i] ?? { flow: [], pressure: [] };
+      rows.push([
+        String(from + h * HOUR),
+        s.id,
+        s.empty.includes(h) ? '' : at(flow, h),
+        s.emptyPressure.includes(h) ? '' : at(pressure, h),
+        s.statuses.get(h) ?? 'Good',
+      ]);
+    });
+  // The rows with no value are left out of the series checks, as the rules leave them.
+  for (const measure of [2, 3]) {
+    const readings = rows.slice(1).filter((r) => r[measure] !== '');
+    assertSeries(`SCADA Unix seconds column ${measure}`, readings, { id: 1, time: 0, measures: [measure] });
+  }
+  return { name: 'csv_scada_unix_s_status_words.csv', bytes: utf8(delimited(rows)) };
+}
+
 /** Units written inside the cells, mixed within a column, and a numeric column with no unit at all. */
 function mixedUnitsCsv() {
   const rows = [
@@ -2470,6 +2594,8 @@ export function buildTextFixtures() {
     historianLongCsv(),
     historianWideCsv(),
     scadaLocalClockCsv(),
+    scadaUnixMsOpcQualityCsv(),
+    scadaUnixSStatusWordsCsv(),
     wellsWgs84(),
     legacyCrs27700(),
     invalidGeometries(),

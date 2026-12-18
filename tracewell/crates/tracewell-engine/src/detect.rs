@@ -5,7 +5,11 @@
 //! file the same way.
 
 use crate::import::column_parser;
-use crate::parse::{DateFormat, Parsed, Raw, date_parts, month_day, parse_number};
+use crate::parse::{
+    DateFormat, Parsed, Raw, date_parts, month_day, parse_number, unix_number, unix_text,
+};
+use crate::quality::{Level, opc_level, word_level};
+use crate::time::iso_from_millis;
 use crate::units::{get_unit, js_trim, parse_header_unit};
 use regex::Regex;
 use serde_json::{Map, Value, json};
@@ -118,8 +122,10 @@ pub fn name_tokens(name: &str) -> Vec<String> {
         .collect()
 }
 
+/// Words that name a date or time, used only to read numbers as Excel serial dates or as Unix
+/// times: `t_stamp` (Ignition), `epoch` and `unix` name the second (SAD decision D-49).
 fn has_date_hint(tokens: &[String]) -> bool {
-    const WORDS: [&str; 8] = [
+    const WORDS: [&str; 12] = [
         "date",
         "datetime",
         "timestamp",
@@ -128,6 +134,10 @@ fn has_date_hint(tokens: &[String]) -> bool {
         "datum",
         "spud",
         "dated",
+        "stamp",
+        "tstamp",
+        "epoch",
+        "unix",
     ];
     tokens.iter().any(|t| WORDS.contains(&t.as_str()))
 }
@@ -527,6 +537,8 @@ fn format_of(name: &str) -> DateFormat {
         "ymd-slash" => DateFormat::YmdSlash,
         "d-mon-y" => DateFormat::DMonY,
         "excel-serial" => DateFormat::ExcelSerial,
+        "unix-s" => DateFormat::UnixS,
+        "unix-ms" => DateFormat::UnixMs,
         _ => DateFormat::Iso,
     }
 }
@@ -850,6 +862,80 @@ fn as_serial_dates(nums: &[f64]) -> Option<TypeInference> {
     })
 }
 
+/// Unix times read from a time-named column (SAD decision D-49): whole seconds or milliseconds
+/// from 1990-01-01 to before 2100-01-01. Seconds there have 9 or 10 digits and milliseconds 12 or
+/// 13, so the two never meet, nor Excel serials, which end at 2,958,465.
+const UNIX_FROM_S: i64 = 631_152_000;
+const UNIX_TO_S: i64 = 4_102_444_800;
+
+/// The Unix format of every value and the least and most of them (unixFormatOf), or None.
+fn unix_format_of(values: &[&Raw]) -> Option<(&'static str, i64, i64)> {
+    let (mut least, mut most) = (i64::MAX, i64::MIN);
+    for v in values {
+        let n = match v {
+            Raw::Null => continue,
+            Raw::Text(t) if js_trim(t).is_empty() => continue,
+            Raw::Text(t) => unix_text(t)?,
+            Raw::Number(n) => unix_number(*n)?,
+            _ => return None,
+        };
+        least = least.min(n);
+        most = most.max(n);
+    }
+    if least > most {
+        return None;
+    }
+    if least >= UNIX_FROM_S && most < UNIX_TO_S {
+        return Some(("unix-s", least, most));
+    }
+    if least >= UNIX_FROM_S * 1000 && most < UNIX_TO_S * 1000 {
+        return Some(("unix-ms", least, most));
+    }
+    None
+}
+
+/// Whole numbers under a date-like header in the years Unix times are read from, as date-times in
+/// UTC (asUnixTimes).
+fn as_unix_times(values: &[&Raw]) -> Option<TypeInference> {
+    let (format, least, most) = unix_format_of(values)?;
+    let (scale, words) = if format == "unix-s" {
+        (1000, "seconds")
+    } else {
+        (1, "milliseconds")
+    };
+    let (from, to) = (
+        iso_from_millis(least * scale),
+        iso_from_millis(most * scale),
+    );
+    Some(TypeInference {
+        typ: det(
+            json!("datetime"),
+            "medium",
+            "unix-time",
+            format!(
+                "Whole numbers in a time-named column are read as {words} since 1970-01-01 00:00 UTC (Unix time): {from} to {to}."
+            ),
+            false,
+        ),
+        date_format: Some(det(
+            json!(format),
+            "high",
+            "value-pattern",
+            format!(
+                "Values are whole {words} since 1970-01-01 00:00 UTC, from the years 1990 to 2099."
+            ),
+            false,
+        )),
+        timezone: Some(det(
+            json!("utc"),
+            "high",
+            "unix-time",
+            "Unix time counts from 1970-01-01 00:00 UTC, so the times are UTC.",
+            false,
+        )),
+    })
+}
+
 fn refine_by_name(
     inferred: TypeInference,
     tokens: &[String],
@@ -865,7 +951,9 @@ fn refine_by_name(
         return inferred;
     };
     if !has_unit && has_date_hint(tokens) {
-        return as_serial_dates(&nums).unwrap_or(inferred);
+        return as_serial_dates(&nums)
+            .or_else(|| as_unix_times(values))
+            .unwrap_or(inferred);
     }
     if typ == "integer" && has_boolean_hint(tokens) && nums.iter().all(|n| *n == 0.0 || *n == 1.0) {
         return TypeInference::plain(det(
@@ -943,6 +1031,77 @@ fn cell_text(v: &Value) -> String {
     }
 }
 
+/// Words that name the quality of each reading (SAD decision D-49): `Quality`, `_QUALITY`
+/// (Kepware), `OPCQuality` and `QualityDetail` (AVEVA Historian), `dataintegrity` (Ignition).
+const QUALITY_WORDS: [&str; 5] = [
+    "quality",
+    "qual",
+    "opcquality",
+    "integrity",
+    "dataintegrity",
+];
+/// Words that name it too when every value is a quality word: OPC UA's `StatusCode`, a plain `Status`.
+const STATUS_WORDS: [&str; 2] = ["status", "statuscode"];
+
+/// A quality column (qualityRole): named for quality and without a unit, holding OPC DA
+/// qualities, at least one good, or holding quality words alone. The checks then read it as each
+/// row's quality, not as a measurement.
+fn quality_role(
+    tokens: &[String],
+    typ: &str,
+    values: &[Value],
+    unit: Option<&str>,
+) -> Option<Value> {
+    if unit.is_some() {
+        return None;
+    }
+    let present: Vec<&Value> = values.iter().filter(|v| !v.is_null()).collect();
+    if present.is_empty() {
+        return None;
+    }
+    let named = |words: &[&str]| tokens.iter().any(|t| words.contains(&t.as_str()));
+    let quality = named(&QUALITY_WORDS);
+    let good_of = |levels: &[Level]| levels.iter().filter(|l| **l == Level::Good).count();
+    if typ == "integer" && quality {
+        let levels: Vec<Level> = present
+            .iter()
+            .map(|v| v.as_f64().and_then(opc_level))
+            .collect::<Option<_>>()?;
+        let good = good_of(&levels);
+        if good == 0 {
+            return None;
+        }
+        return Some(det(
+            json!("quality"),
+            "high",
+            "opc-quality",
+            format!(
+                "The name says quality and every value is an OPC DA quality code; {good} of {} say the reading is good.",
+                present.len()
+            ),
+            false,
+        ));
+    }
+    if typ == "string" && (quality || named(&STATUS_WORDS)) {
+        let levels: Vec<Level> = present
+            .iter()
+            .map(|v| v.as_str().and_then(word_level))
+            .collect::<Option<_>>()?;
+        return Some(det(
+            json!("quality"),
+            "high",
+            "quality-words",
+            format!(
+                "The name says quality or status and every value is a quality, Good, Uncertain or Bad, as OPC UA names them; {} of {} are good.",
+                good_of(&levels),
+                present.len()
+            ),
+            false,
+        ));
+    }
+    None
+}
+
 fn id_role(tokens: &[String], typ: &str, values: &[Value]) -> Option<Value> {
     const ID_WORDS: [&str; 7] = ["id", "uwi", "api", "guid", "uuid", "key", "ids"];
     const ID_LIKE: [&str; 8] = [
@@ -1016,6 +1175,9 @@ fn detect_role(name: &str, typ: &str, values: &[Value], unit: Option<&str>) -> V
         );
     }
     let tokens = name_tokens(name);
+    if let Some(role) = quality_role(&tokens, typ, values, unit) {
+        return role;
+    }
     if is_numeric(typ) {
         let spatial = axis_role("latitude", &tokens, values)
             .or_else(|| axis_role("longitude", &tokens, values))

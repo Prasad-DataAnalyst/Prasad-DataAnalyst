@@ -27,6 +27,16 @@ pub enum DateFormat {
     /// A day, an English month name and a year: '17-Dec-26', '17 December 2026'.
     DMonY,
     ExcelSerial,
+    /// Unix time (SAD decision D-49): whole seconds since 1970-01-01T00:00:00Z.
+    UnixS,
+    /// Unix time in whole milliseconds since 1970-01-01T00:00:00Z.
+    UnixMs,
+}
+
+impl DateFormat {
+    pub fn is_unix(self) -> bool {
+        matches!(self, DateFormat::UnixS | DateFormat::UnixMs)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -213,6 +223,9 @@ impl ColumnParser {
             (Kind::Date, Raw::Number(n)) if self.format == DateFormat::ExcelSerial => {
                 serial_cell(*n, false)
             }
+            (Kind::Date, Raw::Number(n)) if self.format.is_unix() => {
+                unix_number(*n).and_then(|v| unix_cell(v, self.format, false))
+            }
             (Kind::DateTime, Raw::DateTime(t)) => {
                 parse_datetime(t, DateFormat::Iso).map(Cell::DateTime)
             }
@@ -221,6 +234,9 @@ impl ColumnParser {
             }
             (Kind::DateTime, Raw::Number(n)) if self.format == DateFormat::ExcelSerial => {
                 serial_cell(*n, true)
+            }
+            (Kind::DateTime, Raw::Number(n)) if self.format.is_unix() => {
+                unix_number(*n).and_then(|v| unix_cell(v, self.format, true))
             }
             _ => None,
         };
@@ -242,6 +258,48 @@ fn serial_cell(serial: f64, with_time: bool) -> Option<Cell> {
     } else {
         Cell::Date(ms.div_euclid(MS_PER_DAY))
     })
+}
+
+/// The largest whole number a JavaScript number holds exactly, 2^53 − 1.
+const MAX_SAFE: i64 = 9_007_199_254_740_991;
+
+/// A stored number as a Unix time is held (unixNumber): a whole number within 2^53 − 1 of zero.
+pub fn unix_number(n: f64) -> Option<i64> {
+    (n.is_finite() && n.fract() == 0.0 && n.abs() <= MAX_SAFE as f64).then_some(n as i64)
+}
+
+/// Text as a Unix time is written (unixNumber): sixteen digits at most after a minus sign at most,
+/// within 2^53 − 1 of zero; a fraction, an exponent or a plus sign is not one.
+pub fn unix_text(text: &str) -> Option<i64> {
+    let t = js_trim(text);
+    let digits = t.strip_prefix('-').unwrap_or(t);
+    if digits.is_empty() || digits.len() > 16 || !all_digits(digits) {
+        return None;
+    }
+    let n: i64 = t.parse().ok()?;
+    (n.abs() <= MAX_SAFE).then_some(n)
+}
+
+/// Epoch milliseconds of a Unix time (unixMillis), or None outside the years 0001–9999.
+pub fn unix_millis(n: i64, f: DateFormat) -> Option<i64> {
+    let ms = if f == DateFormat::UnixS {
+        n.checked_mul(1000)?
+    } else {
+        n
+    };
+    let lo = days_from_civil(1, 1, 1) * MS_PER_DAY;
+    let hi = days_from_civil(10000, 1, 1) * MS_PER_DAY;
+    (lo..hi).contains(&ms).then_some(ms)
+}
+
+/// A Unix time as a cell (unixCell): a date-time, or a date when the instant is a UTC midnight.
+fn unix_cell(n: i64, f: DateFormat, with_time: bool) -> Option<Cell> {
+    let ms = unix_millis(n, f)?;
+    if with_time {
+        Some(Cell::DateTime(ms))
+    } else {
+        (ms.rem_euclid(MS_PER_DAY) == 0).then(|| Cell::Date(ms.div_euclid(MS_PER_DAY)))
+    }
 }
 
 fn all_digits(s: &str) -> bool {
@@ -630,7 +688,7 @@ pub fn month_day(p: &DateParts, f: DateFormat) -> Option<(i64, i64)> {
         DateFormat::Iso => 0,
         DateFormat::YmdSlash => 1,
         DateFormat::DMonY => 3,
-        DateFormat::ExcelSerial => return None,
+        DateFormat::ExcelSerial | DateFormat::UnixS | DateFormat::UnixMs => return None,
     };
     if p.family != wanted {
         return None;
@@ -669,6 +727,10 @@ fn excel_serial_millis(s: f64) -> Option<i64> {
 
 /// A calendar date in format `f`, as days since the epoch; a time is accepted only at midnight.
 pub fn parse_date(text: &str, f: DateFormat) -> Option<i64> {
+    if f.is_unix() {
+        let ms = unix_millis(unix_text(text)?, f)?;
+        return (ms.rem_euclid(MS_PER_DAY) == 0).then(|| ms.div_euclid(MS_PER_DAY));
+    }
     if f == DateFormat::ExcelSerial {
         let s = serial(text).filter(|s| s.fract() == 0.0)?;
         return Some(excel_serial_millis(s)?.div_euclid(MS_PER_DAY));
@@ -685,6 +747,9 @@ pub fn parse_date(text: &str, f: DateFormat) -> Option<i64> {
 
 /// An instant in format `f`; an explicit zone is honoured and a naive value is read as UTC.
 pub fn parse_datetime(text: &str, f: DateFormat) -> Option<i64> {
+    if f.is_unix() {
+        return unix_millis(unix_text(text)?, f);
+    }
     if f == DateFormat::ExcelSerial {
         return excel_serial_millis(serial(text)?);
     }
@@ -810,5 +875,68 @@ mod tests {
                 .as_deref(),
             Some("2025-01-01")
         );
+    }
+
+    #[test]
+    fn parses_unix_times_as_the_typescript_engine_does() {
+        let at = |text: &str, f: DateFormat| parse_datetime(text, f).map(iso_from_millis);
+        for (text, f, want) in [
+            ("1782864010", DateFormat::UnixS, "2026-07-01T00:00:10.000Z"),
+            (
+                "0001782864010",
+                DateFormat::UnixS,
+                "2026-07-01T00:00:10.000Z",
+            ),
+            (
+                "1782864000250",
+                DateFormat::UnixMs,
+                "2026-07-01T00:00:00.250Z",
+            ),
+            (
+                "-62135596800",
+                DateFormat::UnixS,
+                "0001-01-01T00:00:00.000Z",
+            ),
+            (
+                "253402300799999",
+                DateFormat::UnixMs,
+                "9999-12-31T23:59:59.999Z",
+            ),
+        ] {
+            assert_eq!(at(text, f).as_deref(), Some(want), "{text}");
+        }
+        for (text, f) in [
+            ("-62135596801", DateFormat::UnixS),
+            ("253402300800", DateFormat::UnixS),
+            ("9007199254740993", DateFormat::UnixMs),
+            ("12345678901234567", DateFormat::UnixMs),
+            ("9000000000000000", DateFormat::UnixMs),
+            ("-9000000000000000", DateFormat::UnixMs),
+            ("1782864000.5", DateFormat::UnixS),
+            ("+1782864000", DateFormat::UnixS),
+            ("1.782864e9", DateFormat::UnixS),
+            ("", DateFormat::UnixS),
+            ("-", DateFormat::UnixS),
+        ] {
+            assert_eq!(at(text, f), None, "{text}");
+        }
+        let day = |text: &str, f: DateFormat| parse_date(text, f).map(date_text);
+        assert_eq!(
+            day("1782864000", DateFormat::UnixS).as_deref(),
+            Some("2026-07-01")
+        );
+        assert_eq!(
+            day(" -86400 ", DateFormat::UnixS).as_deref(),
+            Some("1969-12-31")
+        );
+        assert_eq!(
+            day("1782864000000", DateFormat::UnixMs).as_deref(),
+            Some("2026-07-01")
+        );
+        assert_eq!(day("1782864010", DateFormat::UnixS), None);
+        assert_eq!(unix_number(1782864010.0), Some(1782864010));
+        assert_eq!(unix_number(-0.0), Some(0));
+        assert_eq!(unix_number(1782864010.5), None);
+        assert_eq!(unix_number(9007199254740992.0), None);
     }
 }

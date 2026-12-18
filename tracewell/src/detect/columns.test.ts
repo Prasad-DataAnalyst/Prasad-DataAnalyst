@@ -176,6 +176,52 @@ describe('detectColumns', () => {
   });
 });
 
+describe('detectColumns on SCADA exports (D-49)', () => {
+  it('reads whole seconds or milliseconds in a time-named column as Unix times in UTC', () => {
+    const plans = detectColumns(
+      [['t_stamp', 'Time', 'epoch', 'Value']],
+      rows(['1782864000', 1782864000000, '1782864000', '12.5'], ['1782864010', 1782864000250, '4102444799', '12.6']),
+      DOT,
+    );
+    expect(plans.map((p) => [p.name, p.type.value, p.dateFormat?.value, p.timezone?.value, p.role.value])).toEqual([
+      ['t_stamp', 'datetime', 'unix-s', 'utc', 'time'],
+      ['Time', 'datetime', 'unix-ms', 'utc', 'time'],
+      ['epoch', 'datetime', 'unix-s', 'utc', 'time'],
+      ['Value', 'number', undefined, undefined, 'measure'],
+    ]);
+    expect(plans[0]?.type).toMatchObject({
+      confidence: 'medium',
+      method: 'unix-time',
+      evidence:
+        'Whole numbers in a time-named column are read as seconds since 1970-01-01 00:00 UTC (Unix time): 2026-07-01T00:00:00.000Z to 2026-07-01T00:00:10.000Z.',
+    });
+    expect(plans[1]?.dateFormat).toMatchObject({
+      confidence: 'high',
+      method: 'value-pattern',
+      evidence: 'Values are whole milliseconds since 1970-01-01 00:00 UTC, from the years 1990 to 2099.',
+    });
+    expect(plans[1]?.timezone).toMatchObject({ confidence: 'high', method: 'unix-time', assumed: false });
+  });
+
+  it('keeps whole numbers outside 1990 to 2099, fractions, unnamed columns and those with a unit as numbers', () => {
+    const plans = detectColumns(
+      [['timestamp', 'time', 'Value', 'Time (s)', 'stamp']],
+      rows(
+        ['631151999', '1782864000.5', '1782864000', '1782864000', '1782864000'],
+        ['1782864000', '1782864001.5', '1782864010', '1782864010', '4102444800'],
+      ),
+      DOT,
+    );
+    expect(plans.map((p) => [p.name, p.type.value])).toEqual([
+      ['timestamp', 'integer'],
+      ['time', 'number'],
+      ['Value', 'integer'],
+      ['Time', 'integer'],
+      ['stamp', 'integer'],
+    ]);
+  });
+});
+
 describe('collectAssumptions', () => {
   it('lists dataset-level assumptions first, then each column’s assumed detections', () => {
     const { plans } = planFixture('csv_dates_ambiguous_and_mixed.csv');
