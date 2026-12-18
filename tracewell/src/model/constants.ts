@@ -34,6 +34,12 @@ export const SERIES_BUCKETS_DEFAULT = 1000;
 /** Rows per batch; jobs yield and check for cancellation between batches. */
 export const BATCH_ROWS = 65_536;
 
+/**
+ * Sheets read as one dataset locate a row by the sheet's position among them times this, plus its
+ * 1-based sheet row (SAD decision D-48). A sheet has at most 1,048,576 rows.
+ */
+export const SHEET_ROW_STRIDE = 10_000_000;
+
 /** A reason needs at least this many non-space characters (SAD section 9.2). */
 export const MIN_REASON_LENGTH = 3;
 

@@ -25,6 +25,7 @@ export type FixtureName =
   | 'xlsx_date1904.xlsx'
   | 'xlsx_hidden_sheets_formulas.xlsx'
   | 'xlsx_numbers_as_text.xlsx'
+  | 'xlsx_daily_reports_month.xlsx'
   | 'xls_merged_two_row_header_units.xls'
   | 'xls_date1904.xls'
   | 'geojson_wells_points_wgs84.geojson'
@@ -69,6 +70,7 @@ export const FIXTURE_NAMES: readonly FixtureName[] = Object.freeze([
   'xlsx_date1904.xlsx',
   'xlsx_hidden_sheets_formulas.xlsx',
   'xlsx_numbers_as_text.xlsx',
+  'xlsx_daily_reports_month.xlsx',
   'xls_merged_two_row_header_units.xls',
   'xls_date1904.xls',
   'geojson_wells_points_wgs84.geojson',

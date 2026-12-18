@@ -240,6 +240,8 @@ const OVERRIDABLE_PROPERTIES = members<OverridableProperty>()([
   'skipLines',
   'sheet',
   'tableIndex',
+  'sheets',
+  'totals',
 ]);
 const EXPORT_PROFILE_IDS = members<ExportProfileId>()([
   'excel',

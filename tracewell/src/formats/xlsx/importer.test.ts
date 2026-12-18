@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { bytesSource } from '@tw/io';
-import { BATCH_ROWS, EngineError, type FormatOptions, type XlsxOptions } from '@tw/model';
+import { BATCH_ROWS, EngineError, SHEET_ROW_STRIDE, type FormatOptions, type XlsxOptions } from '@tw/model';
 import { fixtureExpectation, fixtureSource, handWorkbook, oneSheet, readAll } from './__fixtures__';
 import { sniffXlsxWith, writeXlsx, xlsxImporter } from './index';
 
@@ -43,7 +43,13 @@ describe('xlsxImporter.sniff', () => {
       fields: ['A-01', { date: '2026-01-05' }, 2510.5, 2380, 182.5, 170],
     });
     expect(sniff.sheets).toEqual([
-      { name: 'Well tests', state: 'visible', dimension: 'A1:F9', tables: [{ range: 'A2:F9', headerRows: 3 }] },
+      {
+        name: 'Well tests',
+        state: 'visible',
+        dimension: 'A1:F9',
+        tables: [{ range: 'A2:F9', headerRows: 3 }],
+        defaultTable: 0,
+      },
     ]);
     expect(sniff.notes.map((n) => n.code)).toEqual(['TW-IMP-003']);
     expect(sniff.detections['headerRows']).toMatchObject({
@@ -230,9 +236,25 @@ describe('sniffXlsxWith', () => {
     await expect(withOptions('xlsx_two_tables_one_sheet.xlsx', { sheet: 'Nope' })).rejects.toMatchObject({
       code: 'NOT_FOUND',
     });
-    await expect(withOptions('xlsx_two_tables_one_sheet.xlsx', { dataStartRow: 0 })).rejects.toMatchObject({
+    await expect(withOptions('xlsx_two_tables_one_sheet.xlsx', { dataStartRow: 2 })).rejects.toMatchObject({
       code: 'INVALID_INPUT',
     });
+  });
+
+  it('lays the chosen table out again when the data start row is 0, as an override of the sheet asks', async () => {
+    const { base, sniff } = await withOptions('xlsx_merged_two_row_header_units.xlsx', {
+      headerRowStart: 2,
+      headerRowEnd: 3,
+      dataStartRow: 0,
+      firstCol: 2,
+      lastCol: 3,
+    });
+    expect(sniff.options).toEqual(base.options);
+    expect(sniff.header).toEqual(base.header);
+    expect(sniff.sampleRows).toEqual(base.sampleRows);
+    expect(sniff.detections['sheet']).toEqual(base.detections['sheet']);
+    expect(sniff.detections['tableIndex']).toMatchObject({ value: 0, source: 'user' });
+    expect(sniff.detections['headerRows']).toEqual(base.detections['headerRows']);
   });
 });
 
@@ -393,5 +415,287 @@ describe('xlsxImporter.read', () => {
       [2050.75, 1902],
     ]);
     expect(out.notes[0]?.detail).toMatchObject({ columns: ['Max [psi]', 'Min [psi]'] });
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Daily reports (D-48)
+
+type Cell = string | number | { date: string } | undefined;
+
+const DATE_STYLES =
+  '<numFmts count="1"><numFmt numFmtId="164" formatCode="dd-mmm-yyyy"/></numFmts>' +
+  '<cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="164" applyNumberFormat="1"/></cellXfs>';
+
+function serialOf(iso: string): number {
+  return (Date.parse(`${iso}T00:00:00Z`) - Date.parse('1899-12-30T00:00:00Z')) / 86_400_000;
+}
+
+function cellXml(ref: string, v: Exclude<Cell, undefined>): string {
+  if (typeof v === 'number') return `<c r="${ref}"><v>${v}</v></c>`;
+  if (typeof v === 'string') return `<c r="${ref}" t="inlineStr"><is><t>${v}</t></is></c>`;
+  return `<c r="${ref}" s="1"><v>${serialOf(v.date)}</v></c>`;
+}
+
+/** A sheet's rows from row 1 and column A (or `firstCol`); undefined leaves a cell empty. */
+function sheetXml(rows: Cell[][], firstCol = 0): string {
+  const body = rows
+    .map((cells, i) => {
+      const xml = cells
+        .map((v, c) => (v === undefined ? '' : cellXml(`${String.fromCharCode(65 + firstCol + c)}${i + 1}`, v)))
+        .join('');
+      return xml === '' ? '' : `<row r="${i + 1}">${xml}</row>`;
+    })
+    .join('');
+  return `<sheetData>${body}</sheetData>`;
+}
+
+type Well = [string, string, number, number];
+
+/**
+ * A daily production report: a title, the report date in C2, the wells under a header on row 4 (or
+ * lower), their totals and a remarks block.
+ */
+function report(
+  date: string | null,
+  wells: Well[],
+  o: { prepared?: boolean; total?: number[] | null; firstCol?: number } = {},
+): string {
+  const sums = [wells.reduce((s, w) => s + w[2], 0), wells.reduce((s, w) => s + w[3], 0)];
+  const total = o.total === undefined ? sums : o.total;
+  return sheetXml(
+    [
+      ['Daily production report'],
+      ['Report date', undefined, date === null ? undefined : { date }],
+      ...(o.prepared === true ? [['Prepared by: night shift']] : []),
+      [],
+      ['Well', 'Status', 'Oil [bbl]', 'Gas [Mscf]'],
+      ...wells,
+      ...(total === null ? [] : [['Total', undefined, ...total]]),
+      [],
+      ['Remarks'],
+      ['Nothing to report'],
+    ],
+    o.firstCol,
+  );
+}
+
+const DAY1: Well[] = [
+  ['A-01', 'Flowing', 100, 200],
+  ['A-02', 'Flowing', 50.5, 80],
+];
+const DAY2: Well[] = [
+  ['A-01', 'Flowing', 110, 210],
+  ['A-02', 'Shut in', 0, 0],
+  ['A-03', 'Flowing', 20, 30],
+];
+const DAY3: Well[] = [
+  ['A-01', 'Flowing', 105, 205],
+  ['A-02', 'Flowing', 48.25, 79],
+];
+
+const SUMMARY = sheetXml([
+  ['Well', 'Oil [bbl]', 'Gas [Mscf]'],
+  ['A-01', 315, 615],
+  ['A-02', 98.75, 159],
+  ['A-03', 20, 30],
+]);
+
+/** Three daily reports, one a row lower, a template without wells, a summary and a hidden copy. */
+function month(o: { summaryFirst?: boolean; date3?: string | null } = {}): Uint8Array {
+  const reports = [
+    { name: '01', xml: report('2026-12-01', DAY1) },
+    { name: '02', xml: report('2026-12-02', DAY2, { prepared: true }) },
+    { name: '03', xml: report(o.date3 === undefined ? '2026-12-03' : o.date3, DAY3) },
+    { name: '04', xml: report('2026-12-04', []) },
+  ];
+  const summary = { name: 'Summary', xml: SUMMARY };
+  const hidden = { name: 'Lists', state: 'hidden' as const, xml: report('2026-12-09', DAY1) };
+  return handWorkbook({
+    sheets: o.summaryFirst === true ? [summary, ...reports, hidden] : [...reports, summary, hidden],
+    styles: DATE_STYLES,
+  });
+}
+
+const DAILY_HEADER = ['Well', 'Status', 'Oil [bbl]', 'Gas [Mscf]'];
+
+describe('daily reports (D-48)', () => {
+  it('reads the sheets of one report layout as one dataset, with their report dates and without totals', async () => {
+    const src = bytesSource(month(), 'month.xlsx');
+    const sniff = await xlsxImporter.sniff(src);
+    const x = xlsxOptions(sniff.options);
+    expect(x).toMatchObject({ sheet: '01', sheets: ['01', '02', '03'], totals: 'leave-out', firstCol: 0, lastCol: 3 });
+    expect(sniff.alikeSheets).toEqual(['01', '02', '03']);
+    expect(sniff.header).toEqual([[...DAILY_HEADER, 'Report date']]);
+    const S = SHEET_ROW_STRIDE;
+    expect(sniff.sampleRows.map((r) => r.srcLoc)).toEqual([5, 6, S + 6, S + 7, S + 8, 2 * S + 5, 2 * S + 6]);
+    expect(sniff.sampleRows[0]?.fields).toEqual(['A-01', 'Flowing', 100, 200, { date: '2026-12-01' }]);
+    expect(sniff.sampleRows[4]?.fields).toEqual(['A-03', 'Flowing', 20, 30, { date: '2026-12-02' }]);
+    expect(sniff.sampleRows.map((r) => r.fields[0])).not.toContain('Total');
+    expect(sniff.detections['sheets']).toMatchObject({
+      value: ['01', '02', '03'],
+      confidence: 'medium',
+      assumed: true,
+      method: 'same-table',
+    });
+    expect(sniff.detections['sheets']?.evidence).toBe(
+      '3 visible sheets hold a table with the columns of the table at A4:D7: "01", "02", "03"; they are read as one ' +
+        'dataset, in workbook order. "04" holds the table without two rows of data and is not read.',
+    );
+    expect(sniff.detections['reportDate']).toMatchObject({
+      value: 'C2',
+      confidence: 'high',
+      assumed: false,
+      method: 'date-above-table',
+    });
+    expect(sniff.detections['reportDate']?.evidence).toContain('from 2026-12-01 to 2026-12-03');
+    expect(sniff.detections['totals']).toMatchObject({
+      value: 'leave-out',
+      confidence: 'high',
+      method: 'sums-rows-above',
+    });
+    expect(sniff.detections['totals']?.evidence).toContain('on 3 of the 3 sheets');
+    // Notes name the chosen sheet's other tables only.
+    expect(new Set(sniff.notes.map((n) => (n.detail as { sheet: string }).sheet))).toEqual(new Set(['01']));
+    expect(sniff.sheets?.map((s) => [s.name, s.defaultTable])).toEqual([
+      ['01', 1],
+      ['02', 1],
+      ['03', 1],
+      ['04', 0],
+      ['Summary', 0],
+      ['Lists', 1],
+    ]);
+
+    const out = await readAll(src, sniff.options);
+    const rows = out.batches.flatMap((b) => b.rows);
+    expect(rows).toEqual(sniff.sampleRows);
+    expect(out.notes).toEqual(sniff.notes);
+  });
+
+  it("names each row's sheet when no cell above the tables holds a date on every sheet", async () => {
+    const sniff = await xlsxImporter.sniff(bytesSource(month({ date3: null }), 'month.xlsx'));
+    expect(sniff.header).toEqual([[...DAILY_HEADER, 'Sheet']]);
+    expect(sniff.sampleRows.map((r) => r.fields[4])).toEqual(['01', '01', '02', '02', '02', '03', '03']);
+    expect(sniff.detections['reportDate']).toMatchObject({ value: null, method: 'sheet-name', assumed: false });
+  });
+
+  it('leaves out the totals row of a single report, and keeps a last row that does not add up', async () => {
+    const one = await xlsxImporter.sniff(
+      bytesSource(
+        handWorkbook({ sheets: [{ name: 'Report', xml: report('2026-12-01', DAY2) }], styles: DATE_STYLES }),
+        'one.xlsx',
+      ),
+    );
+    expect(xlsxOptions(one.options)).toMatchObject({ sheet: 'Report', totals: 'leave-out' });
+    expect(xlsxOptions(one.options).sheets).toBeUndefined();
+    expect(one.header).toEqual([DAILY_HEADER]);
+    expect(one.sampleRows.map((r) => r.srcLoc)).toEqual([5, 6, 7]);
+    expect(one.detections['totals']?.evidence).toBe(
+      'The last row of the table, row 8, says it is a total and holds the sums of the rows above it; it is left out.',
+    );
+    expect(one.detections['sheets']).toBeUndefined();
+    expect(one.alikeSheets).toBeUndefined();
+
+    const off = await xlsxImporter.sniff(
+      bytesSource(
+        handWorkbook({
+          sheets: [{ name: 'Report', xml: report('2026-12-01', DAY2, { total: [130, 999] }) }],
+          styles: DATE_STYLES,
+        }),
+        'off.xlsx',
+      ),
+    );
+    expect(xlsxOptions(off.options).totals).toBeUndefined();
+    expect(off.detections['totals']).toBeUndefined();
+    expect(off.sampleRows.map((r) => r.fields[0])).toEqual(['A-01', 'A-02', 'A-03', 'Total']);
+  });
+
+  it('reads one sheet, or keeps the totals, when the settings say so', async () => {
+    const src = bytesSource(month(), 'month.xlsx');
+    const base = await xlsxImporter.sniff(src);
+    const { sheets: _sheets, totals: _totals, ...single } = xlsxOptions(base.options);
+    const one = await sniffXlsxWith(src, { format: 'xlsx', xlsx: single }, base);
+    expect(one.header).toEqual([DAILY_HEADER]);
+    expect(one.alikeSheets).toEqual(['01', '02', '03']);
+    expect(xlsxOptions(one.options)).toEqual(single);
+    expect(one.sampleRows.map((r) => r.srcLoc)).toEqual([5, 6, 7]);
+    expect(one.detections['sheets']).toBeUndefined();
+    expect(one.detections['reportDate']).toBeUndefined();
+    expect(one.detections['totals']).toMatchObject({ value: 'keep', source: 'user', assumed: false });
+    expect(one.detections['totals']?.evidence).toContain('row 7');
+
+    const same = await sniffXlsxWith(src, base.options, base);
+    expect(same.detections).toEqual(base.detections);
+    expect(same.sampleRows).toEqual(base.sampleRows);
+  });
+
+  it('defaults to a summary sheet before the reports, and stacks the reports when another one is chosen', async () => {
+    const src = bytesSource(month({ summaryFirst: true }), 'month.xlsx');
+    const base = await xlsxImporter.sniff(src);
+    expect(xlsxOptions(base.options)).toMatchObject({ sheet: 'Summary', tableIndex: 0 });
+    expect(xlsxOptions(base.options).sheets).toBeUndefined();
+    expect(base.alikeSheets).toBeUndefined();
+    expect(base.detections['sheet']).toMatchObject({ value: 'Summary', method: 'first-visible-sheet-with-table' });
+
+    // The import preview's sheet choice: the report's own table, laid out again, its sheets read as one.
+    const options: FormatOptions = {
+      format: 'xlsx',
+      xlsx: {
+        ...xlsxOptions(base.options),
+        sheet: '02',
+        tableIndex: 1,
+        dataStartRow: 0,
+        sheets: ['02', 'Summary'],
+        totals: 'leave-out',
+      },
+    };
+    const stacked = await sniffXlsxWith(src, options, base);
+    expect(xlsxOptions(stacked.options)).toMatchObject({
+      sheet: '02',
+      tableIndex: 1,
+      headerRowStart: 4,
+      dataStartRow: 5,
+      sheets: ['01', '02', '03'],
+      totals: 'leave-out',
+    });
+    expect(stacked.detections['sheets']).toMatchObject({ value: ['01', '02', '03'], source: 'user' });
+    expect(stacked.detections['sheet']).toMatchObject({ value: '02', source: 'user' });
+    expect(stacked.header).toEqual([[...DAILY_HEADER, 'Report date']]);
+    expect(stacked.sampleRows).toHaveLength(7);
+
+    // Without `sheets` the chosen report is read alone, and its sheets are offered.
+    const { sheets: _s, ...alone } = xlsxOptions(options);
+    const single = await sniffXlsxWith(src, { format: 'xlsx', xlsx: alone }, base);
+    expect(single.alikeSheets).toEqual(['01', '02', '03']);
+    expect(single.sampleRows.map((r) => r.srcLoc)).toEqual([6, 7, 8]);
+  });
+
+  it('refuses sheets that are not two different ones with the chosen sheet, or that lack the table', async () => {
+    const src = bytesSource(month(), 'month.xlsx');
+    const base = xlsxOptions((await xlsxImporter.sniff(src)).options);
+    for (const sheets of [['01'], ['01', '01'], ['02', '03'], ['01', '']]) {
+      const e = await rejection(readAll(src, { format: 'xlsx', xlsx: { ...base, sheets } }));
+      expect([e.code, e.message]).toEqual(['INVALID_INPUT', expect.stringContaining('"sheets"')]);
+    }
+    const totals = { ...base, totals: 'drop' } as unknown as XlsxOptions;
+    expect((await rejection(readAll(src, { format: 'xlsx', xlsx: totals }))).code).toBe('INVALID_INPUT');
+    const e = await rejection(readAll(src, { format: 'xlsx', xlsx: { ...base, sheets: ['01', 'Summary'] } }));
+    expect([e.code, e.message]).toEqual([
+      'INVALID_INPUT',
+      'Sheet "Summary" holds no table with the columns of the table read from sheet "01".',
+    ]);
+  });
+
+  it('records where a table that does not start in column A begins', async () => {
+    const bytes = handWorkbook({
+      sheets: [
+        { name: 'One', xml: report('2026-12-01', DAY1, { firstCol: 1 }) },
+        { name: 'Two', xml: report('2026-12-02', DAY3, { firstCol: 1 }) },
+      ],
+      styles: DATE_STYLES,
+    });
+    const sniff = await xlsxImporter.sniff(bytesSource(bytes, 'shifted.xlsx'));
+    expect(xlsxOptions(sniff.options)).toMatchObject({ firstCol: 1, lastCol: 4, sheets: ['One', 'Two'] });
+    expect(sniff.detections['reportDate']).toMatchObject({ value: 'D2' });
   });
 });

@@ -222,11 +222,27 @@ fn root_of(stages: &Stages, id: &str) -> String {
 }
 
 /// A dataset schema's `source` (schemaFor): the file, its format and, for a workbook its sheet,
-/// for JSON its layout.
+/// the table's first column when it is not A and the sheets read as one (workbookSource), for JSON
+/// its layout.
 fn source_of(spec: &Value) -> Value {
     let mut source = json!({ "fileId": spec["fileId"], "fileName": spec["fileName"], "format": spec["options"]["format"] });
     if spec["options"]["format"] == "xlsx" {
-        source["sheet"] = spec["options"]["xlsx"]["sheet"].clone();
+        let x = &spec["options"]["xlsx"];
+        source["sheet"] = x["sheet"].clone();
+        let first = x["firstCol"].as_i64().unwrap_or(0);
+        if first > 0 {
+            source["firstCol"] = x["firstCol"].clone();
+        }
+        if let Some(sheets) = x.get("sheets") {
+            let mut stack = json!({
+                "sheets": sheets,
+                "column": x["lastCol"].as_i64().unwrap_or(0) - first + 1,
+            });
+            if let Some(cell) = spec["detections"]["reportDate"]["value"].as_str() {
+                stack["cell"] = json!(cell);
+            }
+            source["stack"] = stack;
+        }
     }
     if spec["options"]["format"] == "json" {
         source["layout"] = spec["options"]["json"]["layout"].clone();
@@ -271,21 +287,42 @@ fn locator_text(spec: &Value, loc: i64, column: Option<&Value>) -> crate::error:
     let quoted = |c: &Value| serde_json::to_string(&source_name(c)).unwrap_or_default();
     let is_geometry =
         |c: &Value| c["id"].as_str().is_some() && c["id"].as_str() == geometry_column_of(spec);
-    let sheet = || {
-        sheet_ref(
-            spec["options"]["xlsx"]["sheet"]
-                .as_str()
-                .unwrap_or("Sheet1"),
-        )
-    };
     let lines = spec["options"]["json"]["layout"] == "lines";
     match (spec["options"]["format"].as_str(), column) {
-        (Some("xlsx"), None) => tx!("{} row {}", sheet(), loc),
-        (Some("xlsx"), Some(c)) => crate::error::Text::verbatim(format!(
-            "{}!{}{loc}",
-            sheet(),
-            crate::xlsx::column_name(c["sourceIndex"].as_u64().unwrap_or(0) as u32)
-        )),
+        (Some("xlsx"), c) => {
+            // Sheets read as one locate a row by the sheet's position among them (D-48).
+            let x = &spec["options"]["xlsx"];
+            let stack = x["sheets"].as_array();
+            let stride = crate::xlsx::SHEET_ROW_STRIDE as i64;
+            let (k, row) = match stack {
+                Some(_) => (loc.div_euclid(stride), loc % stride),
+                None => (0, loc),
+            };
+            let name = stack
+                .and_then(|s| usize::try_from(k).ok().and_then(|k| s.get(k)))
+                .and_then(Value::as_str)
+                .or(x["sheet"].as_str())
+                .unwrap_or("Sheet1");
+            let sheet = sheet_ref(name);
+            let Some(c) = c else {
+                return tx!("{} row {}", sheet, row);
+            };
+            let first = x["firstCol"].as_i64().unwrap_or(0);
+            let index = c["sourceIndex"].as_i64().unwrap_or(0);
+            if stack.is_some() && index == x["lastCol"].as_i64().unwrap_or(0) - first + 1 {
+                // The added column: the cell the sheet's date came from, or the sheet its name names.
+                return crate::error::Text::verbatim(
+                    match spec["detections"]["reportDate"]["value"].as_str() {
+                        Some(cell) => format!("{sheet}!{cell}"),
+                        None => sheet,
+                    },
+                );
+            }
+            crate::error::Text::verbatim(format!(
+                "{sheet}!{}{row}",
+                crate::xlsx::column_name((first + index) as u32)
+            ))
+        }
         (Some("json"), None) if lines => tx!("line {}", loc),
         (Some("json"), None) => tx!("record {}", loc),
         (Some("json"), Some(c)) if lines => tx!("line {}, key {}", loc, quoted(c)),
@@ -8507,13 +8544,18 @@ pub fn import_file(shared: &Arc<Shared>, msg: &Incoming, file: &Value, o: &Value
         (&planned["sniff"]["options"], &chosen["sniff"]["options"]);
     let (group, properties): (&str, &[&str]) = match chosen_options["format"].as_str() {
         Some("csv" | "tsv") => ("csv", &crate::overrides::CSV_SETTINGS),
-        Some("xlsx") => ("xlsx", &["sheet", "tableIndex"]),
+        Some("xlsx") => ("xlsx", &["sheet", "tableIndex", "sheets", "totals"]),
         _ => ("", &[]),
+    };
+    // A workbook read without its totals rows names them 'leave-out'; read with them, 'keep' (D-48).
+    let value = |o: &Value, p: &str| match &o[group][p] {
+        Value::Null if group == "xlsx" && p == "totals" => json!("keep"),
+        v => v.clone(),
     };
     let mut changes: Vec<(Option<String>, String, Value)> = properties
         .iter()
-        .filter(|p| detected_options[group][**p] != chosen_options[group][**p])
-        .map(|p| (None, p.to_string(), chosen_options[group][*p].clone()))
+        .filter(|p| value(detected_options, p) != value(chosen_options, p))
+        .map(|p| (None, p.to_string(), value(chosen_options, p)))
         .collect();
     changes.extend(overrides.iter().cloned());
     if !changes.is_empty() {

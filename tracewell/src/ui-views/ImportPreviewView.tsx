@@ -18,6 +18,7 @@ import type {
   TemplateApplied,
   TemplateId,
   UnitInfo,
+  XlsxOptions,
 } from '@tw/model';
 import { formatCell, msg, richText, t, toErrorData, useT, useWorkbench, type CentreViewProps } from '@tw/ui-shell';
 import {
@@ -297,7 +298,10 @@ function Preview(p: {
                   <tr key={property} data-testid={TID.detection(property)}>
                     <th scope="row">{label(property)}</th>
                     <td>
-                      <DetectionValue d={d} />
+                      <DetectionValue
+                        d={d}
+                        {...(VALUE_TEXT[property] === undefined ? {} : { format: VALUE_TEXT[property] })}
+                      />
                     </td>
                     <td className="tw-muted">{d.evidence}</td>
                   </tr>
@@ -613,6 +617,27 @@ function SettingsEditor(p: {
   if (o.format === 'xlsx') {
     const sheets = p.sniff.sheets ?? [];
     const sheet = sheets.find((s) => s.name === o.xlsx.sheet);
+    const set = (x: XlsxOptions) => p.onChange({ ...o, xlsx: x });
+    // A data start row of 0 asks for the chosen table as layout detection finds it. Sheets read as
+    // one stay so: the engine finds the sheets with the new table's columns again (D-48).
+    const chooseSheet = (name: string) => {
+      const { sheets: stack, ...rest } = o.xlsx;
+      const tableIndex = sheets.find((s) => s.name === name)?.defaultTable ?? 0;
+      set({
+        ...rest,
+        sheet: name,
+        tableIndex,
+        dataStartRow: 0,
+        ...(stack === undefined ? {} : { sheets: [name, ...stack.filter((s) => s !== name)] }),
+      });
+    };
+    const alike = p.sniff.alikeSheets ?? [];
+    const totals = p.sniff.detections['totals'];
+    const without = (key: 'sheets' | 'totals'): XlsxOptions => {
+      const rest = { ...o.xlsx };
+      delete rest[key];
+      return rest;
+    };
     return (
       <div className="tw-settings" role="group" aria-label={t('Reading settings')}>
         <label className="tw-field">
@@ -621,7 +646,7 @@ function SettingsEditor(p: {
             data-testid={TID.importOption('sheet')}
             disabled={p.disabled}
             value={o.xlsx.sheet}
-            onChange={(e) => p.onChange({ ...o, xlsx: { ...o.xlsx, sheet: e.target.value, tableIndex: 0 } })}
+            onChange={(e) => chooseSheet(e.target.value)}
           >
             {sheets.map((s) => (
               <option key={s.name} value={s.name}>
@@ -638,7 +663,7 @@ function SettingsEditor(p: {
               data-testid={TID.importOption('tableIndex')}
               disabled={p.disabled}
               value={o.xlsx.tableIndex}
-              onChange={(e) => p.onChange({ ...o, xlsx: { ...o.xlsx, tableIndex: Number(e.target.value) } })}
+              onChange={(e) => set({ ...o.xlsx, tableIndex: Number(e.target.value), dataStartRow: 0 })}
             >
               {sheet.tables.map((t, i) => (
                 <option key={t.range} value={i}>
@@ -646,6 +671,30 @@ function SettingsEditor(p: {
                 </option>
               ))}
             </select>
+          </label>
+        )}
+        {alike.length >= 2 && (
+          <label className="tw-check-field tw-settings-check" title={alike.join(', ')}>
+            <input
+              type="checkbox"
+              data-testid={TID.importOption('sheets')}
+              disabled={p.disabled}
+              checked={o.xlsx.sheets !== undefined}
+              onChange={(e) => set(e.target.checked ? { ...o.xlsx, sheets: [...alike] } : without('sheets'))}
+            />
+            {t('Read the {count} sheets with this table as one dataset', { count: alike.length })}
+          </label>
+        )}
+        {totals !== undefined && (
+          <label className="tw-check-field tw-settings-check" title={totals.evidence}>
+            <input
+              type="checkbox"
+              data-testid={TID.importOption('totals')}
+              disabled={p.disabled}
+              checked={o.xlsx.totals === 'leave-out'}
+              onChange={(e) => set(e.target.checked ? { ...o.xlsx, totals: 'leave-out' } : without('totals'))}
+            />
+            {t('Leave out totals rows')}
           </label>
         )}
       </div>
@@ -690,6 +739,11 @@ const LABELS: Record<string, string> = {
   quote: msg('Quote character'),
   sheet: msg('Sheet'),
   tableIndex: msg('Table'),
+  tableRange: msg('Table range'),
+  date1904: msg('1904 date system'),
+  sheets: msg('Sheets read as one'),
+  reportDate: msg('Report date'),
+  totals: msg('Totals rows'),
   crs: msg('Coordinate reference system'),
   columns: msg('Columns'),
   geometryTypes: msg('Geometry types'),
@@ -708,6 +762,11 @@ const LABELS: Record<string, string> = {
   timezone: msg('time zone'),
   dateFormat: msg('date format'),
   nullMarkers: msg('null markers'),
+};
+
+/** Detected values shown in words rather than as the engine writes them. */
+const VALUE_TEXT: Record<string, (v: unknown) => string> = {
+  totals: (v) => (v === 'leave-out' ? t('left out') : t('kept')),
 };
 
 function label(property: string): string {

@@ -51,6 +51,7 @@ import {
   type CheckSummary,
   type ExportResult,
   type DatasetSummary,
+  type FormatOptions,
   type Issue,
   type IssueOccurrence,
   type ImportPreview,
@@ -2016,6 +2017,97 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       );
       await same('rows of the chosen table', async (e) => allRows(e, chosenId));
       await same('schema of the chosen table', (e) => e.getSchema(chosenId));
+      // Daily reports (D-48): the sheets of one layout read as one dataset, or a sheet alone, with
+      // or without the totals rows, another sheet or table chosen, and refusals.
+      const dailyFile = { kind: 'path' as const, path: fixturePath('xlsx_daily_reports_month.xlsx') };
+      const daily = (await lite.sniff(dailyFile)).sniff;
+      if (daily.options.format !== 'xlsx') throw new Error('not a workbook');
+      const stacked = daily.options.xlsx;
+      const { sheets: _sheets, totals: _totals, ...alone } = stacked;
+      const { totals: _leftOut, ...kept } = stacked;
+      const reports = stacked.sheets ?? [];
+      for (const [why, x] of [
+        ['one sheet alone', { ...alone, totals: 'leave-out' }],
+        ['the totals rows kept', kept],
+        ['one sheet alone with its totals row', alone],
+        ['another sheet of the month', { ...stacked, sheet: '04', dataStartRow: 0 }],
+        ['an empty template', { ...stacked, sheet: '06', dataStartRow: 0, sheets: ['06', ...reports] }],
+        ['the summary', { ...alone, sheet: 'Summary', tableIndex: 0, dataStartRow: 0 }],
+        [
+          'the summary with others',
+          { ...alone, sheet: 'Summary', tableIndex: 0, dataStartRow: 0, sheets: ['Summary', '01'] },
+        ],
+        [
+          'a table the sheet does not have',
+          { ...stacked, sheet: 'Summary', dataStartRow: 0, sheets: ['Summary', '01'] },
+        ],
+        ['header rows given', { ...stacked, headerRowStart: 4, headerRowEnd: 4, dataStartRow: 5 }],
+        ['sheets without the sheet read', { ...stacked, sheets: ['02', '03'] }],
+        ['one sheet named twice', { ...stacked, sheets: ['01', '01'] }],
+        ['a totals setting the reader does not know', { ...stacked, totals: 'drop' }],
+        ['a table index for the relayout that is not whole', { ...stacked, tableIndex: -1, dataStartRow: 0 }],
+      ] as const) {
+        await same(`daily reports: ${why}`, (e) =>
+          e.sniff(dailyFile, { options: { format: 'xlsx', xlsx: x } as unknown as FormatOptions }),
+        );
+      }
+      // The same choices as overrides of the imported month, each read again from the workbook.
+      const dailyId = `d${EXCEL_FIXTURES.indexOf('xlsx_daily_reports_month.xlsx') + 1}`;
+      const mainTable = daily.sheets?.find((s) => s.name === '04')?.defaultTable ?? 0;
+      for (const [why, property, value] of [
+        ['totals rows kept', 'totals', 'keep'],
+        ['the first sheet alone', 'sheets', null],
+        ['another sheet', 'sheet', '04'],
+        ['the month again', 'sheets', reports],
+        ['totals rows left out', 'totals', 'leave-out'],
+        ['another table', 'tableIndex', mainTable === 0 ? 1 : 0],
+        ['the report table again', 'tableIndex', mainTable],
+        ['a list of one sheet', 'sheets', ['01']],
+        ['a totals setting the engine does not know', 'totals', 'drop'],
+      ] as const) {
+        await same(`daily override: ${why}`, async (e) => {
+          const out = await e.decide({
+            kind: 'override_detection',
+            datasetId: dailyId,
+            property,
+            value,
+            reason: 'Checked against the field reports',
+          } as Decision);
+          return out.map(content);
+        });
+        await same(`daily rows after ${why}`, async (e) => allRows(e, dailyId));
+        await same(`daily schema after ${why}`, (e) => e.getSchema(dailyId));
+      }
+      // Cells of later sheets and of the added column name the sheet and cell they came from.
+      const { columns: dailyColumns } = await lite.getSchema(dailyId);
+      for (const c of dailyColumns) {
+        for (const row of [7, 20, 29]) {
+          await same(`daily lineage of ${c.id} row ${row}`, async (e) => ({
+            ...(await e.explainCell(dailyId, row, c.id)),
+            history: [],
+          }));
+        }
+      }
+      await same('daily issues after the overrides', async (e) => {
+        await e.awaitJob(await e.runChecks(dailyId));
+        return (await e.listIssues({ datasetId: dailyId, limit: 1000 })).items;
+      });
+      // Choices made in the import preview are recorded as overrides with their reason.
+      const dailySummary = await same('a month imported a sheet alone with its totals row', async (e) =>
+        e.awaitJob<DatasetSummary>(
+          await e.importFile(dailyFile, {
+            options: { format: 'xlsx', xlsx: alone } as FormatOptions,
+            overrideReason: 'Only the first day is needed',
+          }),
+        ),
+      );
+      expect(dailySummary).not.toHaveProperty('code');
+      const aloneId = (dailySummary as DatasetSummary).id;
+      await same('the daily choices in the log', async (e) =>
+        (await e.listAudit({ action: ['detection.override'], order: 'desc', limit: 2 })).items.map(content),
+      );
+      await same('rows of the day read alone', async (e) => allRows(e, aloneId));
+      await same('schema of the day read alone', (e) => e.getSchema(aloneId));
       // The project file opens to the same state in both engines.
       const saved = await nat.client.awaitJob<SaveResult>(await nat.client.saveProject());
       const { report, opened } = await openNatively(saved.bytes as Uint8Array);
@@ -8454,7 +8546,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       const [first] = await both('checks with the installed pack', (e) => checked(e, ds.id));
       expect(first.packs.map((p) => `${p.id} ${p.version}`)).toEqual([
         'tracewell.generic-dq 0.2.0',
-        'tracewell.system 0.1.0',
+        'tracewell.system 0.2.0',
         'acme.methane 1.0.0',
       ]);
       expect(first.issues.some((i) => i.ruleId === 'ACME-001' && i.title === 'Measured value present')).toBe(true);
@@ -8485,7 +8577,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
         expect(
           manifest.rulePacks.map((r) => `${r.id} ${r.version}`),
           from,
-        ).toEqual(['tracewell.generic-dq 0.2.0', 'tracewell.system 0.1.0', 'acme.methane 1.0.0', 'acme.methane 1.1.0']);
+        ).toEqual(['tracewell.generic-dq 0.2.0', 'tracewell.system 0.2.0', 'acme.methane 1.0.0', 'acme.methane 1.1.0']);
         const opener = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
         const { report, opened } = await openNatively(bytes);
         try {
@@ -8550,7 +8642,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       expect(report.checks.filter((c) => !c.ok)).toEqual([]);
       const [first] = await both('the releases it runs', releases);
       expect(first.builtin).toEqual(['tracewell.generic-dq 0.1.0', 'tracewell.system 0.1.0']);
-      expect(first.newer).toEqual(['tracewell.generic-dq 0.2.0']);
+      expect(first.newer).toEqual(['tracewell.generic-dq 0.2.0', 'tracewell.system 0.2.0']);
       await both('lists the packs it runs', (e) => e.listRulePacks());
       const id = (await lite.getProject()).datasets[0]?.id as string;
       const checks = async (e: EngineClient) => {
@@ -8566,7 +8658,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       );
       expect(entries[0]).toMatchObject({ action: 'rulepack.update', target: {}, old: first.refs });
       const [latest] = await both('the releases it runs now', releases);
-      expect(latest.builtin).toEqual(['tracewell.generic-dq 0.2.0', 'tracewell.system 0.1.0']);
+      expect(latest.builtin).toEqual(['tracewell.generic-dq 0.2.0', 'tracewell.system 0.2.0']);
       expect(latest.newer).toEqual([]);
       await both('refuses a second update', (e) => e.decide({ kind: 'update_rule_packs', reason: 'Again' }));
       await both('refuses to revert the update', (e) =>
@@ -8574,12 +8666,12 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       );
       await both('lists the packs it runs now', (e) => e.listRulePacks());
       const [after] = await both('checks with the latest releases', checks);
-      expect(after.packs).toEqual(['tracewell.generic-dq 0.2.0', 'tracewell.system 0.1.0']);
+      expect(after.packs).toEqual(['tracewell.generic-dq 0.2.0', 'tracewell.system 0.2.0']);
       expect(after.byRule['TW-TIME-008']).toBeGreaterThan(0);
       await sameState(nat, lite);
       await both('the log', async (e) => (await e.listAudit({ offset: 0, limit: 100 })).items.map(content));
 
-      // Each engine's file keeps both releases of the generic pack and opens in the other engine.
+      // Each engine's file keeps both releases of each built-in pack and opens in the other engine.
       for (const [from, engine] of [
         ['native', nat],
         ['TypeScript', lite],
@@ -8591,6 +8683,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
           'tracewell.generic-dq 0.1.0',
           'tracewell.system 0.1.0',
           'tracewell.generic-dq 0.2.0',
+          'tracewell.system 0.2.0',
         ]);
         const opener = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
         const again = await openNatively(savedBytes);

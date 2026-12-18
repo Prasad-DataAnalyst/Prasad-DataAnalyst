@@ -183,4 +183,5 @@ export {
   SERIES_BUCKETS_DEFAULT,
   SERIES_BUCKETS_MAX,
   SERIES_MAX,
+  SHEET_ROW_STRIDE,
 } from './constants';

@@ -12,7 +12,8 @@ pub const GENERIC_DQ_0_1_0_JSON: &str =
     include_str!("../../../src/rules/packs/generic-dq-0.1.0.json");
 pub const GENERIC_DQ_0_2_0_JSON: &str =
     include_str!("../../../src/rules/packs/generic-dq-0.2.0.json");
-pub const SYSTEM_JSON: &str = include_str!("../../../src/rules/packs/system-0.1.0.json");
+pub const SYSTEM_0_1_0_JSON: &str = include_str!("../../../src/rules/packs/system-0.1.0.json");
+pub const SYSTEM_0_2_0_JSON: &str = include_str!("../../../src/rules/packs/system-0.2.0.json");
 /// The coverage OGMP 2.0 expects (FR-MET-11, SAD decision D-39): rules a reconciliation checks
 /// over its sites, which check runs do not run.
 pub const OGMP_JSON: &str = include_str!("../../../src/rules/packs/ogmp-0.1.0.json");
@@ -109,13 +110,18 @@ pub struct Release {
 pub fn releases() -> &'static [Release] {
     static RELEASES: OnceLock<Vec<Release>> = OnceLock::new();
     RELEASES.get_or_init(|| {
-        [GENERIC_DQ_0_1_0_JSON, GENERIC_DQ_0_2_0_JSON, SYSTEM_JSON]
-            .into_iter()
-            .map(|text| Release {
-                pack: Pack::parse(text),
-                text,
-            })
-            .collect()
+        [
+            GENERIC_DQ_0_1_0_JSON,
+            GENERIC_DQ_0_2_0_JSON,
+            SYSTEM_0_1_0_JSON,
+            SYSTEM_0_2_0_JSON,
+        ]
+        .into_iter()
+        .map(|text| Release {
+            pack: Pack::parse(text),
+            text,
+        })
+        .collect()
     })
 }
 
@@ -670,7 +676,8 @@ mod tests {
             [
                 "tracewell.generic-dq 0.1.0",
                 "tracewell.generic-dq 0.2.0",
-                "tracewell.system 0.1.0"
+                "tracewell.system 0.1.0",
+                "tracewell.system 0.2.0"
             ]
         );
         assert_eq!(
@@ -679,7 +686,7 @@ mod tests {
         );
         assert_eq!(
             name(latest_releases()),
-            ["tracewell.generic-dq 0.2.0", "tracewell.system 0.1.0"]
+            ["tracewell.generic-dq 0.2.0", "tracewell.system 0.2.0"]
         );
         for r in releases() {
             assert_eq!(r.pack.sha256, sha256_hex(r.text.as_bytes()));
@@ -701,9 +708,19 @@ mod tests {
             first
                 .newer_builtin()
                 .iter()
-                .map(|r| r.pack.version.as_str())
+                .map(|r| format!("{} {}", r.pack.id, r.pack.version))
                 .collect::<Vec<_>>(),
-            ["0.2.0"]
+            ["tracewell.generic-dq 0.2.0", "tracewell.system 0.2.0"]
+        );
+        // The system pack's second release names any table a sheet's import took (D-48).
+        let imp = |set: &PackSet| set.find_rule("TW-IMP-002").map(|(_, r)| r.message.clone());
+        assert_eq!(
+            imp(&first).as_deref(),
+            Some("The sheet holds more than one table; the first was imported ({detail}).")
+        );
+        assert_eq!(
+            imp(&PackSet::latest()).as_deref(),
+            Some("The sheet holds more than one table; one of them was imported ({detail}).")
         );
         assert!(PackSet::latest().newer_builtin().is_empty());
         assert_eq!(

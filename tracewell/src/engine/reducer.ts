@@ -287,9 +287,24 @@ export function withOption(options: FormatOptions, property: OverridableProperty
   }
   if (options.format === 'xlsx') {
     const xlsx = { ...options.xlsx };
-    if (property === 'sheet') xlsx.sheet = value as string;
-    else if (property === 'tableIndex') xlsx.tableIndex = value as number;
-    else throw unsupported(property, options.format);
+    if (property === 'sheet' || property === 'tableIndex') {
+      if (property === 'sheet') xlsx.sheet = value as string;
+      else xlsx.tableIndex = value as number;
+      // A data start row of 0 asks for the table as layout detection finds it, whatever the
+      // default preview chose (D-48). Sheets read as one stay so: the sheets with the new table's
+      // columns are found again, the new sheet among them.
+      xlsx.dataStartRow = 0;
+    } else if (property === 'sheets') {
+      // The sheets with the table's columns are found again as the file is read (D-48).
+      if (value === null) delete xlsx.sheets;
+      else xlsx.sheets = (value as string[]).slice();
+    } else if (property === 'totals') {
+      if (value === 'leave-out') xlsx.totals = 'leave-out';
+      else delete xlsx.totals;
+    } else {
+      throw unsupported(property, options.format);
+    }
+    if (xlsx.sheets !== undefined) xlsx.sheets = [...new Set([xlsx.sheet, ...xlsx.sheets])];
     return { ...options, xlsx };
   }
   throw unsupported(property, options.format);

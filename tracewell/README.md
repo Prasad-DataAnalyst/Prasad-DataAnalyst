@@ -125,6 +125,14 @@ readings, and the checks report them. In a long export (Tag, Timestamp, Value), 
 key, so each tag's times are checked on their own: the times the tags share are not duplicates, and
 one tag's missing hours show as its gap.
 
+A workbook of daily reports, a sheet for each day, reads as one dataset (SAD decision D-48). The
+table read on a sheet is the one with the most rows of data, not a title block above it, and the
+other visible sheets whose table has the same columns are read with it, in workbook order. Each row
+carries the report date read from the same cell above each table, or its sheet's name when there is
+none, and a cell's lineage names its sheet. A table's last row that says it is a total and holds the
+sums of the rows above it is left out, so totals are not counted twice. The preview offers both as
+settings: read the sheets as one or the chosen sheet alone, and keep or leave out the totals rows.
+
 View › Command palette… (Ctrl+Shift+P) finds any command by a few letters of its menu or name and
 runs it from the keyboard; a command that cannot run now is listed and marked, never hidden.
 

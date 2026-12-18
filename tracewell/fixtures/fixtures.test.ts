@@ -47,6 +47,9 @@ const DETECTION_KEY = z.enum([
   'sheet',
   'date1904',
   'crs',
+  'sheets',
+  'reportDate',
+  'totals',
 ]);
 const LINE = z.number().int().positive();
 
@@ -76,6 +79,12 @@ const expectationSchema = z
         sheet: z.string().min(1),
         date1904: z.boolean(),
         crs: z.string().regex(/^(?:OGC:CRS84|EPSG:\d+)$/),
+        sheets: z.array(z.string().min(1)).min(2),
+        reportDate: z
+          .string()
+          .regex(/^[A-Z]{1,3}[1-9]\d*$/)
+          .nullable(),
+        totals: z.literal('leave-out'),
       })
       .partial()
       .strict(),
@@ -129,10 +138,10 @@ function rawExpectation(name: FixtureName): unknown {
 // The library and its checksums
 
 describe('the messy-file library', () => {
-  it('lists 42 distinct fixtures', () => {
-    expect(new Set(FIXTURE_NAMES).size).toBe(42);
+  it('lists 43 distinct fixtures', () => {
+    expect(new Set(FIXTURE_NAMES).size).toBe(43);
     expect(DELIMITED).toHaveLength(18);
-    expect(XLSX).toHaveLength(6);
+    expect(XLSX).toHaveLength(7);
     expect(GEOJSON).toHaveLength(5);
   });
 
@@ -254,6 +263,9 @@ function expectedDetections(e: FixtureExpectation): string[] {
   const keys = [...DETECTIONS_BY_FORMAT[e.format]];
   const roles = new Set(e.columns.map((c) => c.role));
   if ((e.format === 'csv' || e.format === 'tsv') && roles.has('latitude') && roles.has('longitude')) keys.push('crs');
+  // Sheets read as one name their dates' cell, and a table's totals row is said to be left out (D-48).
+  if (e.format === 'xlsx' && e.detections.sheets !== undefined) keys.push('sheets', 'reportDate');
+  if (e.format === 'xlsx' && e.detections.totals !== undefined) keys.push('totals');
   return keys;
 }
 

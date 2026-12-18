@@ -314,15 +314,18 @@ function optionChanges(
     >;
   const properties: OverridableProperty[] =
     chosen.format === 'xlsx'
-      ? ['sheet', 'tableIndex']
+      ? ['sheet', 'tableIndex', 'sheets', 'totals']
       : chosen.format === 'csv' || chosen.format === 'tsv'
         ? CSV_SETTINGS
         : [];
+  // A workbook read without its totals rows names them 'leave-out'; read with them, 'keep' (D-48).
+  const value = (o: Record<string, unknown>, p: OverridableProperty): JsonValue =>
+    (o[p] ?? (p === 'totals' ? 'keep' : null)) as JsonValue;
   const a = pick(detected);
   const b = pick(chosen);
   return properties
-    .filter((p) => a[p] !== b[p])
-    .map((p) => ({ columnId: undefined, property: p, value: b[p] as JsonValue }));
+    .filter((p) => JSON.stringify(value(a, p)) !== JSON.stringify(value(b, p)))
+    .map((p) => ({ columnId: undefined, property: p, value: value(b, p) }));
 }
 
 /** The media type of an original: a workbook in an OLE compound file is a legacy .xls. */

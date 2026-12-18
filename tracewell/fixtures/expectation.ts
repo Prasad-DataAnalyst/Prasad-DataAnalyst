@@ -23,6 +23,12 @@ export interface FixtureDetections {
   sheet: string;
   date1904: boolean;
   crs: string;
+  /** The sheets read as one dataset, in workbook order (D-48). */
+  sheets: string[];
+  /** The cell above the tables that holds each sheet's report date, or null when the sheets are named instead. */
+  reportDate: string | null;
+  /** 'leave-out' when the tables' totals rows are not read. */
+  totals: 'leave-out';
 }
 
 export interface FixtureExpectation {
@@ -157,6 +163,17 @@ const DETECTION_CHECKS: Readonly<Record<keyof FixtureDetections, Check>> = {
   },
   crs: (v, p) => {
     if (typeof v !== 'string' || !CRS.test(v)) fail(p, 'OGC:CRS84, EPSG:<code> or unknown');
+  },
+  sheets: (v, p) => {
+    const names = array(v, p, 2).map((n, i) => text(n, `${p}[${i}]`));
+    if (new Set(names).size !== names.length) fail(p, 'different sheets');
+  },
+  reportDate: (v, p) => {
+    if (v !== null && (typeof v !== 'string' || !/^[A-Z]{1,3}[1-9][0-9]*$/.test(v)))
+      fail(p, 'a cell such as C2, or null');
+  },
+  totals: (v, p) => {
+    if (v !== 'leave-out') fail(p, '"leave-out"');
   },
 };
 

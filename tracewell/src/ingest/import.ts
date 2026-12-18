@@ -85,8 +85,31 @@ function hashingSource(src: ByteSource) {
   };
 }
 
+/**
+ * Where a workbook's rows come from, for their locators: the sheet, the sheet column of the table's
+ * first column unless it is column A, and the sheets read as one with the column added to their
+ * rows and the cell their dates came from (SAD decision D-48).
+ */
+function workbookSource(spec: ImportSpec): Pick<TableSchema['source'], 'sheet' | 'firstCol' | 'stack'> {
+  if (spec.options.format !== 'xlsx') return {};
+  const x = spec.options.xlsx;
+  const cell = spec.detections['reportDate']?.value;
+  return {
+    sheet: x.sheet,
+    ...(x.firstCol > 0 ? { firstCol: x.firstCol } : {}),
+    ...(x.sheets === undefined
+      ? {}
+      : {
+          stack: {
+            sheets: [...x.sheets],
+            column: x.lastCol - x.firstCol + 1,
+            ...(typeof cell === 'string' ? { cell } : {}),
+          },
+        }),
+  };
+}
+
 function schemaFor(datasetId: DatasetId, spec: ImportSpec, partial: boolean): Omit<TableSchema, 'rowCount'> {
-  const sheet = spec.options.format === 'xlsx' ? spec.options.xlsx.sheet : undefined;
   const layout = spec.options.format === 'json' ? spec.options.json.layout : undefined;
   return {
     datasetId,
@@ -95,7 +118,7 @@ function schemaFor(datasetId: DatasetId, spec: ImportSpec, partial: boolean): Om
       fileId: spec.fileId,
       fileName: spec.fileName,
       format: spec.options.format,
-      ...(sheet === undefined ? {} : { sheet }),
+      ...workbookSource(spec),
       ...(layout === undefined ? {} : { layout }),
     },
     columns: spec.columns,

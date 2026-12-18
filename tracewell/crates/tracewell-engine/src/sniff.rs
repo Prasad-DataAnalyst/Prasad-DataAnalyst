@@ -1561,6 +1561,9 @@ pub struct Sniffed {
     thousands: String,
     /// A workbook's sheets with their tables (SheetInfo); None for other formats.
     sheets: Option<Vec<Value>>,
+    /// The visible sheets holding a workbook's chosen table's columns, when there are two or more
+    /// (alikeSheets, D-48); None otherwise.
+    alike_sheets: Option<Vec<String>>,
     /// A GeoJSON file's geometries, one per sample row, as JSON text; None for other formats.
     geometries: Option<Vec<Option<String>>>,
 }
@@ -1590,6 +1593,9 @@ impl Sniffed {
         });
         if let Some(sheets) = &self.sheets {
             out["sheets"] = json!(sheets);
+        }
+        if let Some(alike) = &self.alike_sheets {
+            out["alikeSheets"] = json!(alike);
         }
         out["notes"] = json!(self.notes);
         out
@@ -1767,6 +1773,7 @@ fn sniff_text(
         decimal: decimal_value.chars().next().unwrap_or('.'),
         thousands: thousands_value,
         sheets: None,
+        alike_sheets: None,
         geometries: None,
     })
 }
@@ -2053,6 +2060,7 @@ fn sniff_json(src: &Source, head: &[u8], options: &Value) -> Result<Sniffed> {
         decimal: '.',
         thousands: String::new(),
         sheets: None,
+        alike_sheets: None,
         geometries: None,
     };
     // Settings chosen for the file read it again with them (resniffByReading).
@@ -2112,6 +2120,7 @@ fn sniff_geojson(src: &Source, head: &[u8], options: &Value) -> Result<Sniffed> 
         decimal: '.',
         thousands: String::new(),
         sheets: None,
+        alike_sheets: None,
         geometries: Some(geometries),
     };
     // Settings that differ in any way read the file again with them (resniffByReading); the
@@ -2144,6 +2153,7 @@ fn sniff_flatgeobuf(src: &Source, options: &Value) -> Result<Sniffed> {
         decimal: '.',
         thousands: String::new(),
         sheets: None,
+        alike_sheets: None,
         geometries: Some(geometries),
     };
     // Settings chosen for the file read it again with them, which changes nothing else here.
@@ -2172,6 +2182,7 @@ fn sniff_shapefile(src: &Source, options: &Value) -> Result<Sniffed> {
         decimal: '.',
         thousands: String::new(),
         sheets: None,
+        alike_sheets: None,
         geometries: Some(geometries),
     };
     if !options.is_null() && stringify(&s.options) != stringify(options) {
@@ -2199,6 +2210,7 @@ fn sniff_geopackage(src: &Source, options: &Value) -> Result<Sniffed> {
         decimal: '.',
         thousands: String::new(),
         sheets: None,
+        alike_sheets: None,
         geometries: found.geometry.then_some(geometries),
     };
     if !options.is_null() && stringify(&s.options) != stringify(options) {
@@ -2224,6 +2236,7 @@ fn sniff_geotiff(src: &Source, options: &Value) -> Result<Sniffed> {
         decimal: '.',
         thousands: String::new(),
         sheets: None,
+        alike_sheets: None,
         geometries: None,
     })
 }
@@ -2247,6 +2260,7 @@ fn sniff_kml(src: &Source, options: &Value) -> Result<Sniffed> {
         decimal: '.',
         thousands: String::new(),
         sheets: None,
+        alike_sheets: None,
         geometries: Some(geometries),
     };
     if !options.is_null() && stringify(&s.options) != stringify(options) {
@@ -2273,6 +2287,7 @@ fn sniff_xlsx(src: &Source, options: &Value) -> Result<Sniffed> {
         decimal: '.',
         thousands: String::new(),
         sheets: Some(x.sheets),
+        alike_sheets: x.alike_sheets,
         geometries: None,
     })
 }
@@ -2302,6 +2317,7 @@ fn sniff_parquet(conn: &Connection, src: &Source) -> Result<Sniffed> {
         decimal: '.',
         thousands: String::new(),
         sheets: None,
+        alike_sheets: None,
         geometries: None,
     })
 }
@@ -2471,6 +2487,54 @@ pub fn credit_template(plans: Vec<Value>, applied: &Value) -> Vec<Value> {
 // ---------------------------------------------------------------------------------------------
 // The preview (preview.ts)
 
+/// The 0-based row where a sheet's default table's data starts, from its range and header rows.
+fn data_start_of(info: &Value) -> Option<i64> {
+    let table = info["tables"].get(usize::try_from(info["defaultTable"].as_u64()?).ok()?)?;
+    let range = table["range"].as_str()?;
+    let letters = range.bytes().take_while(u8::is_ascii_uppercase).count();
+    if letters == 0 {
+        return None;
+    }
+    let digits: String = range[letters..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    let first: i64 = digits.parse().ok()?;
+    Some(first - 1 + table["headerRows"].as_i64()?)
+}
+
+/// The rows of a workbook's table, estimated from the used range of its sheet, which ends on the
+/// sheet's last row; sheets read as one add up (D-48).
+fn workbook_rows(x: &Value, sheets: &[Value]) -> Option<u64> {
+    let chosen = x["sheet"].as_str();
+    let names: Vec<Option<&str>> = match x["sheets"].as_array() {
+        Some(list) => list.iter().map(Value::as_str).collect(),
+        None => vec![chosen],
+    };
+    let given = x["dataStartRow"].as_i64().unwrap_or(0);
+    let mut total: i64 = 0;
+    for name in names {
+        let info = sheets.iter().find(|i| i["name"].as_str() == name)?;
+        let dimension = info["dimension"].as_str().unwrap_or("");
+        let digits: String = dimension
+            .chars()
+            .rev()
+            .take_while(char::is_ascii_digit)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        let last: i64 = digits.parse().ok()?;
+        let start = if name == chosen {
+            given
+        } else {
+            data_start_of(info).unwrap_or(given)
+        };
+        total += (last - start).max(0);
+    }
+    Some(total as u64)
+}
+
 fn estimate_rows(src: &Source, s: &Sniffed) -> Option<u64> {
     let n = s.rows.len();
     if src.size <= PREVIEW_MAX_BYTES as u64 && n < SAMPLE_MAX_ROWS {
@@ -2490,26 +2554,7 @@ fn estimate_rows(src: &Source, s: &Sniffed) -> Option<u64> {
         return None;
     }
     if s.format == "xlsx" {
-        // The used range of the chosen sheet ends on its last row.
-        let sheet = s.options["xlsx"]["sheet"].as_str();
-        let dimension = s
-            .sheets
-            .iter()
-            .flatten()
-            .find(|i| i["name"].as_str() == sheet)
-            .and_then(|i| i["dimension"].as_str())
-            .unwrap_or("");
-        let digits: String = dimension
-            .chars()
-            .rev()
-            .take_while(char::is_ascii_digit)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
-        let last: u64 = digits.parse().ok()?;
-        let start = s.options["xlsx"]["dataStartRow"].as_i64().unwrap_or(0);
-        return Some((last as i64 - start).max(0) as u64);
+        return workbook_rows(&s.options["xlsx"], s.sheets.as_deref().unwrap_or(&[]));
     }
     if n == 0 {
         return None;

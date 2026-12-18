@@ -233,7 +233,16 @@ function DatasetProps(p: { engine: EngineClient; project: ProjectSummary; datase
         <dt>{t('Source')}</dt>
         <dd>
           {d.source.fileName}
-          {d.source.sheet === undefined ? '' : ` › ${d.source.sheet}`} ({d.source.format.toUpperCase()})
+          {d.source.stack !== undefined
+            ? ` › ${t('{count} sheets read as one, {first} to {last}', {
+                count: d.source.stack.sheets.length,
+                first: d.source.stack.sheets[0] ?? '',
+                last: d.source.stack.sheets[d.source.stack.sheets.length - 1] ?? '',
+              })}`
+            : d.source.sheet === undefined
+              ? ''
+              : ` › ${d.source.sheet}`}{' '}
+          ({d.source.format.toUpperCase()})
         </dd>
         <dt>{t('Site and asset')}</dt>
         <dd dir={d.place === null ? undefined : 'auto'}>

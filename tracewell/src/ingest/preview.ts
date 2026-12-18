@@ -21,7 +21,9 @@ import {
   type JsonValue,
   type LogicalType,
   type RawRow,
+  type SheetInfo,
   type SniffResult,
+  type XlsxOptions,
   tx,
 } from '@tw/model';
 import { FORMAT_SNIFF_BYTES, detectFormat, importerFor } from './format';
@@ -119,16 +121,34 @@ function crsFor(sniff: SniffResult, plans: ImportSpec['columns']): Detection<Crs
   return detectLatLonCrs(plans);
 }
 
+/** The 0-based row a sheet's default table's data starts on, from its range and header rows. */
+function dataStartOf(info: SheetInfo): number | null {
+  const table = info.tables[info.defaultTable];
+  const first = /^[A-Z]+(\d+)/.exec(table?.range ?? '')?.[1];
+  return table === undefined || first === undefined ? null : Number(first) - 1 + table.headerRows;
+}
+
+/**
+ * The rows of a workbook's table, estimated from the used range of its sheet, which ends on the
+ * sheet's last row; sheets read as one add up (D-48).
+ */
+function workbookRows(x: XlsxOptions, sheets: readonly SheetInfo[]): number | null {
+  let total = 0;
+  for (const name of x.sheets ?? [x.sheet]) {
+    const info = sheets.find((s) => s.name === name);
+    const last = /(\d+)$/.exec(info?.dimension ?? '')?.[1];
+    if (info === undefined || last === undefined) return null;
+    const start = name === x.sheet ? x.dataStartRow : (dataStartOf(info) ?? x.dataStartRow);
+    total += Math.max(0, Number(last) - start);
+  }
+  return total;
+}
+
 function estimateRows(src: ByteSource, sniff: SniffResult): number | null {
   const n = sniff.sampleRows.length;
   if (src.size <= PREVIEW_MAX_BYTES && n < SAMPLE_ROWS) return n;
   if (sniff.format === 'xlsx') {
-    const sheet = sniff.sheets?.find((s) => sniff.options.format === 'xlsx' && s.name === sniff.options.xlsx.sheet);
-    const last = /(\d+)$/.exec(sheet?.dimension ?? '')?.[1];
-    if (last !== undefined && sniff.options.format === 'xlsx') {
-      return Math.max(0, Number(last) - sniff.options.xlsx.dataStartRow);
-    }
-    return null;
+    return sniff.options.format === 'xlsx' ? workbookRows(sniff.options.xlsx, sniff.sheets ?? []) : null;
   }
   if (
     sniff.format === 'parquet' ||

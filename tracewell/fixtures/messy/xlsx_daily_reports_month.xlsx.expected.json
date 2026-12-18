@@ -1,0 +1,44 @@
+{
+  "file": "xlsx_daily_reports_month.xlsx",
+  "format": "xlsx",
+  "detections": {
+    "sheet": "01",
+    "skipLines": 3,
+    "headerRows": 2,
+    "date1904": false,
+    "sheets": ["01", "02", "03", "04", "05"],
+    "reportDate": "C2",
+    "totals": "leave-out"
+  },
+  "confidence": {
+    "sheet": "medium",
+    "skipLines": "high",
+    "headerRows": "high",
+    "date1904": "high",
+    "sheets": "medium",
+    "reportDate": "high",
+    "totals": "high"
+  },
+  "rowCount": 31,
+  "columns": [
+    {"name": "Well", "type": "string", "unit": null, "role": "id", "assumed": ["role"]},
+    {"name": "Status", "type": "string", "unit": null, "role": "text"},
+    {"name": "Hours on", "type": "number", "unit": "h", "role": "measure"},
+    {"name": "Oil", "type": "integer", "unit": "bbl", "role": "measure"},
+    {"name": "Gas", "type": "integer", "unit": "Mscf", "role": "measure"},
+    {"name": "Water", "type": "integer", "unit": "bbl", "role": "measure"},
+    {"name": "THP", "type": "number", "unit": "barg", "role": "measure"},
+    {"name": "Report date", "type": "date", "unit": null, "role": "time"}
+  ],
+  "issues": {
+    "TW-DQ-001": 1,
+    "TW-DQ-002": 2,
+    "TW-DQ-003": 2,
+    "TW-TIME-001": 2,
+    "TW-TIME-006": 6,
+    "TW-IMP-002": 1,
+    "TW-IMP-003": 1,
+    "TW-IMP-005": 1
+  },
+  "notes": ["TW-IMP-002", "TW-IMP-003"]
+}

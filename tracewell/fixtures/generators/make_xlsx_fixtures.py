@@ -238,6 +238,123 @@ def numbers_as_text() -> Workbook:
     return wb
 
 
+REPORT_DATE = "dd-mmm-yyyy"
+
+# Well, status, hours on, oil (bbl), gas (Mscf), water (bbl), tubing head pressure (barg) for each
+# report. A-02's pressure gauge fails on the 3rd; A-04's pump trips at 14:20 on the 3rd and is changed
+# on the 4th; A-03 is entered twice on the 5th.
+DAILY_REPORTS = [
+    [
+        ["A-01", "Flowing", 24.0, 1250, 2105, 312, 42.5],
+        ["A-02", "Flowing", 24.0, 862, 1448, 521, 38.1],
+        ["A-03", "Flowing", 24.0, 1538, 2781, 96, 51.2],
+        ["A-04", "Flowing", 24.0, 705, 1010, 640, 33.6],
+        ["A-05", "Flowing", 24.0, 431, 612, 884, 29.4],
+        ["A-06", "Shut in", 0.0, 0, 0, 0, 71.0],
+    ],
+    [
+        ["A-01", "Flowing", 24.0, 1244, 2098, 315, 42.3],
+        ["A-02", "Flowing", 24.0, 858, 1452, 526, 38.0],
+        ["A-03", "Flowing", 24.0, 1541, 2776, 97, 51.0],
+        ["A-04", "Flowing", 24.0, 698, 1003, 652, 33.4],
+        ["A-05", "Flowing", 24.0, 428, 609, 889, 29.3],
+        ["A-06", "Shut in", 0.0, 0, 0, 0, 71.1],
+    ],
+    [
+        ["A-01", "Flowing", 24.0, 1239, 2091, 317, 42.2],
+        ["A-02", "Flowing", 24.0, 855, 1446, 530, None],
+        ["A-03", "Flowing", 24.0, 1536, 2770, 98, 50.9],
+        ["A-04", "Flowing", 14.3, 418, 598, 391, 33.9],
+        ["A-05", "Flowing", 24.0, 426, 607, 893, 29.3],
+        ["A-06", "Shut in", 0.0, 0, 0, 0, 71.1],
+    ],
+    [
+        ["A-01", "Flowing", 24.0, 1236, 2087, 318, 42.1],
+        ["A-02", "Flowing", 24.0, 851, 1441, 533, 37.8],
+        ["A-03", "Flowing", 24.0, 1533, 2766, 99, 50.8],
+        ["A-04", "Shut in", 0.0, 0, 0, 0, 64.0],
+        ["A-05", "Flowing", 24.0, 424, 604, 897, 29.2],
+        ["A-06", "Shut in", 0.0, 0, 0, 0, 71.2],
+    ],
+    [
+        ["A-01", "Flowing", 24.0, 1231, 2080, 320, 42.0],
+        ["A-02", "Flowing", 24.0, 848, 1437, 537, 37.7],
+        ["A-03", "Flowing", 24.0, 1530, 2761, 100, 50.7],
+        ["A-03", "Flowing", 24.0, 1530, 2761, 100, 50.7],
+        ["A-04", "Flowing", 18.5, 540, 776, 515, 34.8],
+        ["A-05", "Flowing", 24.0, 421, 601, 902, 29.1],
+        ["A-06", "Shut in", 0.0, 0, 0, 0, 71.2],
+    ],
+]
+
+REMARKS = [
+    "All wells on test separator rotation as planned.",
+    "A-02 production test completed.",
+    "A-04 ESP tripped at 14:20; A-02 THP gauge failed.",
+    "A-04 ESP change-out; A-02 gauge replaced.",
+    "A-04 back online at 05:30.",
+]
+
+
+def daily_report_sheet(ws, report_date, wells, remark, prepared_by=None) -> None:
+    """One day's report: a title, the report date in C2, the wells under a header and units row, a
+    Total row of SUM formulas, then remarks. A 'Prepared by' line moves the table down one row."""
+    ws["A1"] = "Alpha Field — Daily Production Report"
+    ws.merge_cells("A1:G1")
+    ws["A2"] = "Report date"
+    # A date, or for a template a formula giving one.
+    ws["C2"] = report_date
+    ws["C2"].number_format = REPORT_DATE
+    top = 4
+    if prepared_by is not None:
+        ws["A3"] = f"Prepared by: {prepared_by}"
+        top = 5
+    write_row(ws, top, ["Well", "Status", "Hours on", "Oil", "Gas", "Water", "THP"])
+    write_row(ws, top + 1, [None, None, "h", "bbl", "Mscf", "bbl", "barg"])
+    first = top + 2
+    for i, values in enumerate(wells):
+        write_row(ws, first + i, values)
+    last = first + max(len(wells), 1) - 1
+    total = last + 1
+    ws.cell(row=total, column=1, value="Total")
+    for col in "DEF":
+        ws[f"{col}{total}"] = f"=SUM({col}{first}:{col}{last})"
+    ws.cell(row=total + 2, column=1, value="Remarks")
+    if remark is not None:
+        ws.cell(row=total + 3, column=1, value=remark)
+
+
+def daily_reports_month() -> Workbook:
+    """A month's daily production reports, one sheet per day: five reports, two empty templates for
+    the days to come, a summary with other columns and a hidden sheet of lists."""
+    wb = new_workbook()
+    first = wb.active
+    start = dt.date(2026, 12, 1)
+    for i, wells in enumerate(DAILY_REPORTS):
+        ws = first if i == 0 else wb.create_sheet()
+        ws.title = f"{i + 1:02d}"
+        daily_report_sheet(ws, day(start, i), wells, REMARKS[i], "Night shift" if i == 3 else None)
+    for i in range(len(DAILY_REPORTS), len(DAILY_REPORTS) + 2):
+        ws = wb.create_sheet(f"{i + 1:02d}")
+        # Templates date themselves from the sheet before; they hold no wells yet.
+        daily_report_sheet(ws, f"='{i:02d}'!C2+1", [], None)
+    summary = wb.create_sheet("Summary")
+    summary["A1"] = "Alpha Field — December 2026 to date"
+    write_row(summary, 3, ["Well", "Days on", "Oil", "Gas", "Water"])
+    write_row(summary, 4, [None, "d", "bbl", "Mscf", "bbl"])
+    wells = sorted({row[0] for report in DAILY_REPORTS for row in report})
+    for i, well in enumerate(wells):
+        rows = [[row for row in report if row[0] == well][0] for report in DAILY_REPORTS]
+        days = round(sum(row[2] for row in rows) / 24, 2)
+        write_row(summary, 5 + i, [well, days] + [sum(row[k] for row in rows) for k in (3, 4, 5)])
+    lists = wb.create_sheet("Lists")
+    write_row(lists, 1, ["Status"])
+    for i, status in enumerate(["Flowing", "Shut in", "Testing"]):
+        write_row(lists, 2 + i, [status])
+    lists.sheet_state = "hidden"
+    return wb
+
+
 # Builder and whether LibreOffice saves the file again.
 WORKBOOKS = {
     "xlsx_merged_two_row_header_units.xlsx": (merged_two_row_header_units, True),
@@ -246,6 +363,7 @@ WORKBOOKS = {
     "xlsx_date1904.xlsx": (date1904, False),
     "xlsx_hidden_sheets_formulas.xlsx": (hidden_sheets_formulas, True),
     "xlsx_numbers_as_text.xlsx": (numbers_as_text, True),
+    "xlsx_daily_reports_month.xlsx": (daily_reports_month, True),
 }
 
 # Legacy .xls copies and the finished XLSX workbook each is saved from.

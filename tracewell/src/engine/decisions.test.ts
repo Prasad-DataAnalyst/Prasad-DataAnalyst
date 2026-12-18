@@ -1,7 +1,7 @@
 /** Decisions are validated before anything is written, then logged and applied. */
 import { describe, expect, it } from 'vitest';
 import { fixtureBytes } from '@tw/fixtures';
-import type { AuditEntry, Decision } from '@tw/model';
+import type { AuditEntry, DatasetSummary, Decision, FormatOptions, SaveResult, XlsxOptions } from '@tw/model';
 import type { LocalEngine } from './engine';
 import {
   awaitJob,
@@ -208,5 +208,117 @@ describe('import settings', () => {
     expect(overrides).toEqual([
       expect.objectContaining({ old: ';', new: ',', reason: 'Testing the comma', payload: { property: 'delimiter' } }),
     ]);
+  });
+});
+
+describe('daily reports (D-48)', () => {
+  const file = () => ({
+    kind: 'bytes' as const,
+    bytes: fixtureBytes('xlsx_daily_reports_month.xlsx'),
+    name: 'month.xlsx',
+  });
+  const xlsxOf = (o: FormatOptions): XlsxOptions => {
+    if (o.format !== 'xlsx') throw new Error('expected a workbook');
+    return o.xlsx;
+  };
+
+  it('records the sheets and totals rows the user chose as overrides of the detected import', async () => {
+    const engine = await withProject();
+    const preview = await engine.sniff(file());
+    const detected = xlsxOf(preview.sniff.options);
+    expect(detected).toMatchObject({ sheet: '01', sheets: ['01', '02', '03', '04', '05'], totals: 'leave-out' });
+    expect(preview.sniff.alikeSheets).toEqual(['01', '02', '03', '04', '05']);
+    const { sheets: _s, totals: _t, ...alone } = detected;
+    const chosen: FormatOptions = { format: 'xlsx', xlsx: alone };
+    const ds = await awaitJob<DatasetSummary>(
+      engine,
+      await engine.importFile(file(), { options: chosen, overrideReason: 'Only the first report' }),
+    );
+    expect(ds.rowCount).toBe(7);
+    const overrides = (await engine.listAudit({ action: ['detection.override'] })).items;
+    expect(overrides.map((e) => [e.payload, e.old, e.new])).toEqual([
+      [{ property: 'sheets' }, ['01', '02', '03', '04', '05'], null],
+      [{ property: 'totals' }, 'leave-out', 'keep'],
+    ]);
+    const schema = await engine.getSchema(ds.id);
+    expect(schema.source).toMatchObject({ sheet: '01' });
+    expect(schema.source.stack).toBeUndefined();
+    expect(schema.columns.map((c) => c.name)).not.toContain('Report date');
+
+    // An override reads the sheets as one again, and a save replays every choice.
+    await engine.decide({
+      kind: 'override_detection',
+      datasetId: ds.id,
+      property: 'sheets',
+      value: ['01', '05'],
+      reason: 'The whole month',
+    });
+    let after = await engine.getSchema(ds.id);
+    expect(after.source.stack).toEqual({ sheets: ['01', '02', '03', '04', '05'], column: 7, cell: 'C2' });
+    expect(after.rowCount).toBe(36);
+    await engine.decide({
+      kind: 'override_detection',
+      datasetId: ds.id,
+      property: 'totals',
+      value: 'leave-out',
+      reason: 'Totals are sums',
+    });
+    after = await engine.getSchema(ds.id);
+    expect(after.rowCount).toBe(31);
+    await expect(
+      engine.decide({
+        kind: 'override_detection',
+        datasetId: ds.id,
+        property: 'totals',
+        value: 'drop',
+        reason: 'Bad value',
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    await expect(
+      engine.decide({
+        kind: 'override_detection',
+        datasetId: ds.id,
+        property: 'sheets',
+        value: ['01'],
+        reason: 'Bad value',
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+
+    // Another sheet is laid out again, and still read with the sheets that share its table.
+    await engine.decide({
+      kind: 'override_detection',
+      datasetId: ds.id,
+      property: 'sheet',
+      value: '03',
+      reason: 'Start mid-month',
+    });
+    after = await engine.getSchema(ds.id);
+    expect(after.source).toMatchObject({ sheet: '03', stack: { sheets: ['01', '02', '03', '04', '05'] } });
+    expect(after.rowCount).toBe(31);
+    await engine.decide({
+      kind: 'override_detection',
+      datasetId: ds.id,
+      property: 'sheet',
+      value: 'Summary',
+      reason: 'The summary',
+    });
+    // The sheet keeps the table number chosen before, as the import preview's own choice of table follows it.
+    expect((await engine.getSchema(ds.id)).columns).toEqual([]);
+    await engine.decide({
+      kind: 'override_detection',
+      datasetId: ds.id,
+      property: 'tableIndex',
+      value: 0,
+      reason: 'Its only table',
+    });
+    after = await engine.getSchema(ds.id);
+    expect(after.source).toMatchObject({ sheet: 'Summary' });
+    expect(after.source.stack).toBeUndefined();
+    expect(after.columns.map((c) => c.name)).toEqual(['Well', 'Days on', 'Oil', 'Gas', 'Water']);
+
+    const saved = await awaitJob<SaveResult>(engine, await engine.saveProject());
+    const { engine: again, report } = await open(saved.bytes as Uint8Array);
+    expect(report.checks.filter((c) => !c.ok)).toEqual([]);
+    expect(await again.getSchema(ds.id)).toEqual(after);
   });
 });

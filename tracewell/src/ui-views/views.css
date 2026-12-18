@@ -565,6 +565,11 @@
 .tw-settings .tw-field {
   min-width: 150px;
 }
+.tw-settings .tw-settings-check {
+  align-items: center;
+  align-self: flex-end;
+  min-height: 28px;
+}
 .tw-columns-table input,
 .tw-columns-table select {
   width: 100%;

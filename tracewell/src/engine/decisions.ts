@@ -368,6 +368,19 @@ export function checkOverrideValue(property: OverridableProperty, value: JsonVal
       )
         throw bad('coordinate reference system');
       return;
+    case 'sheets':
+      if (
+        value !== null &&
+        (!Array.isArray(value) ||
+          value.length < 2 ||
+          !value.every((v) => typeof v === 'string' && v !== '') ||
+          new Set(value).size !== value.length)
+      )
+        throw bad('list of at least two different sheets');
+      return;
+    case 'totals':
+      if (value !== 'leave-out' && value !== 'keep') throw bad('choice for totals rows');
+      return;
     default:
       return;
   }
@@ -463,7 +476,10 @@ function current(ds: DatasetState, property: OverridableProperty): JsonValue {
   const o = ds.spec.options;
   if (o.format === 'csv' || o.format === 'tsv')
     return (o.csv as unknown as Record<string, JsonValue>)[property] ?? null;
-  if (o.format === 'xlsx') return (o.xlsx as unknown as Record<string, JsonValue>)[property] ?? null;
+  if (o.format === 'xlsx') {
+    if (property === 'totals') return o.xlsx.totals ?? 'keep';
+    return (o.xlsx as unknown as Record<string, JsonValue>)[property] ?? null;
+  }
   return null;
 }
 

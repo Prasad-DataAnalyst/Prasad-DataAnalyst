@@ -4,7 +4,7 @@
  * "rate"' for JSON ('line 13, key "rate"' for JSON Lines), 'row 12, column "rate"' for Parquet and
  * 'cell at row 4, column 7, band 1' for a GeoTIFF (the row and column come from the locator).
  */
-import { tx, verbatim, type ColumnSchema, type Msg, type TableSchema } from '@tw/model';
+import { SHEET_ROW_STRIDE, tx, verbatim, type ColumnSchema, type Msg, type TableSchema } from '@tw/model';
 
 /** 0 -> 'A', 25 -> 'Z', 26 -> 'AA', 51 -> 'AZ' (bijective base 26, as spreadsheets number columns). */
 export function columnLetters(index: number): string {
@@ -25,7 +25,8 @@ function sheetRef(name: string): string {
 
 /**
  * The locator of a row, or of one cell when `column` is given. For workbooks the column's
- * `sourceIndex` is read as its 0-based sheet column, and `srcLoc` is the 1-based sheet row.
+ * `sourceIndex` counts from the table's first column (`source.firstCol`), and `srcLoc` is the
+ * 1-based sheet row, after the sheet's position times SHEET_ROW_STRIDE for sheets read as one.
  */
 export function locator(schema: TableSchema, srcLoc: number, column?: ColumnSchema): string {
   return locatorText(schema, srcLoc, column).text;
@@ -42,10 +43,17 @@ export function locatorText(schema: TableSchema, srcLoc: number, column?: Column
     case 'tsv':
       return column === undefined ? tx`line ${srcLoc}` : tx`line ${srcLoc}, field ${column.sourceIndex + 1}`;
     case 'xlsx': {
-      const sheet = sheetRef(schema.source.sheet ?? 'Sheet1');
-      return column === undefined
-        ? tx`${sheet} row ${srcLoc}`
-        : verbatim(`${sheet}!${columnLetters(column.sourceIndex)}${srcLoc}`);
+      // Sheets read as one locate a row by the sheet's position among them (D-48).
+      const stack = schema.source.stack;
+      const k = stack === undefined ? 0 : Math.floor(srcLoc / SHEET_ROW_STRIDE);
+      const row = stack === undefined ? srcLoc : srcLoc % SHEET_ROW_STRIDE;
+      const sheet = sheetRef(stack?.sheets[k] ?? schema.source.sheet ?? 'Sheet1');
+      if (column === undefined) return tx`${sheet} row ${row}`;
+      if (stack !== undefined && column.sourceIndex === stack.column) {
+        // The added column: the cell the sheet's date came from, or the sheet its name names.
+        return verbatim(stack.cell === undefined ? sheet : `${sheet}!${stack.cell}`);
+      }
+      return verbatim(`${sheet}!${columnLetters((schema.source.firstCol ?? 0) + column.sourceIndex)}${row}`);
     }
     case 'geojson':
     case 'flatgeobuf':

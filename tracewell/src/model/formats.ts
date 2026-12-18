@@ -31,6 +31,13 @@ export interface XlsxOptions {
   dataStartRow: number;
   firstCol: number;
   lastCol: number;
+  /**
+   * Sheets read as one dataset (SAD decision D-48): `sheet` and the visible sheets whose table has
+   * the same columns, in workbook order. Absent when one sheet is read.
+   */
+  sheets?: string[];
+  /** 'leave-out': a table's last row is not read when it totals the rows above it (D-48). */
+  totals?: 'leave-out';
 }
 
 export interface GeoJsonOptions {
@@ -102,7 +109,8 @@ export interface RawRow {
    * (0-based) | KML placemark or Shapefile record index (0-based) | GeoPackage feature ID (the
    * table's rowid) | JSON record index (0-based) or, for JSON Lines,
    * line (1-based) | Parquet row index (0-based) | GeoTIFF cell, its row times 65,536 plus its
-   * column (both 0-based).
+   * column (both 0-based) | for sheets read as one dataset, the sheet's position among them times
+   * SHEET_ROW_STRIDE plus its sheet row (D-48).
    */
   srcLoc: number;
   fields: RawField[];
@@ -129,6 +137,11 @@ export interface SheetInfo {
   /** The sheet's used range, e.g. 'A1:F120'. */
   dimension: string;
   tables: { range: string; headerRows: number }[];
+  /**
+   * The table read unless another is chosen: the first of at least two columns and two data rows,
+   * else the first (D-48).
+   */
+  defaultTable: number;
 }
 
 export interface SniffResult {
@@ -139,6 +152,11 @@ export interface SniffResult {
   /** At most 1,000 rows. */
   sampleRows: RawRow[];
   sheets?: SheetInfo[];
+  /**
+   * Workbooks: the visible sheets whose table has the chosen table's columns, the chosen sheet
+   * among them, in workbook order; present when there are at least two, read as one or not (D-48).
+   */
+  alikeSheets?: string[];
   notes: ImportNote[];
 }
 

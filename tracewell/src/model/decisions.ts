@@ -28,7 +28,11 @@ export type OverridableProperty =
   | 'headerRows'
   | 'skipLines'
   | 'sheet'
-  | 'tableIndex';
+  | 'tableIndex'
+  /** The sheets read as one (D-48): their names, or null to read the chosen sheet alone. */
+  | 'sheets'
+  /** A table's totals row (D-48): 'leave-out' or 'keep'. */
+  | 'totals';
 
 /** Every decision except a comment needs a reason of at least MIN_REASON_LENGTH non-space characters. */
 export type Decision =

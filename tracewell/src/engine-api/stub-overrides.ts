@@ -64,7 +64,7 @@ const DATASET_DETECTED: Partial<Record<OverridableProperty, JsonValue>> = {
   skipLines: 0,
 };
 
-const NOT_FOR_CSV: ReadonlySet<OverridableProperty> = new Set(['crs', 'sheet', 'tableIndex']);
+const NOT_FOR_CSV: ReadonlySet<OverridableProperty> = new Set(['crs', 'sheet', 'tableIndex', 'sheets', 'totals']);
 const COLUMN_ONLY: ReadonlySet<OverridableProperty> = new Set([
   'name',
   'type',

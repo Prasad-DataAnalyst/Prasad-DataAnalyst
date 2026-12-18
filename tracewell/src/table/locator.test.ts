@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { TableSchema } from '@tw/model';
+import { SHEET_ROW_STRIDE, type TableSchema } from '@tw/model';
 import { locator, locatorText } from './index';
 import { columnLetters } from './locator';
 import { columnSchema, tableSchema } from './__fixtures__/tables';
@@ -27,6 +27,34 @@ describe('locator', () => {
     expect(locator(xlsx, 17)).toBe('Sheet1 row 17');
     expect(columnLetters(701)).toBe('ZZ');
     expect(columnLetters(702)).toBe('AAA');
+  });
+
+  it('counts cell columns from the first column of the table, and finds the sheet of a stacked row (D-48)', () => {
+    const shifted = schema([], 'xlsx', {
+      source: { fileId: 'f', fileName: 'a.xlsx', format: 'xlsx', sheet: 'Sheet1', firstCol: 2 },
+    });
+    expect(locator(shifted, 9, columnSchema('c', 'string', { sourceIndex: 0 }))).toBe('Sheet1!C9');
+    expect(locator(shifted, 9, columnSchema('c', 'string', { sourceIndex: 3 }))).toBe('Sheet1!F9');
+
+    const stack = (cell?: string) =>
+      schema([], 'xlsx', {
+        source: {
+          fileId: 'f',
+          fileName: 'a.xlsx',
+          format: 'xlsx',
+          sheet: '01',
+          firstCol: 1,
+          stack: { sheets: ['01', '02', 'Day 3'], column: 4, ...(cell === undefined ? {} : { cell }) },
+        },
+      });
+    const days = stack('C2');
+    const row = 2 * SHEET_ROW_STRIDE + 7;
+    expect(locator(days, 7)).toBe("'01' row 7");
+    expect(locator(days, SHEET_ROW_STRIDE + 12)).toBe("'02' row 12");
+    expect(locator(days, row, columnSchema('c', 'number', { sourceIndex: 2 }))).toBe("'Day 3'!D7");
+    expect(locator(days, row, columnSchema('d', 'date', { sourceIndex: 4 }))).toBe("'Day 3'!C2");
+    expect(locator(stack(), row, columnSchema('s', 'string', { sourceIndex: 4 }))).toBe("'Day 3'");
+    expect(locatorText(days, row)).toMatchObject({ template: '{0} row {1}', values: ["'Day 3'", '7'] });
   });
 
   it('quotes sheet names that are not plain words', () => {

@@ -134,6 +134,26 @@ pub fn check_override_value(property: &str, value: &Value) -> Result<()> {
                 bad("coordinate reference system")
             }
         }
+        "sheets" => {
+            let names = value.as_array().map(|a| {
+                a.iter()
+                    .map(|v| v.as_str().filter(|s| !s.is_empty()))
+                    .collect::<Option<Vec<&str>>>()
+            });
+            match names {
+                None if value.is_null() => Ok(()),
+                Some(Some(n))
+                    if n.len() >= 2 && n.iter().enumerate().all(|(i, s)| !n[..i].contains(s)) =>
+                {
+                    Ok(())
+                }
+                _ => bad("list of at least two different sheets"),
+            }
+        }
+        "totals" => match text {
+            Some("leave-out" | "keep") => Ok(()),
+            _ => bad("choice for totals rows"),
+        },
         _ => Ok(()),
     }
 }
@@ -153,11 +173,41 @@ pub fn with_option(options: &Value, property: &str, value: &Value) -> Result<Val
         )
     };
     if format == "xlsx" {
-        if property != "sheet" && property != "tableIndex" {
-            return Err(unsupported());
-        }
         let mut next = options.clone();
-        next["xlsx"][property] = value.clone();
+        let x = &mut next["xlsx"];
+        match property {
+            "sheet" | "tableIndex" => {
+                x[property] = value.clone();
+                // A data start row of 0 asks for the table as layout detection finds it, whatever
+                // the default preview chose (D-48). Sheets read as one stay so: the sheets with the
+                // new table's columns are found again, the new sheet among them.
+                x["dataStartRow"] = json!(0);
+            }
+            "sheets" | "totals" => {
+                // The sheets with the table's columns are found again as the file is read (D-48).
+                let set = if property == "sheets" {
+                    !value.is_null()
+                } else {
+                    value.as_str() == Some("leave-out")
+                };
+                match x.as_object_mut() {
+                    Some(o) if !set => {
+                        o.shift_remove(property);
+                    }
+                    _ => x[property] = value.clone(),
+                }
+            }
+            _ => return Err(unsupported()),
+        }
+        if let Some(list) = x.get("sheets").and_then(Value::as_array) {
+            let mut sheets: Vec<Value> = Vec::with_capacity(list.len() + 1);
+            for v in std::iter::once(&x["sheet"]).chain(list) {
+                if !sheets.contains(v) {
+                    sheets.push(v.clone());
+                }
+            }
+            x["sheets"] = Value::Array(sheets);
+        }
         return Ok(next);
     }
     if format != "csv" && format != "tsv" {
@@ -178,10 +228,12 @@ pub fn with_option(options: &Value, property: &str, value: &Value) -> Result<Val
 pub fn current_option(options: &Value, property: &str) -> Value {
     match options["format"].as_str() {
         Some("csv" | "tsv") => options["csv"].get(property).cloned().unwrap_or(Value::Null),
-        Some("xlsx") => options["xlsx"]
-            .get(property)
-            .cloned()
-            .unwrap_or(Value::Null),
+        Some("xlsx") => match options["xlsx"].get(property) {
+            Some(v) => v.clone(),
+            // Totals rows are kept unless the options leave them out (D-48).
+            None if property == "totals" => json!("keep"),
+            None => Value::Null,
+        },
         _ => Value::Null,
     }
 }

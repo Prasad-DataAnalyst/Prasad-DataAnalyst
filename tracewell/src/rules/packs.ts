@@ -9,7 +9,8 @@ import { EngineError, schemas, type RuleDef, type RulePack, type RulePackRef, tx
 import generic010Text from './packs/generic-dq-0.1.0.json?raw';
 import generic020Text from './packs/generic-dq-0.2.0.json?raw';
 import ogmpText from './packs/ogmp-0.1.0.json?raw';
-import systemText from './packs/system-0.1.0.json?raw';
+import system010Text from './packs/system-0.1.0.json?raw';
+import system020Text from './packs/system-0.2.0.json?raw';
 
 export function parseRulePack(json: unknown): RulePack {
   const checked = schemas.rulePack.safeParse(json);
@@ -58,7 +59,8 @@ export const CHECK_PACK_IDS: readonly string[] = Object.freeze(['tracewell.gener
 export const BUILTIN_RELEASES: readonly BuiltinRelease[] = Object.freeze([
   release(generic010Text),
   release(generic020Text),
-  release(systemText),
+  release(system010Text),
+  release(system020Text),
 ]);
 
 function releasesOfEach(pick: (of: BuiltinRelease[]) => BuiltinRelease | undefined): readonly BuiltinRelease[] {

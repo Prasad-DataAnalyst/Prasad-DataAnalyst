@@ -86,11 +86,34 @@ export type SourceFormat =
   | 'geopackage'
   | 'geotiff';
 
+/**
+ * Sheets read as one dataset (SAD decision D-48): the sheets in the order read, the source index of
+ * the column added to every row, and the cell each sheet's date was read from into it; without a
+ * cell, the column holds the sheets' names.
+ */
+export interface SheetStack {
+  sheets: string[];
+  column: number;
+  cell?: string;
+}
+
 export interface TableSchema {
   datasetId: DatasetId;
   name: string;
-  /** `sheet` is set for workbooks, `layout` for JSON (it decides how rows are located). */
-  source: { fileId: FileId; fileName: string; format: SourceFormat; sheet?: string; layout?: JsonLayout };
+  /**
+   * `sheet` is set for workbooks, `layout` for JSON (it decides how rows are located). A workbook's
+   * `firstCol` is the sheet column of the table's first column when that is not column A, and
+   * `stack` is set when several sheets were read as one (D-48).
+   */
+  source: {
+    fileId: FileId;
+    fileName: string;
+    format: SourceFormat;
+    sheet?: string;
+    firstCol?: number;
+    stack?: SheetStack;
+    layout?: JsonLayout;
+  };
   rowCount: number;
   columns: ColumnSchema[];
   crs: Detection<CrsRef> | null;

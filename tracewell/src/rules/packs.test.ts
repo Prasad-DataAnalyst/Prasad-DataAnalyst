@@ -25,7 +25,7 @@ const PACKS_DIR = new URL('./packs/', import.meta.url);
 describe('built-in packs', () => {
   it('parse and carry the planned ids and versions', () => {
     expect([GENERIC_DQ.id, GENERIC_DQ.version]).toEqual(['tracewell.generic-dq', '0.2.0']);
-    expect([SYSTEM_RULES.id, SYSTEM_RULES.version]).toEqual(['tracewell.system', '0.1.0']);
+    expect([SYSTEM_RULES.id, SYSTEM_RULES.version]).toEqual(['tracewell.system', '0.2.0']);
     expect(GENERIC_DQ.rules).toHaveLength(23);
     expect(SYSTEM_RULES.rules).toHaveLength(13);
   });
@@ -36,9 +36,10 @@ describe('built-in packs', () => {
       'tracewell.generic-dq 0.1.0',
       'tracewell.generic-dq 0.2.0',
       'tracewell.system 0.1.0',
+      'tracewell.system 0.2.0',
     ]);
     expect(refs(FIRST_RELEASES)).toEqual(['tracewell.generic-dq 0.1.0', 'tracewell.system 0.1.0']);
-    expect(refs(LATEST_RELEASES)).toEqual(['tracewell.generic-dq 0.2.0', 'tracewell.system 0.1.0']);
+    expect(refs(LATEST_RELEASES)).toEqual(['tracewell.generic-dq 0.2.0', 'tracewell.system 0.2.0']);
     expect(LATEST_RELEASES.map((r) => r.pack)).toEqual([GENERIC_DQ, SYSTEM_RULES]);
     // A later release keeps every rule of the one before unchanged, and adds the clock-change rule.
     const [first, latest] = BUILTIN_RELEASES.slice(0, 2).map((r) => r.pack.rules);
@@ -46,13 +47,24 @@ describe('built-in packs', () => {
     expect(latest?.[added - 1]?.id).toBe('TW-TIME-007');
     expect(latest?.filter((_, i) => i !== added)).toEqual(first);
     expect(latest?.[added]?.check).toEqual({ kind: 'clock_change' });
+    // The system pack's second release changes only TW-IMP-002's words: the table a sheet's import
+    // takes need not be its first (D-48).
+    const [system1, system2] = BUILTIN_RELEASES.slice(2).map((r) => r.pack.rules);
+    const changed = (system2 ?? []).flatMap((r, i) =>
+      JSON.stringify(r) === JSON.stringify(system1?.[i]) ? [] : [r.id],
+    );
+    expect(changed).toEqual(['TW-IMP-002']);
+    expect(findRule([SYSTEM_RULES], 'TW-IMP-002')?.rule).toMatchObject({
+      version: '0.2.0',
+      message: 'The sheet holds more than one table; one of them was imported ({detail}).',
+    });
   });
 
   it('carry each release file of the packs folder, by its exact text, and find a release by its whole reference', () => {
     const files = readdirSync(PACKS_DIR)
       .filter((f) => f.endsWith('.json') && !f.startsWith('ogmp-'))
       .sort();
-    expect(files).toEqual(['generic-dq-0.1.0.json', 'generic-dq-0.2.0.json', 'system-0.1.0.json']);
+    expect(files).toEqual(['generic-dq-0.1.0.json', 'generic-dq-0.2.0.json', 'system-0.1.0.json', 'system-0.2.0.json']);
     files.forEach((f, i) => {
       const text = readFileSync(new URL(f, PACKS_DIR), 'utf8');
       const r = BUILTIN_RELEASES[i];

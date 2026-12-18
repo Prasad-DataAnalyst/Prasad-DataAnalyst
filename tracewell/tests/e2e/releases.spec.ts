@@ -38,7 +38,7 @@ test('a new project runs the latest releases, whose clock-change check flags a l
 }) => {
   await app.open();
   await app.importFixture('csv_scada_local_clock.csv');
-  await expect(page.getByTestId('tw-status-rules')).toHaveText('Rules generic-dq 0.2.0, system 0.1.0');
+  await expect(page.getByTestId('tw-status-rules')).toHaveText('Rules generic-dq 0.2.0, system 0.2.0');
   await expect(await updateCommand(page)).toBeDisabled();
   await page.keyboard.press('Escape');
 
@@ -74,7 +74,7 @@ test('a project saved before D-47 runs the first releases until an Analyst moves
   await expect(rules).toHaveText('Rules generic-dq 0.1.0, system 0.1.0 (newer releases available)');
   await expect(rules).toHaveAttribute(
     'title',
-    'Newer releases this version carries: generic-dq 0.2.0. Data › Update built-in rule-packs… moves the project to them.',
+    'Newer releases this version carries: generic-dq 0.2.0, system 0.2.0. Data › Update built-in rule-packs… moves the project to them.',
   );
   await app.runChecks();
   await page.getByRole('tab', { name: 'Issues' }).click();
@@ -84,7 +84,7 @@ test('a project saved before D-47 runs the first releases until an Analyst moves
 
   await (await updateCommand(page)).click();
   await app.giveReason('Adopt the clock-change check');
-  await expect(rules).toHaveText('Rules generic-dq 0.2.0, system 0.1.0');
+  await expect(rules).toHaveText('Rules generic-dq 0.2.0, system 0.2.0');
   await expect(page.getByText('Built-in rule-packs updated').first()).toBeVisible();
   await expect(await updateCommand(page)).toBeDisabled();
   await page.keyboard.press('Escape');
