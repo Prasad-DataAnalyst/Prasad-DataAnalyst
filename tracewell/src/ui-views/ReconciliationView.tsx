@@ -391,12 +391,15 @@ function Sites(p: {
                       : formatCount(s.measurements)}
                   </td>
                   <td className="tw-num">
-                    {s.operatingHours === null
-                      ? ''
-                      : t('{hours} h ({share}%)', {
-                          hours: hoursFigure(s.operatingHours),
-                          share: figure(s.operatingFraction * 100),
-                        })}
+                    {s.operatingHours !== null &&
+                      t('{hours} h ({share}%)', {
+                        hours: hoursFigure(s.operatingHours),
+                        share: figure(s.operatingFraction * 100),
+                      })}
+                    {/* What its run signals do not say (decision D-50), which does not count as operating. */}
+                    {s.unknownHours !== null && s.unknownHours > 0 && (
+                      <div className="tw-muted">{t('{hours} h not known', { hours: hoursFigure(s.unknownHours) })}</div>
+                    )}
                   </td>
                   <td className="tw-num">{s.screening > 0 ? formatCount(s.screening) : ''}</td>
                 </tr>

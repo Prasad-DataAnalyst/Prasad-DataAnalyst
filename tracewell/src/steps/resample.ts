@@ -439,7 +439,7 @@ function isoFromMs(ms: number): string {
 }
 
 /** Milliseconds since the epoch of a date or date-time cell; null for any other value. */
-function timeMs(v: CellValue): number | null {
+export function timeMs(v: CellValue): number | null {
   if (v === null || typeof v !== 'object') return null;
   if ('date' in v) {
     const t = v.date;

@@ -40,6 +40,7 @@ export const METHOD_FUNCTIONS = [
   'lognormal_spread',
   'lognormal_draws',
   'percentile',
+  'site_run_time',
   'reconcile_site',
   'tangent_plane',
   'health_score',

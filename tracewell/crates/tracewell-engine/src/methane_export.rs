@@ -163,6 +163,41 @@ fn num(x: f64) -> String {
     decimal_text(x, 3)
 }
 
+/// Operating hours in the report: a run signal's are any part of an hour, written to the tenth
+/// (hoursText).
+fn hours_text(x: &Value) -> String {
+    x.as_f64()
+        .map_or_else(|| "no data".to_string(), |h| decimal_text(h, 1))
+}
+
+/// What a run signal's readings mean, as the outputs say it: those that mean running, and those
+/// that mean stopped (runConditionText).
+pub(crate) fn run_condition_text(c: &Value) -> (String, String) {
+    if c["test"] == "states" {
+        let states = |v: &Value| {
+            if list(v).is_empty() {
+                "no state".to_string()
+            } else {
+                list(v).iter().map(text).collect::<Vec<_>>().join("; ")
+            }
+        };
+        return (states(&c["running"]), states(&c["stopped"]));
+    }
+    let test = match c["test"].as_str() {
+        Some("above") => "above",
+        Some("at-least") => "at least",
+        Some("below") => "below",
+        _ => "at most",
+    };
+    let unit = c["unit"]
+        .as_str()
+        .map_or_else(String::new, |u| format!(" {u}"));
+    (
+        format!("{test} {}{unit}", n(&c["value"])),
+        "any other value".to_string(),
+    )
+}
+
 /// A count and its noun, in the singular for one (plural).
 fn plural(n: impl Into<f64>, one: &str, other: &str) -> String {
     let n: f64 = n.into();
@@ -241,6 +276,8 @@ pub(crate) fn skip_text(reason: &str) -> &str {
         "no-threshold" => "a non-detect by a technology with no detection threshold",
         "no-hours" => "no operating hours",
         "hours-out-of-range" => "operating hours below zero or above the period's",
+        "no-equipment" => "no equipment named",
+        "same-time" => "another reading at the same time",
         other => other,
     }
 }
@@ -567,10 +604,11 @@ fn report_doc(input: &MethaneInput, facts: &Facts) -> Doc {
                 n(&x["visits"]),
                 n(&x["measurements"]),
                 n(&x["nonDetects"]),
-                if x["operatingHours"].is_null() {
-                    "no data".to_string()
+                hours_text(&x["operatingHours"]),
+                if x["unknownHours"].is_null() {
+                    String::new()
                 } else {
-                    n(&x["operatingHours"])
+                    hours_text(&x["unknownHours"])
                 },
                 n(&x["screening"]),
             ]
@@ -717,6 +755,22 @@ fn report_doc(input: &MethaneInput, facts: &Facts) -> Doc {
             ]
         })
         .collect();
+    let run_signals: Vec<Vec<String>> = input
+        .datasets
+        .iter()
+        .filter_map(|d| Some((d, d.get("runSignal")?)))
+        .map(|(d, signal)| {
+            let (running, stopped) = run_condition_text(&signal["condition"]);
+            vec![
+                text(&d["name"]),
+                text(&signal["column"]),
+                text(&signal["time"]),
+                signal["equipment"].as_str().unwrap_or("the site").into(),
+                running,
+                stopped,
+            ]
+        })
+        .collect();
     let used: HashSet<&str> = input
         .datasets
         .iter()
@@ -837,13 +891,14 @@ fn report_doc(input: &MethaneInput, facts: &Facts) -> Doc {
             table(
                 "Rows by site",
                 vec![
-                    column("Site", 130_000),
-                    column("Sources", 55_000),
-                    column("Visits", 55_000),
-                    column("Measurements", 70_000),
+                    column("Site", 110_000),
+                    column("Sources", 45_000),
+                    column("Visits", 40_000),
+                    column("Measurements", 68_000),
                     column("Non-detects", 60_000),
-                    column("Operating hours", 74_276),
-                    column("Screening", 55_000),
+                    column("Operating hours", 62_000),
+                    column("Hours not known", 62_276),
+                    column("Screening", 52_000),
                 ],
                 rows_by_site,
                 "No row names a site in the period.",
@@ -923,6 +978,20 @@ fn report_doc(input: &MethaneInput, facts: &Facts) -> Doc {
                 Vec::new(),
             ),
             table(
+                "Run signals",
+                vec![
+                    column("Dataset", 100_000),
+                    column("Readings", 80_000),
+                    column("Times", 70_000),
+                    column("Equipment", 70_000),
+                    column("Running when", 99_276),
+                    column("Stopped when", 80_000),
+                ],
+                run_signals,
+                "No dataset's readings say when equipment ran.",
+                Vec::new(),
+            ),
+            table(
                 "Source files",
                 vec![
                     column("File", 173_276),
@@ -987,6 +1056,10 @@ fn report_doc(input: &MethaneInput, facts: &Facts) -> Doc {
                      its rate is the sum of its groups' mean rates, a source-level technology's rows grouped by the source they name. \
                      A site's measured rate is the mean of its visits' rates times the share of the period it operated, where operating data name it. \
                      A non-detect counts at half its technology's detection threshold."
+                        .into(),
+                    "Where operating data give a run signal, a site operated while any of its equipment ran. Each reading holds until the next one of its equipment, \
+                     the last for no time and a date's for its day at most. Hours that no reading covers, or whose reading is in neither column of the Run signals table, \
+                     are not known: the Rows by site table gives them, and they do not count as operating."
                         .into(),
                     format!(
                         "Every rate is drawn {iterations} times, from its stated uncertainty or, for an inventory row that states none, \
@@ -1276,11 +1349,12 @@ fn rows_readme() -> Vec<String> {
     out.push(format!("    Counted as            {}", counted.join(", ")));
     out.extend(
         [
-            "    On day                the UTC day it counted on",
+            "    On day                the UTC day it counted on; a run signal's reading, the day it was taken",
             "    For source            the inventory's source, or the source a measurement by source is grouped by",
             "    Rate read [kg/h]      the rate read, in kg/h; a non-detect's is its technology's detection",
             "                          threshold, which the reconciliation counts at half",
-            "    Hours read [h]        in place of the rate for operating data: the operating hours read",
+            "    Hours read [h]        in place of the rate for operating data: the operating hours read, or for a",
+            "                          run signal's reading the hours of the period it holds for",
             "    Uncertainty used [%]  the 95% uncertainty drawn for the rate",
             "    Why                   why it was left out, what was assumed of it, or why its dataset is not used",
             "  Rows excluded in the project are not among them: audit.jsonl records each exclusion and why.",

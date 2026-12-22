@@ -4,6 +4,7 @@
  * make. The engines check the settings and say what is wrong.
  */
 import type { AttributionSettings } from '@tw/model';
+import { typedNumber } from './typed-number';
 
 /** The dialog's fields, as text. */
 export interface AttributionFields {
@@ -23,15 +24,6 @@ export const DEFAULT_WIND_TOLERANCE = 45;
 export function attributionFields(current: AttributionSettings | null): AttributionFields {
   const s = current ?? { radius: DEFAULT_RADIUS, near: DEFAULT_NEAR, windTolerance: DEFAULT_WIND_TOLERANCE };
   return { radius: String(s.radius), near: String(s.near), windTolerance: String(s.windTolerance) };
-}
-
-/**
- * A number as typed. What is not a finite number is sent as it was typed, so that the engine says
- * what is wrong with it: a number that is not finite cannot be sent to the desktop engine at all.
- */
-function typedNumber(text: string): number {
-  const n = Number(text.trim());
-  return text.trim() !== '' && Number.isFinite(n) ? n : (text.trim() as unknown as number);
 }
 
 /** The settings the fields state, sent as they are for the engine to check. */

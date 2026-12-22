@@ -4,7 +4,8 @@
  * rows (FR-MET-08) are read by the same rules: the sources, visits, detections, operating hours
  * and rows left out behind its result. With attribution settings, a measurement that names no site
  * counts at the site it is attributed to (decision D-38), and one that is not is left out, saying
- * why. The conformance tests hold the native engine to the same results, row rules included.
+ * why. Run signals give a site the hours any of its equipment ran (decision D-50). The conformance
+ * tests hold the native engine to the same results, row rules included.
  */
 import { describe, expect, it } from 'vitest';
 import type {
@@ -354,6 +355,7 @@ describe("a site's rows", () => {
       ],
       detectionCount: 1,
       operations: [{ datasetId: ops, hours: 5380, rows: 2, rowIds: [0, 1] }],
+      signals: null,
       skipped: [
         { datasetId: inv, reason: 'no-rate', rows: 1, rowIds: [4] },
         { datasetId: inv, reason: 'rate-out-of-range', rows: 1, rowIds: [5] },
@@ -395,6 +397,7 @@ describe("a site's rows", () => {
       detections: [],
       detectionCount: 0,
       operations: [],
+      signals: null,
       skipped: [],
     });
   });
@@ -446,6 +449,289 @@ describe("a site's rows", () => {
       attributed: 0,
       rowIds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
     });
+  });
+});
+
+describe('operating hours from run signals', () => {
+  const role = (datasetId: string, r: Pick<MethaneRole, 'kind' | 'site'> & Partial<MethaneRole>): Decision => ({
+    kind: 'set_methane_role',
+    datasetId,
+    role: { ...none, ...r },
+    reason: 'Per the operator',
+  });
+  const tenDays: Decision = {
+    kind: 'set_reconciliation',
+    settings: { from: '2026-01-01', to: '2026-01-10', inventoryUncertainty: 30, iterations: 100, seed: 1 },
+    reason: 'The first ten days of 2026',
+  };
+  const status = {
+    test: 'states' as const,
+    running: ['Running'],
+    stopped: ['Stopped'],
+  };
+
+  /**
+   * Ten days, 240 hours. North has two compressors, K-101 in two files that follow one another; South
+   * a pump whose daily mean power says whether it ran, and a row of hours; East a row of hours; and
+   * West a compressor whose readings never say whether it ran.
+   */
+  async function runsProject(): Promise<{ engine: LocalEngine; ids: string[] }> {
+    const engine = await withProject();
+    const files: [string, string[]][] = [
+      ['inventory.csv', ['Site,Source,Rate (kg/h)', 'North,Seal,2', 'South,Pump,1', 'East,Tank,1', 'West,Valve,1']],
+      [
+        'survey.csv',
+        ['Site,Rate (kg/h),Day', 'North,4,2026-01-05', 'South,2,2026-01-05', 'East,1,2026-01-05', 'West,1,2026-01-05'],
+      ],
+      [
+        'runs-a.csv',
+        [
+          'Site,Tag,Read at,Status',
+          'North,K-101,2025-12-31T20:00:00Z,Running',
+          'North,K-101,2026-01-02T00:00:00Z,Stopped',
+          'North,K-101,2026-01-05T12:00:00Z,Running',
+          'North,K-102,2026-01-01T12:00:00Z,Running',
+          'North,K-102,2026-01-03T00:00:00Z,Stopped',
+          'North,K-102,2026-01-11T06:00:00Z,Running',
+          'North,,2026-01-04T00:00:00Z,Running',
+          'North,K-101,,Running',
+          ',K-101,2026-01-04T00:00:00Z,Running',
+        ],
+      ],
+      [
+        'runs-b.csv',
+        [
+          'Site,Tag,Read at,Status',
+          'North,K-101,2026-01-08T00:00:00Z,Stopped',
+          'North,K-101,2026-01-09T00:00:00Z,Tripped',
+          'North,K-101,2026-01-10T00:00:00Z,Stopped',
+          'North,K-101,2026-01-10T00:00:00Z,Running',
+          'West,K-1,2026-01-03T00:00:00Z,Tripped',
+          'West,K-1,2026-01-04T00:00:00Z,Tripped',
+        ],
+      ],
+      [
+        'power.csv',
+        [
+          'Site,Day,Power (kW)',
+          'South,2026-01-01,350.5',
+          'South,2026-01-02,0',
+          'South,2026-01-03,300',
+          'South,2026-01-05,120',
+          'South,2026-01-06,5',
+        ],
+      ],
+      ['hours.csv', ['Site,Day,Hours on (h)', 'East,2026-01-02,100', 'South,2026-01-07,10']],
+    ];
+    const ids: string[] = [];
+    for (const [name, lines] of files) ids.push((await importText(engine, name, lines)).id);
+    const [inv, survey, a, b, power, hours] = ids as [string, string, string, string, string, string];
+    const runs = { column: 'c3', equipment: 'c1', condition: status };
+    const decisions: Decision[] = [
+      role(inv, { kind: 'inventory', site: 'c0', source: 'c1', rate: 'c2' }),
+      role(survey, { kind: 'measurements', site: 'c0', rate: 'c1', time: 'c2', technology: 'aerial-lidar' }),
+      role(a, { kind: 'operations', site: 'c0', time: 'c2', signal: runs }),
+      role(b, { kind: 'operations', site: 'c0', time: 'c2', signal: runs }),
+      role(power, {
+        kind: 'operations',
+        site: 'c0',
+        time: 'c1',
+        signal: { column: 'c2', equipment: null, condition: { test: 'at-least', value: 100, unit: 'kW' } },
+      }),
+      role(hours, { kind: 'operations', site: 'c0', time: 'c1', hours: 'c2' }),
+      tenDays,
+    ];
+    for (const d of decisions) await engine.decide(d);
+    return { engine, ids };
+  }
+
+  it('are the time any of a site’s equipment ran, beside the hours nothing tells', async () => {
+    const { engine } = await runsProject();
+    const r = await awaitJob<Reconciliation>(engine, await engine.reconcile());
+    expect(r.periodHours).toBe(240);
+    // North's K-101 runs on day 1 and from noon on day 5 to the end of day 7, and K-102 from noon on
+    // day 1 to the end of day 2: 48 + 60 hours. Both are stopped on days 3 to noon on day 5, and on
+    // day 8; from day 9 K-101 has tripped, which is neither. South's power says three days of five,
+    // and its row adds ten hours. West's readings say nothing, so its emissions are not scaled.
+    expect(r.sites.map((s) => [s.site, s.operatingHours, s.unknownHours, s.operatingFraction])).toEqual([
+      ['East', 100, null, 100 / 240],
+      ['North', 108, 48, 0.45],
+      ['South', 82, 120, 82 / 240],
+      ['West', null, 240, 1],
+    ]);
+    const north = r.sites.find((s) => s.site === 'North');
+    expect(north?.measured?.value).toBe(4 * 0.45);
+    expect(r.datasets.map((d) => [d.name, d.use, d.rows, d.counted, d.skipped])).toEqual([
+      ['inventory', 'inventory', 4, 4, []],
+      ['survey', 'measurements', 4, 4, []],
+      [
+        'runs-a',
+        'operations',
+        9,
+        5,
+        [
+          { reason: 'no-site', rows: 1 },
+          { reason: 'no-time', rows: 1 },
+          { reason: 'outside-period', rows: 1 },
+          { reason: 'no-equipment', rows: 1 },
+        ],
+      ],
+      ['runs-b', 'operations', 6, 5, [{ reason: 'same-time', rows: 1 }]],
+      ['power', 'operations', 5, 5, []],
+      ['hours', 'operations', 2, 2, []],
+    ]);
+  });
+
+  it('are told from each piece of equipment, with its longest reading and the rows left out', async () => {
+    const { engine, ids } = await runsProject();
+    const [, , a, b, power, hours] = ids as [string, string, string, string, string, string];
+    const north = await engine.getReconciliationSite('North');
+    expect(north.operations).toEqual([]);
+    expect(north.signals).toEqual({
+      running: 108,
+      unknown: 48,
+      equipment: [
+        {
+          datasetId: a,
+          name: 'K-101',
+          running: 84,
+          stopped: 84,
+          rows: 3,
+          rowIds: [0, 1, 2],
+          longest: 84,
+          longestRow: 1,
+        },
+        {
+          datasetId: a,
+          name: 'K-102',
+          running: 36,
+          stopped: 192,
+          rows: 2,
+          rowIds: [3, 4],
+          longest: 192,
+          longestRow: 4,
+        },
+        {
+          datasetId: b,
+          name: 'K-101',
+          running: 0,
+          stopped: 24,
+          rows: 3,
+          rowIds: [0, 1, 3],
+          longest: 24,
+          longestRow: 0,
+        },
+      ],
+      equipmentCount: 3,
+    });
+    expect(north.skipped).toEqual([
+      { datasetId: a, reason: 'no-time', rows: 1, rowIds: [7] },
+      { datasetId: a, reason: 'outside-period', rows: 1, rowIds: [5] },
+      { datasetId: a, reason: 'no-equipment', rows: 1, rowIds: [6] },
+      { datasetId: b, reason: 'same-time', rows: 1, rowIds: [2] },
+    ]);
+    const south = await engine.getReconciliationSite('South');
+    expect(south.operations).toEqual([{ datasetId: hours, hours: 10, rows: 1, rowIds: [1] }]);
+    expect(south.signals).toEqual({
+      running: 72,
+      unknown: 120,
+      equipment: [
+        {
+          datasetId: power,
+          name: null,
+          running: 72,
+          stopped: 48,
+          rows: 5,
+          rowIds: [0, 1, 2, 3, 4],
+          longest: 24,
+          longestRow: 0,
+        },
+      ],
+      equipmentCount: 1,
+    });
+    expect((await engine.getReconciliationSite('West')).signals).toMatchObject({ running: 0, unknown: 240 });
+    expect((await engine.getReconciliationSite('East')).signals).toBeNull();
+  });
+
+  it('leave out a dataset whose threshold no longer fits its column, saying so', async () => {
+    const { engine, ids } = await runsProject();
+    const power = ids[4] as string;
+    await engine.decide({
+      kind: 'override_detection',
+      datasetId: power,
+      columnId: 'c2',
+      property: 'unit',
+      value: 'MW',
+      reason: 'Per the drive',
+    });
+    const r = await awaitJob<Reconciliation>(engine, await engine.reconcile());
+    expect(r.datasets.find((d) => d.datasetId === power)).toMatchObject({
+      use: 'unused',
+      counted: 0,
+      problem: 'Column Power is in MW, and its threshold is in kW.',
+    });
+    expect(r.sites.find((s) => s.site === 'South')).toMatchObject({ operatingHours: 10, unknownHours: null });
+    expect((await engine.getReconciliationSite('South')).signals).toBeNull();
+  });
+
+  it('read the site a join adds to a record that names only its tags', async () => {
+    const engine = await withProject();
+    const tags = await importText(engine, 'tags.csv', ['Tag,Site', 'K-101,North', 'K-102,North', 'P-7,South']);
+    const runs = await importText(engine, 'runs.csv', [
+      'Tag,Read at,Status',
+      'K-101,2026-01-01T00:00:00Z,Running',
+      'K-101,2026-01-03T00:00:00Z,Stopped',
+      'K-101,2026-01-11T00:00:00Z,Stopped',
+      'K-102,2026-01-02T00:00:00Z,Running',
+      'K-102,2026-01-04T00:00:00Z,Stopped',
+      'K-102,2026-01-11T00:00:00Z,Stopped',
+      'P-7,2026-01-01T00:00:00Z,Stopped',
+      'P-7,2026-01-02T00:00:00Z,Stopped',
+      'K-9,2026-01-01T00:00:00Z,Running',
+    ]);
+    const survey = await importText(engine, 'survey.csv', [
+      'Site,Rate (kg/h),Day',
+      'North,4,2026-01-05',
+      'South,2,2026-01-05',
+    ]);
+    await awaitJob(
+      engine,
+      await engine.applyStep(
+        runs.id,
+        {
+          kind: 'join',
+          datasetId: tags.id,
+          keys: [{ left: 'c0', right: 'c0' }],
+          columns: [{ column: 'c1', name: 'Site' }],
+        },
+        'The tag list says which site each compressor is at',
+      ),
+    );
+    const site = (await engine.getSchema(runs.id)).columns.find((c) => c.name === 'Site')?.id as string;
+    await engine.decide(
+      role(survey.id, { kind: 'measurements', site: 'c0', rate: 'c1', time: 'c2', technology: 'aerial-lidar' }),
+    );
+    await engine.decide(
+      role(runs.id, {
+        kind: 'operations',
+        site,
+        time: 'c1',
+        signal: { column: 'c2', equipment: 'c0', condition: status },
+      }),
+    );
+    await engine.decide(tenDays);
+    const r = await awaitJob<Reconciliation>(engine, await engine.reconcile());
+    // North ran on days 1 to 3, and both of its compressors are stopped from day 4 on. K-102's record
+    // starts on day 2, but K-101 runs on day 1. South's pump is known to be stopped on day 1 only, and
+    // its emissions are scaled to the time it is known to run: none.
+    expect(r.sites.map((s) => [s.site, s.operatingHours, s.unknownHours, s.measured?.value])).toEqual([
+      ['North', 72, 0, 4 * 0.3],
+      ['South', 0, 216, 0],
+    ]);
+    expect(r.datasets.find((d) => d.datasetId === runs.id)?.skipped).toEqual([
+      { reason: 'no-site', rows: 1 },
+      { reason: 'outside-period', rows: 2 },
+    ]);
   });
 });
 

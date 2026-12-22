@@ -18,6 +18,7 @@ import {
   STATUS_TEXT,
   TRIGGER_TEXT,
   methaneDecisions,
+  runConditionText,
   type MethaneExportInput,
   type MethaneFacts,
 } from './methane-report';
@@ -166,6 +167,7 @@ function sites(input: MethaneExportInput, facts: MethaneFacts): WorkbookSheet {
       count('Measurements'),
       count('Non-detects'),
       number('Operating hours [h]'),
+      number('Hours not known [h]'),
       number('Operating share'),
       count('Screening detections'),
       number('Measured, non-detects at zero [kg/h]'),
@@ -202,6 +204,7 @@ function sites(input: MethaneExportInput, facts: MethaneFacts): WorkbookSheet {
         x.measurements,
         x.nonDetects,
         x.operatingHours,
+        x.unknownHours,
         x.operatingFraction,
         x.screening,
         x.sensitivity?.nonDetectsAtZero ?? null,
@@ -304,6 +307,11 @@ function datasets(input: MethaneExportInput): WorkbookSheet {
       text('Dataset ID'),
       text('Role'),
       text('Technology'),
+      text('Run signal'),
+      text('Times'),
+      text('Equipment'),
+      text('Running when'),
+      text('Stopped when'),
       text('Used as'),
       count('Rows'),
       count('Counted'),
@@ -315,11 +323,17 @@ function datasets(input: MethaneExportInput): WorkbookSheet {
     ],
     input.reconciliation.datasets.map((d, k) => {
       const m = input.datasets[k];
+      const says = m?.runSignal === undefined ? null : runConditionText(m.runSignal.condition);
       return [
         d.name,
         d.datasetId,
         d.kind,
         m?.technology ?? null,
+        m?.runSignal?.column ?? null,
+        m?.runSignal?.time ?? null,
+        m?.runSignal?.equipment ?? null,
+        says?.running ?? null,
+        says?.stopped ?? null,
         d.use,
         d.rows,
         d.counted,

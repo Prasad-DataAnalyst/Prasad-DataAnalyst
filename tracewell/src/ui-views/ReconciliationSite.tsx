@@ -1,11 +1,12 @@
 /**
  * The rows behind one site of Methane › Reconcile (FR-MET-08, SAD decision D-36): the inventory's
  * sources, each visit with the rates its own rate adds up, the screening detections, the operating
- * hours, and the rows that name the site, or are attributed to it, but were left out, and why. Rows
- * that named no site and are attributed to it (decision D-38) count with it, and are said to be.
- * The engine reads them by the reconciliation's rules from the rows as they are now, and every row
- * number opens its row in the dataset's grid, at the cell the reconciliation read. The site's investigation, if one is
- * recorded, comes first (FR-MET-09, decision D-37), with the button that records or changes it.
+ * hours, what the run signals of its equipment say (decision D-50), and the rows that name the site,
+ * or are attributed to it, but were left out, and why. Rows that named no site and are attributed to
+ * it (decision D-38) count with it, and are said to be. The engine reads them by the reconciliation's
+ * rules from the rows as they are now, and every row number opens its row in the dataset's grid, at
+ * the cell the reconciliation read. The site's investigation, if one is recorded, comes first
+ * (FR-MET-09, decision D-37), with the button that records or changes it.
  */
 import { useEffect, useRef } from 'react';
 import type { EngineClient } from '@tw/engine-api';
@@ -16,6 +17,7 @@ import type {
   ProjectSummary,
   ReconciliationSiteRows,
   RowId,
+  SiteRunSignals,
   SiteSkipped,
   SiteVisit,
   SiteVisitGroup,
@@ -39,8 +41,9 @@ export function pickSite(projectId: string, site: string): void {
 /** The column a row left out is opened at: the one that put it out. */
 function skipColumn(role: MethaneRole | null, reason: SiteSkipped['reason']): ColumnId | null {
   if (role === null) return null;
-  if (reason === 'no-time' || reason === 'outside-period') return role.time;
+  if (reason === 'no-time' || reason === 'outside-period' || reason === 'same-time') return role.time;
   if (reason === 'no-hours' || reason === 'hours-out-of-range') return role.hours;
+  if (reason === 'no-equipment') return role.signal?.equipment ?? null;
   return role.rate;
 }
 
@@ -141,10 +144,70 @@ function Part(p: { title: string; shown: number; count: number; children: React.
   );
 }
 
+/** What the run signals of a site's equipment say (decision D-50): together, and each piece of equipment. */
+function Signals(p: { signals: SiteRunSignals; names: Names }): React.JSX.Element {
+  const t = useT();
+  const { signals, names } = p;
+  return (
+    <Part title={t('Run signals')} shown={signals.equipment.length} count={signals.equipmentCount}>
+      <p data-testid={TID.reconcileSiteSignalsSummary}>
+        {t(
+          'Any of its equipment ran for {running} h of the period. For {unknown} h the readings do not say whether the site operated.',
+          { running: hoursFigure(signals.running), unknown: hoursFigure(signals.unknown) },
+        )}
+      </p>
+      <table className="tw-table" data-testid={TID.reconcileSiteSignals} aria-label={t('Run signals')}>
+        <thead>
+          <tr>
+            <th scope="col">{t('Dataset')}</th>
+            <th scope="col">{t('Equipment')}</th>
+            <th scope="col" className="tw-num">
+              {t('Running, h')}
+            </th>
+            <th scope="col" className="tw-num">
+              {t('Not running, h')}
+            </th>
+            <th scope="col" className="tw-num">
+              {t('Longest a reading holds, h')}
+            </th>
+            <th scope="col" className="tw-num">
+              {t('Rows')}
+            </th>
+            <th scope="col">{t('First rows')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {signals.equipment.map((e) => {
+            const column = names.role(e.datasetId)?.signal?.column ?? null;
+            const links = { datasetId: e.datasetId, column, names };
+            return (
+              <tr key={`${e.datasetId}:${e.name ?? ''}`} data-equipment={e.name ?? ''}>
+                <th scope="row">{names.dataset(e.datasetId)}</th>
+                <td>{e.name ?? <span className="tw-muted">{t('the site itself')}</span>}</td>
+                <td className="tw-num">{hoursFigure(e.running)}</td>
+                <td className="tw-num">{hoursFigure(e.stopped)}</td>
+                <td className="tw-num">
+                  {t('{hours} from row', { hours: hoursFigure(e.longest) })}{' '}
+                  <RowLinks {...links} rowIds={[e.longestRow]} rows={1} />
+                </td>
+                <td className="tw-num">{formatCount(e.rows)}</td>
+                <td>
+                  <RowLinks {...links} rowIds={e.rowIds} rows={e.rows} />
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </Part>
+  );
+}
+
 function Body(p: { rows: ReconciliationSiteRows; names: Names }): React.JSX.Element {
   const t = useT();
   const { rows, names } = p;
-  if (rows.sourceCount + rows.visitCount + rows.detectionCount + rows.operations.length + rows.skipped.length === 0)
+  const found = rows.sourceCount + rows.visitCount + rows.detectionCount + rows.operations.length + rows.skipped.length;
+  if (found === 0 && rows.signals === null)
     return <p className="tw-muted">{t('No row of the datasets with a methane role names this site now.')}</p>;
   return (
     <>
@@ -313,6 +376,7 @@ function Body(p: { rows: ReconciliationSiteRows; names: Names }): React.JSX.Elem
           </table>
         </Part>
       )}
+      {rows.signals !== null && <Signals signals={rows.signals} names={names} />}
       {rows.skipped.length > 0 && (
         <Part title={t('Rows left out')} shown={rows.skipped.length} count={rows.skipped.length}>
           <table className="tw-table" data-testid={TID.reconcileSiteSkipped} aria-label={t('Rows left out')}>

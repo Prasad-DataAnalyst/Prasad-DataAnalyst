@@ -27,6 +27,9 @@ import { exportable, neutralizeFormula, textOf } from './values';
 export const COUNTED_AS_TEXT: Record<MethaneCountedAs, string> = {
   inventory: 'inventory rate',
   operations: 'operating hours',
+  running: 'running',
+  stopped: 'not running',
+  'state-unknown': 'state not known',
   detection: 'detection',
   'non-detect': 'non-detect',
   'screening-detection': 'screening detection',

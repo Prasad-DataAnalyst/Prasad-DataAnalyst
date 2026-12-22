@@ -17,6 +17,7 @@ import {
   type JsonValue,
   type MethaneExportResult,
   type Reconciliation,
+  type RunSignal,
 } from '@tw/model';
 import { readBack } from '@tw/export';
 import type { LocalEngine } from './engine';
@@ -464,6 +465,107 @@ describe('the verifier evidence package', () => {
       '0,not used,,,,,,,Measurements need a rate and a time column to be reconciled.,North,1,2026-02-01',
       '',
     ]);
+  });
+
+  it('says what each run signal reading meant, how long it held, and what counts as running', async () => {
+    const engine = await withProject();
+    const runs = await importText(engine, 'runs.csv', [
+      'Site,Tag,Read at,Status',
+      'North,K-101,2026-01-01T00:00:00Z,Running',
+      'North,K-101,2026-01-04T08:00:00Z,Off',
+      'North,K-101,2026-01-04T08:30:00Z,Tripped',
+      'North,K-101,2026-01-05T00:00:00Z,Running',
+      'North,K-101,2026-01-05T00:00:00Z,Running',
+      'North,,2026-01-05T00:00:00Z,Running',
+      'North,K-101,2026-01-11T00:00:00Z,Running',
+    ]);
+    const power = await importText(engine, 'power.csv', ['Site,Day,Power (kW)', 'South,2026-01-01,350.5']);
+    const survey = await importText(engine, 'survey.csv', [
+      'Site,Rate (kg/h),Day',
+      'North,4,2026-01-05',
+      'South,2,2026-01-05',
+      'West,1,2026-01-05',
+    ]);
+    const signal = (datasetId: string, time: string, s: RunSignal): Decision => ({
+      kind: 'set_methane_role',
+      datasetId,
+      role: { ...none, kind: 'operations', site: 'c0', time, signal: s },
+      reason: 'Per the operator',
+    });
+    const states = { test: 'states' as const, running: ['Running', 'Idle'], stopped: ['Off'] };
+    const decisions: Decision[] = [
+      signal(runs.id, 'c2', { column: 'c3', equipment: 'c1', condition: states }),
+      signal(power.id, 'c1', {
+        column: 'c2',
+        equipment: null,
+        condition: { test: 'at-least', value: 0.5, unit: 'kW' },
+      }),
+      {
+        kind: 'set_methane_role',
+        datasetId: survey.id,
+        role: { ...none, kind: 'measurements', site: 'c0', rate: 'c1', time: 'c2', technology: 'aerial-lidar' },
+        reason: 'The January survey',
+      },
+      {
+        kind: 'set_reconciliation',
+        settings: { from: '2026-01-01', to: '2026-01-10', inventoryUncertainty: 30, iterations: 100, seed: 1 },
+        reason: 'The first ten days of 2026',
+      },
+    ];
+    for (const d of decisions) await engine.decide(d);
+    const r = await exported(engine, 'verifier-package');
+    expect(r.validation.checks.filter((c) => !c.ok)).toEqual([]);
+    const m = r.manifest;
+    expect(schemas.methaneExportManifest.safeParse(m).error?.issues ?? []).toEqual([]);
+    // The columns by name, and the condition as it is recorded; a dataset with no run signal has none.
+    expect(m.datasets.map((d) => d.runSignal)).toEqual([
+      { column: 'Status', time: 'Read at', equipment: 'Tag', condition: { ...states, running: ['Idle', 'Running'] } },
+      { column: 'Power', time: 'Day', equipment: null, condition: { test: 'at-least', value: 0.5, unit: 'kW' } },
+      undefined,
+    ]);
+    const zip = readZip(r.bytes as Uint8Array);
+    const lines = (path: string) => zip.readText(path).split('\r\n');
+    // K-101 ran for 80 hours, was off for half an hour, tripped for 15.5 and ran the last 144.
+    expect(lines('rows/d1-runs.csv')).toEqual([
+      'Row ID,Outcome,For site,Counted as,On day,For source,Hours read [h],Uncertainty used [%],Why,Site,Tag,Read at,Status',
+      '0,counted,North,running,2026-01-01,,80,,,North,K-101,2026-01-01T00:00:00.000Z,Running',
+      '1,counted,North,not running,2026-01-04,,0.5,,,North,K-101,2026-01-04T08:00:00.000Z,Off',
+      '2,counted,North,state not known,2026-01-04,,15.5,,,North,K-101,2026-01-04T08:30:00.000Z,Tripped',
+      '3,left out,North,,,,,,another reading at the same time,North,K-101,2026-01-05T00:00:00.000Z,Running',
+      '4,counted,North,running,2026-01-05,,144,,,North,K-101,2026-01-05T00:00:00.000Z,Running',
+      '5,left out,North,,,,,,no equipment named,North,,2026-01-05T00:00:00.000Z,Running',
+      '6,left out,North,,,,,,outside the period,North,K-101,2026-01-11T00:00:00.000Z,Running',
+      '',
+    ]);
+    expect(lines('rows/d2-power.csv')[1]).toBe('0,counted,South,running,2026-01-01,,24,,,South,2026-01-01,350.5');
+
+    const xlsx = zip.read('ogmp-reconciliation.xlsx');
+    const sites = sheetRows(xlsx, 'Sites');
+    const at = (name: string) => (sites[0] as string[]).indexOf(name);
+    expect(
+      sites
+        .slice(1)
+        .map((x) => [x[0], x[at('Operating hours [h]')], x[at('Hours not known [h]')], x[at('Operating share')]]),
+    ).toEqual([
+      ['North', 224, 15.5, 224 / 240],
+      ['South', 24, 216, 0.1],
+      ['West', null, null, 1],
+    ]);
+    const datasets = sheetRows(xlsx, 'Datasets');
+    const from = (datasets[0] as string[]).indexOf('Run signal');
+    expect(datasets.map((x) => x.slice(from, from + 5))).toEqual([
+      ['Run signal', 'Times', 'Equipment', 'Running when', 'Stopped when'],
+      ['Status', 'Read at', 'Tag', 'Idle; Running', 'Off'],
+      ['Power', 'Day', null, 'at least 0.5 kW', 'any other value'],
+      [null, null, null, null, null],
+    ]);
+
+    const report = readPdf(zip.read('reconciliation.pdf')).pages.flatMap((p) => p.texts.map((t) => t.text));
+    const after = (text: string, n: number) => report.slice(report.indexOf(text), report.indexOf(text) + n);
+    expect(after('Run signals', 1)).toEqual(['Run signals']);
+    for (const text of ['Idle; Running', 'Off', 'the site', 'at least 0.5 kW', 'any other value', '224.0', '15.5']) {
+      expect(report).toContain(text);
+    }
   });
 
   it('fails the JSON check for a file that is not the canonical JSON written', () => {

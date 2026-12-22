@@ -33,6 +33,8 @@ export const SKIP_TEXT: Readonly<Record<SkipReason, string>> = {
   'no-threshold': msg('a non-detect by a technology with no detection threshold'),
   'no-hours': msg('no operating hours'),
   'hours-out-of-range': msg('operating hours below zero or above the period’s'),
+  'no-equipment': msg('no equipment named'),
+  'same-time': msg('another reading at the same time'),
 };
 
 /** What was assumed of rows counted. */

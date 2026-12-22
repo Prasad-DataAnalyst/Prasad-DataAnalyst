@@ -16,6 +16,7 @@ import {
   type TimeZoneList,
   type ChainReport,
   type ColumnId,
+  type ColumnStates,
   type ColumnStats,
   type DatasetHealth,
   type MethaneHierarchy,
@@ -133,6 +134,10 @@ export class EngineClient implements EngineApi {
 
   getColumnStats(datasetId: DatasetId, columnId: ColumnId): Promise<ColumnStats> {
     return this.invoke('getColumnStats', datasetId, columnId);
+  }
+
+  getColumnStates(datasetId: DatasetId, columnId: ColumnId): Promise<ColumnStates> {
+    return this.invoke('getColumnStates', datasetId, columnId);
   }
 
   getPlaces(q: PlacesRequest): Promise<PlacesWindow> {

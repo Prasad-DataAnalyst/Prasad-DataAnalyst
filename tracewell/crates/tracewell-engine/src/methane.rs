@@ -131,6 +131,8 @@ enum Of {
     Technology,
     Threshold,
     Role,
+    Signal,
+    Condition,
 }
 
 fn keys_problem(v: &Map<String, Value>, keys: &[&str], of: Of) -> Option<Text> {
@@ -145,6 +147,8 @@ fn keys_problem(v: &Map<String, Value>, keys: &[&str], of: Of) -> Option<Text> {
             Of::Role => tx!("the role has no {}", names),
             Of::Technology => tx!("the technology has no {}", names),
             Of::Threshold => tx!("the detection threshold has no {}", names),
+            Of::Signal => tx!("the run signal has no {}", names),
+            Of::Condition => tx!("the run condition has no {}", names),
         });
     }
     let mut extra: Vec<&str> = v
@@ -160,6 +164,8 @@ fn keys_problem(v: &Map<String, Value>, keys: &[&str], of: Of) -> Option<Text> {
             Of::Role => tx!("the role has the unknown member {}", names),
             Of::Technology => tx!("the technology has the unknown member {}", names),
             Of::Threshold => tx!("the detection threshold has the unknown member {}", names),
+            Of::Signal => tx!("the run signal has the unknown member {}", names),
+            Of::Condition => tx!("the run condition has the unknown member {}", names),
         });
     }
     None
@@ -369,12 +375,151 @@ const ROLE_KEYS: [&str; 10] = [
     "technology",
 ];
 
+const SIGNAL_KEYS: [&str; 3] = ["column", "equipment", "condition"];
+/// When a number of a run signal says its equipment runs (RUN_THRESHOLDS).
+const RUN_THRESHOLDS: [&str; 4] = ["above", "at-least", "below", "at-most"];
+/// The most states a run condition names, and get_column_states lists (MAX_RUN_STATES).
+pub const MAX_RUN_STATES: usize = 200;
+/// The longest state, in UTF-16 code units (MAX_STATE_LENGTH).
+pub const MAX_STATE_LENGTH: usize = 200;
+
+/// Every column a role names, in the order the engines check them: its parts' and then its run
+/// signal's (roleColumnIds, decision D-50).
+pub fn role_column_ids(role: &Value) -> Vec<&str> {
+    ROLE_COLUMNS
+        .iter()
+        .map(|part| &role[*part])
+        .chain(["column", "equipment"].map(|k| &role["signal"][k]))
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+/// Why a value is not a run condition, or None when it is one (runConditionProblem).
+fn run_condition_problem(v: &Value) -> Option<Text> {
+    let Some(o) = v.as_object() else {
+        return Some(tx!("the run condition is not an object"));
+    };
+    let test = o.get("test").and_then(Value::as_str).unwrap_or_default();
+    if test != "states" && !RUN_THRESHOLDS.contains(&test) {
+        return Some(tx!(
+            "the run condition is not states, above, at-least, below or at-most"
+        ));
+    }
+    let keys = if test == "states" {
+        ["test", "running", "stopped"]
+    } else {
+        ["test", "value", "unit"]
+    };
+    if let Some(problem) = keys_problem(o, &keys, Of::Condition) {
+        return Some(problem);
+    }
+    if test != "states" {
+        if number(&o["value"]).is_none() {
+            return Some(tx!("the threshold is not a finite number"));
+        }
+        let unit = &o["unit"];
+        return if unit.is_null() || unit.as_str().is_some_and(|u| !u.is_empty()) {
+            None
+        } else {
+            Some(tx!("the threshold's unit is not a unit or null"))
+        };
+    }
+    let texts = |v: &Value| -> Option<Vec<String>> {
+        v.as_array()?
+            .iter()
+            .map(|s| s.as_str().map(String::from))
+            .collect()
+    };
+    let Some(mut states) = texts(&o["running"]) else {
+        return Some(tx!("the running states are not a list of texts"));
+    };
+    let Some(stopped) = texts(&o["stopped"]) else {
+        return Some(tx!("the stopped states are not a list of texts"));
+    };
+    states.extend(stopped);
+    if states.is_empty() {
+        return Some(tx!("the run condition names no state"));
+    }
+    if states.len() > MAX_RUN_STATES {
+        return Some(tx!(
+            "the run condition names more than {} states",
+            MAX_RUN_STATES
+        ));
+    }
+    for (i, state) in states.iter().enumerate() {
+        if state.is_empty() || trimmed(state) != state {
+            return Some(tx!("a state is empty or has spaces around it"));
+        }
+        if units(state) > MAX_STATE_LENGTH {
+            return Some(tx!(
+                "a state is longer than {} characters",
+                MAX_STATE_LENGTH
+            ));
+        }
+        if states[..i].contains(state) {
+            return Some(tx!("the state {} is named twice", state));
+        }
+    }
+    None
+}
+
+/// Why a value is not a run signal in its shape, or None when it is one (runSignalProblem).
+fn run_signal_problem(v: &Value) -> Option<Text> {
+    let Some(o) = v.as_object() else {
+        return Some(tx!("the run signal is not an object"));
+    };
+    if let Some(problem) = keys_problem(o, &SIGNAL_KEYS, Of::Signal) {
+        return Some(problem);
+    }
+    let named = |v: &Value| v.as_str().is_some_and(|s| !s.is_empty());
+    if !named(&o["column"]) {
+        return Some(tx!("the run signal's column is not a column ID"));
+    }
+    if !o["equipment"].is_null() && !named(&o["equipment"]) {
+        return Some(tx!("the equipment column is not a column ID or null"));
+    }
+    run_condition_problem(&o["condition"])
+}
+
+/// A valid run signal as a project records it: its members in their order, its states in UTF-16
+/// code unit order (recordedSignal).
+fn recorded_signal(s: &Value) -> Value {
+    let c = &s["condition"];
+    let condition = if c["test"] == "states" {
+        let sorted = |k: &str| {
+            let mut states: Vec<&str> = c[k]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            states.sort_by(|a, b| by_units(a, b));
+            json!(states)
+        };
+        json!({ "test": "states", "running": sorted("running"), "stopped": sorted("stopped") })
+    } else {
+        // JSON has no -0, so the log would read it back as 0.
+        let value = if c["value"].as_f64() == Some(0.0) {
+            json!(0)
+        } else {
+            c["value"].clone()
+        };
+        json!({ "test": c["test"], "value": value, "unit": c["unit"] })
+    };
+    json!({ "column": s["column"], "equipment": s["equipment"], "condition": condition })
+}
+
 /// Why a value is not a methane role in its shape, or None when it is one (methaneRoleProblem).
 pub fn role_problem(v: &Value) -> Option<Text> {
     let Some(o) = v.as_object() else {
         return Some(tx!("the role is not an object"));
     };
-    if let Some(problem) = keys_problem(o, &ROLE_KEYS, Of::Role) {
+    // Only a role with a run signal has the member.
+    let mut keys = ROLE_KEYS.to_vec();
+    if o.contains_key("signal") {
+        keys.push("signal");
+    }
+    if let Some(problem) = keys_problem(o, &keys, Of::Role) {
         return Some(problem);
     }
     if !o["kind"].as_str().is_some_and(|k| ROLE_KINDS.contains(&k)) {
@@ -411,12 +556,13 @@ pub fn role_problem(v: &Value) -> Option<Text> {
     if !t.is_null() && !t.as_str().is_some_and(valid_id) {
         return Some(tx!("the technology is not a technology ID or null"));
     }
-    None
+    o.get("signal").and_then(run_signal_problem)
 }
 
-/// A valid role as a project records it, its members in their order (recordedRole).
+/// A valid role as a project records it, its members in their order, a run signal only when it has
+/// one (recordedRole).
 pub fn recorded_role(r: &Value) -> Value {
-    json!({
+    let mut role = json!({
         "kind": r["kind"],
         "site": r["site"],
         "asset": r["asset"],
@@ -427,12 +573,16 @@ pub fn recorded_role(r: &Value) -> Value {
         "hours": r["hours"],
         "wind": r["wind"],
         "technology": r["technology"],
-    })
+    });
+    if let Some(signal) = r.get("signal") {
+        role["signal"] = recorded_signal(signal);
+    }
+    role
 }
 
 /// The role a `dataset.methane` entry recorded, or None for none (roleOfEntry). Entries of
 /// protocol 0.26 have no rate, uncertainty, time or hours columns, and entries before 0.32 no
-/// wind direction column, so those read as null.
+/// wind direction column, so those read as null; an entry has a run signal only when its role does.
 pub fn role_of_entry(v: &Value) -> Option<Value> {
     let o = v.as_object()?;
     let text = |k: &str| {
@@ -440,7 +590,7 @@ pub fn role_of_entry(v: &Value) -> Option<Value> {
             .and_then(Value::as_str)
             .map_or(Value::Null, |s| json!(s))
     };
-    Some(json!({
+    let mut role = json!({
         "kind": o.get("kind").cloned().unwrap_or(Value::Null),
         "site": text("site"),
         "asset": text("asset"),
@@ -451,7 +601,11 @@ pub fn role_of_entry(v: &Value) -> Option<Value> {
         "hours": text("hours"),
         "wind": text("wind"),
         "technology": text("technology"),
-    }))
+    });
+    if let Some(signal) = o.get("signal").filter(|s| run_signal_problem(s).is_none()) {
+        role["signal"] = recorded_signal(signal);
+    }
+    Some(role)
 }
 
 /// The name a cell gives (nameOf): text trimmed, a number as canonical text, a date or a
@@ -1341,6 +1495,122 @@ mod tests {
                 "technology"
             ]
         );
+    }
+
+    #[test]
+    fn a_run_signal_is_checked_in_the_order_and_words_of_the_typescript_engine() {
+        let role = |signal: Value| {
+            json!({
+                "kind": "operations", "site": "c0", "asset": null, "source": null, "rate": null,
+                "uncertainty": null, "time": "c1", "hours": null, "wind": null, "technology": null,
+                "signal": signal,
+            })
+        };
+        let text = |signal: Value| role_problem(&role(signal)).map(|t| t.text);
+        let signal =
+            |condition: Value| json!({ "column": "c2", "equipment": null, "condition": condition });
+        let states = |running: Value, stopped: Value| {
+            signal(json!({ "test": "states", "running": running, "stopped": stopped }))
+        };
+        let long = "x".repeat(MAX_STATE_LENGTH + 1);
+        let many: Vec<String> = (0..=MAX_RUN_STATES).map(|i| i.to_string()).collect();
+        for (value, problem) in [
+            (Value::Null, "the run signal is not an object"),
+            (
+                json!({ "column": "c2" }),
+                "the run signal has no equipment, condition",
+            ),
+            (
+                json!({ "column": "c2", "equipment": null, "condition": {}, "unit": null }),
+                "the run signal has the unknown member unit",
+            ),
+            (
+                json!({ "column": "", "equipment": null, "condition": {} }),
+                "the run signal's column is not a column ID",
+            ),
+            (
+                json!({ "column": "c2", "equipment": 3, "condition": {} }),
+                "the equipment column is not a column ID or null",
+            ),
+            (signal(json!([])), "the run condition is not an object"),
+            (
+                signal(json!({ "test": "equals" })),
+                "the run condition is not states, above, at-least, below or at-most",
+            ),
+            (
+                signal(json!({ "test": "above", "value": 1 })),
+                "the run condition has no unit",
+            ),
+            (
+                signal(json!({ "test": "states", "running": [], "stopped": [], "value": 1 })),
+                "the run condition has the unknown member value",
+            ),
+            (
+                signal(json!({ "test": "above", "value": "1", "unit": null })),
+                "the threshold is not a finite number",
+            ),
+            (
+                signal(json!({ "test": "below", "value": 1, "unit": "" })),
+                "the threshold's unit is not a unit or null",
+            ),
+            (
+                states(json!("on"), json!([])),
+                "the running states are not a list of texts",
+            ),
+            (
+                states(json!([]), json!([1])),
+                "the stopped states are not a list of texts",
+            ),
+            (
+                states(json!([]), json!([])),
+                "the run condition names no state",
+            ),
+            (
+                states(json!(many), json!([])),
+                "the run condition names more than 200 states",
+            ),
+            (
+                states(json!(["on "]), json!([])),
+                "a state is empty or has spaces around it",
+            ),
+            (
+                states(json!([long]), json!([])),
+                "a state is longer than 200 characters",
+            ),
+            (
+                states(json!(["on"]), json!(["off", "on"])),
+                "the state on is named twice",
+            ),
+        ] {
+            assert_eq!(text(value.clone()).as_deref(), Some(problem), "{value}");
+        }
+        // A role records its states in the order of their UTF-16 code units, and a threshold of -0 as 0.
+        let given = role(states(
+            json!(["run", "On", "\u{1F600}", "\u{FF5E}"]),
+            json!([]),
+        ));
+        assert!(role_problem(&given).is_none());
+        let recorded = recorded_role(&given);
+        assert_eq!(
+            recorded["signal"],
+            states(json!(["On", "run", "\u{1F600}", "\u{FF5E}"]), json!([]))
+        );
+        assert_eq!(
+            recorded.as_object().unwrap().keys().last().unwrap(),
+            "signal"
+        );
+        assert_eq!(role_column_ids(&recorded), ["c0", "c1", "c2"]);
+        assert_eq!(role_of_entry(&recorded), Some(recorded.clone()));
+        let zero = role(signal(
+            json!({ "test": "above", "value": -0.0, "unit": "kW" }),
+        ));
+        assert!(role_problem(&zero).is_none());
+        assert_eq!(
+            recorded_role(&zero)["signal"]["condition"].to_string(),
+            r#"{"test":"above","value":0,"unit":"kW"}"#
+        );
+        // An entry whose run signal is not one reads as a role with none.
+        assert_eq!(role_of_entry(&role(json!(1))).unwrap().get("signal"), None);
     }
 
     #[test]

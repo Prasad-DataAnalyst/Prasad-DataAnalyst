@@ -164,5 +164,36 @@
         "value": ""
       }
     ]
+  },
+  {
+    "why": "a run signal of null",
+    "base": 0,
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/datasets/2/runSignal",
+        "value": null
+      }
+    ]
+  },
+  {
+    "why": "a run signal with no column",
+    "base": 0,
+    "patch": [
+      {
+        "op": "remove",
+        "path": "/datasets/2/runSignal/column"
+      }
+    ]
+  },
+  {
+    "why": "a run signal that does not say which column its times are in",
+    "base": 0,
+    "patch": [
+      {
+        "op": "remove",
+        "path": "/datasets/2/runSignal/time"
+      }
+    ]
   }
 ]

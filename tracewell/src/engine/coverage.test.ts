@@ -40,6 +40,7 @@ function site(
       measurements: 1,
       nonDetects: 0,
       operatingHours: null,
+      unknownHours: null,
       operatingFraction: 1,
       sensitivity: null,
       screening: 0,

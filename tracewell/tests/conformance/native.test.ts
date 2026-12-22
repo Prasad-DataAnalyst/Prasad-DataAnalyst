@@ -105,6 +105,17 @@ function digests(rows: RowWindow['rows'], columns: number): string[] {
   return Array.from({ length: columns }, (_, j) => columnDigest(rows.map((r) => r.cells[j] ?? null)));
 }
 
+/**
+ * Rows of more than 10,000 different notes, one longer than a state may be, one empty, one in two
+ * spacings and the first few on several rows; and of codes that are whole numbers.
+ */
+function stateRows(): string[] {
+  const rows = ['North,,1', `North,${'x'.repeat(201)},1`, 'North, Note 3 ,2', 'North,Note 3,3'];
+  for (let i = 0; i < 10_500; i++) rows.push(`North,Note ${i},${i % 7}`);
+  rows.push('North,Note 1,-0', 'North,Note 10499,0');
+  return rows;
+}
+
 /** An audit entry without the parts that depend on when and after what it was written. */
 function content(e: AuditEntry): Partial<AuditEntry> {
   const { at: _at, prev: _prev, hash: _hash, ...rest } = e;
@@ -4847,7 +4858,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
         ['locations with technology', role(loc, { ...locations, technology: 'aerial-lidar' })],
         ['unknown technology', role(sur, { ...survey, technology: 'drone-x' })],
         ['unknown column', role(inv, { ...inventory, asset: 'c99' })],
-        ['a column a step made', role(inv, { ...inventory, asset: doubled })],
+        ["a step's column of numbers as an asset", role(inv, { ...inventory, asset: doubled })],
         ['number column', role(inv, { ...inventory, asset: 'c3' })],
         ['date-time column', role(sur, { ...survey, source: 'c4' })],
         ['column twice', role(inv, { ...inventory, source: 'c0' })],
@@ -4915,6 +4926,29 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       ] as const) {
         await both(`refuses: ${what}`, (e) => e.decide(d as Decision));
       }
+      // A role can name a column a step made (decision D-50); its step then stays while it does.
+      await both('the calculated rate', async (e) =>
+        (await e.decide(role(inv, { ...inventory, rate: doubled }, 'Twice the rate'))).map(content),
+      );
+      const stepOf = async (e: EngineClient) =>
+        (await e.getProject()).datasets.find((d) => d.id === inv)?.steps.at(-1) as unknown as {
+          id: string;
+          seq: number;
+        };
+      await both('refuses: removing its step', async (e) => e.removeStep(inv, (await stepOf(e)).id, 'Not wanted'));
+      await both('refuses: reverting its step', async (e) =>
+        e.decide({ kind: 'revert', seq: (await stepOf(e)).seq, reason: 'Not wanted' }),
+      );
+      const [back] = await both("the file's rate again", async (e) =>
+        (await e.decide(role(inv, inventory, 'As the inventory gives it'))).map(content),
+      );
+      await both('a step no role names goes', async (e) =>
+        content(await e.removeStep(inv, (await stepOf(e)).id, 'Not wanted')),
+      );
+      const [gone] = await both('refuses: the role that named its column', (e) =>
+        e.decide({ kind: 'revert', seq: back?.[0]?.seq ?? 0, reason: 'Doubled again' }),
+      );
+      expect(gone).toMatchObject({ code: 'INVALID_INPUT' });
       // A technology stays in the library while measurements come from it. The drone survey reads its
       // wind directions from a column of numbers with no unit, so the saved files carry a wind column.
       const lidar: Record<string, unknown> = { ...(await lite.getProject()).methane.technologies[1] };
@@ -5586,6 +5620,486 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       );
       const [refused] = await both('refuses: too many draws', reconcile);
       expect((refused as unknown as { message: string }).message).toMatch(/^The reconciliation would draw /);
+    } finally {
+      stopNative(nat);
+      lite.close();
+    }
+  }, 120_000);
+
+  it('works out operating hours from run signals as the TypeScript engine does, and refuses, reverts and exports them alike', async () => {
+    const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
+    const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+    const both = async <T>(what: string, run: (e: EngineClient) => Promise<T>): Promise<[T, T]> => {
+      const [x, y] = [await settled(() => run(nat.client)), await settled(() => run(lite))];
+      expect(x, what).toEqual(y);
+      return [x as T, y as T];
+    };
+    // A year of readings to the millisecond, some at one time, some spaced, unlisted or empty, of
+    // three tags whose sites a tag list names, before, in and after the period.
+    const historian = ['Tag,Read at,State'];
+    const said = ['RUN', 'STOP', ' RUN ', 'Tripped', 'RUN', 'STOP', '', 'Maintenance'];
+    let clock = Date.UTC(2025, 11, 20);
+    for (let i = 0; i < 3000; i++) {
+      clock += ((i * 7919) % 1_800_001) * ((i * 31) % 7 === 0 ? 0 : 1);
+      const at = new Date(clock).toISOString();
+      historian.push(
+        `${['C-1', 'C-2', 'P-9'][(i * 5) % 3] ?? ''},${at},${said[(i * i + (i % 5)) % said.length] ?? ''}`,
+      );
+    }
+    const files: [string, string[]][] = [
+      [
+        'inventory.csv',
+        ['Site,Source,Rate (kg/h)', 'North,Seal,2', 'South,Pump,1', 'East,Tank,1', 'West,Valve,1', 'Pad 9,Vent,3'],
+      ],
+      [
+        'survey.csv',
+        [
+          'Site,Rate (kg/h),Day',
+          ...['North,4', 'South,2', 'East,1', 'West,1', 'Pad 9,2.5', 'Hub,0'].map((s) => `${s},2026-01-05`),
+        ],
+      ],
+      [
+        'runs-a.csv',
+        [
+          'Site,Tag,Read at,Status,Power (kW),Load,On',
+          'North,K-101,2025-12-31T20:00:00Z,Running,350.5,80,true',
+          'North,K-101,2026-01-02T00:00:00Z,Stopped,0,0,false',
+          'North,K-101,2026-01-05T12:00:00Z,Running,340.25,75,true',
+          'North,K-102,2026-01-01T12:00:00Z,Running,410,90,true',
+          'North,K-102,2026-01-03T00:00:00Z,Stopped,0,0,false',
+          'North,K-102,2026-01-11T06:00:00Z,Running,405.5,88,true',
+          'North,,2026-01-04T00:00:00Z,Running,1,1,true',
+          'North,K-101,,Running,1,1,true',
+          ',K-101,2026-01-04T00:00:00Z,Running,1,1,true',
+        ],
+      ],
+      [
+        'runs-b.csv',
+        [
+          'Site,Tag,Read at,Status',
+          'North,K-101,2026-01-08T00:00:00Z,Stopped',
+          'North,K-101,2026-01-09T00:00:00Z,Tripped',
+          'North,K-101,2026-01-10T00:00:00Z,Stopped',
+          'North,K-101,2026-01-10T00:00:00Z, Running ',
+          'West,K-1,2026-01-03T00:00:00Z,Tripped',
+          'West,K-1,2026-01-04T00:00:00Z,',
+        ],
+      ],
+      // Readings of the sites themselves: East's two files follow one another, Pad 9's overlap.
+      [
+        'first.csv',
+        [
+          'Site,Read at,Status',
+          'East,2026-01-01T00:00:00Z,on',
+          'East,2026-01-04T00:00:00Z,off',
+          'Pad 9,2026-01-01T00:00:00Z,on',
+          'Pad 9,2026-01-06T00:00:00Z,off',
+        ],
+      ],
+      [
+        'second.csv',
+        [
+          'Site,Read at,Status',
+          'Pad 9,2026-01-05T00:00:00Z,off',
+          'Pad 9,2026-01-08T07:30:00.125Z,on',
+          'Pad 9,2026-01-09T00:00:00Z,off',
+          'East,2026-01-04T00:00:00Z,on',
+          'East,2026-01-09T12:00:00Z,off',
+        ],
+      ],
+      [
+        'power.csv',
+        [
+          'Site,Day,Power (kW)',
+          'South,2026-01-01,350.5',
+          'South,2026-01-02,0',
+          'South,2026-01-03,100',
+          'South,2026-01-05,99.999',
+          'South,2026-01-06,',
+        ],
+      ],
+      ['hours.csv', ['Site,Day,Hours on (h)', 'East,2026-01-02,10', 'South,2026-01-07,10']],
+      ['tags.csv', ['Tag,Site', 'C-1,Hub', 'C-2,Hub', 'P-9,South']],
+      ['historian.csv', historian],
+      ['states.csv', ['Site,Note,Code', ...stateRows()]],
+    ];
+    const none = { asset: null, source: null, rate: null, uncertainty: null, time: null, hours: null, wind: null };
+    const role = (datasetId: string, r: unknown, reason = 'Per the operator') =>
+      ({ kind: 'set_methane_role', datasetId, role: r, reason }) as Decision;
+    const operations = (time: string | null, signal: unknown) => ({
+      ...none,
+      kind: 'operations',
+      site: 'c0',
+      time,
+      technology: null,
+      signal,
+    });
+    const states = { test: 'states', running: ['Running', 'Idle'], stopped: ['Stopped'] };
+    const reconcile = async (e: EngineClient) => e.awaitJob<Reconciliation>(await e.reconcile());
+    try {
+      for (const e of [nat.client, lite]) await e.newProject({ name: 'Runs', profile: { ...PROFILE } });
+      const ids: Record<string, string> = {};
+      for (const [name, lines] of files) {
+        const bytes = new TextEncoder().encode(`${lines.join('\n')}\n`);
+        const [id] = await both(`import ${name}`, async (e) => {
+          const ds = await e.awaitJob<DatasetSummary>(await e.importFile({ kind: 'bytes', bytes, name }));
+          return ds.id;
+        });
+        ids[name.replace('.csv', '')] = id;
+      }
+      const id = (name: string) => ids[name] ?? '';
+      const a = id('runs-a');
+
+      // The states a column holds, or why it can hold none.
+      for (const [name, column] of [
+        ['runs-a', 'c3'],
+        ['runs-a', 'c4'],
+        ['runs-a', 'c5'],
+        ['runs-a', 'c6'],
+        ['runs-a', 'c2'],
+        ['runs-b', 'c3'],
+        ['historian', 'c2'],
+        ['states', 'c1'],
+        ['states', 'c2'],
+        ['power', 'c1'],
+        ['states', 'c99'],
+      ] as const) {
+        await both(`the states of ${name} ${column}`, (e) => e.getColumnStates(id(name), column));
+      }
+      await both('the states of no dataset', (e) => e.getColumnStates('ds99', 'c0'));
+      const [listed] = await both('many states', (e) => e.getColumnStates(id('states'), 'c1'));
+      expect([listed.states.length, listed.count, listed.empty]).toEqual([200, 10_000, 1]);
+      expect(listed.states[0]).toEqual({ state: 'Note 3', rows: 3 });
+
+      // Every role a run signal does not fit.
+      const signal = (over: Record<string, unknown> = {}) =>
+        operations('c2', { column: 'c3', equipment: 'c1', condition: states, ...over });
+      const kw = (over: Record<string, unknown> = {}) =>
+        signal({ column: 'c4', condition: { test: 'above', value: 100, unit: 'kW', ...over } });
+      for (const [what, r] of [
+        ['a signal of null', operations('c2', null)],
+        ['a signal of text', operations('c2', 'c3')],
+        ['no equipment or condition', operations('c2', { column: 'c3' })],
+        ['an unknown member', signal({ units: 1, alpha: 2 })],
+        ['a column of nothing', signal({ column: '' })],
+        ['a column not text', signal({ column: 3 })],
+        ['equipment not text', signal({ equipment: 3 })],
+        ['equipment of nothing', signal({ equipment: '' })],
+        ['a condition of text', signal({ condition: 'Running' })],
+        ['a condition of a list', signal({ condition: [] })],
+        ['no test', signal({ condition: {} })],
+        ['an unknown test', signal({ condition: { test: 'is' } })],
+        ['no stopped states', signal({ condition: { test: 'states', running: ['Running'] } })],
+        ['no value', signal({ condition: { test: 'above', unit: null } })],
+        ['states and a value', signal({ condition: { ...states, value: 3 } })],
+        ['running states of text', signal({ condition: { ...states, running: 'Running' } })],
+        ['stopped states of numbers', signal({ condition: { ...states, stopped: [0] } })],
+        ['no states', signal({ condition: { ...states, running: [], stopped: [] } })],
+        [
+          'too many states',
+          signal({ condition: { ...states, running: Array.from({ length: 200 }, (_, i) => `S${i}`) } }),
+        ],
+        ['a state with a space', signal({ condition: { ...states, running: [' Running'] } })],
+        ['an empty state', signal({ condition: { ...states, stopped: [''] } })],
+        ['a long state', signal({ condition: { ...states, running: ['𝔘'.repeat(101)] } })],
+        ['a state twice', signal({ condition: { ...states, running: ['Stopped'] } })],
+        ['no number', kw({ value: '100' })],
+        ['a value of null', kw({ value: null })],
+        ['a unit of nothing', kw({ unit: '' })],
+        ['a unit not text', kw({ unit: 3 })],
+        ['an inventory', { ...signal(), kind: 'inventory', source: 'c1', time: null }],
+        ['measurements', { ...signal(), kind: 'measurements', technology: 'aerial-lidar' }],
+        ['hours too', { ...signal(), hours: 'c5' }],
+        ['no time', { ...signal(), time: null }],
+        ['no site', { ...signal(), site: null }],
+        ['no hours and no signal', { ...signal(), signal: undefined }],
+        ['states of numbers', signal({ column: 'c4' })],
+        ['states of times', { ...signal({ column: 'c2' }), time: 'c1' }],
+        ['states of the same time', signal({ column: 'c2' })],
+        ['no threshold unit', kw({ unit: null })],
+        ['another threshold unit', kw({ unit: 'hp' })],
+        ['a unit the column lacks', signal({ column: 'c5', condition: { test: 'at-least', value: 5, unit: '%' } })],
+        ['a threshold of text', signal({ condition: { test: 'above', value: 0, unit: null } })],
+        ['a threshold of true and false', signal({ column: 'c6', condition: { test: 'below', value: 1, unit: null } })],
+        ['equipment of numbers', signal({ equipment: 'c4' })],
+        ['equipment of true and false', signal({ equipment: 'c6' })],
+        ['the site as equipment', signal({ equipment: 'c0' })],
+        ['the readings as equipment', signal({ equipment: 'c3' })],
+        ['a time of text', { ...signal(), time: 'c1' }],
+        ['an unknown column', signal({ column: 'c99' })],
+        ['unknown equipment', signal({ equipment: 'c98' })],
+      ] as const) {
+        const [refused] = await both(`refuses: ${what}`, (e) => e.decide(role(a, r)));
+        expect(refused, what).toMatchObject({ message: expect.any(String), fix: expect.any(String) });
+      }
+
+      // The tag list names each compressor's site.
+      const join: StepInput = {
+        kind: 'join',
+        datasetId: id('tags'),
+        keys: [{ left: 'c0', right: 'c0' }],
+        columns: [{ column: 'c1', name: 'Site' }],
+      };
+      await both('the join', async (e) => {
+        await e.awaitJob<unknown>(await e.applyStep(id('historian'), join, 'Which site each is at'));
+        return (await e.getSchema(id('historian'))).columns.map((c) => c.id);
+      });
+      const site = (await lite.getSchema(id('historian'))).columns.find((c) => c.name === 'Site')?.id ?? '';
+      const on = (running: string[], stopped: string[]) => ({ test: 'states', running, stopped });
+      const given: [string, unknown][] = [
+        ['inventory', { ...none, kind: 'inventory', site: 'c0', source: 'c1', rate: 'c2', technology: null }],
+        ['survey', { ...none, kind: 'measurements', site: 'c0', rate: 'c1', time: 'c2', technology: 'aerial-lidar' }],
+        [
+          'runs-a',
+          {
+            ...signal(),
+            signal: {
+              condition: { stopped: ['Stopped'], running: ['Running', 'Idle'], test: 'states' },
+              equipment: 'c1',
+              column: 'c3',
+            },
+          },
+        ],
+        ['runs-b', signal()],
+        ['first', operations('c1', { column: 'c2', equipment: null, condition: on(['on'], ['off']) })],
+        ['second', operations('c1', { column: 'c2', equipment: null, condition: on(['on'], ['off']) })],
+        [
+          'power',
+          operations('c1', { column: 'c2', equipment: null, condition: { test: 'at-least', value: 100, unit: 'kW' } }),
+        ],
+        ['hours', { ...none, kind: 'operations', site: 'c0', time: 'c1', hours: 'c2', technology: null }],
+        [
+          'historian',
+          { ...operations('c1', { column: 'c2', equipment: 'c0', condition: on(['RUN'], ['STOP']) }), site },
+        ],
+      ];
+      for (const [name, r] of given) {
+        await both(`the role of ${name}`, async (e) => (await e.decide(role(id(name), r))).map(content));
+      }
+      await both('refuses: unchanged', (e) => e.decide(role(a, signal())));
+      const order = new Map<string, string>();
+      const roles = async (e: EngineClient) => (await e.getProject()).datasets.map((d) => d.methaneRole);
+      const [recorded] = await both('the roles', roles);
+      orderDifferences(recorded, await roles(lite), 'role', order);
+      expect(recorded[2]?.signal?.condition).toEqual({ ...states, running: ['Idle', 'Running'] });
+      expect(recorded.map((r) => r !== null && 'signal' in r)).toEqual([
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        false,
+        true,
+        false,
+      ]);
+
+      // Its step stays while the role names its column.
+      const stepOf = async (e: EngineClient) =>
+        (await e.getProject()).datasets.find((d) => d.id === id('historian'))?.steps.at(-1) as unknown as {
+          id: string;
+          seq: number;
+        };
+      await both('refuses: removing the join', async (e) =>
+        e.removeStep(id('historian'), (await stepOf(e)).id, 'Not wanted'),
+      );
+      await both('refuses: reverting the join', async (e) =>
+        e.decide({ kind: 'revert', seq: (await stepOf(e)).seq, reason: 'Not wanted' }),
+      );
+
+      const settings = { from: '2026-01-01', to: '2026-01-10', inventoryUncertainty: 30, iterations: 500, seed: 7 };
+      await both('the settings', async (e) =>
+        (await e.decide({ kind: 'set_reconciliation', settings, reason: 'The first ten days of 2026' })).map(content),
+      );
+      const [r] = await both('the reconciliation', reconcile);
+      orderDifferences(r, await reconcile(lite), 'reconciliation', order);
+      const hours = (name: string) => {
+        const s = r.sites.find((x) => x.site === name);
+        return [s?.operatingHours, s?.unknownHours];
+      };
+      // By hand: North as in the TypeScript engine's own tests. East's one record runs for days 1 to 3
+      // and from day 4 to noon on day 9, and its row adds ten hours; its last reading says nothing of
+      // the day and a half after it. Pad 9's two records overlap, so they are of two pieces of
+      // equipment: one runs for days 1 to 5, the other from 07:30:00.125 on day 8 to its end, and no
+      // more is known of both. West's readings never say.
+      expect(hours('North')).toEqual([108, 48]);
+      expect(hours('East')).toEqual([72 + 132 + 10, 36]);
+      const late = (16.5 * 3_600_000 - 125) / 3_600_000;
+      expect(hours('Pad 9')).toEqual([120 + late, 120 - late]);
+      expect(hours('West')).toEqual([null, 240]);
+      expect(r.sites.find((s) => s.site === 'Hub')?.operatingHours).toBeGreaterThan(100);
+      const [rows] = await both("the sites' rows", async (e) => {
+        const out: ReconciliationSiteRows[] = [];
+        for (const s of [...r.sites.map((x) => x.site), 'Nowhere']) out.push(await e.getReconciliationSite(s));
+        return out;
+      });
+      orderDifferences(rows, await Promise.all(rows.map((x) => lite.getReconciliationSite(x.site))), 'rows', order);
+      expect(rows.map((x) => [x.site, x.signals?.equipmentCount ?? null])).toEqual([
+        ['East', 2],
+        ['Hub', 2],
+        ['North', 3],
+        ['Pad 9', 2],
+        ['South', 2],
+        ['West', 1],
+        ['Nowhere', null],
+      ]);
+
+      // The verifier package holds all three outputs, the rows and the source files.
+      const exported = async (e: EngineClient) =>
+        e.awaitJob<MethaneExportResult>(await e.exportMethane({ output: 'verifier-package' }));
+      const samePackage = async (what: string) => {
+        const [x, y] = [await exported(nat.client), await exported(lite)];
+        expect(
+          x.validation.checks.filter((c) => !c.ok),
+          what,
+        ).toEqual([]);
+        expect(x.validation, what).toEqual(y.validation);
+        expect(schemas.methaneExportManifest.safeParse(x.manifest).error?.issues ?? []).toEqual([]);
+        expect(readBack.methanePackage(x.bytes as Uint8Array, x.manifest).filter((c) => !c.ok)).toEqual([]);
+        const time = /\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d{3}Z)?/g;
+        const parts = (p: MethaneExportResult) => {
+          const zip = readZip(p.bytes as Uint8Array);
+          const book = zip.read('ogmp-reconciliation.xlsx');
+          const dated = ['report', 'workbook', 'readme', 'audit'];
+          return {
+            manifest: {
+              ...p.manifest,
+              createdAt: '',
+              auditHead: p.manifest.auditHead.seq,
+              files: p.manifest.files.map((f) => [f.path, f.role, dated.includes(f.role) ? '' : f.sha256]),
+            },
+            report: readPdf(zip.read('reconciliation.pdf')).pages.map((page) =>
+              page.texts.map((t) => ({ ...t, text: t.text.replace(time, '<time>') })),
+            ),
+            sheets: openWorkbook(book).sheets.map((s) => [
+              s.name,
+              (workbookSheet(book, s.name) ?? []).map((row) =>
+                row.map((v) =>
+                  typeof v === 'string'
+                    ? v.replace(time, '<time>')
+                    : v !== null && typeof v === 'object'
+                      ? '<time>'
+                      : v,
+                ),
+              ),
+            ]),
+            readme: zip
+              .readText('README.txt')
+              .replace(time, '<time>')
+              .replace(/^ {2}(reconciliation\.pdf|ogmp-reconciliation\.xlsx|audit\.jsonl) .*$/gm, '  $1'),
+          };
+        };
+        const [px, py] = [parts(x), parts(y)];
+        expect(px.manifest, what).toEqual(py.manifest);
+        orderDifferences(px.manifest, py.manifest, 'manifest', order);
+        expect(px.report, what).toEqual(py.report);
+        expect(px.sheets, what).toEqual(py.sheets);
+        expect(px.readme, what).toBe(py.readme);
+        return { manifest: x.manifest, zip: readZip(x.bytes as Uint8Array) };
+      };
+      const full = await samePackage('the verifier package');
+      expect(full.manifest.datasets.map((d) => d.runSignal?.column ?? null)).toEqual([
+        null,
+        null,
+        'Status',
+        'Status',
+        'Status',
+        'Status',
+        'Power',
+        null,
+        'State',
+      ]);
+      expect(
+        full.zip
+          .readText(`rows/${id('runs-b')}-runs-b.csv`)
+          .split('\r\n')
+          .slice(1, 7)
+          .map((l) => l.split(',').slice(1, 9)),
+      ).toEqual([
+        ['counted', 'North', 'not running', '2026-01-08', '', '24', '', ''],
+        ['counted', 'North', 'state not known', '2026-01-09', '', '24', '', ''],
+        ['left out', 'North', '', '', '', '', '', 'another reading at the same time'],
+        ['counted', 'North', 'running', '2026-01-10', '', '0', '', ''],
+        ['counted', 'West', 'state not known', '2026-01-03', '', '24', '', ''],
+        ['counted', 'West', 'state not known', '2026-01-04', '', '0', '', ''],
+      ]);
+
+      // Edits, exclusions and a unit that no longer fits change what the readings say.
+      for (const d of [
+        {
+          kind: 'edit_cell',
+          datasetId: id('runs-b'),
+          rowId: 1,
+          columnId: 'c3',
+          value: { text: 'Idle' },
+          reason: 'Per the log book',
+        },
+        { kind: 'exclude_rows', datasetId: id('second'), rows: [0], reason: 'A test of the panel' },
+        { kind: 'exclude_rows', datasetId: id('historian'), rows: [100, 101, 102, 103], reason: 'A test of the panel' },
+        {
+          kind: 'override_detection',
+          datasetId: id('power'),
+          columnId: 'c2',
+          property: 'unit',
+          value: 'MW',
+          reason: 'Per the drive',
+        },
+      ] as Decision[]) {
+        await both(d.kind, async (e) => (await e.decide(d)).map(content));
+      }
+      const [changed] = await both('the reconciliation after them', reconcile);
+      expect(changed.datasets.find((d) => d.datasetId === id('power'))?.problem).toBe(
+        'Column Power is in MW, and its threshold is in kW.',
+      );
+      await both("the sites' rows after them", async (e) => {
+        const out: ReconciliationSiteRows[] = [];
+        for (const s of changed.sites) out.push(await e.getReconciliationSite(s.site));
+        return out;
+      });
+      await samePackage('the verifier package after them');
+
+      // With no role the join goes, and then the role that named its column cannot come back.
+      const [paused] = await both('no role', async (e) => (await e.decide(role(id('historian'), null))).map(content));
+      await both('the join goes', async (e) =>
+        content(await e.removeStep(id('historian'), (await stepOf(e)).id, 'Not wanted')),
+      );
+      const [gone] = await both('refuses: the role that named its column', (e) =>
+        e.decide({ kind: 'revert', seq: paused?.[0]?.seq ?? 0, reason: 'Wanted again' }),
+      );
+      expect(gone).toMatchObject({ code: 'INVALID_INPUT' });
+      // A threshold in place of the states, and the states back.
+      const [threshold] = await both('a threshold', async (e) =>
+        (await e.decide(role(a, kw({ value: 0 }), 'Any power means running'))).map(content),
+      );
+      await both('the reconciliation by power', reconcile);
+      await both('the states again', async (e) =>
+        (await e.decide({ kind: 'revert', seq: threshold?.[0]?.seq ?? 0, reason: 'Back to the status' })).map(content),
+      );
+      expect([...order.values()]).toEqual([]);
+
+      // Each engine opens the other's project file to the same roles and hours.
+      const [expected, last] = [await roles(lite), await reconcile(lite)];
+      const saved = await nat.client.awaitJob<SaveResult>(await nat.client.saveProject());
+      const liteSaved = await lite.awaitJob<SaveResult>(await lite.saveProject());
+      const bytes = saved.bytes as Uint8Array;
+      const opener = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+      const { opened } = await openNatively(bytes);
+      const { opened: openedLite } = await openNatively(liteSaved.bytes as Uint8Array);
+      try {
+        await opener.awaitJob<ProjectOpenReport>(
+          await opener.openProject({ kind: 'bytes', bytes, name: saved.fileName }),
+        );
+        for (const e of [opened.client, openedLite.client, opener]) {
+          expect(await roles(e)).toEqual(expected);
+          expect(await reconcile(e)).toEqual(last);
+        }
+      } finally {
+        stopNative(opened);
+        stopNative(openedLite);
+        opener.close();
+      }
     } finally {
       stopNative(nat);
       lite.close();

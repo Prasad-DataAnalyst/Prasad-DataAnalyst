@@ -50,6 +50,7 @@ import {
   type ColumnId,
   type ColumnOverride,
   type ColumnPlan,
+  type ColumnStates,
   type ColumnStats,
   type ConversionMethod,
   type DatasetHealth,
@@ -137,7 +138,14 @@ import {
   validateStep,
 } from '@tw/steps';
 import { REGISTRY_JSON, REGISTRY_VERSION, ZONES_JSON, zoneRegistry } from '@tw/units';
-import { checkOverrideValue, datasetOf, decisionDraft, requireReason, requireStepsBuild } from './decisions';
+import {
+  checkOverrideValue,
+  datasetOf,
+  decisionDraft,
+  requireReason,
+  requireRoleColumns,
+  requireStepsBuild,
+} from './decisions';
 import { toIssue } from './issues-state';
 import { JobManager, type JobContext } from './jobs';
 import {
@@ -171,10 +179,10 @@ import { compareDatasets } from './compare';
 import { seriesWindow } from './series';
 import { emptyProject, type DatasetState, type ProjectState } from './state';
 import { methaneHierarchyOf } from './methane';
-import { RowLog, noSettingsError, reconcile, reconcileForExport, reconciliationSite } from './reconcile';
+import { RowLog, noSettingsError, reconcile, reconcileForExport, reconciliationSite, runSignalOf } from './reconcile';
 import { attribute, noAttributionSettingsError } from './attribution';
 import { joinSource, outputView, viewFor, workingView } from './views';
-import { columnStats, invalid, requireBox, requireCount, requireStage, rowWindow } from './windows';
+import { columnStates, columnStats, invalid, requireBox, requireCount, requireStage, rowWindow } from './windows';
 
 export const ENGINE_NAME = 'tracewell-ts';
 
@@ -966,6 +974,10 @@ export class LocalEngine implements EngineImpl {
     return columnStats(this.dataset(datasetId), columnId);
   }
 
+  async getColumnStates(datasetId: DatasetId, columnId: ColumnId): Promise<ColumnStates> {
+    return columnStates(this.dataset(datasetId), columnId);
+  }
+
   async getPlaces(q: PlacesRequest): Promise<PlacesWindow> {
     const ds = this.dataset(q?.datasetId);
     const stage = requireStage(q.stage);
@@ -1283,11 +1295,9 @@ export class LocalEngine implements EngineImpl {
           tx`Choose a listed step.`,
         );
       }
-      requireStepsBuild(
-        ds,
-        ds.steps.filter((x) => x.id !== stepId),
-        `Removing step ${stepId}`,
-      );
+      const without = ds.steps.filter((x) => x.id !== stepId);
+      requireStepsBuild(ds, without, `Removing step ${stepId}`);
+      requireRoleColumns(ds, without, `Removing step ${stepId}`);
       const { id: _id, seq: _seq, ...input } = step;
       const entry = await this.commit(state, {
         action: 'step.remove',
@@ -1466,11 +1476,13 @@ export class LocalEngine implements EngineImpl {
           datasets: reconciliation.datasets.map((d): MethaneExportDataset => {
             const ds = state.datasets.get(d.datasetId);
             const original = ds === undefined ? undefined : state.originals.get(ds.fileId);
+            const runSignal = ds === undefined ? null : runSignalOf(ds);
             return {
               id: d.datasetId,
               name: d.name,
               kind: d.kind,
               technology: ds?.methaneRole?.technology ?? null,
+              ...(runSignal === null ? {} : { runSignal }),
               use: d.use,
               rows: d.rows,
               counted: d.counted,
@@ -1743,7 +1755,7 @@ export class LocalEngine implements EngineImpl {
       signOffs: structuredClone(signOffs),
       contract: ds.contract,
       place: ds.place === null ? null : { ...ds.place },
-      methaneRole: ds.methaneRole === null ? null : { ...ds.methaneRole },
+      methaneRole: structuredClone(ds.methaneRole),
     };
   }
 

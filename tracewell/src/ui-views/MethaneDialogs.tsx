@@ -48,7 +48,15 @@ import {
   sameInvestigation,
   type InvestigationFields,
 } from './investigation-form';
-import { ROLE_PARTS, partColumns, roleFields, roleFromFields, sameRole, type RoleFields } from './methane-role-form';
+import {
+  ROLE_PARTS,
+  partColumns,
+  roleFields,
+  roleFromFields,
+  sameRole,
+  stateRows,
+  type RoleFields,
+} from './methane-role-form';
 import { CAUSE_TEXT } from './reconcile-format';
 import {
   reconciliationFields,
@@ -56,6 +64,7 @@ import {
   settingsFromFields,
   type ReconciliationFields,
 } from './reconciliation-form';
+import { HoursFromField, SIGNAL_HINT, SignalColumns, SignalCondition } from './RunSignalFields';
 import { TID } from './testids';
 import {
   technologyFields,
@@ -365,9 +374,11 @@ export function TechnologyLibraryDialog(p: { engine: EngineClient; onClose(): vo
 /**
  * Methane › Dataset role… (FR-MET-02, SAD decision D-35): whether a dataset is an inventory of
  * emission sources, the locations of sites, assets and sources, measurements from a technology of
- * the library, or operating data, and which of its own columns each part of the role reads: the
- * site, asset and source, the emission rate and its uncertainty, the time and the operating hours.
- * Methane › Sites and sources shows what the roles make of the project and where datasets disagree.
+ * the library, or operating data, and which of its columns, read from its file or made by its steps,
+ * each part of the role reads: the site, asset and source, the emission rate and its uncertainty, the
+ * time and the operating hours, or in place of hours the readings that say when equipment ran
+ * (decision D-50). Methane › Sites and sources shows what the roles make of the project and where
+ * datasets disagree.
  */
 export function MethaneRoleDialog(p: {
   engine: EngineClient;
@@ -393,15 +404,26 @@ export function MethaneRoleDialog(p: {
   const technologies = project?.methane.technologies ?? [];
   const library = project?.methane.library.technologies ?? [];
   const technologyName = (x: MethaneTechnology) => libraryText(x.name, library.find((b) => b.id === x.id)?.name, t);
+  const change = (fieldsChanged: Partial<RoleFields>) => {
+    setEdits({ ...edits, ...fieldsChanged });
+    setError(null);
+  };
   const set =
     <K extends keyof RoleFields>(k: K) =>
-    (v: RoleFields[K]) => {
+    (v: RoleFields[K]) =>
       // An uncertainty is the rate's: no rate, no uncertainty.
-      setEdits(k === 'rate' && v === '' ? { ...edits, rate: '', uncertainty: '' } : { ...edits, [k]: v });
-      setError(null);
-    };
-  const next = roleFromFields(fields);
+      change(k === 'rate' && v === '' ? { rate: '', uncertainty: '' } : { [k]: v });
+  // Operating data read from a run signal (decision D-50), and the states of one that is a run status.
+  const fromSignal = fields.kind === 'operations' && fields.hoursFrom === 'signal';
+  const byState = fromSignal && fields.signal !== '' && fields.test === 'states';
+  const found = useEngineQuery(p.engine, byState ? `states:${p.datasetId}:${fields.signal}` : null, () =>
+    p.engine.getColumnStates(p.datasetId, fields.signal),
+  );
+  const states = byState ? stateRows(fields, current, found.data) : [];
+  const next = roleFromFields(fields, columns, states);
   const unchanged = sameRole(next, current);
+  // What the columns are, and which states a run status has, must be known before a role is given.
+  const waiting = next !== null && (schema.data === null || (byState && found.data === null));
   const name = ds?.name ?? p.datasetId;
   const submit = async () => {
     const why = await reason.ask(
@@ -453,7 +475,7 @@ export function MethaneRoleDialog(p: {
               type="button"
               className="tw-primary"
               data-testid={TID.dialogApply}
-              disabled={unchanged}
+              disabled={unchanged || waiting}
               onClick={() => void submit()}
             >
               {t('Apply…')}
@@ -485,9 +507,16 @@ export function MethaneRoleDialog(p: {
             ))}
           </select>
         </label>
-        {fields.kind !== '' && <p className="tw-hint">{t(ROLE_KIND_HINT[fields.kind])}</p>}
+        {fields.kind === 'operations' && <HoursFromField value={fields.hoursFrom} onChange={set('hoursFrom')} />}
+        {fields.kind !== '' && <p className="tw-hint">{t(fromSignal ? SIGNAL_HINT : ROLE_KIND_HINT[fields.kind])}</p>}
         <div className="tw-form-grid">
-          {parts.map(columnSelect)}
+          {parts.map((part) =>
+            part === 'hours' && fromSignal ? (
+              <SignalColumns key={part} columns={columns} role={current} fields={fields} onChange={change} />
+            ) : (
+              columnSelect(part)
+            ),
+          )}
           {fields.kind === 'measurements' && (
             <label className="tw-field">
               <span>{t('Technology')}</span>
@@ -506,11 +535,21 @@ export function MethaneRoleDialog(p: {
             </label>
           )}
         </div>
+        {fromSignal && (
+          <SignalCondition
+            columns={columns}
+            role={current}
+            fields={fields}
+            onChange={change}
+            states={states}
+            found={found.data}
+          />
+        )}
         {siteColumns.length === 0 && schema.data !== null && (
           <p className="tw-hint">{t('The dataset has no column of text or whole numbers to name sites with.')}</p>
         )}
       </fieldset>
-      <ErrorNote error={error ?? schema.error} />
+      <ErrorNote error={error ?? schema.error ?? found.error} />
       {reason.element}
     </Modal>
   );

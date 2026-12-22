@@ -22,6 +22,7 @@ import {
   type ChainReport,
   type ColumnId,
   type ColumnOverride,
+  type ColumnStates,
   type ColumnStats,
   type CompareRequest,
   type DatasetHealth,
@@ -443,6 +444,15 @@ class StubEngine implements EngineImpl {
   /** Nor does it export the reconciliation's outputs. */
   async exportMethane(_req: MethaneExportRequest): Promise<JobHandle> {
     this.notWhilePaused();
+    throw new EngineError(
+      'INVALID_INPUT',
+      tx`The stub engine does not reconcile methane data.`,
+      tx`Use the Lite or the desktop engine to reconcile methane data.`,
+    );
+  }
+
+  /** Nor does it list the states of a run signal, which only a reconciliation reads. */
+  async getColumnStates(_datasetId: DatasetId, _columnId: ColumnId): Promise<ColumnStates> {
     throw new EngineError(
       'INVALID_INPUT',
       tx`The stub engine does not reconcile methane data.`,

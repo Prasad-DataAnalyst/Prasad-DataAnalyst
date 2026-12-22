@@ -11,7 +11,9 @@
  *   detection threshold (its high value).
  * - Measurements by any other technology are screening: their detections in the period are counted
  *   per site and compared with nothing (FR-MET-13).
- * - Operating data give their sites their operating hours in the period.
+ * - Operating data give their sites their operating hours in the period: hours from rows that state
+ *   them, and the time any of a site's equipment ran from the readings of run signals (decision
+ *   D-50), all of them read before the rest, as one piece of equipment may be in several datasets.
  * - With attribution settings, a measurement that names no site is attributed by its point and the
  *   wind, as an attribution does it (attribution.ts, FR-MET-03, decision D-38): one attributed to a
  *   site is read as if it named that site and, when the attribution goes as deep, that source; one
@@ -23,12 +25,15 @@
 import {
   NON_DETECT_SHARE,
   Reconciler,
+  RunReadings,
   attributeAt,
   nameOf,
+  runStateOf,
   spreadOf,
   windDirection,
   type InventoryRate,
   type MeasuredRate,
+  type RunState,
   type SiteRows,
   type Spread,
   type VisitRows,
@@ -49,8 +54,11 @@ import {
   type ColumnId,
   type DatasetId,
   type Investigation,
+  type MethaneCountedAs,
   type MethaneExportVisit,
+  type MethaneRole,
   type MethaneRowOutcome,
+  type MethaneRunSignal,
   type MethaneTechnology,
   type Msg,
   type Reconciliation,
@@ -59,14 +67,19 @@ import {
   type ReconciliationSiteRows,
   type RowId,
   type RowNote,
+  type RunSignal,
   type SiteDetection,
+  type SiteEquipment,
   type SiteOperations,
+  type SiteRunSignals,
   type SiteSkipped,
   type SiteSource,
   type SiteVisit,
   type SkipReason,
   type UnattributedReason,
 } from '@tw/model';
+import { timeMs } from '@tw/steps';
+import type { View } from '@tw/table';
 import { applyConversion, conversionMethod, getUnit } from '@tw/units';
 import { RowPoints, attributorOf, type Attributor } from './attribution';
 import { coverageOf } from './coverage';
@@ -87,10 +100,14 @@ const REASONS: readonly SkipReason[] = [
   'no-threshold',
   'no-hours',
   'hours-out-of-range',
+  'no-equipment',
+  'same-time',
 ];
 const NOTES: readonly RowNote[] = ['attributed', 'default-uncertainty', 'invalid-uncertainty', 'no-uncertainty'];
 
 const NO_SPREAD: Spread = { sigma: 0, half: 0 };
+const MS_PER_HOUR = 3_600_000;
+const MS_PER_DAY = 86_400_000;
 
 interface Visit {
   dataset: number;
@@ -113,6 +130,8 @@ interface SiteAcc {
   /** By dataset and day. */
   visits: Map<string, Visit>;
   hours: number | null;
+  /** What its run signals say together, in hours; null when it has none that counts. */
+  signals: { running: number; unknown: number } | null;
   screening: number;
 }
 
@@ -189,10 +208,14 @@ class SiteDetail {
   readonly detections: SiteDetection[] = [];
   detectionCount = 0;
   readonly operations: SiteOperations[] = [];
+  /** What each dataset's run signal says of each piece of equipment, its times in milliseconds. */
+  readonly equipment: SiteEquipment[] = [];
+  equipmentCount = 0;
   readonly skipped: SiteSkipped[] = [];
-  /** The dataset being read: its rows left out by reason, and its operating hours. */
+  /** The dataset being read: its rows left out by reason, its operating hours, and its run signal's equipment. */
   private skips = new Map<SkipReason, SiteSkipped>();
   private hours: SiteOperations | null = null;
+  private named = new Map<string | null, SiteEquipment>();
 
   constructor(readonly site: string) {}
 
@@ -209,6 +232,24 @@ class SiteDetail {
     this.hours.hours += hours;
     this.hours.rows++;
     firstRows(this.hours.rowIds, r);
+  }
+
+  /** A run signal's reading of the site's equipment `name`, and the milliseconds of the period it holds for. */
+  reading(datasetId: DatasetId, name: string | null, r: RowId, state: RunState, held: number): void {
+    let e = this.named.get(name);
+    if (e === undefined) {
+      e = { datasetId, name, running: 0, stopped: 0, rows: 0, rowIds: [], longest: held, longestRow: r };
+      this.named.set(name, e);
+      if (this.equipmentCount++ < MAX_SITE_ITEMS) this.equipment.push(e);
+    }
+    if (state === 'running') e.running += held;
+    else if (state === 'stopped') e.stopped += held;
+    if (held > e.longest) {
+      e.longest = held;
+      e.longestRow = r;
+    }
+    e.rows++;
+    firstRows(e.rowIds, r);
   }
 
   skip(datasetId: DatasetId, reason: Exclude<SkipReason, UnattributedReason>, r: RowId): void {
@@ -230,6 +271,7 @@ class SiteDetail {
     this.skips = new Map();
     if (this.hours !== null) this.operations.push(this.hours);
     this.hours = null;
+    this.named = new Map();
   }
 }
 
@@ -251,8 +293,9 @@ function statedUncertainty(v: CellValue): number | 'invalid' | null {
   return typeof v === 'number' && v >= 0 && v <= MAX_RECONCILIATION_UNCERTAINTY ? v : 'invalid';
 }
 
-function unitOf(ds: DatasetState, column: ColumnId): string | null {
-  return ds.spec.columns.find((c) => c.id === column)?.unit.value ?? null;
+/** The unit of a column of a dataset's working stage, read from the file or made by a step. */
+function unitOf(view: View, column: ColumnId): string | null {
+  return view.findColumn(column)?.unit.value ?? null;
 }
 
 /** Converts a column's values to `to`; values of a column with no unit are taken as `to`. */
@@ -261,6 +304,73 @@ function converter(from: string | null, to: string): (x: number) => number {
   const m = conversionMethod(from, to);
   return (x) => applyConversion(m, x);
 }
+
+/** Operating data that give a run signal, whose role has its site, its time and its signal's columns. */
+type SignalRole = MethaneRole & { site: ColumnId; time: ColumnId; signal: RunSignal };
+
+const hasSignal = (role: MethaneRole): role is SignalRole => role.signal !== undefined;
+
+/** What a run signal's row gives: a reading of a site's equipment, or why it gives none. */
+type SignalRow =
+  | { site: null }
+  | { site: string; reason: 'no-time' | 'no-equipment' }
+  | { site: string; reason: null; equipment: string | null; at: number; value: CellValue };
+
+function signalRow(view: View, role: SignalRole, r: RowId): SignalRow {
+  const site = nameOf(view.value(r, role.site));
+  if (site === null) return { site };
+  const at = timeMs(view.value(r, role.time));
+  if (at === null) return { site, reason: 'no-time' };
+  const { column, equipment } = role.signal;
+  const name = equipment === null ? null : nameOf(view.value(r, equipment));
+  if (equipment !== null && name === null) return { site, reason: 'no-equipment' };
+  return { site, reason: null, equipment: name, at, value: view.value(r, column) };
+}
+
+/**
+ * Every reading of the project's run signals in the period, weighed (SAD decision D-50): in the
+ * order of the datasets and their rows, those whose role no longer fits them left out.
+ */
+function readSignals(state: ProjectState, from: number, to: number): RunReadings {
+  const readings = new RunReadings(from * MS_PER_DAY, (to + 1) * MS_PER_DAY);
+  let index = -1;
+  for (const ds of state.datasets.values()) {
+    index++;
+    const role = ds.methaneRole;
+    if (role === null || !hasSignal(role) || roleColumnsProblem(ds, role) !== null) continue;
+    const view = workingView(ds);
+    const dates = view.findColumn(role.time)?.type.value === 'date';
+    const stateOf = runStateOf(role.signal.condition);
+    for (const r of view.rows()) {
+      const row = signalRow(view, role, r);
+      if (row.site === null || row.reason !== null) continue;
+      readings.add(index, row.site, row.equipment, row.at, dates, stateOf(row.value));
+    }
+  }
+  readings.weigh();
+  return readings;
+}
+
+/** A dataset's run signal with its columns by name, for the methane outputs; null when it gives none. */
+export function runSignalOf(ds: DatasetState): MethaneRunSignal | null {
+  const role = ds.methaneRole;
+  if (role === null || !hasSignal(role)) return null;
+  const { signal, time } = role;
+  const view = workingView(ds);
+  const name = (c: ColumnId) => view.findColumn(c)?.name ?? c;
+  return {
+    column: name(signal.column),
+    time: name(time),
+    equipment: signal.equipment === null ? null : name(signal.equipment),
+    condition: structuredClone(signal.condition),
+  };
+}
+
+const COUNTED_STATE: Readonly<Record<RunState, MethaneCountedAs>> = {
+  running: 'running',
+  stopped: 'stopped',
+  unknown: 'state-unknown',
+};
 
 interface Gathered {
   settings: ReconciliationSettings;
@@ -289,11 +399,14 @@ function gather(
   const siteOf = (name: string): SiteAcc => {
     let s = sites.get(name);
     if (s === undefined) {
-      s = { inventory: [], visits: new Map(), hours: null, screening: 0 };
+      s = { inventory: [], visits: new Map(), hours: null, signals: null, screening: 0 };
       sites.set(name, s);
     }
     return s;
   };
+  // The run signals' readings, and how many of them the datasets read so far have given.
+  const signals = readSignals(state, from, to);
+  let readings = 0;
   const datasets: ReconciliationDataset[] = [];
   let index = -1;
   for (const ds of state.datasets.values()) {
@@ -359,13 +472,14 @@ function gather(
     };
     let convert: (x: number) => number;
     try {
-      if (role.kind === 'operations') convert = converter(unitOf(ds, role.hours as ColumnId), 'h');
+      if (hasSignal(role)) convert = (x) => x;
+      else if (role.kind === 'operations') convert = converter(unitOf(view, role.hours as ColumnId), 'h');
       else if (role.kind === 'inventory') {
-        const unit = unitOf(ds, role.rate as ColumnId);
+        const unit = unitOf(view, role.rate as ColumnId);
         const mass = unit !== null && getUnit(unit)?.quantity === 'mass';
         const toKg = converter(unit, mass ? 'kg' : 'kg/h');
         convert = mass ? (x) => toKg(x) / hours : toKg;
-      } else convert = converter(unitOf(ds, role.rate as ColumnId), 'kg/h');
+      } else convert = converter(unitOf(view, role.rate as ColumnId), 'kg/h');
     } catch (e) {
       unusable(EngineError.from(e));
       continue;
@@ -424,6 +538,42 @@ function gather(
       }
       detail?.done();
       entry('inventory', tally, null);
+      continue;
+    }
+
+    if (hasSignal(role)) {
+      const stateOf = runStateOf(role.signal.condition);
+      for (const r of view.rows()) {
+        const row = signalRow(view, role, r);
+        if (row.site === null) {
+          unplaced('no-site', r);
+          continue;
+        }
+        const site = row.site;
+        if (row.reason !== null) {
+          skip(site, row.reason, r);
+          continue;
+        }
+        const use = signals.use(readings++);
+        if ('reason' in use) {
+          skip(site, use.reason, r);
+          continue;
+        }
+        const says = stateOf(row.value);
+        if (site === detail?.site) detail.reading(ds.id, row.equipment, r, says, use.held);
+        tally.counted++;
+        log?.counted(r, {
+          as: COUNTED_STATE[says],
+          site,
+          day: dayText(Math.floor(row.at / MS_PER_DAY)),
+          source: null,
+          value: use.held / MS_PER_HOUR,
+          uncertainty: null,
+          notes: tally.rowNotes(),
+        });
+      }
+      detail?.done();
+      entry('operations', tally, null);
       continue;
     }
 
@@ -603,11 +753,18 @@ function gather(
     detail?.done();
     entry(tech.siteLevel ? 'measurements' : 'screening', tally, null);
   }
+  // The time any of a site's equipment ran adds to the hours its rows give. A site whose run signals
+  // never say has none from them, as one whose every row of hours is empty has none.
+  for (const [name, time] of signals.sites) {
+    const s = siteOf(name);
+    const running = time.running / MS_PER_HOUR;
+    s.signals = { running, unknown: (hours * MS_PER_HOUR - time.running - time.stopped) / MS_PER_HOUR };
+    if (time.running + time.stopped > 0) s.hours = (s.hours ?? 0) + running;
+  }
   const attribution = attributor === null ? null : { settings: { ...attributor.settings }, places: attributor.places };
   return { settings, hours, sites, datasets, attribution };
 }
 
-/** The sites worth reporting, in UTF-16 code unit order of their names, with their rows. */
 /**
  * The sites rows name, in the order of their UTF-16 code units, each with the adjustment its
  * investigation makes, if any; a site that rows name only as operating data, or only by screening
@@ -626,7 +783,15 @@ function siteRows(g: Gathered, investigations: readonly Investigation[]): SiteRo
     const found = bySite.get(name);
     const adjustment =
       found === undefined || found.adjustment === 0 ? null : { rate: found.adjustment, uncertainty: found.uncertainty };
-    out.push({ name, inventory: s.inventory, visits, operatingHours: s.hours, screening: s.screening, adjustment });
+    out.push({
+      name,
+      inventory: s.inventory,
+      visits,
+      operatingHours: s.hours,
+      unknownHours: s.signals?.unknown ?? null,
+      screening: s.screening,
+      adjustment,
+    });
   }
   return out;
 }
@@ -660,6 +825,19 @@ function siteVisit(v: Visit): SiteVisit {
   return { datasetId: d.datasetId, technology: d.technology, day: dayText(v.day), rate, rows, nonDetects, groups };
 }
 
+/** What the site's run signals say, together and of each piece of equipment; null when it has none that counts. */
+function siteSignals(g: Gathered, detail: SiteDetail): SiteRunSignals | null {
+  const together = g.sites.get(detail.site)?.signals ?? null;
+  if (together === null) return null;
+  const equipment = detail.equipment.map((e) => ({
+    ...e,
+    running: e.running / MS_PER_HOUR,
+    stopped: e.stopped / MS_PER_HOUR,
+    longest: e.longest / MS_PER_HOUR,
+  }));
+  return { ...together, equipment, equipmentCount: detail.equipmentCount };
+}
+
 /** The rows `detail` kept, with the site's visits, in the reconciliation's order. */
 function siteRowsOf(g: Gathered, detail: SiteDetail): ReconciliationSiteRows {
   const visits = [...(g.sites.get(detail.site)?.visits.values() ?? [])].sort(
@@ -674,6 +852,7 @@ function siteRowsOf(g: Gathered, detail: SiteDetail): ReconciliationSiteRows {
     detections: detail.detections,
     detectionCount: detail.detectionCount,
     operations: detail.operations,
+    signals: siteSignals(g, detail),
     skipped: detail.skipped,
   };
 }

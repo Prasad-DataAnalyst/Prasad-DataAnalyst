@@ -1,0 +1,15 @@
+{
+  "file": "csv_run_status_on_change.csv",
+  "format": "csv",
+  "detections": {"encoding": "utf-8", "delimiter": ",", "decimalSeparator": ".", "skipLines": 0, "headerRows": 1},
+  "confidence": {"encoding": "high", "delimiter": "high", "decimalSeparator": "high", "skipLines": "high", "headerRows": "high"},
+  "rowCount": 23,
+  "columns": [
+    {"name": "Site", "type": "string", "unit": null, "role": "text"},
+    {"name": "Compressor", "type": "string", "unit": null, "role": "text"},
+    {"name": "Timestamp", "type": "datetime", "unit": null, "role": "time"},
+    {"name": "Run status", "type": "string", "unit": null, "role": "text"}
+  ],
+  "issues": {"TW-DQ-001": 1, "TW-TIME-001": 2, "TW-TIME-003": 6},
+  "notes": []
+}

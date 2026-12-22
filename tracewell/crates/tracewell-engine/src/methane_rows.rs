@@ -25,9 +25,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// How a row was counted, as the rows files say it, in the order the README lists them
 /// (COUNTED_AS_TEXT).
-pub const COUNTED_AS: [(&str, &str); 6] = [
+pub const COUNTED_AS: [(&str, &str); 9] = [
     ("inventory", "inventory rate"),
     ("operations", "operating hours"),
+    ("running", "running"),
+    ("stopped", "not running"),
+    ("state-unknown", "state not known"),
     ("detection", "detection"),
     ("non-detect", "non-detect"),
     ("screening-detection", "screening detection"),

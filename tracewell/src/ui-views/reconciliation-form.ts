@@ -4,6 +4,7 @@
  * the fields make. The engines check the settings and say what is wrong.
  */
 import type { ReconciliationSettings } from '@tw/model';
+import { typedNumber } from './typed-number';
 
 /** The dialog's fields, as text. */
 export interface ReconciliationFields {
@@ -41,11 +42,6 @@ export function reconciliationFields(current: ReconciliationSettings | null, tod
     iterations: String(DEFAULT_ITERATIONS),
     seed: String(DEFAULT_SEED),
   };
-}
-
-/** A number as typed; empty or unreadable is not a number, which the engine then explains. */
-function typedNumber(text: string): number {
-  return text.trim() === '' ? Number.NaN : Number(text.trim());
 }
 
 /** The settings the fields state, sent as they are for the engine to check. */

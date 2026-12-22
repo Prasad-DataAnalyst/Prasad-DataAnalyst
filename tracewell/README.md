@@ -192,7 +192,18 @@ technology of the library, or operating data, and which of its columns each part
 the site, asset and source, the emission rate and its uncertainty, the time, the hours each site
 operated and, for measurements, the direction the wind blew from, in degrees. The dialog offers only
 the columns that fit a part, such as numbers in kg/h or t/d for a rate (an inventory's rate can also
-be a mass emitted over the period, in t or kg).
+be a mass emitted over the period, in t or kg). A part can read a column a step made, such as the
+site a join found for each tag; the step then stays for as long as the role names its column.
+
+Operating data give each site's hours in a column, or the readings that say when its equipment ran
+(SAD decision D-50): the run status of each compressor, as a historian keeps it, or a number such as
+its speed or its power. The dialog lists the statuses in the column with their rows and asks what
+each means, running, not running or not known, with the common ones filled in; a number is held to a
+threshold. A reading holds until the next one of the same equipment, so a status written only when it
+changes counts for as long as it lasted, and a site operates while any of its equipment runs. Time
+the readings say nothing about, such as a lost link or the months after the last one, is shown as not
+known and does not count as operating.
+
 Methane › Sites and sources then shows the hierarchy those rows make and flags where the datasets
 disagree: names left empty, a source under two assets, names that differ only in letter case or
 spacing, a site the inventory lacks, an inventory source with no location. Each conflict links to
@@ -212,11 +223,11 @@ data say so; and the measured rate is also shown with non-detects at zero and at
 as if the site had operated all the period. A gap chart ranks the compared sites by gap: the
 inventory and the measured rate side by side on one scale, the gap on its own, each with its 95%
 range, and Up and Down read each site's values out. Pick a site, in the table or the chart, to see the
-rows behind it: its inventory sources, its visits and the rates each adds up, its operating hours and
-the rows left out and why, each row a click away in its dataset. Satellite detections are counted
-beside a site, not reconciled. The view says what was made of each dataset's rows, and which rows were left out and
-why. Reconciling records nothing, so every profile may, and a later change to the project is marked
-until it is run again.
+rows behind it: its inventory sources, its visits and the rates each adds up, its operating hours,
+how long each piece of its equipment ran, and the rows left out and why, each row a click away in its
+dataset. Satellite detections are counted beside a site, not reconciled. The view says what was made
+of each dataset's rows, and which rows were left out and why. Reconciling records nothing, so every
+profile may, and a later change to the project is marked until it is run again.
 
 Each site whose gap's range lies above or below zero, that emits but is not in the inventory, or
 that screening detected, calls for an investigation (SAD decision D-37). The Reconciliation tab

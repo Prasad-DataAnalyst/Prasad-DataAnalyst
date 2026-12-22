@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use std::sync::OnceLock;
 
 /// The register, byte for byte; never edited once released (a change is a new version).
-pub const REGISTER_JSON: &str = include_str!("../../../src/engine/methods-2026.6.json");
+pub const REGISTER_JSON: &str = include_str!("../../../src/engine/methods-2026.7.json");
 
 /// The register as listMethods gives it: its file's version and SHA-256, and its methods in order.
 pub fn register() -> &'static Value {
@@ -39,7 +39,9 @@ mod tests {
         transverse_mercator,
     };
     use crate::montecarlo::{Draws, percentile, spread_of};
-    use crate::reconcile::{InventoryRate, MeasuredRate, Reconciler, SiteRows};
+    use crate::reconcile::{InventoryRate, MeasuredRate, Reconciler, SiteRows, time_ms};
+    use crate::run_signals::{Condition, ReadingUse, RunReadings};
+    use crate::time::MS_PER_DAY;
     use std::collections::BTreeSet;
 
     const D2R: f64 = std::f64::consts::PI / 180.0;
@@ -132,6 +134,44 @@ mod tests {
         }
     }
 
+    /// The readings of one site's run signals, weighed as the engine weighs them, in hours.
+    fn site_run_time(input: &Value) -> Value {
+        let day = |key: &str| {
+            time_ms(&json!({ "date": input[key] }))
+                .unwrap_or_else(|| panic!("the input {key} is not a day"))
+        };
+        let (from, to) = (day("from"), day("to") + MS_PER_DAY);
+        let condition = Condition::of(&input["condition"]);
+        let mut all = RunReadings::new(from, to);
+        let readings = list(&input["readings"], "readings");
+        for r in readings {
+            let time = &r["time"];
+            all.add(
+                num(r, "dataset") as usize,
+                "A",
+                r["equipment"].as_str().map(String::from),
+                time_ms(time).expect("a reading has a date or a date-time"),
+                !time["date"].is_null(),
+                condition.state_of(&r["value"]),
+            );
+        }
+        all.weigh();
+        let site = all.sites.get("A").copied().expect("a reading counts");
+        let hours = |ms: i64| ms as f64 / 3_600_000.0;
+        let held: Vec<f64> = (0..readings.len())
+            .map(|i| match all.used(i) {
+                ReadingUse::Held(ms) => hours(ms),
+                ReadingUse::LeftOut(_) => 0.0,
+            })
+            .collect();
+        json!({
+            "running": hours(site.running),
+            "stopped": hours(site.stopped),
+            "unknown": hours(to - from - site.running - site.stopped),
+            "held": held,
+        })
+    }
+
     /// One site through the reconciliation, as the engine reconciles each site.
     fn reconcile_site(input: &Value) -> Value {
         let mut r = Reconciler::new(
@@ -163,6 +203,7 @@ mod tests {
             inventory,
             visits,
             operating_hours: input["operatingHours"].as_f64(),
+            unknown_hours: None,
             screening: 0,
             adjustment: None,
         });
@@ -286,6 +327,7 @@ mod tests {
                 values.sort_by(f64::total_cmp);
                 json!({ "value": percentile(&values, num(input, "p")) })
             }
+            "site_run_time" => site_run_time(input),
             "reconcile_site" => reconcile_site(input),
             "tangent_plane" => {
                 let o = plane_at(num(input, "longitude0"), num(input, "latitude0"));
@@ -345,7 +387,7 @@ mod tests {
     fn the_register_is_read_from_its_file_with_the_sha256_of_the_file() {
         let r = register();
         let file: Value = serde_json::from_str(REGISTER_JSON).unwrap();
-        assert_eq!(r["version"], "2026.6");
+        assert_eq!(r["version"], "2026.7");
         assert_eq!(r["sha256"], sha256_hex(REGISTER_JSON.as_bytes()));
         assert_eq!(r["basis"], file["basis"]);
         assert_eq!(r["methods"], file["methods"]);
@@ -368,8 +410,8 @@ mod tests {
                 cases += 1;
             }
         }
-        assert_eq!(cases, 33);
-        assert_eq!(functions.len(), 16, "{functions:?}");
+        assert_eq!(cases, 36);
+        assert_eq!(functions.len(), 17, "{functions:?}");
     }
 
     #[test]

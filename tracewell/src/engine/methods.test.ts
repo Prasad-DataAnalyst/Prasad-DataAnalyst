@@ -20,12 +20,32 @@ import {
   transverseMercator,
   type Ellipsoid,
 } from '@tw/geo';
-import { Draws, Reconciler, bearingOf, nearestOf, percentile, planeAt, spreadOf, type MeasuredRate } from '@tw/methane';
-import { METHOD_CATEGORIES, METHOD_FUNCTIONS, type FunctionCase, type JsonValue, type MethodFunction } from '@tw/model';
+import {
+  Draws,
+  Reconciler,
+  RunReadings,
+  bearingOf,
+  nearestOf,
+  percentile,
+  planeAt,
+  runStateOf,
+  spreadOf,
+  type MeasuredRate,
+} from '@tw/methane';
+import {
+  METHOD_CATEGORIES,
+  METHOD_FUNCTIONS,
+  type CellValue,
+  type FunctionCase,
+  type JsonValue,
+  type MethodFunction,
+  type RunCondition,
+} from '@tw/model';
+import { timeMs } from '@tw/steps';
 import { METHOD_REGISTER, listMethods, loadMethodRegister } from './methods';
 import { healthScore } from './queries';
 
-const FILE_TEXT = readFileSync(new URL('./methods-2026.6.json', import.meta.url), 'utf8');
+const FILE_TEXT = readFileSync(new URL('./methods-2026.7.json', import.meta.url), 'utf8');
 
 type Input = { readonly [k: string]: JsonValue };
 type Outputs = Record<string, number | number[] | null>;
@@ -110,6 +130,40 @@ function measuredRate(v: JsonValue): MeasuredRate {
   return { detected: flag(r, 'detected'), rate: num(r, 'rate'), spread: spreadOf(num(r, 'uncertainty')) };
 }
 
+function timeOf(v: JsonValue | undefined, what: string): number {
+  const at = timeMs(v as CellValue);
+  if (at === null) throw new Error(`${what} is not a date or a date-time.`);
+  return at;
+}
+
+/** The readings of one site's run signals, weighed as the engines weigh them, in hours. */
+function siteRunTime(input: Input): Outputs {
+  const day = (key: string) => timeOf({ date: input[key] as string }, `The input ${key}`);
+  const [from, to] = [day('from'), day('to') + 86_400_000];
+  const stateOf = runStateOf(asObject(input['condition'], 'The input condition') as unknown as RunCondition);
+  const all = new RunReadings(from, to);
+  const readings = asList(input['readings'], 'readings').map((v) => asObject(v, 'A reading'));
+  for (const r of readings) {
+    const time = asObject(r['time'], "A reading's time");
+    const equipment = r['equipment'] as string | null;
+    const state = stateOf(r['value'] as CellValue);
+    all.add(num(r, 'dataset'), 'A', equipment, timeOf(time, "A reading's time"), 'date' in time, state);
+  }
+  all.weigh();
+  const site = all.sites.get('A');
+  if (site === undefined) throw new Error('No reading counts.');
+  const hours = (ms: number) => ms / 3_600_000;
+  return {
+    running: hours(site.running),
+    stopped: hours(site.stopped),
+    unknown: hours(to - from - site.running - site.stopped),
+    held: readings.map((_, i) => {
+      const use = all.use(i);
+      return 'held' in use ? hours(use.held) : 0;
+    }),
+  };
+}
+
 /** One site through the reconciliation, as the engines reconcile each site. */
 function reconcileSite(input: Input): Outputs {
   const site = input['site'];
@@ -134,6 +188,7 @@ function reconcileSite(input: Input): Outputs {
       asList(visit, 'A visit').map((group) => asList(group, 'A group').map(measuredRate)),
     ),
     operatingHours: input['operatingHours'] === null ? null : num(input, 'operatingHours'),
+    unknownHours: null,
     screening: 0,
     adjustment: null,
   });
@@ -219,6 +274,8 @@ function run(fn: MethodFunction, input: Input): Outputs {
     }
     case 'percentile':
       return { value: percentile(Float64Array.from(numbers(input, 'values')).sort(), num(input, 'p')) };
+    case 'site_run_time':
+      return siteRunTime(input);
     case 'reconcile_site':
       return reconcileSite(input);
     case 'tangent_plane': {
@@ -253,7 +310,7 @@ function check(c: FunctionCase, got: Outputs): void {
 
 describe('the register of calculation methods', () => {
   it('is read from its file, with the SHA-256 of the file as written', () => {
-    expect(METHOD_REGISTER.version).toBe('2026.6');
+    expect(METHOD_REGISTER.version).toBe('2026.7');
     expect(METHOD_REGISTER.sha256).toBe(createHash('sha256').update(FILE_TEXT, 'utf8').digest('hex'));
     expect(Object.isFrozen(METHOD_REGISTER.methods[0])).toBe(true);
     const listed = listMethods();

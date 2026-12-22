@@ -10,7 +10,7 @@ import { schemas, type DatasetCase, type MethodRegisterFile } from '@tw/model';
 import { defineConformance } from './harness';
 import { checkDatasetCase, runDatasetCase } from './methods';
 
-const FILE_TEXT = readFileSync(new URL('../../src/engine/methods-2026.6.json', import.meta.url), 'utf8');
+const FILE_TEXT = readFileSync(new URL('../../src/engine/methods-2026.7.json', import.meta.url), 'utf8');
 const FILE = schemas.methodRegister.parse(JSON.parse(FILE_TEXT)) as MethodRegisterFile;
 
 const DATASET_CASES: { method: string; c: DatasetCase }[] = FILE.methods.flatMap((m) =>

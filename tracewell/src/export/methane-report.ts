@@ -28,6 +28,8 @@ import {
   type ProjectId,
   type Reconciliation,
   type RowNote,
+  type RunCondition,
+  type RunThreshold,
   type Sha256Hex,
   type SiteStatus,
   type SkipReason,
@@ -103,6 +105,26 @@ export function methaneFacts(input: MethaneExportInput): MethaneFacts {
 /** A rate or a ratio in the report: three digits after the point. */
 const num = (x: number): string => decimalText(x, 3);
 
+/** Operating hours in the report: a run signal's are any part of an hour, written to the tenth. */
+const hoursText = (x: number | null): string => (x === null ? 'no data' : decimalText(x, 1));
+
+const THRESHOLD_TEXT: Record<RunThreshold, string> = {
+  above: 'above',
+  'at-least': 'at least',
+  below: 'below',
+  'at-most': 'at most',
+};
+
+/** What a run signal's readings mean, as the outputs say it: those that mean running, and those that mean stopped. */
+export function runConditionText(c: RunCondition): { running: string; stopped: string } {
+  if (c.test === 'states') {
+    const list = (states: string[]) => (states.length === 0 ? 'no state' : states.join('; '));
+    return { running: list(c.running), stopped: list(c.stopped) };
+  }
+  const threshold = `${THRESHOLD_TEXT[c.test]} ${canonicalNumber(c.value)}`;
+  return { running: c.unit === null ? threshold : `${threshold} ${c.unit}`, stopped: 'any other value' };
+}
+
 /** A count and its noun, in the singular for one. */
 export function plural(n: number, one: string, other: string): string {
   return `${n} ${n === 1 ? one : other}`;
@@ -161,6 +183,8 @@ export const SKIP_TEXT: Record<SkipReason, string> = {
   'no-threshold': 'a non-detect by a technology with no detection threshold',
   'no-hours': 'no operating hours',
   'hours-out-of-range': "operating hours below zero or above the period's",
+  'no-equipment': 'no equipment named',
+  'same-time': 'another reading at the same time',
 };
 
 /** What was assumed of rows counted. */
@@ -367,13 +391,14 @@ export function methaneReportDoc(input: MethaneExportInput, facts: MethaneFacts)
       table(
         'Rows by site',
         [
-          column('Site', 130_000),
-          column('Sources', 55_000),
-          column('Visits', 55_000),
-          column('Measurements', 70_000),
+          column('Site', 110_000),
+          column('Sources', 45_000),
+          column('Visits', 40_000),
+          column('Measurements', 68_000),
           column('Non-detects', 60_000),
-          column('Operating hours', 74_276),
-          column('Screening', 55_000),
+          column('Operating hours', 62_000),
+          column('Hours not known', 62_276),
+          column('Screening', 52_000),
         ],
         r.sites.map((x) => [
           x.site,
@@ -381,7 +406,8 @@ export function methaneReportDoc(input: MethaneExportInput, facts: MethaneFacts)
           String(x.visits),
           String(x.measurements),
           String(x.nonDetects),
-          x.operatingHours === null ? 'no data' : canonicalNumber(x.operatingHours),
+          hoursText(x.operatingHours),
+          x.unknownHours === null ? '' : hoursText(x.unknownHours),
           String(x.screening),
         ]),
         'No row names a site in the period.',
@@ -492,6 +518,24 @@ export function methaneReportDoc(input: MethaneExportInput, facts: MethaneFacts)
         'No dataset has a methane role.',
       ),
       table(
+        'Run signals',
+        [
+          column('Dataset', 100_000),
+          column('Readings', 80_000),
+          column('Times', 70_000),
+          column('Equipment', 70_000),
+          column('Running when', 99_276),
+          column('Stopped when', 80_000),
+        ],
+        input.datasets.flatMap((d) => {
+          if (d.runSignal === undefined) return [];
+          const { column, time, equipment, condition } = d.runSignal;
+          const { running, stopped } = runConditionText(condition);
+          return [[d.name, column, time, equipment ?? 'the site', running, stopped]];
+        }),
+        "No dataset's readings say when equipment ran.",
+      ),
+      table(
         'Source files',
         [column('File', 173_276), column('Size (bytes)', 50_000), checksum('SHA-256')],
         methaneSources(input.datasets).map((f) => [f.name, String(f.size), f.fileId]),
@@ -554,6 +598,9 @@ export function methaneReportDoc(input: MethaneExportInput, facts: MethaneFacts)
             "its rate is the sum of its groups' mean rates, a source-level technology's rows grouped by the source they name. " +
             "A site's measured rate is the mean of its visits' rates times the share of the period it operated, where operating data name it. " +
             "A non-detect counts at half its technology's detection threshold.",
+          'Where operating data give a run signal, a site operated while any of its equipment ran. Each reading holds until the next one of its equipment, ' +
+            "the last for no time and a date's for its day at most. Hours that no reading covers, or whose reading is in neither column of the Run signals table, " +
+            'are not known: the Rows by site table gives them, and they do not count as operating.',
           `Every rate is drawn ${canonicalNumber(s.iterations)} times, from its stated uncertainty or, for an inventory row that states none, ` +
             `±${canonicalNumber(s.inventoryUncertainty)}% at 95% confidence, by the generator seeded with ${canonicalNumber(s.seed)}. ` +
             'Each range is the 2.5 and 97.5 percentiles of the draws, a 95% range, and the same settings and rows give the same ranges in either engine. ' +

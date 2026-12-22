@@ -1121,6 +1121,52 @@ function scadaUnixSStatusWordsCsv() {
   return { name: 'csv_scada_unix_s_status_words.csv', bytes: utf8(delimited(rows)) };
 }
 
+/**
+ * The run status of three compressors at two stations over 2026, exported as historians keep a
+ * status: a row only when it changed, in time order, from the last change before the year to the
+ * first after it. At North, K-102 runs beside K-101 in January and in its place in March and
+ * October; K-101's link was lost for two days (COMM FAIL). At South, K-201 starts in April, has a
+ * trip and a stop at one time in May, a change with no status in August, and no change after 15
+ * October: its record does not say what it did after that.
+ *
+ * Of the year's 8,760 hours, any of North's equipment runs for 8,708.5 and all of it is stopped for
+ * 3.5, and the link leaves 48 not known (K-102 was stopped meanwhile). K-201 runs for 4,428, is
+ * stopped for 2,454, and 1,878 are not known. The browser test works them out from the rows below.
+ */
+function runStatusOnChangeCsv() {
+  /** @type {[site: string, compressor: string, time: string, status: string][]} */
+  const changes = [
+    ['South', 'K-201', '2025-11-03T10:00:00Z', 'STOP'],
+    ['North', 'K-101', '2025-12-20T08:00:00Z', 'RUN'],
+    ['North', 'K-102', '2025-12-30T00:00:00Z', 'RUN'],
+    ['North', 'K-102', '2026-02-01T00:00:00Z', 'STOP'],
+    ['North', 'K-101', '2026-03-10T06:00:00Z', 'STOP'],
+    ['North', 'K-102', '2026-03-10T07:00:00Z', 'RUN'],
+    ['North', 'K-101', '2026-03-14T18:00:00Z', 'RUN'],
+    ['North', 'K-102', '2026-03-14T20:00:00Z', 'STOP'],
+    ['South', 'K-201', '2026-04-01T06:00:00Z', 'RUN'],
+    ['South', 'K-201', '2026-05-20T06:00:00Z', 'TRIP'],
+    ['South', 'K-201', '2026-05-20T06:00:00Z', 'STOP'],
+    ['South', 'K-201', '2026-06-01T06:00:00Z', 'RUN'],
+    ['North', 'K-101', '2026-06-30T12:00:00Z', 'COMM FAIL'],
+    ['North', 'K-101', '2026-07-02T12:00:00Z', 'RUN'],
+    ['South', 'K-201', '2026-08-10T00:00:00Z', ''],
+    ['South', 'K-201', '2026-08-11T00:00:00Z', 'RUN'],
+    ['North', 'K-101', '2026-10-01T00:00:00Z', 'TRIP'],
+    ['North', 'K-102', '2026-10-01T02:30:00Z', 'RUN'],
+    ['North', 'K-101', '2026-10-01T09:30:00Z', 'RUN'],
+    ['North', 'K-102', '2026-10-01T11:00:00Z', 'STOP'],
+    ['South', 'K-201', '2026-10-15T18:00:00Z', 'STOP'],
+    ['North', 'K-101', '2027-01-04T07:00:00Z', 'STOP'],
+    ['North', 'K-102', '2027-01-05T00:00:00Z', 'RUN'],
+  ];
+  const times = changes.map((c) => c[2]);
+  if (times.some((t, i) => i > 0 && t < (times[i - 1] ?? '')))
+    throw new Error('The run statuses are not in time order.');
+  const rows = [['Site', 'Compressor', 'Timestamp', 'Run status'], ...changes];
+  return { name: 'csv_run_status_on_change.csv', bytes: utf8(delimited(rows)) };
+}
+
 /** Units written inside the cells, mixed within a column, and a numeric column with no unit at all. */
 function mixedUnitsCsv() {
   const rows = [
@@ -2596,6 +2642,7 @@ export function buildTextFixtures() {
     scadaLocalClockCsv(),
     scadaUnixMsOpcQualityCsv(),
     scadaUnixSStatusWordsCsv(),
+    runStatusOnChangeCsv(),
     wellsWgs84(),
     legacyCrs27700(),
     invalidGeometries(),

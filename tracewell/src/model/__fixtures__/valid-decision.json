@@ -97,5 +97,63 @@
     "kind": "set_project_area",
     "bbox": [170.0, -20.0, -170.0, -10.0],
     "reason": "Block crosses the antimeridian"
+  },
+  {
+    "kind": "set_methane_role",
+    "datasetId": "d1",
+    "role": {
+      "kind": "operations",
+      "site": "c0",
+      "asset": null,
+      "source": null,
+      "rate": null,
+      "uncertainty": null,
+      "time": "c2",
+      "hours": null,
+      "wind": null,
+      "technology": null,
+      "signal": {
+        "column": "c3",
+        "equipment": "c1",
+        "condition": {
+          "test": "states",
+          "running": ["Running"],
+          "stopped": ["Off", "Stopped"]
+        }
+      }
+    },
+    "reason": "The compressors' run status"
+  },
+  {
+    "kind": "set_methane_role",
+    "datasetId": "d1",
+    "role": {
+      "kind": "operations",
+      "site": "c0",
+      "asset": null,
+      "source": null,
+      "rate": null,
+      "uncertainty": null,
+      "time": "c2",
+      "hours": null,
+      "wind": null,
+      "technology": null,
+      "signal": {
+        "column": "c4",
+        "equipment": null,
+        "condition": {
+          "test": "at-least",
+          "value": 100,
+          "unit": "kW"
+        }
+      }
+    },
+    "reason": "Running above idle power"
+  },
+  {
+    "kind": "set_methane_role",
+    "datasetId": "d1",
+    "role": null,
+    "reason": "No longer read"
   }
 ]

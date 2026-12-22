@@ -48,16 +48,16 @@ describe('the technology form', () => {
     );
   });
 
-  it('leaves the threshold unset only when both values are empty, and sends what cannot be read as not a number', () => {
+  it('leaves the threshold unset only when both values are empty, and sends what cannot be read as it was typed', () => {
     const base = technologyFields(LIDAR);
     expect(technologyFromFields({ ...base, low: ' ', high: '' }).detectionThreshold).toBeNull();
     const half = technologyFromFields({ ...base, low: '2', high: '' });
     expect(half.detectionThreshold?.low).toBe(2);
-    expect(half.detectionThreshold?.high).toBeNaN();
+    expect(half.detectionThreshold?.high).toBe('');
     expect(technologyProblem(half)?.text).toBe(
       "the detection threshold's low and high values are not numbers greater than 0",
     );
-    expect(technologyFromFields({ ...base, uncertainty: 'about 20' }).quantificationUncertainty).toBeNaN();
+    expect(technologyFromFields({ ...base, uncertainty: 'about 20' }).quantificationUncertainty).toBe('about 20');
     expect(technologyFromFields({ ...base, uncertainty: ' 20 ' }).quantificationUncertainty).toBe(20);
   });
 

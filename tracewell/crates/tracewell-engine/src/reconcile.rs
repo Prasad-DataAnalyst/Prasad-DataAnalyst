@@ -4,7 +4,9 @@
 //! operation for operation and in the same order, so both engines give the same bits. Asked for
 //! one site's rows (getReconciliationSite, FR-MET-08), the same reading keeps them as it goes.
 //! With attribution settings, a measurement that names no site is attributed as attribution.rs
-//! attributes it (FR-MET-03, SAD decision D-38), and counted at the site it is attributed to.
+//! attributes it (FR-MET-03, SAD decision D-38), and counted at the site it is attributed to. A
+//! site's operating hours are those its rows state and the time its equipment ran by run_signals.rs
+//! (decision D-50), whose readings are all read before the rest.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
@@ -22,8 +24,9 @@ use crate::import::quote_ident;
 use crate::montecarlo::{Draws, Spread, range95, spread_of};
 use crate::parse::Kind;
 use crate::rules::PackSet;
+use crate::run_signals::{Condition, ReadingUse, RunReadings, RunState};
 use crate::steps::{Method, conversion_method};
-use crate::time::{date_text, days_from_civil};
+use crate::time::{MS_PER_DAY, date_text, days_from_civil, millis_from_iso};
 use crate::tx;
 
 /// The longest period a reconciliation covers, in days: ten years (MAX_RECONCILIATION_DAYS).
@@ -338,8 +341,11 @@ pub struct SiteRows {
     pub name: String,
     pub inventory: Vec<InventoryRate>,
     pub visits: Vec<VisitRows>,
-    /// The site's operating hours in the period, or None when no operating data name it.
+    /// The site's operating hours in the period, or None when no operating data give it any.
     pub operating_hours: Option<f64>,
+    /// The hours of the period its run signals say nothing of, or None when it has none
+    /// (decision D-50).
+    pub unknown_hours: Option<f64>,
     /// Detections in the period from technologies that are not site-level measurements.
     pub screening: u64,
     /// The adjustment the site's investigation makes to its inventory, or None (FR-MET-09).
@@ -634,6 +640,7 @@ impl Reconciler {
             "measurements": measurements,
             "nonDetects": non_detects,
             "operatingHours": s.operating_hours,
+            "unknownHours": s.unknown_hours,
             "operatingFraction": f,
             "sensitivity": sensitivity.map_or(Value::Null, |(z, t, a)| sensitivity_json(z, t, a)),
             "screening": s.screening,
@@ -707,7 +714,7 @@ impl Reconciler {
 // The rows (engine/reconcile.ts)
 
 /// The order the reasons and notes are listed in.
-const REASONS: [&str; 11] = [
+const REASONS: [&str; 13] = [
     "no-site",
     "ambiguous",
     "unattributed",
@@ -719,6 +726,8 @@ const REASONS: [&str; 11] = [
     "no-threshold",
     "no-hours",
     "hours-out-of-range",
+    "no-equipment",
+    "same-time",
 ];
 const NOTES: [&str; 4] = [
     "attributed",
@@ -731,6 +740,8 @@ const NO_SPREAD: Spread = Spread {
     sigma: 0.0,
     half: 0.0,
 };
+
+const MS_PER_HOUR: f64 = 3_600_000.0;
 
 struct Visit {
     groups: Vec<Vec<MeasuredRate>>,
@@ -775,6 +786,20 @@ impl RowSet {
     }
 }
 
+/// What a dataset's run signal says of one piece of a site's equipment, its times in milliseconds
+/// (SiteEquipment).
+struct EquipmentRows {
+    dataset_id: String,
+    /// None for readings of the site itself.
+    name: Option<String>,
+    running: i64,
+    stopped: i64,
+    set: RowSet,
+    /// The longest time one reading holds for, and its row.
+    longest: i64,
+    longest_row: u64,
+}
+
 /// The rows of the site whose rows are asked for, as they are read (SiteDetail): the inventory rows
 /// and the detections counted, each dataset's operating hours, and its rows left out by reason.
 pub struct SiteDetail {
@@ -784,10 +809,14 @@ pub struct SiteDetail {
     detections: Vec<Value>,
     detection_count: u64,
     operations: Vec<Value>,
+    equipment: Vec<EquipmentRows>,
+    equipment_count: u64,
     skipped: Vec<Value>,
-    /// The dataset being read: its rows left out by reason, and its operating hours.
+    /// The dataset being read: its rows left out by reason, its operating hours, and where each
+    /// piece of its run signal's equipment is listed, or None past the most listed.
     skips: HashMap<&'static str, RowSet>,
     hours: Option<(f64, RowSet)>,
+    named: HashMap<Option<String>, Option<usize>>,
 }
 
 impl SiteDetail {
@@ -799,9 +828,12 @@ impl SiteDetail {
             detections: Vec::new(),
             detection_count: 0,
             operations: Vec::new(),
+            equipment: Vec::new(),
+            equipment_count: 0,
             skipped: Vec::new(),
             skips: HashMap::new(),
             hours: None,
+            named: HashMap::new(),
         }
     }
 
@@ -823,6 +855,43 @@ impl SiteDetail {
         let (sum, set) = self.hours.get_or_insert_with(|| (0.0, RowSet::default()));
         *sum += hours;
         set.add(r);
+    }
+
+    /// A run signal's reading of the site's equipment `name`, and the milliseconds of the period it
+    /// holds for.
+    fn reading(&mut self, dataset_id: &str, name: Option<String>, r: u64, s: RunState, held: i64) {
+        let at = match self.named.get(&name) {
+            Some(at) => *at,
+            None => {
+                let at = (self.equipment.len() < MAX_SITE_ITEMS).then_some(self.equipment.len());
+                self.named.insert(name.clone(), at);
+                self.equipment_count += 1;
+                if at.is_some() {
+                    self.equipment.push(EquipmentRows {
+                        dataset_id: dataset_id.to_string(),
+                        name,
+                        running: 0,
+                        stopped: 0,
+                        set: RowSet::default(),
+                        longest: held,
+                        longest_row: r,
+                    });
+                }
+                at
+            }
+        };
+        let Some(at) = at else { return };
+        let e = &mut self.equipment[at];
+        match s {
+            RunState::Running => e.running += held,
+            RunState::Stopped => e.stopped += held,
+            RunState::Unknown => {}
+        }
+        if held > e.longest {
+            e.longest = held;
+            e.longest_row = r;
+        }
+        e.set.add(r);
     }
 
     fn skip(&mut self, reason: &'static str, r: u64) {
@@ -849,6 +918,7 @@ impl SiteDetail {
                 "rowIds": set.row_ids,
             }));
         }
+        self.named.clear();
     }
 }
 
@@ -858,7 +928,16 @@ struct SiteAcc {
     /// By dataset and day.
     visits: BTreeMap<(usize, i64), Visit>,
     hours: Option<f64>,
+    /// What its run signals say together, or None when it has none that counts.
+    signals: Option<Together>,
     screening: u64,
+}
+
+/// The hours of the period a site's run signals say it ran, and those they say nothing of.
+#[derive(Clone, Copy)]
+struct Together {
+    running: f64,
+    unknown: f64,
 }
 
 /// How a row the reconciliation counted was counted (MethaneRowOutcome), for the row log.
@@ -1017,6 +1096,15 @@ fn day_of(v: &Value) -> Option<i64> {
     day_number(&json!(t.get(..10).unwrap_or(t)))
 }
 
+/// Milliseconds since 1970-01-01 of a date or a date-time (timeMs).
+pub fn time_ms(v: &Value) -> Option<i64> {
+    let o = v.as_object()?;
+    if let Some(d) = o.get("date") {
+        return Some(day_number(d)? * MS_PER_DAY);
+    }
+    millis_from_iso(o.get("datetime")?.as_str()?)
+}
+
 /// A row's stated uncertainty (statedUncertainty).
 enum Stated {
     None,
@@ -1034,12 +1122,11 @@ fn stated_uncertainty(v: &Value) -> Stated {
     }
 }
 
-fn unit_of<'a>(ds: &'a Dataset, column: &Value) -> Option<&'a str> {
-    ds.spec["columns"]
-        .as_array()?
-        .iter()
-        .find(|c| c["id"] == *column)?["unit"]["value"]
+/// The unit of a column of a dataset's working stage, read from the file or made by a step (unitOf).
+fn unit_of(ds: &Dataset, column: &Value) -> Option<String> {
+    ds.working_column(column.as_str()?)?.schema["unit"]["value"]
         .as_str()
+        .map(String::from)
 }
 
 /// Converts a column's values to `to`; None for a column with no unit, whose values are taken as
@@ -1053,7 +1140,7 @@ fn convert(m: &Option<Method>, x: f64) -> f64 {
 }
 
 /// The parts of a role a dataset's rows are read for, in this order.
-const PARTS: [&str; 7] = [
+const PARTS: [&str; 9] = [
     "site",
     "source",
     "rate",
@@ -1061,6 +1148,8 @@ const PARTS: [&str; 7] = [
     "time",
     "hours",
     "wind",
+    "column",
+    "equipment",
 ];
 const SITE: usize = 0;
 const SOURCE: usize = 1;
@@ -1069,6 +1158,9 @@ const UNCERTAINTY: usize = 3;
 const TIME: usize = 4;
 const HOURS: usize = 5;
 const WIND: usize = 6;
+/// The run signal's column of readings, and its column of equipment.
+const READING: usize = 7;
+const EQUIPMENT: usize = 8;
 
 /// Calls `f` with each row's ID and cells of the role's parts, in row order: Null for a part the
 /// role leaves unset.
@@ -1081,12 +1173,11 @@ fn each_row(
 ) -> Result<()> {
     let picked: Vec<Option<(&str, Kind)>> = PARTS
         .iter()
-        .map(|p| {
-            let c = role[*p].as_str()?;
-            ds.columns
-                .iter()
-                .find(|(id, _)| id == c)
-                .map(|(_, kind)| (c, *kind))
+        .enumerate()
+        .map(|(k, p)| {
+            let of = if k < READING { role } else { &role["signal"] };
+            let c = of[*p].as_str()?;
+            ds.working_column(c).map(|w| (c, w.kind))
         })
         .collect();
     let select: Vec<String> = picked
@@ -1134,6 +1225,100 @@ fn cancelled() -> EngineError {
         tx!("The reconciliation was cancelled."),
         tx!("Run it again when you are ready."),
     )
+}
+
+/// What a run signal's row gives: a reading of a site's equipment, or why it gives none (signalRow).
+enum SignalRow {
+    NoSite,
+    LeftOut(String, &'static str),
+    Reading {
+        site: String,
+        equipment: Option<String>,
+        at: i64,
+    },
+}
+
+/// `named` when the signal has a column that names each reading's equipment.
+fn signal_row(cells: &[Value], named: bool) -> SignalRow {
+    let Some(site) = crate::methane::name_of(&cells[SITE]) else {
+        return SignalRow::NoSite;
+    };
+    let Some(at) = time_ms(&cells[TIME]) else {
+        return SignalRow::LeftOut(site, "no-time");
+    };
+    let equipment = crate::methane::name_of(&cells[EQUIPMENT]);
+    if named && equipment.is_none() {
+        return SignalRow::LeftOut(site, "no-equipment");
+    }
+    SignalRow::Reading {
+        site,
+        equipment,
+        at,
+    }
+}
+
+/// Every reading of the project's run signals in the period, weighed (readSignals, decision D-50):
+/// in the order of the datasets and their rows, those whose role no longer fits them left out.
+fn read_signals(engine: &Engine, from: i64, to: i64, cancel: &AtomicBool) -> Result<RunReadings> {
+    let mut readings = RunReadings::new(from * MS_PER_DAY, (to + 1) * MS_PER_DAY);
+    for (index, ds) in engine.project()?.datasets.iter().enumerate() {
+        let Some(role) = &ds.methane_role else {
+            continue;
+        };
+        let Some(signal) = role.get("signal") else {
+            continue;
+        };
+        if role_columns_problem(ds, role).is_some() {
+            continue;
+        }
+        let dates = role["time"]
+            .as_str()
+            .and_then(|c| ds.working_column(c))
+            .is_some_and(|c| c.kind == Kind::Date);
+        let condition = Condition::of(&signal["condition"]);
+        let named = !signal["equipment"].is_null();
+        each_row(engine, ds, role, cancel, |_, cells| {
+            if let SignalRow::Reading {
+                site,
+                equipment,
+                at,
+            } = signal_row(cells, named)
+            {
+                let state = condition.state_of(&cells[READING]);
+                readings.add(index, &site, equipment, at, dates, state);
+            }
+        })?;
+    }
+    readings.weigh();
+    Ok(readings)
+}
+
+/// A dataset's run signal with its columns by name, for the methane outputs; None when it gives
+/// none (runSignalOf).
+pub fn run_signal_of(ds: &Dataset) -> Option<Value> {
+    let role = ds.methane_role.as_ref()?;
+    let signal = role.get("signal")?;
+    let name = |c: &Value| {
+        c.as_str().map(|id| {
+            ds.working_column(id)
+                .map_or_else(|| id.to_string(), |c| c.name().to_string())
+        })
+    };
+    Some(json!({
+        "column": name(&signal["column"]),
+        "time": name(&role["time"]),
+        "equipment": name(&signal["equipment"]),
+        "condition": signal["condition"],
+    }))
+}
+
+/// How a reading is counted (COUNTED_STATE).
+fn counted_state(s: RunState) -> &'static str {
+    match s {
+        RunState::Running => "running",
+        RunState::Stopped => "stopped",
+        RunState::Unknown => "state-unknown",
+    }
 }
 
 /// What a reconciliation read: its settings, the period's hours, the sites and the datasets.
@@ -1252,6 +1437,9 @@ fn gather_keeping(
         |a| json!({ "settings": a.settings, "places": a.places }),
     );
     let mut sites: HashMap<String, SiteAcc> = HashMap::new();
+    // The run signals' readings, and how many of them the datasets read so far have given.
+    let signals = read_signals(engine, from, to, cancel)?;
+    let mut readings = 0;
     let mut datasets: Vec<Value> = Vec::new();
     for (index, ds) in p.datasets.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
@@ -1349,16 +1537,20 @@ fn gather_keeping(
                 Some(_) => None,
             }
         };
-        let method = if kind == "operations" {
-            converter(unit_of(ds, &role["hours"]), "h").map(|m| (m, false))
+        let signal = role.get("signal");
+        let method = if signal.is_some() {
+            Ok((None, false))
+        } else if kind == "operations" {
+            converter(unit_of(ds, &role["hours"]).as_deref(), "h").map(|m| (m, false))
         } else if kind == "inventory" {
             let unit = unit_of(ds, &role["rate"]);
             let mass = unit
+                .as_deref()
                 .and_then(crate::units::get_unit)
                 .is_some_and(|u| u.quantity == "mass");
-            converter(unit, if mass { "kg" } else { "kg/h" }).map(|m| (m, mass))
+            converter(unit.as_deref(), if mass { "kg" } else { "kg/h" }).map(|m| (m, mass))
         } else {
-            converter(unit_of(ds, &role["rate"]), "kg/h").map(|m| (m, false))
+            converter(unit_of(ds, &role["rate"]).as_deref(), "kg/h").map(|m| (m, false))
         };
         let (method, mass) = match method {
             Ok(m) => m,
@@ -1455,6 +1647,54 @@ fn gather_keeping(
                 d.done(&ds.id);
             }
             datasets.push(entry("inventory", Some(&tally), None));
+            continue;
+        }
+
+        if let Some(signal) = signal {
+            let condition = Condition::of(&signal["condition"]);
+            let named = !signal["equipment"].is_null();
+            each_row(engine, ds, role, cancel, |rid, cells| {
+                let (site, equipment, at) = match signal_row(cells, named) {
+                    SignalRow::NoSite => return tally.skip(rid, "no-site", None),
+                    SignalRow::LeftOut(site, reason) => {
+                        return skip(&mut tally, &mut detail, &site, reason, rid);
+                    }
+                    SignalRow::Reading {
+                        site,
+                        equipment,
+                        at,
+                    } => (site, equipment, at),
+                };
+                let used = signals.used(readings);
+                readings += 1;
+                let held = match used {
+                    ReadingUse::Held(held) => held,
+                    ReadingUse::LeftOut(reason) => {
+                        return skip(&mut tally, &mut detail, &site, reason, rid);
+                    }
+                };
+                let state = condition.state_of(&cells[READING]);
+                if keep(&mut detail, &site) {
+                    if let Some(d) = detail.as_deref_mut() {
+                        d.reading(&ds.id, equipment, rid, state, held);
+                    }
+                }
+                tally.count(
+                    rid,
+                    Counted {
+                        how: counted_state(state),
+                        site: &site,
+                        day: Some(at.div_euclid(MS_PER_DAY)),
+                        source: None,
+                        value: held as f64 / MS_PER_HOUR,
+                        uncertainty: None,
+                    },
+                );
+            })?;
+            if let Some(d) = detail.as_deref_mut() {
+                d.done(&ds.id);
+            }
+            datasets.push(entry("operations", Some(&tally), None));
             continue;
         }
 
@@ -1693,6 +1933,20 @@ fn gather_keeping(
             None,
         ));
     }
+    // The time any of a site's equipment ran adds to the hours its rows give. A site whose run
+    // signals never say has none from them, as one whose every row of hours is empty has none.
+    for (name, time) in signals.sites {
+        let s = sites.entry(name).or_default();
+        let running = time.running as f64 / MS_PER_HOUR;
+        let known = (time.running + time.stopped) as f64;
+        s.signals = Some(Together {
+            running,
+            unknown: (hours * MS_PER_HOUR - known) / MS_PER_HOUR,
+        });
+        if known > 0.0 {
+            s.hours = Some(s.hours.unwrap_or(0.0) + running);
+        }
+    }
     Ok(Gathered {
         settings,
         hours,
@@ -1759,6 +2013,31 @@ pub fn site_rows(engine: &Engine, site: &str) -> Result<Value> {
     let g = gather_keeping(engine, &AtomicBool::new(false), Some(&mut detail), None)?;
     let mut visits: Vec<Value> = Vec::new();
     let mut visit_count = 0;
+    // What its run signals say, together and of each piece of equipment (siteSignals).
+    let signals = g.sites.get(site).and_then(|s| s.signals).map(|together| {
+        let equipment: Vec<Value> = detail
+            .equipment
+            .iter()
+            .map(|e| {
+                json!({
+                    "datasetId": e.dataset_id,
+                    "name": e.name,
+                    "running": e.running as f64 / MS_PER_HOUR,
+                    "stopped": e.stopped as f64 / MS_PER_HOUR,
+                    "rows": e.set.rows,
+                    "rowIds": e.set.row_ids,
+                    "longest": e.longest as f64 / MS_PER_HOUR,
+                    "longestRow": e.longest_row,
+                })
+            })
+            .collect();
+        json!({
+            "running": together.running,
+            "unknown": together.unknown,
+            "equipment": equipment,
+            "equipmentCount": detail.equipment_count,
+        })
+    });
     if let Some(s) = g.sites.get(site) {
         visit_count = s.visits.len();
         for ((_, day), v) in s.visits.iter().take(MAX_SITE_ITEMS) {
@@ -1776,6 +2055,7 @@ pub fn site_rows(engine: &Engine, site: &str) -> Result<Value> {
         "detections": detail.detections,
         "detectionCount": detail.detection_count,
         "operations": detail.operations,
+        "signals": signals,
         "skipped": detail.skipped,
     }))
 }
@@ -1823,6 +2103,7 @@ pub fn run(
             inventory: s.inventory,
             visits: s.visits.into_values().map(|v| v.groups).collect(),
             operating_hours: s.hours,
+            unknown_hours: s.signals.map(|t| t.unknown),
             screening: s.screening,
             adjustment,
         });
@@ -1927,6 +2208,7 @@ mod tests {
             inventory: Vec::new(),
             visits: Vec::new(),
             operating_hours: None,
+            unknown_hours: None,
             screening: 0,
             adjustment: None,
         }

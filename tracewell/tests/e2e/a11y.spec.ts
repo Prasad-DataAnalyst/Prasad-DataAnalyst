@@ -287,6 +287,15 @@ test('WCAG 2.2 AA: every view, dialog and menu, in the light theme', async ({ ap
   await expectConformant(page, "light: Data › Resample…, days on a zone's clocks, values between readings");
   await page.keyboard.press('Escape');
   await expect(resample).toBeHidden();
+  // The run statuses of the sites' compressors (SAD decision D-50): what each status means.
+  await app.importFixture('csv_run_status_on_change.csv');
+  await menu(page, 'Methane', 'Dataset role…');
+  await role.getByTestId('tw-methane-role-kind').selectOption('operations');
+  await expect(role.getByTestId('tw-methane-role-states').locator('tbody tr')).toHaveCount(5);
+  await expectConformant(page, 'light: Methane › Dataset role…, the states of a run signal');
+  await role.getByTestId('tw-dialog-apply').click();
+  await app.giveReason('Run statuses from the historian');
+  await expect(role).toBeHidden();
   await menu(page, 'Methane', 'Reconciliation settings…');
   const settings = page.getByTestId('tw-reconciliation-dialog');
   await settings.getByTestId('tw-reconciliation-from').fill('2026-01-01');
@@ -303,7 +312,8 @@ test('WCAG 2.2 AA: every view, dialog and menu, in the light theme', async ({ ap
   await expectConformant(page, 'reconciliation: a site of the gap chart read out');
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('tw-reconcile-site')).toHaveAttribute('data-site', 'North');
-  await expectConformant(page, 'reconciliation: the rows of a site');
+  await expect(page.getByTestId('tw-reconcile-site-signals')).toBeVisible();
+  await expectConformant(page, 'reconciliation: the rows of a site, its run signals among them');
   // The investigation of a site, recorded from its rows, then the investigations listed.
   await page
     .getByTestId('tw-reconcile-site-investigation')

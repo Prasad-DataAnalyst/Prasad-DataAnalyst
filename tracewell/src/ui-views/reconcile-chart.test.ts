@@ -22,6 +22,7 @@ function site(name: string, inventory: Estimate | null, measured: Estimate | nul
     measurements: measured === null ? 0 : 1,
     nonDetects: 0,
     operatingHours: null,
+    unknownHours: null,
     operatingFraction: 1,
     sensitivity: null,
     screening: 0,

@@ -955,6 +955,16 @@
   flex-direction: column;
   gap: 10px;
 }
+/* The states of a run signal and what each means (decision D-50): a list as long as the column's
+   different values, so it scrolls in the dialog. */
+.tw-run-states {
+  max-height: 260px;
+  border: 1px solid var(--tw-border);
+  border-radius: var(--tw-radius);
+}
+.tw-run-states :is(td, th) {
+  vertical-align: middle;
+}
 .tw-hierarchy-view > section,
 .tw-hierarchy-view > [data-testid] {
   padding: 0 var(--tw-pad);

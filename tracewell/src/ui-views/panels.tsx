@@ -166,6 +166,7 @@ const ROLE_MEMBER_TEXT: Readonly<Record<string, string>> = {
   hours: msg('operating hours column'),
   wind: msg('wind direction column'),
   technology: msg('technology'),
+  signal: msg('run signal'),
 };
 
 /** A methane role change: the role before and after, or the members it changed. */
@@ -179,8 +180,10 @@ function methaneChange(e: AuditEntry, t: Translate): string {
   };
   if (before !== null && after !== null && before['kind'] === after['kind']) {
     // An entry of protocol 0.26 has no rate, uncertainty, time or hours, and one before 0.32 no
-    // wind direction: they were unset.
-    const changed = Object.keys(ROLE_MEMBER_TEXT).filter((k) => (before[k] ?? null) !== (after[k] ?? null));
+    // wind direction: they were unset. Only a role with a run signal has the member.
+    const changed = Object.keys(ROLE_MEMBER_TEXT).filter(
+      (k) => JSON.stringify(before[k] ?? null) !== JSON.stringify(after[k] ?? null),
+    );
     return t('{role}: {members}', {
       role: kind(after),
       members: formatList(changed.map((k) => t(ROLE_MEMBER_TEXT[k] ?? k))),

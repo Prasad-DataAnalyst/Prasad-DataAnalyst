@@ -26,6 +26,7 @@ import {
   MAX_INVESTIGATIONS,
   MAX_SITE_NAME,
   recordedRole,
+  roleColumnIds,
   roleOfEntry,
   recordedTechnology,
   technologyProblem,
@@ -36,7 +37,8 @@ import {
   type AuditEntry,
   type BBox,
   type CellValue,
-  type ColumnPlan,
+  type ColumnId,
+  type ColumnSchema,
   type Conventions,
   type DatasetPlace,
   type Decision,
@@ -48,11 +50,12 @@ import {
   type MethaneTechnology,
   type Msg,
   type OverridableProperty,
+  type RunCondition,
   tx,
   typeWord,
 } from '@tw/model';
 import { LATEST_RELEASES } from '@tw/rules';
-import { buildOutputView } from '@tw/steps';
+import { buildOutputView, buildWorkingView } from '@tw/steps';
 import { locator } from '@tw/table';
 import { getUnit } from '@tw/units';
 import { COLUMN_PROPERTIES, changesRows, withOption } from './reducer';
@@ -473,6 +476,25 @@ export function requireStepsBuild(ds: DatasetState, steps: DatasetState['steps']
   }
 }
 
+/**
+ * Refuses to take away a column the dataset's methane role names (SAD decision D-50): what a role
+ * names cannot change under it. The steps left must build (requireStepsBuild).
+ */
+export function requireRoleColumns(ds: DatasetState, steps: DatasetState['steps'], what: string): void {
+  const role = ds.methaneRole;
+  if (role === null) return;
+  const view = buildWorkingView(ds.dataset, { overlay: ds.overlay, excluded: ds.excluded, steps, joins: ds.joins });
+  for (const column of roleColumnIds(role)) {
+    if (view.findColumn(column) !== undefined) continue;
+    const name = workingView(ds).findColumn(column)?.name ?? column;
+    throw new EngineError(
+      'INVALID_INPUT',
+      tx`${what} would remove column ${name}, which the methane role of dataset ${ds.id} names.`,
+      tx`Change the dataset's methane role first.`,
+    );
+  }
+}
+
 function current(ds: DatasetState, property: OverridableProperty): JsonValue {
   const o = ds.spec.options;
   if (o.format === 'csv' || o.format === 'tsv')
@@ -836,11 +858,9 @@ function requireRevertible(state: ProjectState, target: AuditEntry): void {
           tx`Choose another entry.`,
         );
       }
-      requireStepsBuild(
-        ds,
-        ds.steps.filter((s) => s.id !== target.target.stepId),
-        `Reverting step ${String(target.target.stepId)}`,
-      );
+      const without = ds.steps.filter((s) => s.id !== target.target.stepId);
+      requireStepsBuild(ds, without, `Reverting step ${String(target.target.stepId)}`);
+      requireRoleColumns(ds, without, `Reverting step ${String(target.target.stepId)}`);
       return;
     }
     case 'detection.override': {
@@ -866,9 +886,9 @@ function requireRevertible(state: ProjectState, target: AuditEntry): void {
           tx`Add the technology again first, or choose another entry.`,
         );
       }
-      for (const part of METHANE_ROLE_COLUMNS) {
-        const column = old[part];
-        if (column !== null && !ds.spec.columns.some((c) => c.id === column)) {
+      const view = workingView(ds);
+      for (const column of roleColumnIds(old)) {
+        if (view.findColumn(column) === undefined) {
           throw new EngineError(
             'INVALID_INPUT',
             tx`Dataset ${ds.id} no longer has column ${column}, which its methane role named before entry ${target.seq}.`,
@@ -974,7 +994,7 @@ function requireTechnologyUnused(state: ProjectState, id: string): void {
   }
 }
 
-const ROLE_FIX = tx`Choose a role and its columns, and for measurements their technology.`;
+const ROLE_FIX = tx`Choose a role and its columns, for measurements their technology, and for a run signal what its readings mean.`;
 
 /** Refuses a role whose kind needs a column it lacks, or names a column or technology the kind has none of. */
 function requireRoleShape(role: MethaneRole): void {
@@ -992,8 +1012,11 @@ function requireRoleShape(role: MethaneRole): void {
   if (kind === 'operations' && role.site === null) {
     throw invalid(tx`Operating data need the column that names each row's site.`, tx`Choose the site column.`);
   }
-  if (kind === 'operations' && role.hours === null) {
-    throw invalid(tx`Operating data need the column of operating hours.`, tx`Choose the column of operating hours.`);
+  if (kind === 'operations' && role.hours === null && role.signal === undefined) {
+    throw invalid(
+      tx`Operating data need the column of operating hours, or a run signal.`,
+      tx`Choose the column of operating hours, or the column of readings that say when the equipment ran.`,
+    );
   }
   if (role.site === null && role.asset !== null) {
     throw invalid(
@@ -1071,10 +1094,30 @@ function requireRoleShape(role: MethaneRole): void {
   if (kind !== 'measurements' && role.wind !== null) {
     throw invalid(tx`Only measurements have a wind direction column.`, tx`Leave the wind direction column unset.`);
   }
+  if (role.signal === undefined) return;
+  if (kind !== 'operations') {
+    throw invalid(tx`Only operating data have a run signal.`, tx`Leave the run signal out.`);
+  }
+  if (role.hours !== null) {
+    throw invalid(
+      tx`Operating data give operating hours or a run signal, not both.`,
+      tx`Leave out the operating hours column or the run signal.`,
+    );
+  }
+  if (role.time === null) {
+    throw invalid(
+      tx`A run signal needs the column of its readings' times.`,
+      tx`Choose the column of dates or date-times.`,
+    );
+  }
 }
 
 /** Why a column does not fit the part of a role it is chosen for, or null when it does. */
-function rolePartProblem(kind: MethaneRole['kind'], part: MethaneRoleColumn, plan: ColumnPlan): EngineError | null {
+function rolePartProblem(
+  kind: MethaneRole['kind'],
+  part: MethaneRoleColumn,
+  plan: Pick<ColumnSchema, 'name' | 'type' | 'unit'>,
+): EngineError | null {
   const invalid = (message: Msg, fix: Msg) => new EngineError('INVALID_INPUT', message, fix);
   const type = plan.type.value;
   const unit = plan.unit.value;
@@ -1167,30 +1210,75 @@ function rolePartProblem(kind: MethaneRole['kind'], part: MethaneRoleColumn, pla
   }
 }
 
+/** Why a column cannot hold the readings of a run signal, or null when it can (SAD decision D-50). */
+function signalColumnProblem(
+  condition: RunCondition,
+  plan: Pick<ColumnSchema, 'name' | 'type' | 'unit'>,
+): EngineError | null {
+  const invalid = (message: Msg, fix: Msg) => new EngineError('INVALID_INPUT', message, fix);
+  const type = plan.type.value;
+  if (condition.test === 'states') return holdsStates(type) ? null : notStates(plan.name, type);
+  if (type !== 'integer' && type !== 'number') {
+    return invalid(
+      tx`Column ${plan.name} holds ${typeWord(type)} values; a threshold is for numbers.`,
+      tx`Choose a column of numbers, or say which states mean running.`,
+    );
+  }
+  const unit = plan.unit.value;
+  if (unit === condition.unit) return null;
+  const fix = tx`Give the threshold in the column's unit.`;
+  if (unit === null) {
+    return invalid(tx`Column ${plan.name} has no unit, and its threshold is in ${condition.unit ?? ''}.`, fix);
+  }
+  return condition.unit === null
+    ? invalid(tx`Column ${plan.name} is in ${unit}, and its threshold has no unit.`, fix)
+    : invalid(tx`Column ${plan.name} is in ${unit}, and its threshold is in ${condition.unit}.`, fix);
+}
+
+/** Whether a column's values can be states: a run status is text, whole numbers or true and false. */
+export function holdsStates(type: LogicalType): boolean {
+  return type === 'string' || type === 'integer' || type === 'boolean';
+}
+
+/** The refusal of a column whose values cannot be states. */
+export function notStates(name: string, type: LogicalType): EngineError {
+  return new EngineError(
+    'INVALID_INPUT',
+    tx`Column ${name} holds ${typeWord(type)} values; a run status is text, whole numbers or true and false.`,
+    tx`Choose a column of statuses, or a threshold for a column of numbers.`,
+  );
+}
+
+/** Why a column cannot name the equipment a run signal's readings are of, or null when it can. */
+function equipmentColumnProblem(plan: Pick<ColumnSchema, 'name' | 'type' | 'unit'>): EngineError | null {
+  const type = plan.type.value;
+  if (type === 'string' || type === 'integer') return null;
+  return new EngineError(
+    'INVALID_INPUT',
+    tx`Column ${plan.name} holds ${typeWord(type)} values; equipment is named by text or whole numbers.`,
+    tx`Choose a column of text or whole numbers.`,
+  );
+}
+
 /**
- * Why a role's columns do not fit the dataset, or null when they do: each must be a column read
- * from the file, of the type (and for a rate, an uncertainty or operating hours, the unit) its part
- * reads, and no column may be chosen twice. A reconciliation asks again, since a column's type or
- * unit can change after the role is set.
+ * Why a role's columns do not fit the dataset, or null when they do: each must be a column of its
+ * working stage, read from the file or made by a step (SAD decision D-50), of the type (and for a
+ * rate, an uncertainty or operating hours, the unit) its part reads, and no column may be chosen
+ * twice. A reconciliation asks again, since a column's type or unit can change after the role is set.
  */
 export function roleColumnsProblem(ds: DatasetState, role: MethaneRole): EngineError | null {
   const chosen: string[] = [];
-  for (const part of METHANE_ROLE_COLUMNS) {
-    const column = role[part];
-    if (column === null) continue;
-    const plan = ds.spec.columns.find((c) => c.id === column);
+  const view = workingView(ds);
+  const problemOf = (
+    column: ColumnId | null | undefined,
+    unfit: (plan: ColumnSchema) => EngineError | null,
+  ): EngineError | null => {
+    if (column === null || column === undefined) return null;
+    const plan = view.findColumn(column);
     if (plan === undefined) {
-      const derived = workingView(ds).schema.columns.find((c) => c.id === column);
-      if (derived !== undefined) {
-        return new EngineError(
-          'INVALID_INPUT',
-          tx`Column ${derived.name} is made by a step, and a methane role names columns read from the file.`,
-          tx`Choose a column read from the file.`,
-        );
-      }
       return new EngineError('NOT_FOUND', tx`Dataset ${ds.id} has no column ${column}.`, tx`Choose a listed column.`);
     }
-    const problem = rolePartProblem(role.kind, part, plan);
+    const problem = unfit(plan);
     if (problem !== null) return problem;
     if (chosen.includes(column)) {
       return new EngineError(
@@ -1200,8 +1288,18 @@ export function roleColumnsProblem(ds: DatasetState, role: MethaneRole): EngineE
       );
     }
     chosen.push(column);
+    return null;
+  };
+  for (const part of METHANE_ROLE_COLUMNS) {
+    const problem = problemOf(role[part], (plan) => rolePartProblem(role.kind, part, plan));
+    if (problem !== null) return problem;
   }
-  return null;
+  const signal = role.signal;
+  if (signal === undefined) return null;
+  return (
+    problemOf(signal.column, (plan) => signalColumnProblem(signal.condition, plan)) ??
+    problemOf(signal.equipment, equipmentColumnProblem)
+  );
 }
 
 /** Gives a dataset a methane role, with the columns each part of it reads (FR-MET-02). */

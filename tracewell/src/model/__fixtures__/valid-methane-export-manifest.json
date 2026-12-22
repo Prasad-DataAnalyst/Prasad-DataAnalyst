@@ -52,6 +52,26 @@
         "rows": 13,
         "counted": 9,
         "source": null
+      },
+      {
+        "id": "d3",
+        "name": "compressor runs",
+        "kind": "operations",
+        "technology": null,
+        "runSignal": {
+          "column": "Status",
+          "time": "Read at",
+          "equipment": "Tag",
+          "condition": {
+            "test": "states",
+            "running": ["Running"],
+            "stopped": ["Off", "Stopped"]
+          }
+        },
+        "use": "operations",
+        "rows": 8760,
+        "counted": 8759,
+        "source": null
       }
     ],
     "technologies": {

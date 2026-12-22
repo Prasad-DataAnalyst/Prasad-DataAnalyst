@@ -171,6 +171,12 @@ impl Dataset {
         )
     }
 
+    /// A column of the working stage, hidden or not, read from the file or made by a step
+    /// (decision D-50); None when it has none of that ID.
+    pub(crate) fn working_column(&self, id: &str) -> Option<StageColumn> {
+        self.stages().ok()?.every.into_iter().find(|c| c.id() == id)
+    }
+
     /// The places of the working view, which a transformation moves to another CRS.
     fn places(&self) -> Places {
         self.stages()
@@ -1795,6 +1801,58 @@ impl Engine {
         }))
     }
 
+    /// A column's different values as the states of a run signal, hidden columns and those steps
+    /// make included, as a methane role may name any of them (getColumnStates, decision D-50).
+    pub fn column_states(&self, dataset: &Value, column: &Value) -> Result<Value> {
+        let d = self.dataset(dataset)?;
+        let id = column.as_str().unwrap_or("");
+        let Some(c) = d.working_column(id) else {
+            return Err(EngineError::not_found(
+                tx!("Dataset {} has no column {}.", d.id, id),
+                tx!("Choose a listed column."),
+            ));
+        };
+        let typ = c.schema["type"]["value"].as_str().unwrap_or("string");
+        if !holds_states(typ) {
+            return Err(not_states(c.name(), typ));
+        }
+        // The states counted are the first DISTINCT_CAP in row order. Values that differ only in
+        // the spaces around them are one state, which comes where the first of them does.
+        let mut counted: HashMap<String, u64> = HashMap::new();
+        let mut empty = 0u64;
+        let v = quote_ident(id);
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {v}, count(*) FROM {} GROUP BY {v} ORDER BY min(__rid)",
+            quote_ident(&d.view)
+        ))?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let n = row.get::<_, i64>(1)? as u64;
+            let Some(state) = crate::methane::name_of(&Self::cell(row, 0, c.kind)?) else {
+                empty += n;
+                continue;
+            };
+            if let Some(rows) = counted.get_mut(&state) {
+                *rows += n;
+            } else if counted.len() < DISTINCT_CAP as usize {
+                counted.insert(state, n);
+            }
+        }
+        let count = counted.len();
+        let mut states: Vec<(Vec<u16>, String, u64)> = counted
+            .into_iter()
+            .map(|(state, n)| (state.encode_utf16().collect(), state, n))
+            .filter(|s: &(Vec<u16>, String, u64)| s.0.len() <= crate::methane::MAX_STATE_LENGTH)
+            .collect();
+        states.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+        states.truncate(crate::methane::MAX_RUN_STATES);
+        let states: Vec<Value> = states
+            .into_iter()
+            .map(|(_, state, n)| json!({ "state": state, "rows": n }))
+            .collect();
+        Ok(json!({ "states": states, "count": count, "empty": empty }))
+    }
+
     pub fn list_issues(&self, q: &Value) -> Result<Value> {
         let p = self.project()?;
         let offset = count(&q["offset"], "offset", 0, u64::MAX >> 11)? as usize;
@@ -1995,8 +2053,8 @@ impl Engine {
                 .map(|k| {
                     role[*k]
                         .as_str()
-                        .and_then(|c| ds.columns.iter().find(|(id, _)| id == c))
-                        .map(|(_, kind)| *kind)
+                        .and_then(|c| ds.working_column(c))
+                        .map(|c| c.kind)
                 })
                 .collect();
             if picked.iter().all(Option::is_none) {
@@ -4525,15 +4583,15 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                     ));
                 }
                 if let Some(ds) = ds {
-                    require_steps_build(
-                        ds,
-                        ds.steps
-                            .iter()
-                            .filter(|st| st["id"] != *step_id)
-                            .cloned()
-                            .collect(),
-                        &format!("Reverting step {}", step_id.as_str().unwrap_or_default()),
-                    )?;
+                    let without: Vec<Value> = ds
+                        .steps
+                        .iter()
+                        .filter(|st| st["id"] != *step_id)
+                        .cloned()
+                        .collect();
+                    let what = format!("Reverting step {}", step_id.as_str().unwrap_or_default());
+                    require_steps_build(ds, without.clone(), &what)?;
+                    require_role_columns(ds, &without, &what)?;
                 }
             }
             if action == "dataset.contract"
@@ -4579,10 +4637,8 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                         tx!("Add the technology again first, or choose another entry."),
                     ));
                 }
-                for column in crate::methane::ROLE_COLUMNS {
-                    if let Some(c) = old[column].as_str()
-                        && !own_column(ds, c)
-                    {
+                for c in crate::methane::role_column_ids(&old) {
+                    if ds.working_column(c).is_none() {
                         return Err(EngineError::invalid(
                             tx!(
                                 "Dataset {} no longer has column {}, which its methane role named before entry {}.",
@@ -4670,13 +4726,6 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
     Ok(entry)
 }
 
-/// Whether a column is one the dataset read from its file, as a methane role names.
-fn own_column(ds: &Dataset, column: &str) -> bool {
-    ds.spec["columns"]
-        .as_array()
-        .is_some_and(|cs| cs.iter().any(|c| c["id"] == column))
-}
-
 /// Refuses to remove a technology that a dataset's measurements come from (requireTechnologyUnused).
 fn require_technology_unused(p: &Project, id: &str) -> Result<()> {
     if let Some(user) = p.datasets.iter().find(|x| {
@@ -4726,10 +4775,13 @@ fn require_role_shape(role: &Value) -> Result<()> {
             tx!("Choose the site column."),
         );
     }
-    if kind == "operations" && !set("hours") {
+    let signal = role.get("signal").is_some();
+    if kind == "operations" && !set("hours") && !signal {
         return invalid(
-            tx!("Operating data need the column of operating hours."),
-            tx!("Choose the column of operating hours."),
+            tx!("Operating data need the column of operating hours, or a run signal."),
+            tx!(
+                "Choose the column of operating hours, or the column of readings that say when the equipment ran."
+            ),
         );
     }
     if !set("site") && set("asset") {
@@ -4821,6 +4873,27 @@ fn require_role_shape(role: &Value) -> Result<()> {
         return invalid(
             tx!("Only measurements have a wind direction column."),
             tx!("Leave the wind direction column unset."),
+        );
+    }
+    if !signal {
+        return Ok(());
+    }
+    if kind != "operations" {
+        return invalid(
+            tx!("Only operating data have a run signal."),
+            tx!("Leave the run signal out."),
+        );
+    }
+    if set("hours") {
+        return invalid(
+            tx!("Operating data give operating hours or a run signal, not both."),
+            tx!("Leave out the operating hours column or the run signal."),
+        );
+    }
+    if !set("time") {
+        return invalid(
+            tx!("A run signal needs the column of its readings' times."),
+            tx!("Choose the column of dates or date-times."),
         );
     }
     Ok(())
@@ -4985,43 +5058,118 @@ fn role_part_problem(kind: &str, part: &str, plan: &Value, name: &str) -> Option
     }
 }
 
+/// Why a column cannot hold the readings of a run signal, or None when it can (signalColumnProblem,
+/// decision D-50).
+fn signal_column_problem(condition: &Value, plan: &Value, name: &str) -> Option<EngineError> {
+    let typ = plan["type"]["value"].as_str().unwrap_or("string");
+    if condition["test"] == "states" {
+        return (!holds_states(typ)).then(|| not_states(name, typ));
+    }
+    if typ != "integer" && typ != "number" {
+        return Some(EngineError::invalid(
+            tx!(
+                "Column {} holds {} values; a threshold is for numbers.",
+                name,
+                crate::checks::type_text(typ)
+            ),
+            tx!("Choose a column of numbers, or say which states mean running."),
+        ));
+    }
+    let unit = plan["unit"]["value"].as_str();
+    let given = condition["unit"].as_str();
+    let message = match (unit, given) {
+        _ if unit == given => return None,
+        (Some(unit), Some(given)) => tx!(
+            "Column {} is in {}, and its threshold is in {}.",
+            name,
+            unit,
+            given
+        ),
+        (Some(unit), None) => tx!(
+            "Column {} is in {}, and its threshold has no unit.",
+            name,
+            unit
+        ),
+        (None, given) => tx!(
+            "Column {} has no unit, and its threshold is in {}.",
+            name,
+            given.unwrap_or_default()
+        ),
+    };
+    Some(EngineError::invalid(
+        message,
+        tx!("Give the threshold in the column's unit."),
+    ))
+}
+
+/// Whether a column's values can be states (holdsStates): a run status is text, whole numbers or
+/// true and false.
+fn holds_states(typ: &str) -> bool {
+    matches!(typ, "string" | "integer" | "boolean")
+}
+
+/// The refusal of a column whose values cannot be states (notStates).
+fn not_states(name: &str, typ: &str) -> EngineError {
+    EngineError::invalid(
+        tx!(
+            "Column {} holds {} values; a run status is text, whole numbers or true and false.",
+            name,
+            crate::checks::type_text(typ)
+        ),
+        tx!("Choose a column of statuses, or a threshold for a column of numbers."),
+    )
+}
+
+/// Why a column cannot name the equipment a run signal's readings are of, or None when it can
+/// (equipmentColumnProblem).
+fn equipment_column_problem(plan: &Value, name: &str) -> Option<EngineError> {
+    let typ = plan["type"]["value"].as_str().unwrap_or("string");
+    if typ == "string" || typ == "integer" {
+        return None;
+    }
+    Some(EngineError::invalid(
+        tx!(
+            "Column {} holds {} values; equipment is named by text or whole numbers.",
+            name,
+            crate::checks::type_text(typ)
+        ),
+        tx!("Choose a column of text or whole numbers."),
+    ))
+}
+
 /// Why a role's columns do not fit the dataset, or None when they do (roleColumnsProblem): each
-/// must be a column read from the file, of the type (and for a rate, an uncertainty or operating
-/// hours, the unit) its part reads, and no column may be chosen twice.
+/// must be a column of its working stage, read from the file or made by a step (decision D-50), of
+/// the type (and for a rate, an uncertainty or operating hours, the unit) its part reads, and no
+/// column may be chosen twice.
 pub(crate) fn role_columns_problem(ds: &Dataset, role: &Value) -> Option<EngineError> {
     let kind = role["kind"].as_str().unwrap_or("");
+    let signal = &role["signal"];
     let mut chosen: Vec<&str> = Vec::new();
-    for part in crate::methane::ROLE_COLUMNS {
-        let Some(col) = role[part].as_str() else {
+    let columns = crate::methane::ROLE_COLUMNS
+        .iter()
+        .map(|part| (*part, &role[*part]))
+        .chain([
+            ("signal", &signal["column"]),
+            ("equipment", &signal["equipment"]),
+        ]);
+    for (part, col) in columns {
+        let Some(col) = col.as_str() else {
             continue;
         };
-        let Some(plan) = ds.spec["columns"]
-            .as_array()
-            .and_then(|cs| cs.iter().find(|c| c["id"] == col))
-        else {
-            let made = ds.stages().ok().and_then(|s| {
-                s.working
-                    .iter()
-                    .find(|c| c.id() == col)
-                    .map(|c| c.schema["name"].as_str().unwrap_or(col).to_string())
-            });
-            if let Some(name) = made {
-                return Some(EngineError::invalid(
-                    tx!(
-                        "Column {} is made by a step, and a methane role names columns read from the file.",
-                        name
-                    ),
-                    tx!("Choose a column read from the file."),
-                ));
-            }
+        let Some(plan) = ds.working_column(col).map(|c| c.schema) else {
             return Some(EngineError::not_found(
                 tx!("Dataset {} has no column {}.", ds.id, col),
                 tx!("Choose a listed column."),
             ));
         };
         let name = plan["name"].as_str().unwrap_or(col);
-        if let Some(problem) = role_part_problem(kind, part, plan, name) {
-            return Some(problem);
+        let unfit = match part {
+            "signal" => signal_column_problem(&signal["condition"], &plan, name),
+            "equipment" => equipment_column_problem(&plan, name),
+            _ => role_part_problem(kind, part, &plan, name),
+        };
+        if unfit.is_some() {
+            return unfit;
         }
         if chosen.contains(&col) {
             return Some(EngineError::invalid(
@@ -5067,7 +5215,9 @@ fn methane_role_draft(p: &Project, d: &Value) -> Result<Map<String, Value>> {
     if let Some(problem) = crate::methane::role_problem(&d["role"]) {
         return invalid(
             tx!("The methane role is not valid: {}.", problem),
-            tx!("Choose a role and its columns, and for measurements their technology."),
+            tx!(
+                "Choose a role and its columns, for measurements their technology, and for a run signal what its readings mean."
+            ),
         );
     }
     let role = crate::methane::recorded_role(&d["role"]);
@@ -5118,6 +5268,33 @@ fn require_steps_build(d: &Dataset, steps: Vec<Value>, what: &str) -> Result<()>
             later.as_deref().unwrap_or("the later step")
         ),
     ))
+}
+
+/// Refuses to take away a column the dataset's methane role names (requireRoleColumns, decision
+/// D-50): what a role names cannot change under it. The steps left must build.
+fn require_role_columns(d: &Dataset, steps: &[Value], what: &str) -> Result<()> {
+    let Some(role) = &d.methane_role else {
+        return Ok(());
+    };
+    let left = crate::steps::build(&d.base_columns(), steps, &Places::of(&d.spec), &d.joins)?;
+    for col in crate::methane::role_column_ids(role) {
+        if left.every.iter().any(|c| c.id() == col) {
+            continue;
+        }
+        let name = d
+            .working_column(col)
+            .map_or_else(|| col.to_string(), |c| c.name().to_string());
+        return Err(EngineError::invalid(
+            tx!(
+                "{} would remove column {}, which the methane role of dataset {} names.",
+                what,
+                name,
+                d.id
+            ),
+            tx!("Change the dataset's methane role first."),
+        ));
+    }
+    Ok(())
 }
 
 const STEP_KINDS: [&str; 8] = [
@@ -7102,15 +7279,15 @@ pub fn remove_step(
                 tx!("Choose a listed step."),
             )
         })?;
-    require_steps_build(
-        d,
-        d.steps
-            .iter()
-            .filter(|st| st["id"] != id)
-            .cloned()
-            .collect(),
-        &format!("Removing step {id}"),
-    )?;
+    let without: Vec<Value> = d
+        .steps
+        .iter()
+        .filter(|st| st["id"] != id)
+        .cloned()
+        .collect();
+    let what = format!("Removing step {id}");
+    require_steps_build(d, without.clone(), &what)?;
+    require_role_columns(d, &without, &what)?;
     let dataset_id = d.id.clone();
     let mut input = step;
     if let Some(o) = input.as_object_mut() {
@@ -7776,8 +7953,8 @@ pub fn export_methane(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
                 let gathered = crate::reconcile::gather(&engine, &cancel, log.as_mut())?;
                 let visits = crate::reconcile::counted_visits(&engine, &gathered)?;
                 let p = engine.project()?;
-                // Each dataset's technology and source file, which the manifest names.
-                let roles: HashMap<String, (Value, Value)> = p
+                // Each dataset's technology, run signal and source file, which the manifest names.
+                let roles: HashMap<String, (Value, Option<Value>, Value)> = p
                     .datasets
                     .iter()
                     .map(|ds| {
@@ -7792,7 +7969,8 @@ pub fn export_methane(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
                             .find(|o| o["fileId"] == ds.spec["fileId"])
                             .cloned()
                             .unwrap_or(Value::Null);
-                        (ds.id.clone(), (technology, source))
+                        let signal = crate::reconcile::run_signal_of(ds);
+                        (ds.id.clone(), (technology, signal, source))
                     })
                     .collect();
                 let (seq, hash) = p.log.head();
@@ -7838,20 +8016,24 @@ pub fn export_methane(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
                 .into_iter()
                 .flatten()
                 .map(|d| {
-                    let (technology, source) = roles
+                    let (technology, signal, source) = roles
                         .get(d["datasetId"].as_str().unwrap_or_default())
                         .cloned()
-                        .unwrap_or((Value::Null, Value::Null));
-                    json!({
-                        "id": d["datasetId"],
-                        "name": d["name"],
-                        "kind": d["kind"],
-                        "technology": technology,
-                        "use": d["use"],
-                        "rows": d["rows"],
-                        "counted": d["counted"],
-                        "source": source,
-                    })
+                        .unwrap_or((Value::Null, None, Value::Null));
+                    let mut m = Map::new();
+                    m.insert("id".into(), d["datasetId"].clone());
+                    m.insert("name".into(), d["name"].clone());
+                    m.insert("kind".into(), d["kind"].clone());
+                    m.insert("technology".into(), technology);
+                    // Only a dataset with a run signal has the member.
+                    if let Some(signal) = signal {
+                        m.insert("runSignal".into(), signal);
+                    }
+                    for k in ["use", "rows", "counted"] {
+                        m.insert(k.into(), d[k].clone());
+                    }
+                    m.insert("source".into(), source);
+                    Value::Object(m)
                 })
                 .collect();
             input.reconciliation = reconciliation;

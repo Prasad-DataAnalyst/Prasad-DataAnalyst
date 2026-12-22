@@ -44,7 +44,7 @@ describe('the reconciliation settings form', () => {
     expect(reconciliationFields(null, '0001-06-30').from).toBe('0000-01-01');
   });
 
-  it('sends what cannot be read as no number, for the engine to explain', () => {
+  it('sends what cannot be read as a number as it was typed, for the engine to explain', () => {
     const f = {
       ...reconciliationFields(SETTINGS, '2026-12-09'),
       inventoryUncertainty: ' ',
@@ -52,8 +52,8 @@ describe('the reconciliation settings form', () => {
       seed: ' 12 ',
     };
     const s = settingsFromFields(f);
-    expect(s.inventoryUncertainty).toBeNaN();
-    expect(s.iterations).toBeNaN();
+    expect(s.inventoryUncertainty).toBe('');
+    expect(s.iterations).toBe('many');
     expect(s.seed).toBe(12);
     expect(reconciliationProblem(s)).not.toBeNull();
   });

@@ -33,6 +33,7 @@ import { isJsonValue, MAX_JSON_DEPTH, withinDepth } from './json';
 import { members } from './literals';
 import {
   METHANE_ROLE_KINDS,
+  RUN_THRESHOLDS,
   SPATIAL_SCALES,
   TECHNOLOGY_ID,
   TECHNOLOGY_PLATFORMS,
@@ -40,6 +41,9 @@ import {
   type MethaneRole,
   type MethaneRoleKind,
   type MethaneTechnology,
+  type RunCondition,
+  type RunSignal,
+  type RunThreshold,
   type SpatialScale,
   type TechnologyPlatform,
   type TemporalCoverage,
@@ -422,6 +426,27 @@ const methaneTechnology: z.ZodType<MethaneTechnology> = z.strictObject({
   note: z.string(),
 });
 
+/** What counts as running in a run signal (the engines check it further: methaneRoleProblem). */
+const runCondition: z.ZodType<RunCondition> = z.discriminatedUnion('test', [
+  z.strictObject({
+    test: z.literal('states'),
+    running: z.array(z.string().min(1)),
+    stopped: z.array(z.string().min(1)),
+  }),
+  z.strictObject({
+    test: z.enum(RUN_THRESHOLDS as [RunThreshold, ...RunThreshold[]]),
+    value: z.number(),
+    unit: z.string().min(1).nullable(),
+  }),
+]);
+
+/** Readings that say when a site's equipment ran. */
+const runSignal: z.ZodType<RunSignal> = z.strictObject({
+  column: z.string().min(1),
+  equipment: z.string().min(1).nullable(),
+  condition: runCondition,
+});
+
 /** A dataset's methane role (the engines check it against the dataset and the library). */
 const methaneRole: z.ZodType<MethaneRole> = z.strictObject({
   kind: z.enum(METHANE_ROLE_KINDS as [MethaneRoleKind, ...MethaneRoleKind[]]),
@@ -434,6 +459,7 @@ const methaneRole: z.ZodType<MethaneRole> = z.strictObject({
   hours: z.string().min(1).nullable(),
   wind: z.string().min(1).nullable(),
   technology: z.string().regex(TECHNOLOGY_ID, 'Expected a technology ID.').nullable(),
+  signal: runSignal.exactOptional(),
 });
 
 /** A reconciliation's settings (the engines check them further: reconciliationProblem). */
@@ -985,6 +1011,9 @@ const methaneExportManifest = z
         name: nonEmpty,
         kind: z.enum(METHANE_ROLE_KINDS as [MethaneRoleKind, ...MethaneRoleKind[]]),
         technology: nonEmpty.nullable(),
+        runSignal: z
+          .strictObject({ column: nonEmpty, time: nonEmpty, equipment: nonEmpty.nullable(), condition: runCondition })
+          .exactOptional(),
         use: z.enum(RECONCILIATION_USES),
         rows: count,
         counted: count,

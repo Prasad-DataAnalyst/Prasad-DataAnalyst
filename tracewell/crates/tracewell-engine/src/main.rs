@@ -73,6 +73,7 @@ mod resample;
 mod roles;
 mod rulepacks;
 mod rules;
+mod run_signals;
 mod shapefile;
 mod shapefile_import;
 mod sniff;
@@ -403,6 +404,7 @@ fn call(shared: &Arc<Shared>, msg: &Incoming, method: &str, params: &[Value]) ->
         "discardRecovery" => e.discard_recovery(),
         "getRows" => e.rows(param(params, 0)),
         "getColumnStats" => e.column_stats(param(params, 0), param(params, 1)),
+        "getColumnStates" => e.column_states(param(params, 0), param(params, 1)),
         "listAudit" => e.list_audit(param(params, 0)),
         "verifyAudit" => e.verify_audit(),
         "listIssues" => e.list_issues(param(params, 0)),

@@ -2,8 +2,11 @@
  * Windowed reads (SAD section 4.1): the data grid asks for at most ROW_WINDOW_MAX rows at a time,
  * with each cell's edit marker and the worst open issue severity, and for one column's statistics.
  */
+import { nameOf } from '@tw/methane';
 import {
   EngineError,
+  MAX_RUN_STATES,
+  MAX_STATE_LENGTH,
   ROW_WINDOW_MAX,
   locatorFields,
   canonicalCell,
@@ -12,6 +15,7 @@ import {
   type CellValue,
   type ColumnId,
   type ColumnSchema,
+  type ColumnStates,
   type ColumnStats,
   type RowId,
   type RowWindow,
@@ -21,11 +25,12 @@ import {
   type Msg,
 } from '@tw/model';
 import { locatorText, type View } from '@tw/table';
+import { holdsStates, notStates } from './decisions';
 import { worse } from './issues-state';
 import type { DatasetState } from './state';
 import { viewFor, workingView } from './views';
 
-/** Distinct values are counted up to this many; beyond it `distinctCapped` is set. */
+/** Distinct values are counted up to this many; beyond it `distinctCapped` is set in a column's statistics. */
 const DISTINCT_CAP = 10_000;
 const TOP_VALUES = 5;
 
@@ -182,6 +187,37 @@ function compareCells(a: CellValue, b: CellValue): number {
 
 function orderable(v: CellValue): boolean {
   return typeof v === 'number' || typeof v === 'string' || typeof v === 'boolean' || isDateCell(v) || isDateTimeCell(v);
+}
+
+/**
+ * A column's different values as the states of a run signal, hidden columns and those steps make
+ * included, as a methane role may name any of them (getColumnStates, SAD decision D-50).
+ */
+export function columnStates(ds: DatasetState, columnId: ColumnId): ColumnStates {
+  const view = workingView(ds);
+  const schema = view.findColumn(columnId);
+  if (schema === undefined) {
+    throw new EngineError('NOT_FOUND', tx`Dataset ${ds.id} has no column ${columnId}.`, tx`Choose a listed column.`);
+  }
+  const type = schema.type.value;
+  if (!holdsStates(type)) throw notStates(schema.name, type);
+  const rows = new Map<string, number>();
+  let empty = 0;
+  for (const r of view.rows()) {
+    const state = nameOf(view.value(r, columnId));
+    if (state === null) empty++;
+    else {
+      const n = rows.get(state);
+      if (n !== undefined) rows.set(state, n + 1);
+      else if (rows.size < DISTINCT_CAP) rows.set(state, 1);
+    }
+  }
+  const states = [...rows]
+    .map(([state, n]) => ({ state, rows: n }))
+    .filter((s) => s.state.length <= MAX_STATE_LENGTH)
+    .sort((a, b) => b.rows - a.rows || (a.state < b.state ? -1 : a.state > b.state ? 1 : 0))
+    .slice(0, MAX_RUN_STATES);
+  return { states, count: rows.size, empty };
 }
 
 export function columnStats(ds: DatasetState, columnId: ColumnId): ColumnStats {

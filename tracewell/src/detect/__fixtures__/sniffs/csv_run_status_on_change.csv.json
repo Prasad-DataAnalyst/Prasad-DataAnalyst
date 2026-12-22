@@ -1,0 +1,103 @@
+{
+  "fixture": "csv_run_status_on_change.csv",
+  "format": "csv",
+  "options": {
+    "decimalSeparator": ".",
+    "thousandsSeparator": ""
+  },
+  "header": [["Site", "Compressor", "Timestamp", "Run status"]],
+  "sampleRows": [
+    {
+      "srcLoc": 2,
+      "fields": ["South", "K-201", "2025-11-03T10:00:00Z", "STOP"]
+    },
+    {
+      "srcLoc": 3,
+      "fields": ["North", "K-101", "2025-12-20T08:00:00Z", "RUN"]
+    },
+    {
+      "srcLoc": 4,
+      "fields": ["North", "K-102", "2025-12-30T00:00:00Z", "RUN"]
+    },
+    {
+      "srcLoc": 5,
+      "fields": ["North", "K-102", "2026-02-01T00:00:00Z", "STOP"]
+    },
+    {
+      "srcLoc": 6,
+      "fields": ["North", "K-101", "2026-03-10T06:00:00Z", "STOP"]
+    },
+    {
+      "srcLoc": 7,
+      "fields": ["North", "K-102", "2026-03-10T07:00:00Z", "RUN"]
+    },
+    {
+      "srcLoc": 8,
+      "fields": ["North", "K-101", "2026-03-14T18:00:00Z", "RUN"]
+    },
+    {
+      "srcLoc": 9,
+      "fields": ["North", "K-102", "2026-03-14T20:00:00Z", "STOP"]
+    },
+    {
+      "srcLoc": 10,
+      "fields": ["South", "K-201", "2026-04-01T06:00:00Z", "RUN"]
+    },
+    {
+      "srcLoc": 11,
+      "fields": ["South", "K-201", "2026-05-20T06:00:00Z", "TRIP"]
+    },
+    {
+      "srcLoc": 12,
+      "fields": ["South", "K-201", "2026-05-20T06:00:00Z", "STOP"]
+    },
+    {
+      "srcLoc": 13,
+      "fields": ["South", "K-201", "2026-06-01T06:00:00Z", "RUN"]
+    },
+    {
+      "srcLoc": 14,
+      "fields": ["North", "K-101", "2026-06-30T12:00:00Z", "COMM FAIL"]
+    },
+    {
+      "srcLoc": 15,
+      "fields": ["North", "K-101", "2026-07-02T12:00:00Z", "RUN"]
+    },
+    {
+      "srcLoc": 16,
+      "fields": ["South", "K-201", "2026-08-10T00:00:00Z", ""]
+    },
+    {
+      "srcLoc": 17,
+      "fields": ["South", "K-201", "2026-08-11T00:00:00Z", "RUN"]
+    },
+    {
+      "srcLoc": 18,
+      "fields": ["North", "K-101", "2026-10-01T00:00:00Z", "TRIP"]
+    },
+    {
+      "srcLoc": 19,
+      "fields": ["North", "K-102", "2026-10-01T02:30:00Z", "RUN"]
+    },
+    {
+      "srcLoc": 20,
+      "fields": ["North", "K-101", "2026-10-01T09:30:00Z", "RUN"]
+    },
+    {
+      "srcLoc": 21,
+      "fields": ["North", "K-102", "2026-10-01T11:00:00Z", "STOP"]
+    },
+    {
+      "srcLoc": 22,
+      "fields": ["South", "K-201", "2026-10-15T18:00:00Z", "STOP"]
+    },
+    {
+      "srcLoc": 23,
+      "fields": ["North", "K-101", "2027-01-04T07:00:00Z", "STOP"]
+    },
+    {
+      "srcLoc": 24,
+      "fields": ["North", "K-102", "2027-01-05T00:00:00Z", "RUN"]
+    }
+  ]
+}

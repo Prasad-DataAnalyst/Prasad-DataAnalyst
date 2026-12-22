@@ -18,3 +18,5 @@ export type { Spread } from './montecarlo';
 export { Draws, MAX_CHOICES, percentile, range95, spreadOf } from './montecarlo';
 export type { Adjustment, InventoryRate, MeasuredRate, SiteRows, VisitRows } from './reconcile';
 export { NON_DETECT_SHARE, Reconciler } from './reconcile';
+export type { ReadingUse, RunState, SiteRunTime } from './signals';
+export { RunReadings, runStateOf } from './signals';

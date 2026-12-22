@@ -13,7 +13,7 @@ export function methaneHierarchyOf(state: ProjectState): MethaneHierarchy {
   for (const ds of state.datasets.values()) {
     const role = ds.methaneRole;
     if (role === null) continue;
-    // A role names columns read from the file, which every stage can read, hidden or not.
+    // A role names columns of the working stage, read from the file or made by a step, hidden or not.
     const view = workingView(ds);
     const read = (c: ColumnId | null, r: RowId) => (c === null ? null : nameOf(view.value(r, c)));
     const { site, asset, source } = role;

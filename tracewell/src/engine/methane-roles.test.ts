@@ -3,7 +3,7 @@
  * D-35): decided, logged, refused, reverted and replayed, and read from each dataset's working stage.
  */
 import { describe, expect, it } from 'vitest';
-import type { Decision, DatasetSummary, MethaneRole, SaveResult } from '@tw/model';
+import type { Decision, DatasetSummary, MethaneRole, SaveResult, Step, StepInput } from '@tw/model';
 import type { LocalEngine } from './engine';
 import { awaitJob, columnId, open, withProject } from './__fixtures__/session';
 
@@ -43,6 +43,19 @@ export const OPERATIONS_CSV = [
   'North,2026-03-01,24,100,running,0.5,1200',
   'North,2026-03-02,20,83,trip,0.4,1000',
   'South,2026-03-01,12,50,maintenance,0.2,600',
+].join('\n');
+
+/** Two compressors' readings: a status, a power in kW, a load of no unit and a true or false. */
+const RUNS_CSV = [
+  'Site,Tag,Read at,Status,Power (kW),Load,On',
+  'North,K-101,2026-01-01T00:00:00Z,Running,350.5,80,true',
+  'North,K-101,2026-01-01T06:00:00Z,Stopped,0,0,false',
+  'North,K-101,2026-01-01T09:00:00Z,Running,340.25,75,true',
+  'North,K-102,2026-01-01T00:00:00Z,Stopped,0,0,false',
+  'North,K-102,2026-01-01T03:00:00Z,Running,410,90,true',
+  'North,K-102,2026-01-01T12:00:00Z,,405.5,88,true',
+  'North,K-102,2026-01-01T15:00:00Z,Tripped,0,0,false',
+  '',
 ].join('\n');
 
 async function importText(engine: LocalEngine, name: string, text: string): Promise<DatasetSummary> {
@@ -203,11 +216,11 @@ describe('methane dataset roles', () => {
       `INVALID_INPUT: Dataset ${ids.inventory} has no methane role. Choose a role, or close the dialog.`,
     );
     expect(await message(role(ids.inventory, { ...r.inventory, kind: 'emissions' } as never))).toBe(
-      'INVALID_INPUT: The methane role is not valid: the kind is not inventory, locations, measurements or operations. Choose a role and its columns, and for measurements their technology.',
+      'INVALID_INPUT: The methane role is not valid: the kind is not inventory, locations, measurements or operations. Choose a role and its columns, for measurements their technology, and for a run signal what its readings mean.',
     );
     const { technology: _t, ...noTechnology } = r.inventory;
     expect(await message(role(ids.inventory, noTechnology as never))).toBe(
-      'INVALID_INPUT: The methane role is not valid: the role has no technology. Choose a role and its columns, and for measurements their technology.',
+      'INVALID_INPUT: The methane role is not valid: the role has no technology. Choose a role and its columns, for measurements their technology, and for a run signal what its readings mean.',
     );
     expect(await message(role(ids.inventory, { ...r.inventory, zeta: 1, alpha: 2 } as never))).toMatch(
       /the role has the unknown member alpha, zeta\./,
@@ -309,7 +322,7 @@ describe('methane dataset roles', () => {
       [
         { ...operations, hours: null },
         ops,
-        'Operating data need the column of operating hours. Choose the column of operating hours.',
+        'Operating data need the column of operating hours, or a run signal. Choose the column of operating hours, or the column of readings that say when the equipment ran.',
       ],
       [
         { ...operations, asset: await c('Note') },
@@ -446,28 +459,289 @@ describe('methane dataset roles', () => {
     expect((await engine.getProject()).datasets.find((d) => d.id === ops)?.methaneRole).toEqual(operations);
   });
 
-  it('refuses a column a step made: a role names columns read from the file', async () => {
+  it('names columns that steps make, which their steps then keep while the role names them', async () => {
     const { engine, ids, col } = await methaneProject();
     const r = await roles(engine, ids);
     const rate = await col(ids.inventory, 'Emission rate');
+    const stepsNow = async (): Promise<Step[]> =>
+      (await engine.getProject()).datasets.find((d) => d.id === ids.inventory)?.steps ?? [];
+    const step = async (input: StepInput): Promise<Step> => {
+      const before = new Set((await stepsNow()).map((x) => x.id));
+      await awaitJob(engine, await engine.applyStep(ids.inventory, input, 'Measured flares twice'));
+      return (await stepsNow()).find((x) => !before.has(x.id)) as Step;
+    };
+    const doubling = await step({
+      kind: 'calculate',
+      name: 'Doubled',
+      expression: { op: 'multiply', left: { column: rate }, right: { value: 2 } },
+    });
+    const doubled = await col(ids.inventory, 'Doubled');
+    // It must still fit the part it is chosen for.
+    await expect(engine.decide(role(ids.inventory, { ...r.inventory, asset: doubled }))).rejects.toMatchObject({
+      code: 'INVALID_INPUT',
+      message: 'Column Doubled holds number values; sites, assets and sources are named by text or whole numbers.',
+    });
+    const [given] = await engine.decide(role(ids.inventory, { ...r.inventory, rate: doubled }));
+    expect((await engine.getProject()).datasets.find((d) => d.id === ids.inventory)?.methaneRole).toEqual({
+      ...r.inventory,
+      rate: doubled,
+    });
+    // The step cannot go while the role names its column, whichever way it is taken back.
+    const kept = {
+      code: 'INVALID_INPUT',
+      fix: "Change the dataset's methane role first.",
+    };
+    await expect(engine.removeStep(ids.inventory, doubling.id, 'Not wanted')).rejects.toMatchObject({
+      ...kept,
+      message: `Removing step ${doubling.id} would remove column Doubled, which the methane role of dataset ${ids.inventory} names.`,
+    });
+    await expect(engine.decide({ kind: 'revert', seq: doubling.seq, reason: 'Not wanted' })).rejects.toMatchObject({
+      ...kept,
+      message: `Reverting step ${doubling.id} would remove column Doubled, which the methane role of dataset ${ids.inventory} names.`,
+    });
+    // Another step, whose column no role names, can.
+    const halving = await step({
+      kind: 'calculate',
+      name: 'Halved',
+      expression: { op: 'multiply', left: { column: rate }, right: { value: 0.5 } },
+    });
+    await engine.removeStep(ids.inventory, halving.id, 'Not wanted');
+    // With the role back on the file's rate, the step can go, and the entry that named its column
+    // can no longer be reverted to.
+    const [back] = await engine.decide(role(ids.inventory, r.inventory, 'As the inventory gives it'));
+    await engine.removeStep(ids.inventory, doubling.id, 'Not wanted');
+    await expect(engine.decide({ kind: 'revert', seq: back?.seq ?? 0, reason: 'Doubled again' })).rejects.toMatchObject(
+      {
+        code: 'INVALID_INPUT',
+        message: `Dataset ${ids.inventory} no longer has column ${doubled}, which its methane role named before entry ${String(back?.seq)}.`,
+      },
+    );
+    expect(given?.new).toEqual({ ...r.inventory, rate: doubled });
+  });
+
+  it("gives operating data a run signal in place of hours, recorded in one form, and keeps its columns' steps", async () => {
+    const { engine } = await methaneProject();
+    const runs = (await importText(engine, 'runs.csv', RUNS_CSV)).id;
+    const c = async (name: string) => columnId(engine, runs, name);
+    const base: MethaneRole = {
+      kind: 'operations',
+      site: await c('Site'),
+      asset: null,
+      source: null,
+      rate: null,
+      uncertainty: null,
+      time: await c('Read at'),
+      hours: null,
+      wind: null,
+      technology: null,
+    };
+    const status = await c('Status');
+    const tag = await c('Tag');
+    const power = await c('Power');
+    const states = { test: 'states', running: ['Running', 'Idle'], stopped: ['Stopped'] } as const;
+    const signal = (over: Record<string, unknown> = {}) =>
+      ({ ...base, signal: { column: status, equipment: tag, condition: states, ...over } }) as unknown as MethaneRole;
+    const kw = (over: Record<string, unknown> = {}) =>
+      signal({ column: power, condition: { test: 'above', value: 100, unit: 'kW', ...over } });
+    const head = (await engine.getProject()).auditHead.seq;
+    const shape =
+      'Choose a role and its columns, for measurements their technology, and for a run signal what its readings mean.';
+    const refusals: [MethaneRole, string, string][] = [
+      [{ ...signal(), signal: null } as unknown as MethaneRole, 'the run signal is not an object', shape],
+      [signal({ column: '' }), "the run signal's column is not a column ID", shape],
+      [signal({ equipment: 3 }), 'the equipment column is not a column ID or null', shape],
+      [signal({ units: 1 }), 'the run signal has the unknown member units', shape],
+      [
+        { ...base, signal: { column: status } } as unknown as MethaneRole,
+        'the run signal has no equipment, condition',
+        shape,
+      ],
+      [signal({ condition: 'Running' }), 'the run condition is not an object', shape],
+      [
+        signal({ condition: { test: 'is' } }),
+        'the run condition is not states, above, at-least, below or at-most',
+        shape,
+      ],
+      [signal({ condition: { test: 'states', running: ['Running'] } }), 'the run condition has no stopped', shape],
+      [signal({ condition: { ...states, value: 3 } }), 'the run condition has the unknown member value', shape],
+      [signal({ condition: { ...states, running: 'Running' } }), 'the running states are not a list of texts', shape],
+      [signal({ condition: { ...states, stopped: [0] } }), 'the stopped states are not a list of texts', shape],
+      [signal({ condition: { ...states, running: [], stopped: [] } }), 'the run condition names no state', shape],
+      [
+        signal({ condition: { ...states, running: Array.from({ length: 200 }, (_, i) => `S${i}`) } }),
+        'the run condition names more than 200 states',
+        shape,
+      ],
+      [signal({ condition: { ...states, running: [' Running'] } }), 'a state is empty or has spaces around it', shape],
+      [
+        signal({ condition: { ...states, running: ['x'.repeat(201)] } }),
+        'a state is longer than 200 characters',
+        shape,
+      ],
+      [signal({ condition: { ...states, running: ['Stopped'] } }), 'the state Stopped is named twice', shape],
+      [kw({ value: Number.POSITIVE_INFINITY }), 'the threshold is not a finite number', shape],
+      [kw({ unit: '' }), "the threshold's unit is not a unit or null", shape],
+    ];
+    const message = async (d: Decision) =>
+      engine.decide(d).then(
+        () => 'ACCEPTED',
+        (x: unknown) => {
+          const e = x as { code: string; message: string; fix: string };
+          return `${e.code}: ${e.message} ${e.fix}`;
+        },
+      );
+    for (const [r, text, fix] of refusals) {
+      expect(await message(role(runs, r))).toBe(`INVALID_INPUT: The methane role is not valid: ${text}. ${fix}`);
+    }
+    const inventory = { ...signal(), kind: 'inventory', source: tag, time: null } as MethaneRole;
+    const others: [MethaneRole, string][] = [
+      [inventory, 'Only operating data have a run signal. Leave the run signal out.'],
+      [
+        { ...signal(), hours: await c('Load') },
+        'Operating data give operating hours or a run signal, not both. Leave out the operating hours column or the run signal.',
+      ],
+      [
+        { ...signal(), time: null },
+        "A run signal needs the column of its readings' times. Choose the column of dates or date-times.",
+      ],
+      [
+        signal({ column: power }),
+        'Column Power holds number values; a run status is text, whole numbers or true and false. Choose a column of statuses, or a threshold for a column of numbers.',
+      ],
+      [
+        kw({ unit: null }),
+        "Column Power is in kW, and its threshold has no unit. Give the threshold in the column's unit.",
+      ],
+      [
+        kw({ unit: 'hp' }),
+        "Column Power is in kW, and its threshold is in hp. Give the threshold in the column's unit.",
+      ],
+      [
+        signal({ column: await c('Load'), condition: { test: 'at-least', value: 5, unit: '%' } }),
+        "Column Load has no unit, and its threshold is in %. Give the threshold in the column's unit.",
+      ],
+      [
+        signal({ condition: { test: 'above', value: 0, unit: null } }),
+        'Column Status holds string values; a threshold is for numbers. Choose a column of numbers, or say which states mean running.',
+      ],
+      [
+        signal({ equipment: power }),
+        'Column Power holds number values; equipment is named by text or whole numbers. Choose a column of text or whole numbers.',
+      ],
+      [
+        signal({ equipment: base.site }),
+        'Column Site is chosen twice in the role. Choose a different column for each.',
+      ],
+    ];
+    for (const [r, text] of others) expect(await message(role(runs, r))).toBe(`INVALID_INPUT: ${text}`);
+    expect(await message(role(runs, signal({ column: 'c99' })))).toBe(
+      `NOT_FOUND: Dataset ${runs} has no column c99. Choose a listed column.`,
+    );
+    expect((await engine.getProject()).auditHead.seq).toBe(head);
+
+    // Recorded with its members and states in one order, whatever order they are given in.
+    const roleNow = async () => (await engine.getProject()).datasets.find((d) => d.id === runs)?.methaneRole;
+    const [given] = await engine.decide(
+      role(runs, signal({ condition: { stopped: ['Stopped'], running: ['Running', 'Idle'], test: 'states' } })),
+    );
+    const recorded = {
+      ...base,
+      signal: {
+        column: status,
+        equipment: tag,
+        condition: { test: 'states', running: ['Idle', 'Running'], stopped: ['Stopped'] },
+      },
+    };
+    expect(given?.new).toEqual(recorded);
+    expect(await roleNow()).toEqual(recorded);
+    expect(await message(role(runs, signal()))).toMatch(/^INVALID_INPUT: Dataset d\d+ already has this methane role\./);
+    // A threshold of minus zero is zero.
+    await engine.decide(role(runs, kw({ value: -0 })));
+    expect(await roleNow()).toEqual({
+      ...base,
+      signal: { column: power, equipment: tag, condition: { test: 'above', value: 0, unit: 'kW' } },
+    });
+    // Whole numbers and true or false are states too, and numbers of any kind have a threshold.
+    expect(
+      await message(
+        role(runs, signal({ column: await c('Load'), condition: { ...states, running: ['80'], stopped: ['0'] } })),
+      ),
+    ).toBe('ACCEPTED');
+    expect(
+      await message(
+        role(runs, signal({ column: await c('On'), condition: { ...states, running: ['true'], stopped: ['false'] } })),
+      ),
+    ).toBe('ACCEPTED');
+    expect(
+      await message(
+        role(runs, signal({ column: await c('Load'), condition: { test: 'at-least', value: 5, unit: null } })),
+      ),
+    ).toBe('ACCEPTED');
+
+    // Its column can be one a step makes, which the step then keeps.
     await awaitJob(
       engine,
       await engine.applyStep(
-        ids.inventory,
-        {
-          kind: 'calculate',
-          name: 'Doubled',
-          expression: { op: 'multiply', left: { column: rate }, right: { value: 2 } },
-        },
-        'Twice the rate',
+        runs,
+        { kind: 'convert_unit', columnId: power, toUnit: 'hp', mode: 'add_column' },
+        'Rated in horsepower',
       ),
     );
-    const doubled = await col(ids.inventory, 'Doubled');
-    await expect(engine.decide(role(ids.inventory, { ...r.inventory, asset: doubled }))).rejects.toMatchObject({
+    const hp = (await engine.getSchema(runs)).columns.find((x) => x.unit.value === 'hp')?.id ?? '';
+    const [inHp] = await engine.decide(
+      role(runs, signal({ column: hp, condition: { test: 'above', value: 100, unit: 'hp' } })),
+    );
+    const step = (await engine.getProject()).datasets.find((d) => d.id === runs)?.steps[0] as Step;
+    await expect(engine.removeStep(runs, step.id, 'Not wanted')).rejects.toMatchObject({
       code: 'INVALID_INPUT',
-      message: 'Column Doubled is made by a step, and a methane role names columns read from the file.',
-      fix: 'Choose a column read from the file.',
+      message: expect.stringMatching(
+        /^Removing step s1 would remove column .*, which the methane role of dataset d\d+ names\.$/,
+      ),
     });
+    const [none] = await engine.decide(role(runs, null, 'No run data this year'));
+    await engine.removeStep(runs, step.id, 'Not wanted');
+    await expect(engine.decide({ kind: 'revert', seq: none?.seq ?? 0, reason: 'Wanted again' })).rejects.toMatchObject({
+      message: `Dataset ${runs} no longer has column ${hp}, which its methane role named before entry ${String(none?.seq)}.`,
+    });
+    expect((inHp?.new as unknown as MethaneRole).signal?.column).toBe(hp);
+  });
+
+  it('lists the states a column holds, the most rows first', async () => {
+    const { engine } = await methaneProject();
+    const runs = (await importText(engine, 'runs.csv', RUNS_CSV)).id;
+    const c = async (name: string) => columnId(engine, runs, name);
+    expect(await engine.getColumnStates(runs, await c('Status'))).toEqual({
+      states: [
+        { state: 'Running', rows: 3 },
+        { state: 'Stopped', rows: 2 },
+        { state: 'Tripped', rows: 1 },
+      ],
+      count: 3,
+      empty: 1,
+    });
+    expect((await engine.getColumnStates(runs, await c('On'))).states).toEqual([
+      { state: 'true', rows: 4 },
+      { state: 'false', rows: 3 },
+    ]);
+    expect((await engine.getColumnStates(runs, await c('Load'))).states[0]).toEqual({ state: '0', rows: 3 });
+    await expect(engine.getColumnStates(runs, await c('Power'))).rejects.toMatchObject({
+      code: 'INVALID_INPUT',
+      message: 'Column Power holds number values; a run status is text, whole numbers or true and false.',
+    });
+    await expect(engine.getColumnStates(runs, 'c99')).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+      message: `Dataset ${runs} has no column c99.`,
+    });
+    // At most 200, none longer than 200 characters; the count says how many there are.
+    const many = ['Site,Note'];
+    for (let i = 0; i < 230; i++) many.push(`North,Note ${String(i % 215).padStart(3, '0')}`);
+    many.push(`North,${'x'.repeat(201)}`);
+    const notes = (await importText(engine, 'notes.csv', `${many.join('\n')}\n`)).id;
+    const listed = await engine.getColumnStates(notes, await columnId(engine, notes, 'Note'));
+    expect(listed.states).toHaveLength(200);
+    expect(listed.states[0]).toEqual({ state: 'Note 000', rows: 2 });
+    expect(listed.states[15]).toEqual({ state: 'Note 015', rows: 1 });
+    expect(listed.count).toBe(216);
   });
 
   it('is for an Analyst: a Reviewer is refused', async () => {

@@ -178,8 +178,16 @@ export interface ReconciliationSite {
   /** The site-level measurement rows counted, non-detects included. */
   measurements: number;
   nonDetects: number;
-  /** The operating hours in the period, or null when no operating data name the site. */
+  /**
+   * The operating hours in the period: those the rows of hours give, and the time any of its
+   * equipment ran as its run signals say. Null when no operating data tell of the site.
+   */
   operatingHours: number | null;
+  /**
+   * The hours of the period for which the site's run signals do not say whether it operated; they
+   * are not in its operating hours. Null when no reading of a run signal counts for it. Protocol 0.48.
+   */
+  unknownHours: number | null;
   /** The share of the period the site operated, applied to its measurements: 1 when unknown. */
   operatingFraction: number;
   sensitivity: Sensitivity | null;
@@ -234,7 +242,9 @@ export interface ReconciliationTotals {
 /**
  * Why rows were left out of a reconciliation. A measurement that names no site is attributed when
  * the project has attribution settings (decision D-38, protocol 0.34): it is left out when it is
- * ambiguous, unattributed or has no position to attribute it by.
+ * ambiguous, unattributed or has no position to attribute it by. A run signal's reading is left out
+ * when it names no equipment, or when a later row gives the same equipment's at the same time
+ * (decision D-50, protocol 0.48).
  */
 export type SkipReason =
   | 'no-site'
@@ -247,7 +257,9 @@ export type SkipReason =
   | 'rate-out-of-range'
   | 'no-threshold'
   | 'no-hours'
-  | 'hours-out-of-range';
+  | 'hours-out-of-range'
+  | 'no-equipment'
+  | 'same-time';
 
 /**
  * Rows counted with an assumption: a measurement that named no site, counted at the site it is
@@ -418,6 +430,34 @@ export interface SiteOperations {
   rowIds: RowId[];
 }
 
+/** What one dataset's run signal says of one piece of a site's equipment in the period (protocol 0.48). */
+export interface SiteEquipment {
+  datasetId: DatasetId;
+  /** The equipment its rows name, without the spaces around it; null for readings of the site itself. */
+  name: string | null;
+  /** The hours of the period its readings hold it running. */
+  running: number;
+  /** The hours of the period its readings hold it stopped. */
+  stopped: number;
+  /** The readings counted, and the first of their rows, at most MAX_SITE_ROW_IDS. */
+  rows: number;
+  rowIds: RowId[];
+  /** The longest time one reading holds for in the period, in hours, whatever it says, and the first row that does. */
+  longest: number;
+  longestRow: RowId;
+}
+
+/** What a site's run signals say together (decision D-50; protocol 0.48). */
+export interface SiteRunSignals {
+  /** The hours of the period any of its equipment ran. */
+  running: number;
+  /** The hours of the period for which they do not say whether the site operated. */
+  unknown: number;
+  /** By dataset in the project's order, then in the order of its rows: the first MAX_SITE_ITEMS. */
+  equipment: SiteEquipment[];
+  equipmentCount: number;
+}
+
 /** One dataset's rows of a site left out for one reason. */
 export interface SiteSkipped {
   datasetId: DatasetId;
@@ -430,7 +470,7 @@ export interface SiteSkipped {
 /**
  * The rows behind one site of a reconciliation (FR-MET-08; decision D-36), read by the same rules
  * and in the same order as the reconciliation reads them: what each dataset gave the site, and the
- * rows that name it but were left out, and why. Protocol 0.30.
+ * rows that name it but were left out, and why. Protocol 0.30; its run signals 0.48.
  */
 export interface ReconciliationSiteRows {
   site: string;
@@ -443,8 +483,10 @@ export interface ReconciliationSiteRows {
   /** In the project's order of datasets, then of rows: the first MAX_SITE_ITEMS. */
   detections: SiteDetection[];
   detectionCount: number;
-  /** By dataset in the project's order. */
+  /** By dataset in the project's order: those that give hours. */
   operations: SiteOperations[];
+  /** Null when no reading of a run signal counts for the site. */
+  signals: SiteRunSignals | null;
   /** By dataset in the project's order, then by reason in the order of a dataset's reasons. */
   skipped: SiteSkipped[];
 }

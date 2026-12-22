@@ -104,6 +104,11 @@ export class View {
     return schema;
   }
 
+  /** The schema of any column of the view, hidden ones included, or undefined when it has none of that ID. */
+  findColumn(c: ColumnId): ColumnSchema | undefined {
+    return this.schemas.get(c);
+  }
+
   value(r: RowId, c: ColumnId): CellValue {
     const edit = this.spec.overlay.get(r, c);
     return edit !== undefined ? edit.value : this.baseValue(r, c);

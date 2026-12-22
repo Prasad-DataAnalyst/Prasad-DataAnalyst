@@ -3,6 +3,7 @@
  * dialog holds them, and the investigation they state. The engines check it and say what is wrong.
  */
 import type { Investigation, InvestigationCause } from '@tw/model';
+import { typedNumber } from './typed-number';
 
 /** The dialog's fields, as text; the cause is empty until one is chosen. */
 export interface InvestigationFields {
@@ -21,15 +22,6 @@ export function investigationFields(current: Investigation | null): Investigatio
     adjustment: String(current.adjustment),
     uncertainty: current.uncertainty === null ? '' : String(current.uncertainty),
   };
-}
-
-/**
- * A number as typed. What is not a finite number is sent as it was typed, so that the engine says
- * what is wrong with it: a number that is not finite cannot be sent to the desktop engine at all.
- */
-function typedNumber(text: string): number {
-  const n = Number(text.trim());
-  return Number.isFinite(n) ? n : (text.trim() as unknown as number);
 }
 
 /**

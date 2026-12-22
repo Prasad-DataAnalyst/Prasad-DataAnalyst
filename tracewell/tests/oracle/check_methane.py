@@ -10,8 +10,12 @@ every day as a date, its document properties, the summary's items, the sites and
 whether its cells give the same checksums. A verifier package's evidence is read too: the
 reconciliation's and the technologies' JSON, whose SHA-256 must be the manifest's; each dataset's
 rows file, read with the csv module, every record as wide as its header; and each source file, whose
-SHA-256 must name its folder and be the file ID the manifest gives the dataset's source."""
+SHA-256 must name its folder and be the file ID the manifest gives the dataset's source. Where a
+dataset gives a run signal, the hours are worked out again from the rows files alone: how long each
+reading holds, and how long each site ran, was stopped and is not known to have done either, by
+cutting the period at every reading of the site's equipment and asking of each piece what ran."""
 
+import bisect
 import csv
 import datetime
 import hashlib
@@ -165,6 +169,9 @@ def workbook_facts(data, manifest):
         "creator": book.properties.creator,
         "summary": summary,
         "sites": [[s["Site"], s["Status"], s["Agreement"], s["To investigate"]] for s in table("Sites")],
+        "hours": [
+            [s["Site"], s["Operating hours [h]"], s["Hours not known [h]"], s["Operating share"]] for s in table("Sites")
+        ],
         "visits": [
             [v["Site"], v["Dataset"], v["Technology"], v["Day"], v["Rate [kg/h]"], v["Measurements"], v["Non-detects"]]
             for v in table("Visits")
@@ -217,6 +224,155 @@ def evidence_facts(files, manifest):
     return {"problems": problems, "rows": rows, "originals": len(originals)}
 
 
+DAY = 86_400_000
+HOUR = 3_600_000
+
+
+def instant(text):
+    """A date's or a date-time's milliseconds since 1970, and whether it is a date."""
+    dated = len(text) == 10
+    at = datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+    if dated:
+        at = at.replace(tzinfo=datetime.timezone.utc)
+    since = at - datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
+    return since // datetime.timedelta(milliseconds=1), dated
+
+
+def says(condition, text):
+    """What a reading says of its equipment, by the condition the manifest gives."""
+    text = text.strip()
+    if condition["test"] == "states":
+        return next((k for k in ("running", "stopped") if text in condition[k]), "unknown")
+    if text == "":
+        return "unknown"
+    v, limit = float(text), condition["value"]
+    runs = {"above": v > limit, "at-least": v >= limit, "below": v < limit, "at-most": v <= limit}
+    return "running" if runs[condition["test"]] else "stopped"
+
+
+def signal_readings(files, manifest, problems):
+    """Every reading of the run signals that has a site, a time and, when it is named, its
+    equipment, in the order of the datasets and their rows, and the hours the rows files give it."""
+    readings = []
+    for k, d in enumerate(manifest["datasets"]):
+        signal = d.get("runSignal")
+        if signal is None or d["use"] == "unused":
+            continue
+        path = next(f["path"] for f in manifest["files"]
+                    if f["role"] == "rows" and f["path"].startswith(f"rows/{d['id']}-"))
+        table = csv.DictReader(io.StringIO(files[path].decode("utf-8"), newline=""))
+
+        def header(name):
+            found = [h for h in table.fieldnames[9:] if h == name or h.startswith(f"{name} [")]
+            if len(found) != 1:
+                problems.append(f"{d['name']} has {len(found)} columns named {name}")
+            return found[0]
+
+        value, time = header(signal["column"]), header(signal["time"])
+        equipment = None if signal["equipment"] is None else header(signal["equipment"])
+        unit = signal["condition"].get("unit")
+        if unit is not None and not value.endswith(f"[{unit}]"):
+            problems.append(f"{d['name']}'s threshold is in {unit}, and its readings are in another unit")
+        for row in table:
+            machine = None if equipment is None else row[equipment].strip()
+            if row["For site"] == "" or row[time] == "" or machine == "":
+                continue
+            at, dated = instant(row[time])
+            readings.append({
+                "dataset": k, "row": f"row {row['Row ID']} of {d['name']}", "site": row["For site"],
+                "equipment": machine, "at": at, "dated": dated, "state": says(signal["condition"], row[value]),
+                "outcome": row["Outcome"], "as": row["Counted as"], "hours": row["Hours read [h]"],
+            })
+    return readings
+
+
+def signal_series(readings):
+    """The series: a site's equipment by its name, whatever dataset names it; readings of the site
+    itself are one series when each dataset's end by the time the next one's start."""
+    series = {}
+    whole = {}
+    for r in readings:
+        if r["equipment"] is None:
+            whole.setdefault(r["site"], {}).setdefault(r["dataset"], []).append(r)
+        else:
+            series.setdefault((r["site"], r["equipment"]), []).append(r)
+    for site, datasets in whole.items():
+        spans = sorted((min(r["at"] for r in rs), max(r["at"] for r in rs), k) for k, rs in datasets.items())
+        if all(a[1] <= b[0] for a, b in zip(spans, spans[1:])):
+            series[(site, None)] = [r for k in sorted(datasets) for r in datasets[k]]
+        else:
+            for k, rs in datasets.items():
+                series[(site, k)] = rs
+    return series
+
+
+def signal_facts(files, manifest):
+    """Each site's hours running, stopped and not known, worked out from the rows files, and where
+    the package gives others."""
+    problems = []
+    result = json.loads(files["reconciliation.json"].decode("utf-8"))
+    start = instant(result["settings"]["from"])[0]
+    end = instant(result["settings"]["to"])[0] + DAY
+    readings = signal_readings(files, manifest, problems)
+    # The series of each site that say something of the period: the times and the readings of each.
+    sites = {}
+    for (site, _), rs in signal_series(readings).items():
+        # Of the readings at one time the last holds; a date's reading holds for its day at most,
+        # and the last reading, unless it is a date's, for no time.
+        at_once = {r["at"]: r for r in rs}
+        kept = [at_once[t] for t in sorted(at_once)]
+        for r, after in zip(kept, kept[1:] + [None]):
+            stop = r["at"] + DAY if r["dated"] else None
+            if after is not None:
+                stop = after["at"] if stop is None else min(stop, after["at"])
+            r["until"] = r["at"] if stop is None else stop
+            r["held"] = max(0, min(r["until"], end) - max(r["at"], start))
+            r["counts"] = r["held"] > 0 or start <= r["at"] < end
+        if any(r["counts"] for r in kept):
+            sites.setdefault(site, []).append(([r["at"] for r in kept], kept))
+    for r in readings:
+        counts = r.get("counts", False)
+        if (r["outcome"] == "counted") != counts:
+            problems.append(f"{r['row']} is {r['outcome']}")
+        elif counts:
+            word = {"running": "running", "stopped": "not running", "unknown": "state not known"}[r["state"]]
+            if r["as"] != word or float(r["hours"]) != r["held"] / HOUR:
+                problems.append(f"{r['row']} holds {r['held'] / HOUR} h {word}, not {r['hours']} h {r['as']}")
+    hours = {}
+    for site, series in sites.items():
+        cuts = {start, end}
+        for _, kept in series:
+            cuts.update(t for r in kept for t in (r["at"], r["until"]) if start < t < end)
+        cuts = sorted(cuts)
+        total = {"running": 0, "stopped": 0, "unknown": 0}
+        for a, b in zip(cuts, cuts[1:]):
+            states = []
+            for times, kept in series:
+                i = bisect.bisect_right(times, a) - 1
+                states.append(kept[i]["state"] if i >= 0 and a < kept[i]["until"] else "unknown")
+            total["running" if "running" in states else "stopped" if set(states) == {"stopped"} else "unknown"] += b - a
+        hours[site] = [total[k] / HOUR for k in ("running", "stopped", "unknown")]
+    stated = {}
+    for d in manifest["datasets"]:
+        if d["kind"] == "operations" and d.get("runSignal") is None and d["use"] != "unused":
+            path = next(f["path"] for f in manifest["files"]
+                        if f["role"] == "rows" and f["path"].startswith(f"rows/{d['id']}-"))
+            for row in csv.DictReader(io.StringIO(files[path].decode("utf-8"), newline="")):
+                if row["Outcome"] == "counted":
+                    stated[row["For site"]] = stated.get(row["For site"], 0) + float(row["Hours read [h]"])
+    for s in result["sites"]:
+        ran = hours.get(s["site"])
+        known = None if ran is None or ran[0] + ran[1] == 0 else ran[0]
+        given = [x for x in (known, stated.get(s["site"])) if x is not None]
+        want = None if given == [] else sum(given)
+        got = s["operatingHours"]
+        if (want is None) != (got is None) or (want is not None and abs(want - got) > 1e-9):
+            problems.append(f"{s['site']} operated for {want} h, not {got}")
+        if s["unknownHours"] != (None if ran is None else ran[2]):
+            problems.append(f"{s['site']} is not known for {ran and ran[2]} h, not {s['unknownHours']}")
+    return {"problems": problems, "readings": len(readings), "hours": hours}
+
+
 def main(path):
     files, manifest = open_package(path)
     problems = checksum_problems(files, manifest)
@@ -240,6 +396,7 @@ def main(path):
         facts["workbook"] = workbook_facts(files["ogmp-reconciliation.xlsx"], manifest)
     if manifest.get("output") == "verifier-package":
         facts["evidence"] = evidence_facts(files, manifest)
+        facts["signals"] = signal_facts(files, manifest)
     emit(facts)
 
 

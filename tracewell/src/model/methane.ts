@@ -110,26 +110,43 @@ function sortedByCodeUnits(names: string[]): string[] {
   return [...names].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
-function keysProblem(
-  v: Record<string, unknown>,
-  keys: string[],
-  what: 'technology' | 'threshold' | 'role',
-): Msg | null {
+type Keyed = 'technology' | 'threshold' | 'role' | 'signal' | 'condition';
+
+function missingText(what: Keyed, names: string): Msg {
+  switch (what) {
+    case 'technology':
+      return tx`the technology has no ${names}`;
+    case 'threshold':
+      return tx`the detection threshold has no ${names}`;
+    case 'role':
+      return tx`the role has no ${names}`;
+    case 'signal':
+      return tx`the run signal has no ${names}`;
+    case 'condition':
+      return tx`the run condition has no ${names}`;
+  }
+}
+
+function unknownText(what: Keyed, names: string): Msg {
+  switch (what) {
+    case 'technology':
+      return tx`the technology has the unknown member ${names}`;
+    case 'threshold':
+      return tx`the detection threshold has the unknown member ${names}`;
+    case 'role':
+      return tx`the role has the unknown member ${names}`;
+    case 'signal':
+      return tx`the run signal has the unknown member ${names}`;
+    case 'condition':
+      return tx`the run condition has the unknown member ${names}`;
+  }
+}
+
+function keysProblem(v: Record<string, unknown>, keys: string[], what: Keyed): Msg | null {
   const missing = keys.filter((k) => !(k in v));
-  if (missing.length > 0) {
-    const names = missing.join(', ');
-    if (what === 'role') return tx`the role has no ${names}`;
-    return what === 'technology' ? tx`the technology has no ${names}` : tx`the detection threshold has no ${names}`;
-  }
+  if (missing.length > 0) return missingText(what, missing.join(', '));
   const extra = sortedByCodeUnits(Object.keys(v).filter((k) => !keys.includes(k)));
-  if (extra.length > 0) {
-    const names = extra.join(', ');
-    if (what === 'role') return tx`the role has the unknown member ${names}`;
-    return what === 'technology'
-      ? tx`the technology has the unknown member ${names}`
-      : tx`the detection threshold has the unknown member ${names}`;
-  }
-  return null;
+  return extra.length > 0 ? unknownText(what, extra.join(', ')) : null;
 }
 
 function isNumber(v: unknown): v is number {
@@ -264,12 +281,58 @@ export const METHANE_ROLE_KINDS: readonly MethaneRoleKind[] = Object.freeze([
 ]);
 
 /**
- * A dataset's methane role and the columns, of its own, that each part of it reads. An inventory
- * names a site and a source on every row, and may give each source's emission rate and its
- * uncertainty; locations name a site; measurements come from one technology of the project's
- * library, may name any of the three levels, and may give each measurement's rate, uncertainty,
- * time and the direction the wind blew from; operating data name a site and give its operating
- * hours, and may say the day they are for.
+ * When a reading of a run signal says its equipment runs (SAD decision D-50).
+ *
+ * - `states`, for a run status: its text, without the spaces around it, is one of `running`. One of
+ *   `stopped` says it does not run, and any other state says neither. Letter case matters. A whole
+ *   number is read as its digits, and a true or false value as `true` or `false`.
+ * - A threshold, for a number such as a speed: the reading is above, at least, below or at most
+ *   `value`, in the unit the column had when the role was given.
+ *
+ * A reading with no value says neither.
+ */
+export type RunCondition =
+  { test: 'states'; running: string[]; stopped: string[] } | { test: RunThreshold; value: number; unit: string | null };
+
+export type RunThreshold = 'above' | 'at-least' | 'below' | 'at-most';
+
+export const RUN_THRESHOLDS: readonly RunThreshold[] = Object.freeze(['above', 'at-least', 'below', 'at-most']);
+
+/** The most states a run condition names, and getColumnStates lists. */
+export const MAX_RUN_STATES = 200;
+/** The longest state, in UTF-16 code units: a longer text is no run status. */
+export const MAX_STATE_LENGTH = 200;
+
+/** Readings that say when a site's equipment ran (SAD decision D-50; protocol 0.48). */
+export interface RunSignal {
+  /** The readings: run statuses, or numbers such as a speed or a power. */
+  column: ColumnId;
+  /** The column that names the equipment each reading is of; null when the readings are of the site itself. */
+  equipment: ColumnId | null;
+  condition: RunCondition;
+}
+
+/** A column's different values as states, for choosing the ones that mean running (getColumnStates; protocol 0.48). */
+export interface ColumnStates {
+  /**
+   * Each value's text, without the spaces around it, and its rows: the most rows first, then in
+   * UTF-16 code unit order. At most MAX_RUN_STATES, and none longer than MAX_STATE_LENGTH.
+   */
+  states: { state: string; rows: number }[];
+  /** How many different values the column holds, listed or not, counted up to 10,000. */
+  count: number;
+  /** The rows with no value. */
+  empty: number;
+}
+
+/**
+ * A dataset's methane role and the columns, read from its file or made by its steps, that each part
+ * of it reads. An inventory names a site and a source on every row, and may give each source's
+ * emission rate and its uncertainty; locations name a site; measurements come from one technology of
+ * the project's library, may name any of the three levels, and may give each measurement's rate,
+ * uncertainty, time and the direction the wind blew from; operating data name a site and give its
+ * operating hours, and may say the day they are for, or in place of hours the readings that say when
+ * its equipment ran.
  * An asset is always at a site, and a source is known by its site and its name.
  */
 export interface MethaneRole {
@@ -284,7 +347,7 @@ export interface MethaneRole {
   rate: ColumnId | null;
   /** The uncertainty of each rate, plus or minus percent at 95% confidence; only with a rate. */
   uncertainty: ColumnId | null;
-  /** When each measurement was made, or the day operating hours are for: dates or date-times. */
+  /** When each measurement was made, a run signal was read, or the day operating hours are for: dates or date-times. */
   time: ColumnId | null;
   /** Operating data: the hours each row says a site operated (in hours when the column has no unit). */
   hours: ColumnId | null;
@@ -295,9 +358,14 @@ export interface MethaneRole {
   wind: ColumnId | null;
   /** The technology the measurements come from; null for every other role. */
   technology: string | null;
+  /**
+   * Operating data, in place of hours: the readings that say when the site's equipment ran
+   * (protocol 0.48). A role with none leaves it out, so one recorded before reads as it did.
+   */
+  signal?: RunSignal;
 }
 
-/** A role's columns, in the order the engines check them. */
+/** The columns of a role's parts, in the order the engines check them; its run signal's come after them. */
 export const METHANE_ROLE_COLUMNS = Object.freeze([
   'site',
   'asset',
@@ -312,6 +380,74 @@ export const METHANE_ROLE_COLUMNS = Object.freeze([
 export type MethaneRoleColumn = (typeof METHANE_ROLE_COLUMNS)[number];
 
 const ROLE_KEYS = ['kind', ...METHANE_ROLE_COLUMNS, 'technology'];
+const SIGNAL_KEYS = ['column', 'equipment', 'condition'];
+
+/** Every column a role names, in the order the engines check them: its parts' and then its run signal's. */
+export function roleColumnIds(r: MethaneRole): ColumnId[] {
+  return [...METHANE_ROLE_COLUMNS.map((part) => r[part]), r.signal?.column ?? null, r.signal?.equipment ?? null].filter(
+    (c): c is ColumnId => c !== null,
+  );
+}
+
+const isStates = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
+
+/** Why a value is not a run condition, or null when it is one. */
+function runConditionProblem(v: unknown): Msg | null {
+  if (!isRecord(v)) return tx`the run condition is not an object`;
+  if (v['test'] !== 'states' && !RUN_THRESHOLDS.includes(v['test'] as RunThreshold)) {
+    return tx`the run condition is not states, above, at-least, below or at-most`;
+  }
+  const keys = v['test'] === 'states' ? ['test', 'running', 'stopped'] : ['test', 'value', 'unit'];
+  const found = keysProblem(v, keys, 'condition');
+  if (found !== null) return found;
+  if (v['test'] !== 'states') {
+    if (typeof v['value'] !== 'number' || !Number.isFinite(v['value'])) return tx`the threshold is not a finite number`;
+    const unit = v['unit'];
+    return unit === null || (typeof unit === 'string' && unit !== '')
+      ? null
+      : tx`the threshold's unit is not a unit or null`;
+  }
+  const { running, stopped } = v;
+  if (!isStates(running)) return tx`the running states are not a list of texts`;
+  if (!isStates(stopped)) return tx`the stopped states are not a list of texts`;
+  const states = [...running, ...stopped];
+  if (states.length === 0) return tx`the run condition names no state`;
+  if (states.length > MAX_RUN_STATES) return tx`the run condition names more than ${MAX_RUN_STATES} states`;
+  const seen = new Set<string>();
+  for (const state of states) {
+    if (state === '' || state !== state.trim()) return tx`a state is empty or has spaces around it`;
+    if (state.length > MAX_STATE_LENGTH) return tx`a state is longer than ${MAX_STATE_LENGTH} characters`;
+    if (seen.has(state)) return tx`the state ${state} is named twice`;
+    seen.add(state);
+  }
+  return null;
+}
+
+/** Why a value is not a run signal in its shape, or null when it is one. */
+function runSignalProblem(v: unknown): Msg | null {
+  if (!isRecord(v)) return tx`the run signal is not an object`;
+  const keys = keysProblem(v, SIGNAL_KEYS, 'signal');
+  if (keys !== null) return keys;
+  if (typeof v['column'] !== 'string' || v['column'] === '') return tx`the run signal's column is not a column ID`;
+  const equipment = v['equipment'];
+  if (equipment !== null && (typeof equipment !== 'string' || equipment === '')) {
+    return tx`the equipment column is not a column ID or null`;
+  }
+  return runConditionProblem(v['condition']);
+}
+
+/** A valid run signal as a project records it: its members in their order, its states in UTF-16 code unit order. */
+function recordedSignal(s: RunSignal): RunSignal {
+  const c = s.condition;
+  return {
+    column: s.column,
+    equipment: s.equipment,
+    condition:
+      c.test === 'states'
+        ? { test: 'states', running: sortedByCodeUnits(c.running), stopped: sortedByCodeUnits(c.stopped) }
+        : { test: c.test, value: c.value === 0 ? 0 : c.value, unit: c.unit },
+  };
+}
 
 /**
  * Why a value is not a methane role in its shape, or null when it is one. Whether the dataset has
@@ -319,7 +455,8 @@ const ROLE_KEYS = ['kind', ...METHANE_ROLE_COLUMNS, 'technology'];
  */
 export function methaneRoleProblem(v: unknown): Msg | null {
   if (!isRecord(v)) return tx`the role is not an object`;
-  const keys = keysProblem(v, ROLE_KEYS, 'role');
+  // Only a role with a run signal has the member.
+  const keys = keysProblem(v, 'signal' in v ? [...ROLE_KEYS, 'signal'] : ROLE_KEYS, 'role');
   if (keys !== null) return keys;
   if (!METHANE_ROLE_KINDS.includes(v['kind'] as MethaneRoleKind)) {
     return tx`the kind is not inventory, locations, measurements or operations`;
@@ -337,10 +474,10 @@ export function methaneRoleProblem(v: unknown): Msg | null {
   if (t !== null && (typeof t !== 'string' || !TECHNOLOGY_ID.test(t))) {
     return tx`the technology is not a technology ID or null`;
   }
-  return null;
+  return v['signal'] === undefined ? null : runSignalProblem(v['signal']);
 }
 
-/** A valid role as a project records it, its members in their order. */
+/** A valid role as a project records it, its members in their order, a run signal only when it has one. */
 export function recordedRole(r: MethaneRole): MethaneRole {
   return {
     kind: r.kind,
@@ -353,13 +490,14 @@ export function recordedRole(r: MethaneRole): MethaneRole {
     hours: r.hours,
     wind: r.wind,
     technology: r.technology,
+    ...(r.signal === undefined ? {} : { signal: recordedSignal(r.signal) }),
   };
 }
 
 /**
  * The role a `dataset.methane` entry recorded, or null for none. Entries of protocol 0.26 have no
  * rate, uncertainty, time or hours columns, and entries before 0.32 no wind direction column, so
- * those read as null.
+ * those read as null; an entry has a run signal only when its role does.
  */
 export function roleOfEntry(v: unknown): MethaneRole | null {
   if (!isRecord(v)) return null;
@@ -379,6 +517,7 @@ export function roleOfEntry(v: unknown): MethaneRole | null {
     hours: column('hours'),
     wind: column('wind'),
     technology: typeof technology === 'string' ? technology : null,
+    ...(runSignalProblem(v['signal']) === null ? { signal: recordedSignal(v['signal'] as RunSignal) } : {}),
   };
 }
 

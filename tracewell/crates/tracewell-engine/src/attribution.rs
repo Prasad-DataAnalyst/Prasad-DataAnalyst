@@ -813,10 +813,7 @@ fn each_row(
         .iter()
         .map(|c| {
             let c = (*c)?;
-            ds.columns
-                .iter()
-                .find(|(id, _)| id == c)
-                .map(|(_, kind)| (c, *kind))
+            ds.working_column(c).map(|w| (c, w.kind))
         })
         .collect();
     let mut select = vec!["__rid".to_string()];

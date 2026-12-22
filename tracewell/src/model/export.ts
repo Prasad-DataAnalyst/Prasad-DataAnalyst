@@ -7,7 +7,7 @@ import type { EngineText } from './errors';
 import type { FileTarget } from './formats';
 import type { AuditSeq, ColumnId, DatasetId, FileId, IsoUtc, ProjectId, RowId, Sha256Hex } from './ids';
 import type { Conventions } from './conventions';
-import type { MethaneRoleKind } from './methane';
+import type { MethaneRoleKind, RunCondition } from './methane';
 import type { ReconciliationDataset, ReconciliationSettings, RowNote, SkipReason } from './reconciliation';
 import type { SignOff } from './review';
 import type { RulePackRef } from './rules';
@@ -205,6 +205,16 @@ export interface MethaneExportRequest {
   target?: FileTarget;
 }
 
+/** A dataset's run signal as a methane export records it: its columns by name, and what counts as running. */
+export interface MethaneRunSignal {
+  column: string;
+  /** The column of the readings' dates or date-times. */
+  time: string;
+  /** The column that names the equipment; null when the readings are of the site itself. */
+  equipment: string | null;
+  condition: RunCondition;
+}
+
 /** A dataset the reconciliation read, as a methane export records it. */
 export interface MethaneExportDataset {
   id: DatasetId;
@@ -212,6 +222,8 @@ export interface MethaneExportDataset {
   kind: MethaneRoleKind;
   /** The technology its measurements were made with; null for the other roles. */
   technology: string | null;
+  /** What its operating hours are worked out from, when that is a run signal (protocol 0.48). */
+  runSignal?: MethaneRunSignal;
   use: ReconciliationDataset['use'];
   /** The rows of its working stage, and those the reconciliation counted. */
   rows: number;
@@ -236,9 +248,17 @@ export interface MethaneExportVisit {
   nonDetects: number;
 }
 
-/** How a row the reconciliation counted was counted (protocol 0.38). */
+/** How a row the reconciliation counted was counted (protocol 0.38), a run signal's reading by what it says (0.48). */
 export type MethaneCountedAs =
-  'inventory' | 'operations' | 'detection' | 'non-detect' | 'screening-detection' | 'screening-non-detect';
+  | 'inventory'
+  | 'operations'
+  | 'running'
+  | 'stopped'
+  | 'state-unknown'
+  | 'detection'
+  | 'non-detect'
+  | 'screening-detection'
+  | 'screening-non-detect';
 
 /**
  * What the reconciliation made of one row of a dataset it read, for the verifier package
@@ -257,13 +277,14 @@ export type MethaneRowOutcome =
       outcome: 'counted';
       as: MethaneCountedAs;
       site: string;
-      /** The UTC day it counted on, YYYY-MM-DD; null for a row read with no time. */
+      /** The UTC day it counted on, or a run signal's reading was taken on, YYYY-MM-DD; null for a row read with no time. */
       day: string | null;
       /** The inventory's source, or the source a measurement by source is grouped by. */
       source: string | null;
       /**
-       * In kg/h, or in hours for operating data. A non-detect's is its technology's detection
-       * threshold, which the reconciliation counts at half.
+       * In kg/h, or in hours for operating data: for a run signal's reading, the hours of the period
+       * it holds for. A non-detect's is its technology's detection threshold, which the
+       * reconciliation counts at half.
        */
       value: number;
       /** The 95% uncertainty in percent applied to the rate; null where none is drawn. */

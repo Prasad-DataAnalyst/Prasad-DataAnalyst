@@ -22,7 +22,7 @@ const detection = (rate: number, u = 0): MeasuredRate => ({ detected: true, rate
 const nonDetect = (threshold: number): MeasuredRate => ({ detected: false, rate: threshold, spread: NONE });
 
 function site(p: Partial<SiteRows> & { name: string }): SiteRows {
-  return { inventory: [], visits: [], operatingHours: null, screening: 0, adjustment: null, ...p };
+  return { inventory: [], visits: [], operatingHours: null, unknownHours: null, screening: 0, adjustment: null, ...p };
 }
 
 function run(sites: SiteRows[], settings = SETTINGS, hours = YEAR) {

@@ -9,8 +9,8 @@ use crate::digest::Cell;
 use crate::error::{EngineError, Result};
 use crate::export::{check, text};
 use crate::methane_export::{
-    Facts, MethaneInput, agreement_word, cause_text, decisions, f64_of, list, note_text, skip_text,
-    status_text, triggers_text,
+    Facts, MethaneInput, agreement_word, cause_text, decisions, f64_of, list, note_text,
+    run_condition_text, skip_text, status_text, triggers_text,
 };
 use crate::parse::{Kind, Raw};
 use crate::tx;
@@ -372,6 +372,7 @@ fn sites(input: &MethaneInput, facts: &Facts) -> WorkbookSheet {
                 num(f64_of(&x["measurements"])),
                 num(f64_of(&x["nonDetects"])),
                 opt_num(&x["operatingHours"]),
+                opt_num(&x["unknownHours"]),
                 opt_num(&x["operatingFraction"]),
                 num(f64_of(&x["screening"])),
                 opt_num(&sensitivity["nonDetectsAtZero"]),
@@ -421,6 +422,7 @@ fn sites(input: &MethaneInput, facts: &Facts) -> WorkbookSheet {
             c("Measurements"),
             c("Non-detects"),
             n("Operating hours [h]"),
+            n("Hours not known [h]"),
             n("Operating share"),
             c("Screening detections"),
             n("Measured, non-detects at zero [kg/h]"),
@@ -574,11 +576,23 @@ fn datasets(input: &MethaneInput) -> WorkbookSheet {
         .map(|(k, d)| {
             let m = input.datasets.get(k).unwrap_or(&none);
             let left_out: f64 = list(&d["skipped"]).iter().map(|x| f64_of(&x["rows"])).sum();
+            let signal = &m["runSignal"];
+            let (running, stopped) = if signal.is_null() {
+                (Cell::Null, Cell::Null)
+            } else {
+                let (running, stopped) = run_condition_text(&signal["condition"]);
+                (txt(running), txt(stopped))
+            };
             vec![
                 opt_text(&d["name"]),
                 opt_text(&d["datasetId"]),
                 opt_text(&d["kind"]),
                 opt_text(&m["technology"]),
+                opt_text(&signal["column"]),
+                opt_text(&signal["time"]),
+                opt_text(&signal["equipment"]),
+                running,
+                stopped,
                 opt_text(&d["use"]),
                 num(f64_of(&d["rows"])),
                 num(f64_of(&d["counted"])),
@@ -597,6 +611,11 @@ fn datasets(input: &MethaneInput) -> WorkbookSheet {
             t("Dataset ID"),
             t("Role"),
             t("Technology"),
+            t("Run signal"),
+            t("Times"),
+            t("Equipment"),
+            t("Running when"),
+            t("Stopped when"),
             t("Used as"),
             c("Rows"),
             c("Counted"),

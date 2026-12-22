@@ -14,6 +14,7 @@ import type {
   TimeZoneList,
   ChainReport,
   ColumnId,
+  ColumnStates,
   ColumnStats,
   DatasetId,
   Decision,
@@ -67,7 +68,7 @@ import type {
 } from '@tw/model';
 
 /** Semantic version of this protocol; a major mismatch between UI and engine is refused (SAD section 4.2). */
-export const PROTOCOL_VERSION = '0.47.0';
+export const PROTOCOL_VERSION = '0.48.0';
 
 /** What an engine is and can do; the UI adapts to the capabilities rather than assuming them. */
 export interface EngineInfo {
@@ -110,6 +111,11 @@ export interface EngineApi {
   getSchema(datasetId: DatasetId, stage?: 'working' | 'output'): Promise<TableSchema>;
   getRows(q: RowWindowRequest): Promise<RowWindow>;
   getColumnStats(datasetId: DatasetId, columnId: ColumnId): Promise<ColumnStats>;
+  /**
+   * The different values of a column of text, whole numbers or true and false, as the states a run
+   * signal names, with the rows of each (SAD decision D-50). Protocol 0.48.
+   */
+  getColumnStates(datasetId: DatasetId, columnId: ColumnId): Promise<ColumnStates>;
   /** Where a stage's rows are, in WGS 84 longitude and latitude, for the map (FR-MAP-01). Protocol 0.8. */
   getPlaces(q: PlacesRequest): Promise<PlacesWindow>;
   /** How many placed rows fall in each cell of a Web Mercator grid, for the map's density view (FR-MAP-03). Protocol 0.9. */
@@ -145,7 +151,8 @@ export interface EngineApi {
    * The rows behind one site of the project's reconciliation, read from the rows as they are now by
    * the reconciliation's rules: the inventory's sources, the visits and their groups, detections,
    * operating hours and the rows left out, with their row IDs (FR-MET-08, SAD decision D-36); a
-   * site no row names has none. Protocol 0.30; the rows attributed to the site 0.34.
+   * site no row names has none. Protocol 0.30; the rows attributed to the site 0.34; what its run
+   * signals say 0.48.
    */
   getReconciliationSite(site: string): Promise<ReconciliationSiteRows>;
   /**
@@ -161,7 +168,9 @@ export interface EngineApi {
    * rate, uncertainty, time and operating hours columns, and the operating data role, 0.27; the
    * `set_reconciliation` decision and `ProjectSummary.methane.reconciliation` 0.28; the
    * `set_investigation` decision and `ProjectSummary.methane.investigations` 0.31; a role's wind
-   * direction column, the `set_attribution` decision and `ProjectSummary.methane.attribution` 0.32.
+   * direction column, the `set_attribution` decision and `ProjectSummary.methane.attribution` 0.32;
+   * an operating data role's run signal, in place of hours, and roles that name columns steps make
+   * 0.48.
    */
   decide(d: Decision): Promise<AuditEntry[]>;
   /**
@@ -317,6 +326,7 @@ export const ENGINE_METHODS = [
   'getSchema',
   'getRows',
   'getColumnStats',
+  'getColumnStates',
   'getPlaces',
   'getDensity',
   'getSeries',

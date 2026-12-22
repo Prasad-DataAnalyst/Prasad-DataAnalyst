@@ -156,5 +156,59 @@
         "value": [1.5, 56.0, 183.0, 57.5]
       }
     ]
+  },
+  {
+    "why": "a run condition of no known test",
+    "base": 14,
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/role/signal/condition/test",
+        "value": "is"
+      }
+    ]
+  },
+  {
+    "why": "a run signal with no equipment member",
+    "base": 14,
+    "patch": [
+      {
+        "op": "remove",
+        "path": "/role/signal/equipment"
+      }
+    ]
+  },
+  {
+    "why": "a run signal of null",
+    "base": 14,
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/role/signal",
+        "value": null
+      }
+    ]
+  },
+  {
+    "why": "a threshold among states",
+    "base": 14,
+    "patch": [
+      {
+        "op": "add",
+        "path": "/role/signal/condition/value",
+        "value": 1
+      }
+    ]
+  },
+  {
+    "why": "a threshold that is text",
+    "base": 15,
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/role/signal/condition/value",
+        "value": "100"
+      }
+    ]
   }
 ]

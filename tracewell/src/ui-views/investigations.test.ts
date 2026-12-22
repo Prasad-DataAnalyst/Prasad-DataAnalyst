@@ -18,6 +18,7 @@ function site(name: string, over: Partial<ReconciliationSite>): ReconciliationSi
     measurements: 1,
     nonDetects: 0,
     operatingHours: null,
+    unknownHours: null,
     operatingFraction: 1,
     sensitivity: null,
     screening: 0,

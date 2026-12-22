@@ -3,6 +3,7 @@
  * one, and where a technology of the project's library comes from.
  */
 import type { MethaneTechnology, SpatialScale, TechnologyPlatform, TemporalCoverage } from '@tw/model';
+import { typedNumber } from './typed-number';
 
 /** Where a technology of the project's library comes from. */
 export type TechnologyOrigin = 'library' | 'edited' | 'added';
@@ -42,11 +43,6 @@ export function technologyFields(t: MethaneTechnology | undefined): TechnologyFi
     references: t?.references.join('\n') ?? '',
     note: t?.note ?? '',
   };
-}
-
-/** A number as typed; empty or unreadable is not a number, which the engine then explains. */
-function typedNumber(text: string): number {
-  return text.trim() === '' ? Number.NaN : Number(text.trim());
 }
 
 /**

@@ -65,8 +65,10 @@ export interface SiteRows {
   name: string;
   inventory: InventoryRate[];
   visits: VisitRows[];
-  /** The site's operating hours in the period, or null when no operating data name it. */
+  /** The site's operating hours in the period, or null when no operating data tell of it. */
   operatingHours: number | null;
+  /** The hours of the period its run signals do not tell of, or null when it has none. */
+  unknownHours: number | null;
   /** Detections in the period from technologies that are not site-level measurements. */
   screening: number;
   /** The adjustment the site's investigation makes to its inventory, or null (FR-MET-09). */
@@ -280,6 +282,7 @@ export class Reconciler {
       measurements,
       nonDetects,
       operatingHours: s.operatingHours,
+      unknownHours: s.unknownHours,
       operatingFraction: f,
       sensitivity,
       screening: s.screening,
