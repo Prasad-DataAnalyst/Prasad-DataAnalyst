@@ -1167,6 +1167,97 @@ function runStatusOnChangeCsv() {
   return { name: 'csv_run_status_on_change.csv', bytes: utf8(delimited(rows)) };
 }
 
+/**
+ * Two gas meters as they ran from the gas day of 24 March to noon on 2 April 2026: readings in
+ * MMscf/d one to five hours apart, each held until the next. The gas day of Great Britain starts at
+ * 05:00 local time: 05:00 UTC until 28 March and 04:00 UTC from 29 March, as the clocks went forward
+ * that morning, so the gas day of 28 March has 23 hours.
+ */
+function gasMeterRun() {
+  const rand = mulberry32(5_101);
+  const MINUTE = 60_000;
+  /** @param {number} i the gas day, 0 for 24 March */
+  const dayStart = (i) => Date.UTC(2026, 2, 24 + i, i >= 5 ? 4 : 5);
+  const meters = [
+    // FT-101's link to the historian was lost for 5.5 hours of 28 March; its flow computer counted on.
+    {
+      meter: 'FT-101',
+      flow: 62.4,
+      swing: 2.6,
+      days: 3.4,
+      lost: { from: Date.UTC(2026, 2, 28, 14), to: Date.UTC(2026, 2, 28, 19, 30) },
+    },
+    { meter: 'FT-102', flow: 45.2, swing: 1.9, days: 2.7, lost: null },
+  ].map((m) => {
+    /** @type {number[]} */
+    const times = m.lost === null ? [] : [m.lost.to];
+    for (let t = dayStart(0); t < Date.UTC(2026, 3, 2, 12); t += (60 + Math.floor(rand() * 241)) * MINUTE)
+      times.push(t);
+    times.sort((a, b) => a - b);
+    const flows = quietSeries({
+      base: times.map((t) => m.flow + m.swing * Math.sin((2 * Math.PI * (t - dayStart(0))) / (m.days * 1440 * MINUTE))),
+      amplitude: 0.3,
+      digits: 2,
+      rand,
+    });
+    return { ...m, readings: times.map((t, i) => ({ at: t, flow: flows[i] ?? '' })) };
+  });
+  return { rand, dayStart, meters };
+}
+
+/**
+ * The two meters (gasMeterRun) as their historian exports them from midnight UTC on 26 March:
+ * `Meter`, `Timestamp` in UTC, `Flow (MMscf/d)`, one meter after the other, a row for each reading.
+ * FT-101 writes `I/O Timeout` when its link was lost at 14:00 on 28 March and nothing until 19:30, so
+ * 17.5 of that gas day's 23 hours have a flow. The first and the last gas day are read in part.
+ */
+function historianGasMetersCsv() {
+  const time = (/** @type {number} */ t) => new Date(t).toISOString().replace('.000Z', 'Z');
+  const rows = [['Meter', 'Timestamp', 'Flow (MMscf/d)']];
+  for (const { meter, readings, lost } of gasMeterRun().meters) {
+    for (const r of readings) {
+      if (r.at < Date.UTC(2026, 2, 26) || (lost !== null && r.at >= lost.from && r.at < lost.to)) continue;
+      if (r.at === lost?.to) rows.push([meter, time(lost.from), 'I/O Timeout']);
+      rows.push([meter, time(r.at), r.flow]);
+    }
+  }
+  const readings = rows.slice(1).filter((r) => r[2] !== 'I/O Timeout');
+  assertSeries('historian gas meters', readings, { id: 0, time: 1, measures: [2] });
+  return { name: 'csv_historian_gas_meters.csv', bytes: utf8(delimited(rows)) };
+}
+
+/**
+ * The two meters (gasMeterRun) as accounting reports them: `Gas day` with the day first, `Meter`,
+ * `Volume (Mscf)`, from 24 March to 1 April 2026. A volume is what the readings make over the gas
+ * day, the hours the historian lost included, within 0.35 % as two systems count it, in whole Mscf.
+ * FT-102's figure of 30 March has two digits exchanged, and its 31 March was never reported.
+ */
+function accountingGasDaysCsv() {
+  const { rand, dayStart, meters } = gasMeterRun();
+  const rows = [['Gas day', 'Meter', 'Volume (Mscf)']];
+  for (const i of range(9)) {
+    const day = new Date(Date.UTC(2026, 2, 24 + i)).toISOString().slice(0, 10).split('-').reverse().join('/');
+    for (const { meter, readings } of meters) {
+      // Hundredths of an MMscf/d held for so many minutes, all whole numbers: 144 make one Mscf.
+      let held = 0;
+      readings.forEach((r, n) => {
+        const until = Math.min(readings[n + 1]?.at ?? r.at, dayStart(i + 1));
+        const minutes = (until - Math.max(r.at, dayStart(i))) / 60_000;
+        if (minutes > 0) held += minutes * Math.round(Number(r.flow) * 100);
+      });
+      const volume = String(Math.round((held / 144) * (1 + noise(rand, 0.0035))));
+      const exchanged = `${volume[0]}${volume[2]}${volume[1]}${volume.slice(3)}`;
+      if (meter === 'FT-102' && day === '30/03/2026') {
+        if (Math.abs(Number(exchanged) / Number(volume) - 1) < 0.02) throw new Error(`${volume} hides its exchange.`);
+        rows.push([day, meter, exchanged]);
+      } else if (meter !== 'FT-102' || day !== '31/03/2026') {
+        rows.push([day, meter, volume]);
+      }
+    }
+  }
+  return { name: 'csv_accounting_gas_days.csv', bytes: utf8(delimited(rows)) };
+}
+
 /** Units written inside the cells, mixed within a column, and a numeric column with no unit at all. */
 function mixedUnitsCsv() {
   const rows = [
@@ -2643,6 +2734,8 @@ export function buildTextFixtures() {
     scadaUnixMsOpcQualityCsv(),
     scadaUnixSStatusWordsCsv(),
     runStatusOnChangeCsv(),
+    historianGasMetersCsv(),
+    accountingGasDaysCsv(),
     wellsWgs84(),
     legacyCrs27700(),
     invalidGeometries(),

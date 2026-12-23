@@ -541,6 +541,33 @@ function periodStart(interval: ResampleInterval, p: number): CellValue {
   }
 }
 
+/**
+ * The length in milliseconds of each period a resample makes, by the cell its Period column holds: a
+ * day of a zone is 23 or 25 hours long when its clocks change (SAD decision D-51). Null for a cell
+ * that is no date or date-time, and past the last year the zone's registry holds.
+ */
+export function periodLengths(s: ResampleStep): (period: CellValue) => number | null {
+  const rule = daysOf(s);
+  return (period) => {
+    const at = timeMs(period);
+    // The Period column names a period by its first day, counted here from midnight UTC.
+    const p = at === null ? null : periodOf(s.interval, at, { zone: null, start: 0 });
+    if (p === null) return null;
+    const length = periodBegin(s.interval, p + 1, rule) - periodBegin(s.interval, p, rule);
+    return Number.isFinite(length) ? length : null;
+  };
+}
+
+/**
+ * The date `days` days after a date written YYYY-MM-DD, or before it for a negative number; null
+ * outside the years 0000 to 9999, which a date can name.
+ */
+export function addDays(date: string, days: number): string | null {
+  const day = daysFromCivil(Number(date.slice(0, 4)), Number(date.slice(5, 7)), Number(date.slice(8, 10))) + days;
+  const [year] = civilFromDays(day);
+  return year < 0 || year > 9999 ? null : dateText(day);
+}
+
 /** What a period has seen of one aggregation. */
 interface Tally {
   n: number;

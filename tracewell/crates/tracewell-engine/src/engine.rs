@@ -33,7 +33,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 pub const ENGINE_NAME: &str = "tracewell-native";
-pub const PROTOCOL_VERSION: &str = "0.3.0";
+/// The protocol this engine speaks (engine-api/protocol.ts); the parity suite holds the two equal.
+pub const PROTOCOL_VERSION: &str = "0.49.0";
 
 /// The most features one answer to getPlaces gives, and how many it gives when not asked.
 const PLACES_MAX: u64 = 100_000;

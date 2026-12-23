@@ -21,7 +21,7 @@ export type * from './compare';
 export type * from './methane';
 export type * from './reconciliation';
 export type * from './attribution';
-export { MAX_COMPARE_ROWS, MAX_DIFFERENCES, ROW_COUNT_COLUMN } from './compare';
+export { MAX_COMPARED_GROUPS, MAX_COMPARE_ROWS, MAX_DIFFERENCES, ROW_COUNT_COLUMN } from './compare';
 export { COVERAGE_KINDS, isCoverageKind } from './rules';
 export { MAX_CALCULATION_OPS, MAX_JOIN_ROWS, MAX_RESAMPLE_ROWS } from './steps';
 export type { Operation, SignOff, SignOffStatus } from './review';

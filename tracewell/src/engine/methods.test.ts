@@ -42,10 +42,11 @@ import {
   type RunCondition,
 } from '@tw/model';
 import { timeMs } from '@tw/steps';
+import { TallyOf, agrees, percentOf } from './compared-values';
 import { METHOD_REGISTER, listMethods, loadMethodRegister } from './methods';
 import { healthScore } from './queries';
 
-const FILE_TEXT = readFileSync(new URL('./methods-2026.7.json', import.meta.url), 'utf8');
+const FILE_TEXT = readFileSync(new URL('./methods-2026.8.json', import.meta.url), 'utf8');
 
 type Input = { readonly [k: string]: JsonValue };
 type Outputs = Record<string, number | number[] | null>;
@@ -208,6 +209,46 @@ function reconcileSite(input: Input): Outputs {
   };
 }
 
+/** A case's rows, each the left's and the right's value, null where a side has none. */
+function rowsOf(input: Input, key: string): [number | null, number | null][] {
+  return asList(input[key], key).map((v) => {
+    const row = asList(v, 'A row');
+    if (row.length !== 2 || row.some((x) => x !== null && typeof x !== 'number'))
+      throw new Error(`A row of ${key} is not two values.`);
+    return row as [number | null, number | null];
+  });
+}
+
+/** Values compared as the comparison compares them: each row with both, and all of them together. */
+function compareValues(input: Input): Outputs {
+  const limit = (key: string) => (input[key] === null ? null : num(input, key));
+  const limits = { amount: limit('amount'), percent: limit('percent') };
+  const basis = input['basis'];
+  if (basis !== 'total' && basis !== 'mean') throw new Error('The input basis is not total or mean.');
+  const tallyOf = (rows: [number | null, number | null][]) => {
+    const tally = new TallyOf();
+    for (const [l, r] of rows) tally.add(l, r, l !== null && r !== null && agrees(l, r, limits), false);
+    return tally;
+  };
+  const rows = rowsOf(input, 'values');
+  const both = rows.filter((row): row is [number, number] => !row.includes(null));
+  const percentages = both.map(([l, r]) => percentOf(l - r, r));
+  const all = tallyOf(rows);
+  const { compared, left, right, difference, percent, onlyLeft, onlyRight } = all.result(basis);
+  return {
+    percentages: percentages.some((p) => p === null) ? null : (percentages as number[]),
+    agree: both.map(([l, r]) => Number(agrees(l, r, limits))),
+    compared,
+    left,
+    right,
+    difference,
+    percent,
+    onlyLeft: onlyLeft.rows,
+    onlyRight: onlyRight.rows,
+    moved: 'moved' in input ? Number(tallyOf(rowsOf(input, 'moved')).clearlyBetterThan(all)) : null,
+  };
+}
+
 function times<T>(count: number, f: () => T): T[] {
   return Array.from({ length: count }, f);
 }
@@ -286,6 +327,8 @@ function run(fn: MethodFunction, input: Input): Outputs {
     }
     case 'health_score':
       return { score: healthScore(num(input, 'rows'), num(input, 'affected')) };
+    case 'compare_values':
+      return compareValues(input);
   }
 }
 
@@ -310,7 +353,7 @@ function check(c: FunctionCase, got: Outputs): void {
 
 describe('the register of calculation methods', () => {
   it('is read from its file, with the SHA-256 of the file as written', () => {
-    expect(METHOD_REGISTER.version).toBe('2026.7');
+    expect(METHOD_REGISTER.version).toBe('2026.8');
     expect(METHOD_REGISTER.sha256).toBe(createHash('sha256').update(FILE_TEXT, 'utf8').digest('hex'));
     expect(Object.isFrozen(METHOD_REGISTER.methods[0])).toBe(true);
     const listed = listMethods();

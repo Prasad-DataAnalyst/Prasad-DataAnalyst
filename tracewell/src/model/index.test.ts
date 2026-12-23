@@ -422,6 +422,7 @@ describe('model public API', () => {
         'EXCEL_MAX_CELL_CHARS',
         'EXCEL_MAX_DATA_ROWS',
         'MAX_COMPARE_ROWS',
+        'MAX_COMPARED_GROUPS',
         'MAX_DIFFERENCES',
         'MAX_CALCULATION_OPS',
         'MAX_JOIN_ROWS',

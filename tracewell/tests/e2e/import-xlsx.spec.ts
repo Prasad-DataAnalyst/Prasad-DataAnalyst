@@ -39,7 +39,7 @@ test('xlsx_two_tables_one_sheet.xlsx imports the table chosen in the preview, an
   await page.getByTestId('tw-import-button').click();
   await app.giveReason('The second table lists the downtime events');
   await expect(page.getByTestId('tw-grid')).toBeVisible();
-  expect(await page.locator('.tw-colhead-text').allInnerTexts()).toEqual(['Event', 'Duration', 'Cause']);
+  await expect(page.locator('.tw-colhead-text')).toHaveText(['Event', 'Duration', 'Cause']);
   await page.getByRole('tab', { name: 'Log' }).click();
   const row = page.locator('tr[data-action="detection.override"]');
   await expect(row).toHaveCount(1);

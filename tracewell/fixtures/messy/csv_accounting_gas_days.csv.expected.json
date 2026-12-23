@@ -1,0 +1,14 @@
+{
+  "file": "csv_accounting_gas_days.csv",
+  "format": "csv",
+  "detections": {"encoding": "utf-8", "delimiter": ",", "decimalSeparator": ".", "skipLines": 0, "headerRows": 1},
+  "confidence": {"encoding": "high", "delimiter": "high", "decimalSeparator": "high", "skipLines": "high", "headerRows": "high"},
+  "rowCount": 17,
+  "columns": [
+    {"name": "Gas day", "type": "date", "unit": null, "role": "time"},
+    {"name": "Meter", "type": "string", "unit": null, "role": "id", "assumed": ["role"]},
+    {"name": "Volume", "type": "integer", "unit": "Mscf", "role": "measure"}
+  ],
+  "issues": {"TW-IMP-005": 1},
+  "notes": []
+}

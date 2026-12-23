@@ -16,6 +16,7 @@ export const CATEGORY_TEXT: Readonly<Record<MethodCategory, string>> = {
   resampling: msg('Resampling'),
   checks: msg('Checks'),
   quality: msg('Data quality'),
+  comparison: msg('Comparison'),
   methane: msg('Methane'),
 };
 

@@ -1573,10 +1573,15 @@ li.tw-health-poor strong {
 
 /* Comparison (FR-AUD-05) */
 .tw-compare-form {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  display: flex;
+  flex-direction: column;
   gap: 8px;
   padding: 8px var(--tw-pad);
+}
+.tw-compare-sides {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  gap: 8px;
 }
 .tw-compare-side {
   margin: 0;
@@ -1588,10 +1593,81 @@ li.tw-health-poor strong {
   display: flex;
   gap: 6px;
 }
+.tw-compare-period .tw-field {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.tw-app .tw-compare-period input {
+  box-sizing: border-box;
+  width: 100%;
+}
+.tw-compare-form .tw-conditions {
+  align-items: flex-start;
+}
+.tw-app .tw-compare-limit {
+  width: 6em;
+}
 .tw-compare-result {
   padding: 0 var(--tw-pad) 12px;
 }
 .tw-compare-summary {
   margin: 4px 0 8px;
   padding-inline-start: 18px;
+}
+.tw-compare-pick {
+  display: inline-flex;
+  margin-top: 8px;
+}
+.tw-compare-result td.tw-num,
+.tw-compare-name {
+  white-space: nowrap;
+}
+.tw-compare-result th,
+.tw-compare-result td {
+  padding-inline: 6px;
+}
+.tw-compare-pair {
+  min-width: 11em;
+}
+.tw-compare-note {
+  display: block;
+  color: var(--tw-text-muted);
+  font-size: 0.85em;
+  font-weight: 400;
+}
+/* A group's difference as a bar from the middle of one scale, beside the percentage it draws: the
+   groups with values beyond the tolerance stand out from those that agree. */
+.tw-compare-percent {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.tw-compare-percent > span {
+  min-width: 4.5em;
+}
+.tw-compare-bar {
+  width: 88px;
+  height: 14px;
+  overflow: visible;
+}
+.tw-compare-bar rect {
+  fill: var(--tw-control-border);
+}
+[data-beyond] > td .tw-compare-bar rect {
+  fill: var(--tw-series-1);
+}
+.tw-compare-bar line {
+  stroke: var(--tw-text-muted);
+  stroke-width: 1;
+}
+@media (forced-colors: active) {
+  .tw-compare-bar rect {
+    fill: GrayText;
+  }
+  [data-beyond] > td .tw-compare-bar rect {
+    fill: CanvasText;
+  }
+  .tw-compare-bar line {
+    stroke: CanvasText;
+  }
 }

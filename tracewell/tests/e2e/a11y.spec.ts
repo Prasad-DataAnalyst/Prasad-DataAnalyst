@@ -353,6 +353,43 @@ test('WCAG 2.2 AA: every view, dialog and menu, in the light theme', async ({ ap
   await expectConformant(page, 'attribution: the candidates of a measurement');
 });
 
+test('WCAG 2.2 AA: values compared within a tolerance, in both themes and in a narrow window', async ({
+  app,
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await app.open();
+  const file = (volumes: number[]) =>
+    ['Meter,Day,Volume (Mscf)', ...volumes.map((v, i) => `FT-${1 + (i % 2)},2026-03-0${1 + (i >> 1)},${v}`)].join('\n');
+  await app.importText('metered.csv', file([812, 640, 815, 655, 420]));
+  await app.importText('booked.csv', file([810, 640, 851, 650]));
+  await menu(page, 'Review', 'Compare…');
+  const view = page.getByTestId('tw-compare-view');
+  await view.getByTestId('tw-compare-left-dataset').selectOption({ label: 'metered' });
+  await view.getByTestId('tw-compare-right-dataset').selectOption({ label: 'booked' });
+  await view.getByTestId('tw-compare-what-values').check();
+  await expectConformant(page, 'compare: values chosen, with their keys');
+  await view.getByTestId('tw-compare-tolerance-0-percent').fill('1');
+  await view.getByTestId('tw-compare-run').click();
+  await expect(view.getByTestId('tw-compare-values')).toContainText('3 of 4');
+  await expectConformant(page, 'compare: values within a tolerance');
+  await menu(page, 'View', 'Light/Dark theme');
+  await expect(page.locator('.tw-app')).toHaveAttribute('data-theme', 'dark');
+  await expectConformant(page, 'dark: values within a tolerance');
+
+  // In a narrow window the tables scroll, which the keyboard does too; the view itself does not.
+  await page.setViewportSize({ width: 900, height: 700 });
+  await expectConformant(page, 'dark, narrow: values within a tolerance');
+  const table = view.getByRole('region', { name: 'Table of the differences' });
+  await table.focus();
+  await page.keyboard.press('ArrowRight');
+  expect(await focusProblem(page), 'dark: the table of the differences').toBeNull();
+  await expect.poll(() => table.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+  expect(await view.evaluate((el) => el.scrollWidth - el.clientWidth), 'the view scrolls sideways').toBeLessThanOrEqual(
+    0,
+  );
+});
+
 test('WCAG 2.2 AA: a right-to-left language, the frame mirrored', async ({ app, page }) => {
   test.setTimeout(240_000);
   await app.open();

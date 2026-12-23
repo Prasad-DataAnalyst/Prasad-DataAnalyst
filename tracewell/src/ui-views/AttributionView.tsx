@@ -39,7 +39,7 @@ import {
   pickedCollection,
   rowKey,
 } from './attribution-map';
-import { ErrorNote, showCell } from './common';
+import { ErrorNote, Scroller, showCell } from './common';
 import { attempt, useProject } from './hooks';
 import type { AttributionMapController } from './map-lib';
 import { DETAIL_LIMIT, boundsOf, themeColours, type LonLatBox } from './map-style';
@@ -180,18 +180,6 @@ export function AttributionView(p: CentreViewProps): React.JSX.Element {
           }}
         />
       )}
-    </div>
-  );
-}
-
-/**
- * A table that scrolls sideways when the view is narrow; it takes the focus so that the keyboard
- * can scroll it (WCAG 2.1.1), as the reconciliation's do.
- */
-function Scroller(p: { label: string; children: React.ReactNode }): React.JSX.Element {
-  return (
-    <div className="tw-table-scroll" role="region" aria-label={p.label} tabIndex={0}>
-      {p.children}
     </div>
   );
 }

@@ -34,7 +34,7 @@ import {
   type CentreViewProps,
   type Translate,
 } from '@tw/ui-shell';
-import { ErrorNote, SeverityBadge } from './common';
+import { ErrorNote, Scroller, SeverityBadge } from './common';
 import { attempt, useProject } from './hooks';
 import { investigationLines } from './investigations';
 import { ROLE_KIND_TEXT } from './MethaneDialogs';
@@ -213,18 +213,6 @@ export function ReconciliationView(p: CentreViewProps): React.JSX.Element {
           }
         />
       )}
-    </div>
-  );
-}
-
-/**
- * A table that scrolls sideways when the view is narrow, its figures kept whole; it takes the
- * focus so that the keyboard can scroll it (WCAG 2.1.1), as the import preview's does.
- */
-function Scroller(p: { label: string; children: React.ReactNode }): React.JSX.Element {
-  return (
-    <div className="tw-table-scroll" role="region" aria-label={p.label} tabIndex={0}>
-      {p.children}
     </div>
   );
 }

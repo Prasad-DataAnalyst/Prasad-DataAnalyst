@@ -1,12 +1,20 @@
 //! Comparisons (FR-AUD-05, SAD decision D-19), as engine/compare.ts makes them: two datasets, two
-//! stages of one dataset or two periods side by side, with the same rules in the same order, so
-//! both engines give the same answer, text included.
+//! stages of one dataset or two periods side by side, column by column or, within a tolerance, by
+//! pairs of number columns (decision D-51; compared_values.rs has the arithmetic), with the same
+//! rules in the same order, so both engines give the same answer, text included.
 
 use crate::canonical::{canonical_cell, canonical_json, canonical_number, stringify};
+use crate::checks::type_text;
+use crate::compared_values::{
+    CheckedPair, ColumnPair, GroupTallies, Readings, ReadingsAt, SideColumn, Tally, agrees,
+    check_pair, finite, is_partial, percent_of, read_values, reading_reasons, side_text, together,
+    tolerance_text,
+};
 use crate::engine::{Dataset, Engine};
-use crate::error::{EngineError, Result};
+use crate::error::{EngineError, Result, Text};
 use crate::import::quote_ident;
 use crate::parse::Kind;
+use crate::resample::add_days;
 use crate::tx;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -16,22 +24,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub const MAX_COMPARE_ROWS: u64 = 500_000;
 /// The most differences a comparison lists (MAX_DIFFERENCES); it counts them all.
 pub const MAX_DIFFERENCES: usize = 1000;
+/// The most values of one key column a comparison gives the figures of (MAX_COMPARED_GROUPS).
+pub const MAX_COMPARED_GROUPS: usize = 1000;
 /// The column a totals comparison counts each group's rows in.
 pub const ROW_COUNT_COLUMN: &str = "Row count";
-
-struct Column {
-    id: String,
-    name: String,
-    typ: String,
-    unit: Value,
-}
 
 struct Side<'a> {
     name: &'static str,
     d: &'a Dataset,
     stage: &'static str,
     period: Option<(String, String)>,
-    columns: Vec<Column>,
+    columns: Vec<SideColumn>,
     by_name: HashMap<String, usize>,
     /// The rows compared, in view order, within the period: each row ID and its cells.
     rows: Vec<(u64, Vec<Value>)>,
@@ -42,20 +45,87 @@ struct Side<'a> {
 }
 
 impl Side<'_> {
-    fn column(&self, name: &str) -> Option<&Column> {
+    fn column(&self, name: &str) -> Option<&SideColumn> {
         self.by_name.get(name).map(|&i| &self.columns[i])
     }
 
-    fn index(&self, name: &str) -> usize {
-        self.by_name[name]
+    /// The resample step whose periods this side's rows are.
+    fn resample(&self) -> Option<&Value> {
+        self.resampled
+            .then(|| self.d.steps.iter().find(|s| s["kind"] == "resample"))
+            .flatten()
+    }
+
+    /// The first column of each name, in order.
+    fn named(&self) -> impl Iterator<Item = &SideColumn> {
+        self.columns
+            .iter()
+            .enumerate()
+            .filter(|(i, c)| self.by_name[&c.name] == *i)
+            .map(|(_, c)| c)
     }
 }
 
-/// One row of a side as compared: a row, or for totals a group.
+/// The columns of each side that identify its rows together (KeyColumn).
+struct KeyColumn {
+    left: SideColumn,
+    right: SideColumn,
+    /// One side holds dates and the other date-times: a date is then read as its midnight UTC.
+    instants: bool,
+}
+
+/// How a cell is read as it is compared: as it is, or for a pair of values as a number, the left's
+/// in the right's unit.
+#[derive(Clone, Copy)]
+enum Take<'a> {
+    AsItIs,
+    Number,
+    Converted(&'a CheckedPair),
+}
+
+/// A column of one side as it is compared (Read): its place in the side's columns, how its cells
+/// are read, and what is behind the values of a resampled side.
+struct Read<'a> {
+    at: usize,
+    take: Take<'a>,
+    readings: Option<ReadingsAt>,
+}
+
+impl Read<'_> {
+    fn value(&self, cells: &[Value]) -> Value {
+        let cell = &cells[self.at];
+        let number = |f: &dyn Fn(f64) -> Option<f64>| {
+            json!(cell.as_f64().filter(|_| cell.is_number()).and_then(f))
+        };
+        match self.take {
+            Take::AsItIs => cell.clone(),
+            Take::Number => number(&finite),
+            Take::Converted(pair) => number(&|v| pair.convert(v)),
+        }
+    }
+}
+
+/// Two columns compared (Compared): their place in the answer's columns, the left's name, and how
+/// each side is read; None for the row count of totals.
+struct Compared<'a> {
+    at: usize,
+    name: String,
+    reads: Option<[Read<'a>; 2]>,
+}
+
+/// One row of a side as compared: a row, or for totals a group. `readings` are of a pair of values
+/// only, and empty otherwise.
 struct Entry {
     row: Option<u64>,
     key: Vec<Value>,
     values: Vec<Value>,
+    readings: Vec<Option<Readings>>,
+}
+
+impl Entry {
+    fn behind(&self, i: usize) -> Option<Readings> {
+        self.readings.get(i).copied().flatten()
+    }
 }
 
 fn invalid(
@@ -150,7 +220,7 @@ fn read_side<'a>(
             return Err(invalid(
                 tx!(
                     "The {} side's stage is not \"working\" or \"output\".",
-                    name
+                    side_text(name)
                 ),
                 tx!("Ask for the 'working' or the 'output' stage."),
             ));
@@ -166,20 +236,20 @@ fn read_side<'a>(
         return Err(invalid(
             tx!(
                 "The {} side has {} rows; a comparison reads at most {} rows a side.",
-                name,
+                side_text(name),
                 count,
                 MAX_COMPARE_ROWS
             ),
             tx!("Compare the output of a filter that keeps fewer rows."),
         ));
     }
-    let columns: Vec<Column> = cols
+    let columns: Vec<SideColumn> = cols
         .iter()
-        .map(|c| Column {
+        .map(|c| SideColumn {
             id: c.id().to_string(),
             name: c.schema["name"].as_str().unwrap_or("").to_string(),
             typ: c.schema["type"]["value"].as_str().unwrap_or("").to_string(),
-            unit: c.schema["unit"]["value"].clone(),
+            unit: c.schema["unit"]["value"].as_str().map(String::from),
         })
         .collect();
     let mut period = None;
@@ -193,14 +263,17 @@ fn read_side<'a>(
             return Err(invalid(
                 tx!(
                     "The {} period is not two UTC instants (YYYY-MM-DDTHH:mm:ss.sssZ).",
-                    name
+                    side_text(name)
                 ),
                 tx!("Give the period as its first instant and the instant after its end."),
             ));
         };
         if from >= to {
             return Err(invalid(
-                tx!("The {} period does not end after it starts.", name),
+                tx!(
+                    "The {} period does not end after it starts.",
+                    side_text(name)
+                ),
                 tx!("Give an end after the start."),
             ));
         }
@@ -279,28 +352,114 @@ fn cancelled() -> EngineError {
     )
 }
 
-fn read_key(raw: &Value) -> Result<Vec<String>> {
-    let Some(list) = raw.as_array().filter(|a| a.iter().all(Value::is_string)) else {
+/// The key as pairs of names (readKey): a name alone stands for a column both sides have.
+fn read_key(raw: &Value) -> Result<Vec<ColumnPair>> {
+    let pair_of = |k: &Value| -> Option<ColumnPair> {
+        if let Some(name) = k.as_str() {
+            return Some(ColumnPair {
+                left: name.into(),
+                right: name.into(),
+            });
+        }
+        let name = |side: &str| k.get(side).and_then(Value::as_str).map(String::from);
+        Some(ColumnPair {
+            left: name("left")?,
+            right: name("right")?,
+        })
+    };
+    let key: Option<Vec<ColumnPair>> = raw
+        .as_array()
+        .and_then(|list| list.iter().map(pair_of).collect());
+    let Some(key) = key else {
         return Err(invalid(
             tx!("The key is not a list of column names."),
-            tx!("Give the key as the names of columns both sides have, or none."),
+            tx!(
+                "Give the key as the names of columns both sides have, as pairs of a left and a right name, or none."
+            ),
         ));
     };
-    let key: Vec<String> = list
-        .iter()
-        .map(|k| k.as_str().unwrap_or("").to_string())
-        .collect();
-    if let Some((_, twice)) = key
-        .iter()
-        .enumerate()
-        .find(|(i, k)| key.iter().position(|x| x == *k) != Some(*i))
-    {
-        return Err(invalid(
-            tx!("The key names {} more than once.", twice),
-            tx!("Name each key column once."),
-        ));
+    for side in ["left", "right"] {
+        let names: Vec<&str> = key.iter().map(|k| k.side(side)).collect();
+        if let Some(twice) = names
+            .iter()
+            .enumerate()
+            .find(|(i, n)| names.iter().position(|x| x == *n) != Some(*i))
+            .map(|(_, n)| *n)
+        {
+            return Err(invalid(
+                tx!("The key names {} more than once.", twice),
+                tx!("Name each key column once."),
+            ));
+        }
     }
     Ok(key)
+}
+
+/// What a key column's values are matched as (familyOf): numbers, dates and times, or the type
+/// itself.
+fn family_of(typ: &str) -> &str {
+    match typ {
+        "integer" => "number",
+        "datetime" => "date",
+        other => other,
+    }
+}
+
+/// The key's columns on both sides (keyColumns), refused when a side has none of that name or no
+/// row could match.
+fn key_columns(key: &[ColumnPair], left: &Side, right: &Side) -> Result<Vec<KeyColumn>> {
+    key.iter()
+        .map(|k| {
+            let find = |side: &Side| -> Result<SideColumn> {
+                let name = k.side(side.name);
+                side.column(name).cloned().ok_or_else(|| {
+                    invalid(
+                        tx!(
+                            "The key column {} is not on the {} side.",
+                            name,
+                            side_text(side.name)
+                        ),
+                        tx!("Choose key columns both sides have."),
+                    )
+                })
+            };
+            let (l, r) = (find(left)?, find(right)?);
+            if family_of(&l.typ) != family_of(&r.typ) {
+                return Err(invalid(
+                    tx!(
+                        "The key column {} holds {} values on the left and {} {} values on the right, so no row would match.",
+                        l.name,
+                        type_text(&l.typ),
+                        r.name,
+                        type_text(&r.typ)
+                    ),
+                    tx!(
+                        "Choose key columns that hold the same kind of value, or change the type of one of them."
+                    ),
+                ));
+            }
+            let instants = l.typ != r.typ && family_of(&l.typ) == "date";
+            Ok(KeyColumn {
+                left: l,
+                right: r,
+                instants,
+            })
+        })
+        .collect()
+}
+
+/// A key's columns as a message names them (keyText).
+fn key_text(key: &[ColumnPair]) -> String {
+    key.iter()
+        .map(|k| {
+            if k.left == k.right {
+                k.left.clone()
+            } else {
+                format!("{} = {}", k.left, k.right)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn key_of(values: &[Value]) -> String {
@@ -309,51 +468,104 @@ fn key_of(values: &[Value]) -> String {
     ))
 }
 
-fn row_entries(side: &Side, key: &[String], compared: &[String]) -> Vec<Entry> {
-    let key_at: Vec<usize> = key.iter().map(|k| side.index(k)).collect();
-    let at: Vec<usize> = compared.iter().map(|n| side.index(n)).collect();
-    side.rows
-        .iter()
-        .map(|(rid, cells)| Entry {
-            row: Some(*rid),
-            key: key_at.iter().map(|&i| cells[i].clone()).collect(),
-            values: at.iter().map(|&i| cells[i].clone()).collect(),
+/// Where a side's key columns are, and whether each is read as an instant.
+fn key_places(side: &Side, key: &[KeyColumn]) -> Vec<(usize, bool)> {
+    key.iter()
+        .map(|k| {
+            let c = if side.name == "left" {
+                &k.left
+            } else {
+                &k.right
+            };
+            (side.by_name[&c.name], k.instants)
         })
         .collect()
 }
 
-/// A side reduced to one entry per key group, in order of first appearance (totalEntries).
-fn total_entries(side: &Side, key: &[String], measures: &[String]) -> Vec<Entry> {
-    let key_at: Vec<usize> = key.iter().map(|k| side.index(k)).collect();
-    let at: Vec<usize> = measures.iter().map(|n| side.index(n)).collect();
-    let mut order: Vec<(Vec<Value>, u64, Vec<Option<f64>>)> = Vec::new();
+/// A row's key values, as the other side's are matched with them (keyValues).
+fn key_values(places: &[(usize, bool)], cells: &[Value]) -> Vec<Value> {
+    places
+        .iter()
+        .map(|&(i, instant)| match cells[i].get("date") {
+            Some(d) if instant => {
+                json!({ "datetime": format!("{}T00:00:00.000Z", d.as_str().unwrap_or_default()) })
+            }
+            _ => cells[i].clone(),
+        })
+        .collect()
+}
+
+/// Each row of a side as an entry (rowEntries): its key values, and its values as they are
+/// compared.
+fn row_entries(side: &Side, key: &[KeyColumn], reads: &[&Read]) -> Vec<Entry> {
+    let places = key_places(side, key);
+    let any = reads.iter().any(|c| c.readings.is_some());
+    side.rows
+        .iter()
+        .map(|(rid, cells)| Entry {
+            row: Some(*rid),
+            key: key_values(&places, cells),
+            values: reads.iter().map(|c| c.value(cells)).collect(),
+            readings: if any {
+                reads
+                    .iter()
+                    .map(|c| c.readings.as_ref().map(|r| r.read(cells)))
+                    .collect()
+            } else {
+                Vec::new()
+            },
+        })
+        .collect()
+}
+
+/// A side reduced to one entry per key group, in order of first appearance (totalEntries): the
+/// sums of its compared columns, after its row count when `counted`.
+fn total_entries(side: &Side, key: &[KeyColumn], reads: &[&Read], counted: bool) -> Vec<Entry> {
+    struct Group {
+        key: Vec<Value>,
+        count: u64,
+        sums: Vec<Option<f64>>,
+        readings: Vec<Option<Readings>>,
+    }
+    let places = key_places(side, key);
+    let mut groups: Vec<Group> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
     for (_, cells) in &side.rows {
-        let values: Vec<Value> = key_at.iter().map(|&i| cells[i].clone()).collect();
-        let k = key_of(&values);
-        let g = *index.entry(k).or_insert_with(|| {
-            order.push((values, 0, vec![None; at.len()]));
-            order.len() - 1
+        let values = key_values(&places, cells);
+        let at = *index.entry(key_of(&values)).or_insert_with(|| {
+            groups.push(Group {
+                key: values,
+                count: 0,
+                sums: vec![None; reads.len()],
+                readings: vec![None; reads.len()],
+            });
+            groups.len() - 1
         });
-        let group = &mut order[g];
-        group.1 += 1;
-        for (m, &i) in at.iter().enumerate() {
-            if let Some(v) = cells[i].as_f64().filter(|_| cells[i].is_number()) {
-                group.2[m] = Some(group.2[m].unwrap_or(0.0) + v);
+        let g = &mut groups[at];
+        g.count += 1;
+        for (i, c) in reads.iter().enumerate() {
+            let v = c.value(cells);
+            if let Some(v) = v.as_f64().filter(|_| v.is_number()) {
+                g.sums[i] = Some(g.sums[i].unwrap_or(0.0) + v);
+            }
+            if let Some(r) = &c.readings {
+                g.readings[i] = Some(together(g.readings[i], r.read(cells)));
             }
         }
     }
-    order
+    groups
         .into_iter()
-        .map(|(key, count, sums)| Entry {
-            row: None,
-            key,
-            values: std::iter::once(json!(count))
-                .chain(
-                    sums.into_iter()
-                        .map(|s| s.map_or(Value::Null, |v| json!(v))),
-                )
-                .collect(),
+        .map(|g| {
+            let count = counted.then(|| json!(g.count));
+            Entry {
+                row: None,
+                key: g.key,
+                values: count
+                    .into_iter()
+                    .chain(g.sums.into_iter().map(|s| json!(s.and_then(finite))))
+                    .collect(),
+                readings: if counted { Vec::new() } else { g.readings },
+            }
         })
         .collect()
 }
@@ -362,7 +574,7 @@ fn total_entries(side: &Side, key: &[String], measures: &[String]) -> Vec<Entry>
 fn index_by_key(
     entries: &[Entry],
     side: &str,
-    key: &[String],
+    key: &[ColumnPair],
     unique: bool,
 ) -> Result<HashMap<String, usize>> {
     let mut index = HashMap::new();
@@ -372,7 +584,8 @@ fn index_by_key(
             if !unique {
                 continue;
             }
-            let text: Vec<String> = key
+            let names: Vec<&str> = key.iter().map(|n| n.side(side)).collect();
+            let text: Vec<String> = names
                 .iter()
                 .zip(&e.key)
                 .map(|(n, v)| format!("{n} {}", cell_text(v)))
@@ -380,8 +593,8 @@ fn index_by_key(
             return Err(invalid(
                 tx!(
                     "The key {} does not identify each row on the {} side: {} is on more than one row.",
-                    key.join(", "),
-                    side,
+                    names.join(", "),
+                    side_text(side),
                     text.join(", ")
                 ),
                 tx!("Choose key columns that identify each row, or compare totals."),
@@ -392,13 +605,13 @@ fn index_by_key(
     Ok(index)
 }
 
-fn actor_name(e: Option<&Value>) -> String {
+fn actor_name(e: Option<&Value>) -> Text {
     match e {
-        None => "unknown".into(),
+        None => tx!("unknown"),
         Some(e) if e["actor"]["kind"] == "user" => {
-            e["actor"]["name"].as_str().unwrap_or("").to_string()
+            Text::from(e["actor"]["name"].as_str().unwrap_or(""))
         }
-        Some(e) => format!(
+        Some(e) => tx!(
             "system ({})",
             e["actor"]["component"].as_str().unwrap_or("")
         ),
@@ -406,24 +619,31 @@ fn actor_name(e: Option<&Value>) -> String {
 }
 
 /// Why a cell differs, where the project knows: an edit of it on either side (editReasons).
-fn edit_reasons(engine: &Engine, sides: [&Side; 2], rows: [u64; 2], column: &str) -> Vec<String> {
+fn edit_reasons(
+    engine: &Engine,
+    sides: [&Side; 2],
+    rows: [Option<u64>; 2],
+    c: &Compared,
+) -> Vec<Text> {
     let entries = engine.project().map(|p| p.log.entries()).unwrap_or(&[]);
     let mut why = Vec::new();
-    for (side, row) in sides.iter().zip(rows) {
+    let Some(reads) = &c.reads else {
+        return why;
+    };
+    for (i, side) in sides.into_iter().enumerate() {
         // A resampled output's rows are periods, not rows of the dataset: no edit is theirs.
-        if side.resampled {
-            continue;
-        }
-        let Some(c) = side.column(column) else {
+        let (false, Some(row)) = (side.resampled, rows[i]) else {
             continue;
         };
-        let Some((_, seq)) = side.d.edits.get(&(c.id.clone(), row)) else {
+        let column = &side.columns[reads[i].at];
+        let Some((_, seq)) = side.d.edits.get(&(column.id.clone(), row)) else {
             continue;
         };
         let entry = entries.iter().find(|e| e["seq"].as_u64() == Some(*seq));
-        why.push(format!(
-            "Edited on the {} in entry {seq} by {}: {}.",
-            side.name,
+        why.push(tx!(
+            "Edited on the {} in entry {} by {}: {}.",
+            side_text(side.name),
+            seq,
             actor_name(entry),
             stringify(&json!(
                 entry.and_then(|e| e["reason"].as_str()).unwrap_or("")
@@ -433,13 +653,14 @@ fn edit_reasons(engine: &Engine, sides: [&Side; 2], rows: [u64; 2], column: &str
     why
 }
 
-/// Why a row of one dataset is on one side only: the other side's filters, or its period.
-fn missing_reason(other: &Side, row: u64) -> Vec<String> {
-    if !other.stage_rows.contains(&row) {
-        return vec!["Left out of the output by its filters.".into()];
+/// Why a row of one dataset is on one side only: the other side's filters, or its period
+/// (missingReason).
+fn missing_reason(other: &Side, row: Option<u64>) -> Vec<Text> {
+    if !row.is_some_and(|r| other.stage_rows.contains(&r)) {
+        return vec![tx!("Left out of the output by its filters.")];
     }
     if other.period.is_some() {
-        vec![format!("Outside the {} period.", other.name)]
+        vec![tx!("Outside the {} period.", side_text(other.name))]
     } else {
         Vec::new()
     }
@@ -455,12 +676,120 @@ fn describe_side(side: &Side, rows: usize) -> Value {
     })
 }
 
-fn describe(c: Option<&Column>) -> Value {
-    c.map_or(Value::Null, |c| json!({ "type": c.typ, "unit": c.unit }))
+fn describe(c: Option<&SideColumn>) -> Value {
+    c.map_or(
+        Value::Null,
+        |c| json!({ "name": c.name, "type": c.typ, "unit": c.unit }),
+    )
 }
 
-fn numeric(c: Option<&Column>) -> bool {
-    c.is_some_and(|c| c.typ == "number" || c.typ == "integer")
+/// The answer's columns as they are added, each with the matched rows whose values differ.
+#[derive(Default)]
+struct Columns(Vec<(Option<SideColumn>, Option<SideColumn>, u64)>);
+
+impl Columns {
+    /// Adds a column and gives its place (put).
+    fn put(&mut self, left: Option<&SideColumn>, right: Option<&SideColumn>) -> usize {
+        self.0.push((left.cloned(), right.cloned(), 0));
+        self.0.len() - 1
+    }
+
+    fn name(&self, at: usize) -> &str {
+        let (l, r, _) = &self.0[at];
+        l.as_ref().or(r.as_ref()).map_or("", |c| c.name.as_str())
+    }
+
+    fn json(&self) -> Vec<Value> {
+        self.0
+            .iter()
+            .enumerate()
+            .map(|(i, (l, r, differing))| {
+                json!({
+                    "name": self.name(i),
+                    "left": describe(l.as_ref()),
+                    "right": describe(r.as_ref()),
+                    "differing": differing,
+                })
+            })
+            .collect()
+    }
+}
+
+/// The differences listed, all of them counted.
+#[derive(Default)]
+struct Listed {
+    differences: Vec<Value>,
+    count: usize,
+}
+
+/// A difference before its reasons are written out.
+struct Difference<'a> {
+    kind: &'static str,
+    key: &'a [Value],
+    rows: [Option<u64>; 2],
+    column: Option<&'a str>,
+    left: Value,
+    right: Value,
+    pair: Option<usize>,
+    difference: Option<f64>,
+    percent: Option<f64>,
+}
+
+impl<'a> Difference<'a> {
+    /// A row of its own, or a matched one, before anything is said of its values.
+    fn of(kind: &'static str, key: &'a [Value], rows: [Option<u64>; 2]) -> Difference<'a> {
+        Difference {
+            kind,
+            key,
+            rows,
+            column: None,
+            left: Value::Null,
+            right: Value::Null,
+            pair: None,
+            difference: None,
+            percent: None,
+        }
+    }
+}
+
+impl Listed {
+    fn add(&mut self, d: Difference, why: impl FnOnce() -> Vec<Text>) {
+        self.count += 1;
+        if self.differences.len() >= MAX_DIFFERENCES {
+            return;
+        }
+        let why = why();
+        self.differences.push(json!({
+            "kind": d.kind,
+            "key": d.key,
+            "leftRow": d.rows[0],
+            "rightRow": d.rows[1],
+            "column": d.column,
+            "left": d.left,
+            "right": d.right,
+            "pair": d.pair,
+            "difference": d.difference,
+            "percent": d.percent,
+            "why": why.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(),
+            "whyText": why.iter().map(Text::json).collect::<Vec<_>>(),
+        }));
+    }
+}
+
+/// The tallies of the pairs of values: all rows together, and by each key column.
+struct Tallies {
+    all: Vec<Tally>,
+    groups: Vec<GroupTallies>,
+}
+
+impl Tallies {
+    fn add(&mut self, e: &Entry, i: usize, values: [Option<f64>; 2], agree: bool, partial: bool) {
+        let [a, b] = values;
+        self.all[i].add(a, b, agree, partial);
+        for (k, g) in self.groups.iter_mut().enumerate() {
+            g.add(&e.key[k], i, a, b, agree, partial);
+        }
+    }
 }
 
 /// Compares two sides as the request says (compareDatasets). Result: Comparison.
@@ -476,282 +805,509 @@ pub fn compare(engine: &Engine, req: &Value, cancel: &AtomicBool) -> Result<Valu
             ));
         }
     };
+    let wanted = read_values(req.get("values"))?;
     let left = read_side(engine, "left", &req["left"], cancel)?;
     let right = read_side(engine, "right", &req["right"], cancel)?;
-    for k in &key {
-        for side in [&left, &right] {
-            if side.column(k).is_none() {
-                return Err(invalid(
-                    tx!("The key column {} is not on the {} side.", k, side.name),
-                    tx!("Choose key columns both sides have."),
-                ));
+    let keys = key_columns(&key, &left, &right)?;
+    let by_pairs = wanted.is_some();
+    let pairs: Vec<CheckedPair> = wanted
+        .unwrap_or_default()
+        .iter()
+        .map(|p| {
+            check_pair(
+                p,
+                totals,
+                left.column(&p.names.left),
+                right.column(&p.names.right),
+            )
+        })
+        .collect::<Result<_>>()?;
+    let check_cancelled = || {
+        if cancel.load(Ordering::Relaxed) {
+            Err(cancelled())
+        } else {
+            Ok(())
+        }
+    };
+    check_cancelled()?;
+
+    // The columns: the left's in order, then those only the right has; for totals the key, the row
+    // count and the number columns both sides have; for pairs of values the key and the pairs.
+    let mut columns = Columns::default();
+    let mut compared: Vec<Compared> = Vec::new();
+    let as_it_is = |l: &SideColumn, r: &SideColumn| {
+        let read = |at: usize| Read {
+            at,
+            take: Take::AsItIs,
+            readings: None,
+        };
+        Some([read(left.by_name[&l.name]), read(right.by_name[&r.name])])
+    };
+    let key_left: HashMap<&str, &str> = key
+        .iter()
+        .map(|k| (k.left.as_str(), k.right.as_str()))
+        .collect();
+    let key_right: HashSet<&str> = key.iter().map(|k| k.right.as_str()).collect();
+    // The right's column that a left column goes with, cell by cell.
+    let partner_of = |name: &str| {
+        (!key_right.contains(name))
+            .then(|| right.column(name))
+            .flatten()
+    };
+    let counted = totals && !by_pairs;
+    if totals || by_pairs {
+        for k in &keys {
+            columns.put(Some(&k.left), Some(&k.right));
+        }
+    }
+    if counted {
+        let rows = SideColumn {
+            id: ROW_COUNT_COLUMN.into(),
+            name: ROW_COUNT_COLUMN.into(),
+            typ: "integer".into(),
+            unit: None,
+        };
+        compared.push(Compared {
+            at: columns.put(Some(&rows), Some(&rows)),
+            name: ROW_COUNT_COLUMN.into(),
+            reads: None,
+        });
+    }
+    if by_pairs {
+        for p in &pairs {
+            compared.push(Compared {
+                at: columns.put(Some(&p.left), Some(&p.right)),
+                name: p.left.name.clone(),
+                reads: Some([
+                    Read {
+                        at: left.by_name[&p.left.name],
+                        take: Take::Converted(p),
+                        readings: ReadingsAt::of(left.resample(), &left.columns, &p.left),
+                    },
+                    Read {
+                        at: right.by_name[&p.right.name],
+                        take: Take::Number,
+                        readings: ReadingsAt::of(right.resample(), &right.columns, &p.right),
+                    },
+                ]),
+            });
+        }
+    } else if totals {
+        let numeric = |c: &SideColumn| c.typ == "number" || c.typ == "integer";
+        for c in left.named() {
+            let Some(other) = partner_of(&c.name).filter(|o| numeric(o) && numeric(c)) else {
+                continue;
+            };
+            if key_left.contains_key(c.name.as_str()) || c.name == ROW_COUNT_COLUMN {
+                continue;
+            }
+            compared.push(Compared {
+                at: columns.put(Some(c), Some(other)),
+                name: c.name.clone(),
+                reads: as_it_is(c, other),
+            });
+        }
+    } else {
+        let mut used = key_right.clone();
+        for c in left.named() {
+            let keyed = key_left.get(c.name.as_str());
+            let other = match keyed {
+                None => partner_of(&c.name),
+                Some(name) => right.column(name),
+            };
+            let at = columns.put(Some(c), other);
+            let Some(other) = other else {
+                continue;
+            };
+            used.insert(other.name.as_str());
+            if keyed.is_none() {
+                compared.push(Compared {
+                    at,
+                    name: c.name.clone(),
+                    reads: as_it_is(c, other),
+                });
+            }
+        }
+        for c in right.named() {
+            if !used.contains(c.name.as_str()) {
+                columns.put(None, Some(c));
             }
         }
     }
-    if cancel.load(Ordering::Relaxed) {
-        return Err(cancelled());
-    }
 
-    let mut left_names: Vec<String> = Vec::new();
-    for c in &left.columns {
-        if !left_names.contains(&c.name) {
-            left_names.push(c.name.clone());
+    let entries_of = |side: &Side, i: usize| -> Vec<Entry> {
+        let reads: Vec<&Read> = compared
+            .iter()
+            .filter_map(|c| c.reads.as_ref().map(|r| &r[i]))
+            .collect();
+        if totals {
+            total_entries(side, &keys, &reads, counted)
+        } else {
+            row_entries(side, &keys, &reads)
         }
-    }
-    let (compared, mut columns): (Vec<String>, Vec<Value>) = if totals {
-        let mut compared = vec![ROW_COUNT_COLUMN.to_string()];
-        compared.extend(
-            left_names
-                .iter()
-                .filter(|n| {
-                    !key.contains(n)
-                        && n.as_str() != ROW_COUNT_COLUMN
-                        && numeric(left.column(n))
-                        && numeric(right.column(n))
-                })
-                .cloned(),
-        );
-        let count = json!({ "type": "integer", "unit": null });
-        let columns = key
-            .iter()
-            .chain(&compared)
-            .map(|n| {
-                let row_count = n == ROW_COUNT_COLUMN && !key.contains(n);
-                json!({
-                    "name": n,
-                    "left": if row_count { count.clone() } else { describe(left.column(n)) },
-                    "right": if row_count { count.clone() } else { describe(right.column(n)) },
-                    "differing": 0,
-                })
-            })
-            .collect();
-        (compared, columns)
-    } else {
-        let mut names = left_names.clone();
-        for c in &right.columns {
-            if !names.contains(&c.name) {
-                names.push(c.name.clone());
-            }
-        }
-        let compared = names
-            .iter()
-            .filter(|n| left.column(n).is_some() && right.column(n).is_some() && !key.contains(n))
-            .cloned()
-            .collect();
-        let columns = names
-            .iter()
-            .map(|n| {
-                json!({
-                    "name": n,
-                    "left": describe(left.column(n)),
-                    "right": describe(right.column(n)),
-                    "differing": 0,
-                })
-            })
-            .collect();
-        (compared, columns)
     };
-
-    let (lefts, rights) = if totals {
-        (
-            total_entries(&left, &key, &compared[1..]),
-            total_entries(&right, &key, &compared[1..]),
-        )
-    } else {
-        (
-            row_entries(&left, &key, &compared),
-            row_entries(&right, &key, &compared),
-        )
-    };
-    if cancel.load(Ordering::Relaxed) {
-        return Err(cancelled());
-    }
+    let (lefts, rights) = (entries_of(&left, 0), entries_of(&right, 1));
+    check_cancelled()?;
     let matched_by = match (totals, key.is_empty()) {
-        (true, false) | (false, false) => "key",
+        (_, false) => "key",
         (true, true) => "total",
         (false, true) if left.d.id == right.d.id && !left.resampled && !right.resampled => "row",
         (false, true) => "position",
     };
 
+    // Which right entry each left entry matches.
+    let mut right_index: HashMap<String, usize> = HashMap::new();
     let partner: Vec<Option<usize>> = match matched_by {
         "key" | "total" => {
             index_by_key(&lefts, "left", &key, !totals)?;
-            let right_index = index_by_key(&rights, "right", &key, !totals)?;
+            right_index = index_by_key(&rights, "right", &key, !totals)?;
             lefts
                 .iter()
                 .map(|e| right_index.get(&key_of(&e.key)).copied())
                 .collect()
         }
         "row" => {
-            let right_index: HashMap<u64, usize> = rights
+            let by_row: HashMap<u64, usize> = rights
                 .iter()
                 .enumerate()
                 .filter_map(|(i, e)| e.row.map(|r| (r, i)))
                 .collect();
             lefts
                 .iter()
-                .map(|e| e.row.and_then(|r| right_index.get(&r).copied()))
+                .map(|e| e.row.and_then(|r| by_row.get(&r).copied()))
                 .collect()
         }
         _ => (0..lefts.len())
             .map(|i| (i < rights.len()).then_some(i))
             .collect(),
     };
+    check_cancelled()?;
 
-    let mut differences: Vec<Value> = Vec::new();
-    let mut counts: HashMap<String, u64> = HashMap::new();
-    let (mut changed_cells, mut matched, mut only_left, mut only_right, mut listed) =
-        (0u64, 0u64, 0u64, 0u64, 0usize);
-    let mut list = |d: Value| {
-        listed += 1;
-        if differences.len() < MAX_DIFFERENCES {
-            differences.push(d);
-        }
+    let mut tallies = Tallies {
+        all: vec![Tally::default(); pairs.len()],
+        groups: if by_pairs {
+            keys.iter()
+                .enumerate()
+                .map(|(i, k)| {
+                    GroupTallies::new(
+                        lefts.iter().chain(&rights).map(|e| &e.key[i]),
+                        matches!(family_of(&k.left.typ), "number" | "date"),
+                        pairs.len(),
+                        MAX_COMPARED_GROUPS,
+                    )
+                })
+                .collect()
+        } else {
+            Vec::new()
+        },
     };
-    let row_json = |r: Option<u64>| r.map_or(Value::Null, |r| json!(r));
-    let mut taken = HashSet::new();
-    for (i, e) in lefts.iter().enumerate() {
-        let Some(j) = partner[i] else {
-            only_left += 1;
-            let why = if matched_by == "row" {
-                missing_reason(&right, e.row.unwrap_or(0))
+    let mut listed = Listed::default();
+    let (mut changed_cells, mut matched, mut only_left, mut only_right) = (0u64, 0u64, 0u64, 0u64);
+
+    // A row on one side only: listed once, or for pairs of values once for each value it has.
+    let alone = |e: &Entry, on_left: bool, tallies: &mut Tallies, listed: &mut Listed| {
+        let other = if on_left { &right } else { &left };
+        let why = || {
+            if matched_by == "row" {
+                missing_reason(other, e.row)
             } else {
                 Vec::new()
+            }
+        };
+        let kind = if on_left { "only_left" } else { "only_right" };
+        let rows = if on_left {
+            [e.row, None]
+        } else {
+            [None, e.row]
+        };
+        let mut some = false;
+        for (i, p) in pairs.iter().enumerate() {
+            let Some(v) = e.values[i].as_f64() else {
+                continue;
             };
-            list(json!({
-                "kind": "only_left", "key": e.key, "leftRow": row_json(e.row), "rightRow": null,
-                "column": null, "left": null, "right": null, "why": why,
-            }));
+            some = true;
+            let values = if on_left {
+                [Some(v), None]
+            } else {
+                [None, Some(v)]
+            };
+            tallies.add(e, i, values, false, false);
+            let d = Difference {
+                column: Some(&p.left.name),
+                pair: Some(i),
+                left: json!(values[0]),
+                right: json!(values[1]),
+                ..Difference::of(kind, &e.key, rows)
+            };
+            listed.add(d, why);
+        }
+        if !some {
+            listed.add(Difference::of(kind, &e.key, rows), why);
+        }
+    };
+
+    let mut taken = HashSet::new();
+    for (e, partner) in lefts.iter().zip(&partner) {
+        let Some(j) = *partner else {
+            only_left += 1;
+            alone(e, true, &mut tallies, &mut listed);
             continue;
         };
         taken.insert(j);
         matched += 1;
         let other = &rights[j];
-        for (m, n) in compared.iter().enumerate() {
-            let (a, b) = (&e.values[m], &other.values[m]);
-            if canonical_cell(a) == canonical_cell(b) {
+        let rows = [e.row, other.row];
+        for (n, c) in compared.iter().enumerate() {
+            let (a, b) = (&e.values[n], &other.values[n]);
+            let changed = Difference {
+                column: Some(&c.name),
+                left: a.clone(),
+                right: b.clone(),
+                ..Difference::of("changed", &e.key, rows)
+            };
+            let edits = || {
+                if totals {
+                    Vec::new()
+                } else {
+                    edit_reasons(engine, [&left, &right], rows, c)
+                }
+            };
+            if !by_pairs {
+                if canonical_cell(a) != canonical_cell(b) {
+                    changed_cells += 1;
+                    columns.0[c.at].2 += 1;
+                    listed.add(changed, edits);
+                }
+                continue;
+            }
+            let (a, b) = (a.as_f64(), b.as_f64());
+            let (p, q) = (e.behind(n), other.behind(n));
+            let both = a.zip(b);
+            let agree = both.is_some_and(|(a, b)| agrees(a, b, pairs[n].limits));
+            let partial = both.is_some() && (is_partial(p) || is_partial(q));
+            tallies.add(e, n, [a, b], agree, partial);
+            if agree || (a.is_none() && b.is_none()) {
                 continue;
             }
             changed_cells += 1;
-            *counts.entry(n.clone()).or_default() += 1;
-            let why = if totals {
-                Vec::new()
-            } else {
-                edit_reasons(
-                    engine,
-                    [&left, &right],
-                    [e.row.unwrap_or(0), other.row.unwrap_or(0)],
-                    n,
-                )
+            columns.0[c.at].2 += 1;
+            let d = Difference {
+                pair: Some(n),
+                difference: both.and_then(|(a, b)| finite(a - b)),
+                percent: both.and_then(|(a, b)| percent_of(a - b, b)),
+                ..changed
             };
-            list(json!({
-                "kind": "changed", "key": e.key, "leftRow": row_json(e.row), "rightRow": row_json(other.row),
-                "column": n, "left": a, "right": b, "why": why,
-            }));
+            listed.add(d, || {
+                let mut why = edits();
+                why.extend(reading_reasons("left", p));
+                why.extend(reading_reasons("right", q));
+                why
+            });
         }
     }
     for (j, e) in rights.iter().enumerate() {
-        if taken.contains(&j) {
-            continue;
+        if !taken.contains(&j) {
+            only_right += 1;
+            alone(e, false, &mut tallies, &mut listed);
         }
-        only_right += 1;
-        let why = if matched_by == "row" {
-            missing_reason(&left, e.row.unwrap_or(0))
+    }
+    check_cancelled()?;
+
+    // How the rows agree with the left's days moved by one day either way, when one key column
+    // holds days.
+    let days: Vec<usize> = keys
+        .iter()
+        .enumerate()
+        .filter(|(_, k)| k.left.typ == "date" && k.right.typ == "date")
+        .map(|(i, _)| i)
+        .collect();
+    let moved = |day: usize, by: i64| -> Vec<Tally> {
+        let mut shifted = vec![Tally::default(); pairs.len()];
+        for e in &lefts {
+            let Some(date) = e.key[day]["date"].as_str().and_then(|d| add_days(d, by)) else {
+                continue;
+            };
+            let mut there = e.key.clone();
+            there[day] = json!({ "date": date });
+            let Some(&j) = right_index.get(&key_of(&there)) else {
+                continue;
+            };
+            for (i, p) in pairs.iter().enumerate() {
+                let (a, b) = (e.values[i].as_f64(), rights[j].values[i].as_f64());
+                let agree = a.zip(b).is_some_and(|(a, b)| agrees(a, b, p.limits));
+                shifted[i].add(a, b, agree, false);
+            }
+        }
+        shifted
+    };
+    let shifts: Vec<(i64, Vec<Tally>)> = match days[..] {
+        [day] if by_pairs => [-1, 1].into_iter().map(|by| (by, moved(day, by))).collect(),
+        _ => Vec::new(),
+    };
+    let shift_of = |i: usize| -> Option<(i64, u64, u64)> {
+        let mut best: Option<(i64, u64, u64)> = None;
+        for (by, shifted) in &shifts {
+            let t = &shifted[i];
+            if t.clearly_better_than(&tallies.all[i]) && t.agree > best.map_or(0, |b| b.2) {
+                best = Some((*by, t.compared, t.agree));
+            }
+        }
+        best
+    };
+
+    let named = key_text(&key);
+    let mut summary = vec![
+        match (totals, matched_by) {
+            (true, _) if !key.is_empty() => tx!("Totals per {}.", named),
+            (true, _) => tx!("Totals of each side."),
+            (false, "key") => tx!("Rows matched by {}.", named),
+            (false, "row") => tx!("Rows matched as the same rows of {}.", left.d.name),
+            _ => tx!("Rows matched by position."),
+        },
+        tx!(
+            "{} matched, {} only on the left, {} only on the right.",
+            matched,
+            only_left,
+            only_right
+        ),
+    ];
+    if !by_pairs {
+        let differing: Vec<String> = (0..columns.0.len())
+            .filter(|&i| columns.0[i].2 > 0)
+            .map(|i| format!("{} ({})", columns.name(i), columns.0[i].2))
+            .collect();
+        summary.push(if changed_cells == 0 {
+            tx!("No values differ.")
         } else {
-            Vec::new()
+            tx!("{} values differ: {}.", changed_cells, differing.join(", "))
+        });
+        let only = |missing: fn(&(Option<SideColumn>, Option<SideColumn>, u64)) -> bool| {
+            (0..columns.0.len())
+                .filter(|&i| missing(&columns.0[i]))
+                .map(|i| columns.name(i).to_string())
+                .collect::<Vec<_>>()
         };
-        list(json!({
-            "kind": "only_right", "key": e.key, "leftRow": null, "rightRow": row_json(e.row),
-            "column": null, "left": null, "right": null, "why": why,
+        let (only_left_columns, only_right_columns) =
+            (only(|c| c.1.is_none()), only(|c| c.0.is_none()));
+        if !only_left_columns.is_empty() {
+            summary.push(tx!("Only on the left: {}.", only_left_columns.join(", ")));
+        }
+        if !only_right_columns.is_empty() {
+            summary.push(tx!("Only on the right: {}.", only_right_columns.join(", ")));
+        }
+        for (i, (l, r, _)) in columns.0.iter().enumerate() {
+            let (Some(l), Some(r)) = (l, r) else {
+                continue;
+            };
+            if l.unit != r.unit {
+                let unit =
+                    |c: &SideColumn| c.unit.as_ref().map_or_else(|| tx!("no unit"), Text::from);
+                summary.push(tx!(
+                    "{} is in {} on the left and {} on the right.",
+                    columns.name(i),
+                    unit(l),
+                    unit(r)
+                ));
+            }
+            if l.typ != r.typ {
+                summary.push(tx!(
+                    "{} is {} on the left and {} on the right.",
+                    columns.name(i),
+                    type_text(&l.typ),
+                    type_text(&r.typ)
+                ));
+            }
+        }
+    }
+    let mut values: Vec<Value> = Vec::new();
+    for (i, p) in pairs.iter().enumerate() {
+        let t = &tallies.all[i];
+        let (pair, unit) = (p.names().text(), p.right.unit.as_deref());
+        let (n, agree) = (t.compared, t.agree);
+        summary.push(if n == 0 {
+            tx!("{}: no row has a value on both sides.", pair)
+        } else {
+            tx!(
+                "{}: {} of {} agree within {}.",
+                pair,
+                agree,
+                n,
+                tolerance_text(p.limits, unit)
+            )
+        });
+        if let (true, Some(from), Some(to)) = (p.left.unit != p.right.unit, &p.left.unit, unit) {
+            summary.push(tx!("{} is converted from {} to {}.", p.left.name, from, to));
+        }
+        let (partial, l, r) = t.apart_from_compared();
+        if l + r > 0 {
+            summary.push(tx!(
+                "{}: {} have a value only on the left, and {} only on the right.",
+                pair,
+                l,
+                r
+            ));
+        }
+        if partial > 0 {
+            summary.push(tx!(
+                "{}: {} of the {} have values for only part of their time.",
+                pair,
+                partial,
+                n
+            ));
+        }
+        let shift = shift_of(i);
+        if let Some((by, of, better)) = shift {
+            summary.push(if by == 1 {
+                tx!(
+                    "{}: with the left's days moved one day later, {} of {} agree. One side may name a day by the date it ends on.",
+                    pair,
+                    better,
+                    of
+                )
+            } else {
+                tx!(
+                    "{}: with the left's days moved one day earlier, {} of {} agree. One side may name a day by the date it ends on.",
+                    pair,
+                    better,
+                    of
+                )
+            });
+        }
+        values.push(json!({
+            "left": p.left.name,
+            "right": p.right.name,
+            "leftUnit": p.left.unit,
+            "unit": p.right.unit,
+            "tolerance": { "amount": p.limits.amount, "percent": p.limits.percent },
+            "basis": p.basis,
+            "all": t.result(p.basis),
+            "dayShift": shift.map(|(by, compared, agree)| json!({ "days": by, "compared": compared, "agree": agree })),
         }));
     }
-    for c in &mut columns {
-        let n = c["name"].as_str().unwrap_or("").to_string();
-        c["differing"] = json!(counts.get(&n).copied().unwrap_or(0));
+    let truncated = listed.count > MAX_DIFFERENCES;
+    if truncated {
+        summary.push(tx!("The first {} differences are listed.", MAX_DIFFERENCES));
     }
-
-    let mut summary = Vec::new();
-    summary.push(match (totals, matched_by) {
-        (true, _) if !key.is_empty() => format!("Totals per {}.", key.join(", ")),
-        (true, _) => "Totals of each side.".to_string(),
-        (false, "key") => format!("Rows matched by {}.", key.join(", ")),
-        (false, "row") => format!("Rows matched as the same rows of {}.", left.d.name),
-        _ => "Rows matched by position.".to_string(),
-    });
-    summary.push(format!(
-        "{matched} matched, {only_left} only on the left, {only_right} only on the right."
-    ));
-    let differing: Vec<String> = columns
-        .iter()
-        .filter(|c| c["differing"].as_u64().unwrap_or(0) > 0)
-        .map(|c| format!("{} ({})", c["name"].as_str().unwrap_or(""), c["differing"]))
-        .collect();
-    summary.push(if changed_cells == 0 {
-        "No values differ.".to_string()
-    } else {
-        format!("{changed_cells} values differ: {}.", differing.join(", "))
-    });
-    let only = |side: &str| -> Vec<String> {
-        columns
-            .iter()
-            .filter(|c| c[side].is_null())
-            .map(|c| c["name"].as_str().unwrap_or("").to_string())
-            .collect()
-    };
-    let (only_left_columns, only_right_columns) = (only("right"), only("left"));
-    if !only_left_columns.is_empty() {
-        summary.push(format!(
-            "Only on the left: {}.",
-            only_left_columns.join(", ")
-        ));
-    }
-    if !only_right_columns.is_empty() {
-        summary.push(format!(
-            "Only on the right: {}.",
-            only_right_columns.join(", ")
-        ));
-    }
-    for c in &columns {
-        let (l, r) = (&c["left"], &c["right"]);
-        if l.is_null() || r.is_null() {
-            continue;
-        }
-        let name = c["name"].as_str().unwrap_or("");
-        if l["unit"] != r["unit"] {
-            summary.push(format!(
-                "{name} is in {} on the left and {} on the right.",
-                l["unit"].as_str().unwrap_or("no unit"),
-                r["unit"].as_str().unwrap_or("no unit")
-            ));
-        }
-        if l["type"] != r["type"] {
-            summary.push(format!(
-                "{name} is {} on the left and {} on the right.",
-                l["type"].as_str().unwrap_or(""),
-                r["type"].as_str().unwrap_or("")
-            ));
-        }
-    }
-    if listed > MAX_DIFFERENCES {
-        summary.push(format!(
-            "The first {MAX_DIFFERENCES} differences are listed."
-        ));
-    }
+    let bases: Vec<&str> = pairs.iter().map(|p| p.basis).collect();
 
     Ok(json!({
         "left": describe_side(&left, lefts.len()),
         "right": describe_side(&right, rights.len()),
-        "key": key,
+        "key": key.iter().map(ColumnPair::json).collect::<Vec<_>>(),
         "totals": totals,
         "matchedBy": matched_by,
-        "columns": columns,
+        "columns": columns.json(),
         "matched": matched,
         "onlyLeft": only_left,
         "onlyRight": only_right,
         "changedCells": changed_cells,
-        "differences": differences,
-        "truncated": listed > MAX_DIFFERENCES,
-        "summary": summary,
+        "values": values,
+        "groups": tallies.groups.iter().zip(&key).map(|(g, k)| g.result(k, &bases)).collect::<Vec<_>>(),
+        "differences": listed.differences,
+        "differenceCount": listed.count,
+        "truncated": truncated,
+        "summary": summary.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(),
+        "summaryText": summary.iter().map(Text::json).collect::<Vec<_>>(),
     }))
 }
 
@@ -776,5 +1332,17 @@ mod tests {
         assert_eq!(key_of(&[json!("A"), json!(1)]), r#"["s:A","n:1"]"#);
         assert!(read_key(&json!(["a", "a"])).is_err());
         assert!(read_key(&json!("a")).is_err());
+        assert!(read_key(&json!([{ "left": "a" }])).is_err());
+        assert!(read_key(&json!(["a", { "left": "b", "right": "a" }])).is_err());
+        let key = read_key(&json!(["a", { "left": "b", "right": "c" }])).expect("a key");
+        assert_eq!(key_text(&key), "a, b = c");
+        // A date is read as its midnight UTC beside a date-time.
+        assert_eq!(
+            key_values(&[(0, true), (0, false)], &[json!({ "date": "2026-01-01" })]),
+            [
+                json!({ "datetime": "2026-01-01T00:00:00.000Z" }),
+                json!({ "date": "2026-01-01" })
+            ]
+        );
     }
 }

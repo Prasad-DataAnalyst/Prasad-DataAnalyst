@@ -24,6 +24,18 @@ export function showCell(datasetId: DatasetId, rowId: RowId, columnId: ColumnId 
   if (columnId !== null) s.select({ kind: 'cell', datasetId, rowId, columnId });
 }
 
+/**
+ * A table that scrolls sideways when the view is narrow, its figures kept whole; it takes the focus
+ * so that the keyboard can scroll it (WCAG 2.1.1).
+ */
+export function Scroller(p: { label: string; children: ReactNode }): React.JSX.Element {
+  return (
+    <div className="tw-table-scroll" role="region" aria-label={p.label} tabIndex={0}>
+      {p.children}
+    </div>
+  );
+}
+
 /** A native modal dialog: focus is trapped, Escape closes it, and it sits above everything else. */
 export function Modal(p: {
   title: string;

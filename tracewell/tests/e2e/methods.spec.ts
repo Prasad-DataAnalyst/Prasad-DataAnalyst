@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { expect, test } from './fixtures';
 
-const FILE = readFileSync(new URL('../../src/engine/methods-2026.7.json', import.meta.url));
+const FILE = readFileSync(new URL('../../src/engine/methods-2026.8.json', import.meta.url));
 const SHA256 = createHash('sha256').update(FILE).digest('hex');
 
 test('Help › Calculation methods shows the register by category, each method with its sources and reference cases', async ({
@@ -17,7 +17,7 @@ test('Help › Calculation methods shows the register by category, each method w
   await app.open();
   await app.menu('Help', 'Calculation methods…');
   const dialog = page.getByRole('dialog', { name: 'Calculation methods' });
-  await expect(dialog.getByTestId('tw-methods-version')).toHaveText(`Register 2026.7, SHA-256 ${SHA256}`);
+  await expect(dialog.getByTestId('tw-methods-version')).toHaveText(`Register 2026.8, SHA-256 ${SHA256}`);
   await expect(dialog.getByRole('heading', { level: 3 })).toHaveText([
     'Units',
     'Coordinates',
@@ -26,9 +26,10 @@ test('Help › Calculation methods shows the register by category, each method w
     'Resampling',
     'Checks',
     'Data quality',
+    'Comparison',
     'Methane',
   ]);
-  await expect(dialog.locator('details.tw-calc-method')).toHaveCount(25);
+  await expect(dialog.locator('details.tw-calc-method')).toHaveCount(26);
 
   // Closed until asked for; opened, the method states its formula, range, sources and uses.
   const method = dialog.getByTestId('tw-method-unit-conversion');

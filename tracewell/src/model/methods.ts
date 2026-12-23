@@ -21,6 +21,7 @@ export const METHOD_CATEGORIES = [
   'resampling',
   'checks',
   'quality',
+  'comparison',
   'methane',
 ] as const;
 export type MethodCategory = (typeof METHOD_CATEGORIES)[number];
@@ -44,6 +45,7 @@ export const METHOD_FUNCTIONS = [
   'reconcile_site',
   'tangent_plane',
   'health_score',
+  'compare_values',
 ] as const;
 export type MethodFunction = (typeof METHOD_FUNCTIONS)[number];
 

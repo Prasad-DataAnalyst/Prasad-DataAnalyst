@@ -319,6 +319,16 @@ decision D-19): rows match by key columns, as the same rows or by position, or a
 and each difference says why where the project knows (an edit and its reason, the output's filters,
 a period). Comparing records nothing, so every profile may.
 
+It also compares chosen values within a tolerance, such as the volumes a historian's readings make
+per gas day with the volumes accounting reported (SAD decision D-51). Resample the flow with its
+total over time first, so that volumes stand against volumes, and add the hours with a value. The
+two sides may name their columns differently: pair the meters, the days and the values, and give
+what is allowed as a percentage of the right's value, an amount or both. The left is converted to
+the right's unit. The answer says how many values agree, and gives the totals of both sides, their
+difference and its percentage, for all rows, by meter and by day. A difference says when the
+historian has a value for only part of the day. When the two sides agree clearly better with the
+days moved by one, the summary says so: one of them may name each day by the date it ends on.
+
 Data › Local time… reads a column of times kept as the plant's clocks showed them, with no offset
 from UTC, as historians and daily reports often keep them (SAD decision D-43). It replaces them with
 the instants they were. Choose the time zone by country from the IANA Time Zone Database (release

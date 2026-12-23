@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use std::sync::OnceLock;
 
 /// The register, byte for byte; never edited once released (a change is a new version).
-pub const REGISTER_JSON: &str = include_str!("../../../src/engine/methods-2026.7.json");
+pub const REGISTER_JSON: &str = include_str!("../../../src/engine/methods-2026.8.json");
 
 /// The register as listMethods gives it: its file's version and SHA-256, and its methods in order.
 pub fn register() -> &'static Value {
@@ -32,6 +32,7 @@ pub fn register() -> &'static Value {
 mod tests {
     use super::*;
     use crate::attribution::{Part, bearing_of, nearest_of, plane_at};
+    use crate::compared_values::{Limits, Tally, agrees, percent_of};
     use crate::engine::health_score;
     use crate::geodesy::{
         Ellipsoid, Helmert, LambertConic, TransverseMercator, ellipsoid, from_geocentric, helmert,
@@ -223,6 +224,54 @@ mod tests {
         })
     }
 
+    /// Values compared as the comparison compares them: each row with both, and all of them
+    /// together.
+    fn compare_values(input: &Value) -> Value {
+        type Row = (Option<f64>, Option<f64>);
+        let limits = Limits {
+            amount: input["amount"].as_f64(),
+            percent: input["percent"].as_f64(),
+        };
+        let rows_of = |key: &str| -> Vec<Row> {
+            list(&input[key], key)
+                .iter()
+                .map(|r| (r[0].as_f64(), r[1].as_f64()))
+                .collect()
+        };
+        let tally_of = |rows: &[Row]| {
+            let mut tally = Tally::default();
+            for &(l, r) in rows {
+                let agree = l.zip(r).is_some_and(|(l, r)| agrees(l, r, limits));
+                tally.add(l, r, agree, false);
+            }
+            tally
+        };
+        let rows = rows_of("values");
+        let both: Vec<(f64, f64)> = rows.iter().filter_map(|&(l, r)| l.zip(r)).collect();
+        let percentages: Option<Vec<f64>> =
+            both.iter().map(|&(l, r)| percent_of(l - r, r)).collect();
+        let agree: Vec<u8> = both
+            .iter()
+            .map(|&(l, r)| u8::from(agrees(l, r, limits)))
+            .collect();
+        let all = tally_of(&rows);
+        let t = all.result(input["basis"].as_str().expect("a basis is total or mean"));
+        let moved = (!input["moved"].is_null())
+            .then(|| u8::from(tally_of(&rows_of("moved")).clearly_better_than(&all)));
+        json!({
+            "percentages": percentages,
+            "agree": agree,
+            "compared": t["compared"],
+            "left": t["left"],
+            "right": t["right"],
+            "difference": t["difference"],
+            "percent": t["percent"],
+            "onlyLeft": t["onlyLeft"]["rows"],
+            "onlyRight": t["onlyRight"]["rows"],
+            "moved": moved,
+        })
+    }
+
     /// Runs a case's function on its input, giving every output the function has.
     fn run(function: &str, input: &Value) -> Value {
         match function {
@@ -338,6 +387,7 @@ mod tests {
             "health_score" => json!({
                 "score": health_score(num(input, "rows") as u64, num(input, "affected") as u64)
             }),
+            "compare_values" => compare_values(input),
             other => panic!("the register names a function this engine does not run: {other}"),
         }
     }
@@ -387,7 +437,7 @@ mod tests {
     fn the_register_is_read_from_its_file_with_the_sha256_of_the_file() {
         let r = register();
         let file: Value = serde_json::from_str(REGISTER_JSON).unwrap();
-        assert_eq!(r["version"], "2026.7");
+        assert_eq!(r["version"], "2026.8");
         assert_eq!(r["sha256"], sha256_hex(REGISTER_JSON.as_bytes()));
         assert_eq!(r["basis"], file["basis"]);
         assert_eq!(r["methods"], file["methods"]);
@@ -410,8 +460,8 @@ mod tests {
                 cases += 1;
             }
         }
-        assert_eq!(cases, 36);
-        assert_eq!(functions.len(), 17, "{functions:?}");
+        assert_eq!(cases, 43);
+        assert_eq!(functions.len(), 18, "{functions:?}");
     }
 
     #[test]

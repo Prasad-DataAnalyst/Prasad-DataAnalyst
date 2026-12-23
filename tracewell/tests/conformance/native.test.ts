@@ -320,10 +320,10 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
     reference.close();
   });
 
-  it('speaks the same protocol major version and spills to disk', async () => {
+  it('speaks the same protocol version and spills to disk', async () => {
     const info = await native.client.hello();
     expect(info.name).toBe('tracewell-native');
-    expect(info.protocol.split('.')[0]).toBe(PROTOCOL_VERSION.split('.')[0]);
+    expect(info.protocol).toBe(PROTOCOL_VERSION);
     expect(info.capabilities.spillToDisk).toBe(true);
   });
 
@@ -6800,6 +6800,319 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
         ['no request', null],
       ] as const) {
         await both(`refuses ${what}`, compare(req));
+      }
+    } finally {
+      stopNative(nat);
+      lite.close();
+    }
+  }, 120_000);
+
+  it('compares values within a tolerance as the TypeScript engine does', async () => {
+    const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
+    const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+    const both = async <T>(what: string, run: (e: EngineClient) => Promise<T>): Promise<T> => {
+      const [x, y] = [await settled(() => run(nat.client)), await settled(() => run(lite))];
+      expect(x, what).toEqual(y);
+      return y as T;
+    };
+    const compare = (req: unknown) => async (e: EngineClient) =>
+      e.awaitJob<Comparison>(await e.compareDatasets(req as CompareRequest));
+    const text = (name: string, lines: string[]) => async (e: EngineClient) =>
+      e.awaitJob<DatasetSummary>(
+        await e.importFile({ kind: 'bytes', bytes: new TextEncoder().encode(`${lines.join('\n')}\n`), name }),
+      );
+    const fixture = (name: FixtureName) => async (e: EngineClient) =>
+      e.awaitJob<DatasetSummary>(await e.importFile({ kind: 'path', path: fixturePath(name) }));
+    const columnOf = async (ds: DatasetSummary, name: string) =>
+      (await lite.getSchema(ds.id)).columns.find((c) => c.name === name)?.id ?? '';
+    try {
+      for (const e of [nat.client, lite]) await e.newProject({ name: 'Tolerance', profile: { ...PROFILE } });
+
+      // A historian's flow as volumes per gas day against the volumes accounting reported.
+      const historian = await both('historian', fixture('csv_historian_gas_meters.csv'));
+      const accounting = await both('accounting', fixture('csv_accounting_gas_days.csv'));
+      const flow = await columnOf(historian, 'Flow');
+      await both('gas days', async (e) => {
+        const r = await e.awaitJob<StepResult>(
+          await e.applyStep(
+            historian.id,
+            {
+              kind: 'resample',
+              time: await columnOf(historian, 'Timestamp'),
+              interval: 'day',
+              zone: 'Europe/London',
+              dayStart: 5,
+              by: [await columnOf(historian, 'Meter')],
+              aggregations: [
+                { column: flow, method: 'time_total' },
+                { column: flow, method: 'time_covered' },
+                { column: flow, method: 'time_mean' },
+              ],
+              interpolation: 'step',
+              gaps: 'mark',
+            },
+            'Volumes per gas day',
+          ),
+        );
+        return [r.description, r.outputRows];
+      });
+      const [made, reported] = [
+        { datasetId: historian.id, stage: 'output' },
+        { datasetId: accounting.id, stage: 'working' },
+      ];
+      const day = { left: 'Period', right: 'Gas day' };
+      const volume = { left: 'Flow (total over time)', right: 'Volume', tolerance: { percent: 1 } };
+      const days = await both(
+        'volumes per gas day',
+        compare({ left: made, right: reported, key: ['Meter', day], values: [volume] }),
+      );
+      expect(days.values[0]?.all).toMatchObject({ compared: 15, agree: 11, partial: 3 });
+      expect(days.differences.some((d) => d.why.length > 0)).toBe(true);
+      await both(
+        'the other way round',
+        compare({
+          left: reported,
+          right: made,
+          key: [{ left: 'Gas day', right: 'Period' }, 'Meter'],
+          values: [{ left: 'Volume', right: 'Flow (total over time)', tolerance: { percent: 1, amount: 0.02 } }],
+        }),
+      );
+      const period = { from: '2026-03-26T00:00:00.000Z', to: '2026-04-02T00:00:00.000Z' };
+      for (const key of [['Meter'], [day], [], ['Meter', day]]) {
+        await both(
+          `totals per ${JSON.stringify(key)}`,
+          compare({
+            left: { ...made, period },
+            right: { ...reported, period },
+            key,
+            totals: true,
+            values: [{ ...volume, tolerance: { amount: 20, percent: 2 } }],
+          }),
+        );
+      }
+      await both('by position', compare({ left: made, right: reported, key: [], values: [volume] }));
+      await both('output against itself, every column', compare({ left: made, right: made, key: ['Meter', 'Period'] }));
+      await both('every column, by names of their own', compare({ left: made, right: reported, key: ['Meter', day] }));
+      await both(
+        'totals of every column, by names of their own',
+        compare({ left: made, right: reported, key: [day], totals: true }),
+      );
+      // The days covered in part are counted, also when both sides are the same output and agree.
+      await both('hours with a value against a day of them', (e) =>
+        compare({
+          left: made,
+          right: made,
+          key: ['Meter', 'Period'],
+          values: [
+            { left: 'Flow (hours with a value)', right: 'Flow (hours with a value)', tolerance: { amount: 0 } },
+            { left: 'Flow (time-weighted mean)', right: 'Flow (time-weighted mean)', tolerance: { percent: 0 } },
+          ],
+        })(e),
+      );
+
+      // Days named by their end, dates against times, numbers as a key, means, and values left empty.
+      const dated = (n: number) => `2026-05-${String(n).padStart(2, '0')}`;
+      const volumes = [10, 12, 9, 14, 11, 13];
+      const starts = await both(
+        'days by their start',
+        text('starts.csv', [
+          'Day,Run,Volume (Mscf),Pressure (barg),Depth (m),Tag',
+          ...volumes.map((v, i) => `${dated(i + 1)},${10 - i},${v},${50 + i},${1000 + i},${i % 2 === 0 ? '' : 'x'}`),
+        ]),
+      );
+      const ends = await both(
+        'days by their end',
+        text('ends.csv', [
+          'Gas day,Run,Reported (Mscf),Pressure (barg),Depth (ft),Tag',
+          ...volumes.map((v, i) => `${dated(i + 2)},${10 - i},${v},${50 + i},${3280 + 3 * i},${i === 3 ? '' : 'x'}`),
+        ]),
+      );
+      const stamped = await both(
+        'times',
+        text('stamped.csv', [
+          'Stamp,Volume (Mscf),Flow (Mscf/d),Note',
+          ...volumes.map((v, i) => `${dated(i + 1)}T00:00:00Z,${i === 2 ? '' : v + 1},${v},n${i}`),
+        ]),
+      );
+      const [left, right] = [
+        { datasetId: starts.id, stage: 'working' },
+        { datasetId: ends.id, stage: 'working' },
+      ];
+      const byDay = { left, right, key: [{ left: 'Day', right: 'Gas day' }] };
+      const exact = { left: 'Volume', right: 'Reported', tolerance: { amount: 0 } };
+      const later = await both('days later', compare({ ...byDay, values: [exact] }));
+      expect(later.values[0]?.dayShift).toEqual({ days: 1, compared: 6, agree: 6 });
+      const earlier = await both(
+        'days earlier',
+        compare({
+          left: right,
+          right: left,
+          key: [{ left: 'Gas day', right: 'Day' }],
+          values: [{ left: 'Reported', right: 'Volume', tolerance: { amount: 0 } }],
+        }),
+      );
+      expect(earlier.values[0]?.dayShift).toEqual({ days: -1, compared: 6, agree: 6 });
+      await both(
+        'three pairs, one converted, by a number, a day and an empty text',
+        compare({
+          left,
+          right,
+          key: ['Run', 'Tag'],
+          values: [
+            exact,
+            { left: 'Pressure', right: 'Pressure', tolerance: { amount: 1, percent: 0.25 } },
+            { left: 'Depth', right: 'Depth', tolerance: { percent: 0.05 } },
+          ],
+        }),
+      );
+      const times = { datasetId: stamped.id, stage: 'working' };
+      const instants = await both(
+        'dates against times',
+        compare({
+          left,
+          right: times,
+          key: [{ left: 'Day', right: 'Stamp' }],
+          values: [{ left: 'Volume', right: 'Volume', tolerance: { amount: 0, percent: 8 } }],
+        }),
+      );
+      expect(instants.matched).toBe(6);
+      await both('times against dates', compare({ left: times, right: left, key: [{ left: 'Stamp', right: 'Day' }] }));
+
+      // Two columns of one dataset as the same rows, one edited; and its output, which a filter shortens.
+      const meters = await both(
+        'meters',
+        text('meters.csv', [
+          'Batch,Metered (m3),Allocated (bbl),Zero (bbl),Plain',
+          'A,100,629,0,1',
+          'B,200,1258.5,0,2',
+          'C,,630,0,3',
+          'D,,,0,',
+          'E,300,,0,5',
+        ]),
+      );
+      const allocated = await columnOf(meters, 'Allocated');
+      await both('an edit', async (e) =>
+        (
+          await e.decide({
+            kind: 'edit_cell',
+            datasetId: meters.id,
+            rowId: 1,
+            columnId: allocated,
+            value: { text: '1200' },
+            reason: 'Ticket "7731"',
+          })
+        ).map(content),
+      );
+      const own = { datasetId: meters.id, stage: 'working' };
+      const halves = [
+        { left: 'Metered', right: 'Allocated', tolerance: { percent: 0.5 } },
+        { left: 'Metered', right: 'Zero', tolerance: { percent: 0.5, amount: 0 } },
+        { left: 'Plain', right: 'Plain', tolerance: { amount: 0.1 } },
+      ];
+      const pairs = await both(
+        'two columns of one dataset',
+        compare({ left: own, right: own, key: [], values: halves }),
+      );
+      expect(pairs).toMatchObject({ matchedBy: 'row', groups: [] });
+      expect(pairs.differences.flatMap((d) => d.why)).toEqual([
+        expect.stringMatching(/^Edited on the right in entry \d+ by Prasad: "Ticket \\"7731\\""\.$/),
+      ]);
+      await both('a filter', async (e) => {
+        const predicate = { column: allocated, op: 'gt' as const, value: 629.5 };
+        const r = await e.awaitJob<StepResult>(await e.applyStep(meters.id, { kind: 'filter', predicate }, 'Large'));
+        return r.description;
+      });
+      const output = { ...own, stage: 'output' };
+      await both('rows a filter left out', compare({ left: own, right: output, key: [], values: halves }));
+      await both('and the other way round', compare({ left: output, right: own, key: [], values: halves }));
+
+      // More differences than are listed, and more groups; the figures are of all of them.
+      const many = await both(
+        'many rows',
+        text('many.csv', [
+          'Sample,Name,Value (m3),Other (m3)',
+          ...Array.from({ length: 1_300 }, (_, i) => `${(i * 7) % 1_300},s${i},${i / 7},${i / 7 + (i % 3) / 10}`),
+        ]),
+      );
+      const long = { datasetId: many.id, stage: 'working' };
+      for (const key of [['Sample', 'Name'], ['Name'], ['Sample']]) {
+        const r = await both(
+          `many rows by ${key.join(' and ')}`,
+          compare({
+            left: long,
+            right: long,
+            key,
+            values: [
+              { left: 'Value', right: 'Other', tolerance: { amount: 0.1 } },
+              { left: 'Other', right: 'Value', tolerance: { amount: 0.01, percent: 0.01 } },
+            ],
+          }),
+        );
+        expect(r.truncated).toBe(true);
+        expect(r.groups[0]).toMatchObject({ count: 1_300 });
+        expect(r.groups[0]?.groups).toHaveLength(1_000);
+      }
+
+      const good = { ...byDay, values: [exact] };
+      const pair = (o: object) => ({ ...good, values: [{ ...exact, ...o }] });
+      for (const [what, req] of [
+        ['values that are no list', { ...good, values: 'Volume' }],
+        ['values that are null', { ...good, values: null }],
+        ['no values', { ...good, values: [] }],
+        ['a value that is null', { ...good, values: [null] }],
+        ['a value that is a name', { ...good, values: ['Volume'] }],
+        ['a value without a right column', { ...good, values: [{ left: 'Volume', tolerance: { amount: 1 } }] }],
+        ['a value whose name is a number', pair({ left: 5 })],
+        ['a value compared twice', { ...good, values: [exact, { ...exact, tolerance: { percent: 5 } }] }],
+        ['one column twice under one name', { ...good, values: [exact, exact] }],
+        ['no tolerance', pair({ tolerance: undefined })],
+        ['a tolerance that is null', pair({ tolerance: null })],
+        ['a tolerance that is a number', pair({ tolerance: 5 })],
+        ['an empty tolerance', pair({ tolerance: {} })],
+        ['an amount below zero', pair({ tolerance: { amount: -1 } })],
+        ['an amount that is text', pair({ tolerance: { amount: '1' } })],
+        ['an amount that is null', pair({ tolerance: { amount: null, percent: 1 } })],
+        ['a percentage that is true', pair({ tolerance: { percent: true } })],
+        ['a column that is not on the left', pair({ left: 'Reported' })],
+        ['a column that is not on the right', pair({ right: 'Volume' })],
+        ['a date on the left', pair({ left: 'Day' })],
+        ['a text on the right', pair({ right: 'Tag' })],
+        ['other units', pair({ right: 'Pressure' })],
+        ['a unit on the left only', pair({ right: 'Run' })],
+        ['a unit on the right only', pair({ left: 'Run' })],
+        [
+          'pressures as totals',
+          { ...good, totals: true, values: [{ left: 'Pressure', right: 'Pressure', tolerance: { amount: 1 } }] },
+        ],
+        [
+          'a rate against an amount',
+          { left: times, right: left, key: [], values: [{ left: 'Flow', right: 'Volume', tolerance: { amount: 1 } }] },
+        ],
+        [
+          'an amount against a rate',
+          { left, right: times, key: [], values: [{ left: 'Volume', right: 'Flow', tolerance: { amount: 1 } }] },
+        ],
+        [
+          'rates as totals',
+          {
+            left: times,
+            right: times,
+            key: [],
+            totals: true,
+            values: [{ left: 'Flow', right: 'Flow', tolerance: { amount: 1 } }],
+          },
+        ],
+        ['a key that repeats', { ...good, key: ['Tag'] }],
+        ['a key pair without a right name', { ...good, key: [{ left: 'Day' }] }],
+        ['a key pair that is null', { ...good, key: [null] }],
+        ['a left key column twice', { ...good, key: ['Run', { left: 'Run', right: 'Tag' }] }],
+        ['a right key column twice', { ...good, key: ['Run', { left: 'Tag', right: 'Run' }] }],
+        ['a key column of another kind', { ...good, key: [{ left: 'Day', right: 'Run' }] }],
+        ['a key column that is not on the right', { ...good, key: ['Day'] }],
+        ['a key column that is not on the left', { ...good, key: [{ left: 'Gas day', right: 'Gas day' }] }],
+      ] as const) {
+        const r = await both(`refuses ${what}`, compare(req));
+        expect(r, what).toMatchObject({ code: expect.any(String), fix: expect.any(String) });
       }
     } finally {
       stopNative(nat);

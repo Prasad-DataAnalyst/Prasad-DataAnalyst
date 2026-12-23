@@ -1,0 +1,14 @@
+{
+  "file": "csv_historian_gas_meters.csv",
+  "format": "csv",
+  "detections": {"encoding": "utf-8", "delimiter": ",", "decimalSeparator": ".", "skipLines": 0, "headerRows": 1},
+  "confidence": {"encoding": "high", "delimiter": "high", "decimalSeparator": "high", "skipLines": "high", "headerRows": "high"},
+  "rowCount": 114,
+  "columns": [
+    {"name": "Meter", "type": "string", "unit": null, "role": "id", "assumed": ["role"]},
+    {"name": "Timestamp", "type": "datetime", "unit": null, "role": "time"},
+    {"name": "Flow", "type": "number", "unit": "MMscf/d", "role": "measure"}
+  ],
+  "issues": {"TW-DQ-001": 1, "TW-DQ-006": 1, "TW-IMP-005": 1},
+  "notes": []
+}

@@ -795,6 +795,54 @@ fn period_start(interval: &str, p: i64) -> Value {
     }
 }
 
+/// The length in milliseconds of each period a resample makes, by the cell its Period column holds
+/// (periodLengths): a day of a zone is 23 or 25 hours long when its clocks change (SAD decision
+/// D-51).
+pub struct PeriodLengths {
+    interval: String,
+    days: Days,
+}
+
+impl PeriodLengths {
+    pub fn of_step(s: &Value) -> Result<PeriodLengths> {
+        let zone = match s.get("zone") {
+            Some(given) => Some(zone_of(Some(given))?.2),
+            None => None,
+        };
+        Ok(PeriodLengths {
+            interval: s["interval"].as_str().unwrap_or_default().to_string(),
+            days: Days {
+                zone,
+                start: s.get("dayStart").and_then(day_start).unwrap_or(0) * MS_PER_HOUR,
+            },
+        })
+    }
+
+    /// None for a cell that is no date or date-time, and past the last year the zone's registry
+    /// holds.
+    pub fn of(&self, period: &Value) -> Option<i64> {
+        // The Period column names a period by its first day, counted here from midnight UTC.
+        let utc = Days {
+            zone: None,
+            start: 0,
+        };
+        let p = period_of(&self.interval, crate::reconcile::time_ms(period)?, utc)?;
+        let from = period_begin(&self.interval, p, self.days);
+        let to = period_begin(&self.interval, p + 1, self.days);
+        (from != i64::MAX && to != i64::MAX).then(|| to - from)
+    }
+}
+
+/// The date `days` days after a date written YYYY-MM-DD, or before it for a negative number
+/// (addDays); None outside the years 0000 to 9999, which a date can name.
+pub fn add_days(date: &str, days: i64) -> Option<String> {
+    let part = |r: std::ops::Range<usize>| date.get(r)?.parse::<i64>().ok();
+    let day = days_from_civil(part(0..4)?, part(5..7)?, part(8..10)?) + days;
+    (0..=9999)
+        .contains(&civil_from_days(day).0)
+        .then(|| date_text(day))
+}
+
 /// What a period has seen of one aggregation.
 #[derive(Clone)]
 struct Tally {
@@ -1256,6 +1304,49 @@ mod tests {
     /// The period of an instant, which is always known in UTC.
     fn utc_period(interval: &str, ms: i64) -> i64 {
         period_of(interval, ms, UTC).expect("a period in UTC")
+    }
+
+    #[test]
+    fn periods_have_their_own_length_also_when_the_clocks_change() {
+        let hours = |step: Value, period: Value| {
+            let lengths = PeriodLengths::of_step(&step).expect("the periods of a step");
+            lengths.of(&period).map(|ms| ms / MS_PER_HOUR)
+        };
+        let day = |date: &str| json!({ "date": date });
+        // The clocks of Great Britain went forward at 01:00 UTC on 29 March 2026 and back on 25 October.
+        for (date, expected) in [
+            ("2026-03-27", 24),
+            ("2026-03-28", 23),
+            ("2026-03-29", 24),
+            ("2026-10-24", 25),
+        ] {
+            let gas_day = json!({ "interval": "day", "zone": "Europe/London", "dayStart": 6 });
+            assert_eq!(hours(gas_day, day(date)), Some(expected), "{date}");
+        }
+        let plain = |interval: &str| json!({ "interval": interval });
+        assert_eq!(hours(plain("day"), day("2026-03-28")), Some(24));
+        assert_eq!(
+            hours(
+                plain("hour"),
+                json!({ "datetime": "2026-03-28T05:00:00.000Z" })
+            ),
+            Some(1)
+        );
+        let week = json!({ "interval": "week", "zone": "Europe/London" });
+        assert_eq!(hours(week, day("2026-03-23")), Some(167));
+        assert_eq!(hours(plain("month"), day("2026-02-01")), Some(28 * 24));
+        assert_eq!(hours(plain("quarter"), day("2026-01-01")), Some(90 * 24));
+        assert_eq!(hours(plain("year"), day("2024-01-01")), Some(366 * 24));
+        assert_eq!(hours(plain("day"), Value::Null), None);
+    }
+
+    #[test]
+    fn a_date_moves_by_a_day_within_the_years_a_date_can_name() {
+        assert_eq!(add_days("2026-02-28", 1).as_deref(), Some("2026-03-01"));
+        assert_eq!(add_days("2026-01-01", -1).as_deref(), Some("2025-12-31"));
+        assert_eq!(add_days("2024-02-28", 1).as_deref(), Some("2024-02-29"));
+        assert_eq!(add_days("9999-12-31", 1), None);
+        assert_eq!(add_days("0000-01-01", -1), None);
     }
 
     #[test]

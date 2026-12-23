@@ -26,6 +26,7 @@ mod calculate;
 mod canonical;
 mod checks;
 mod compare;
+mod compared_values;
 mod conventions;
 mod coverage;
 mod csv;
