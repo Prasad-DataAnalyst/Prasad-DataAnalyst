@@ -32,6 +32,23 @@ export function canonicalNumber(n: number): string {
 }
 
 /**
+ * A number as native builds before protocol 0.50 wrote it: where it is as near to two shortest
+ * numbers, the greater, and otherwise as canonicalNumber does. ECMAScript rounds so too when it is
+ * given the number of digits.
+ */
+function earlierNumber(n: number): string {
+  const text = canonicalNumber(n);
+  const [digits = '', exponent] = text.split('e');
+  const decimals = digits.split('.')[1]?.length;
+  if (decimals === undefined) return text;
+  const greater = exponent === undefined ? n.toFixed(decimals) : n.toExponential(decimals);
+  // Beside a power of two the nearest number may read back as another double.
+  return Number(greater) === n ? greater : text;
+}
+
+type NumberText = typeof canonicalNumber;
+
+/**
  * JSON with object keys sorted by UTF-16 code unit, no whitespace and canonical numbers; strings
  * are escaped exactly as JSON.stringify escapes them. Object members whose value is undefined are
  * left out, as JSON.stringify does, so an entry hashes the same before and after a JSON round trip.
@@ -39,26 +56,34 @@ export function canonicalNumber(n: number): string {
  * limit the schemas apply, so every document they accept can be hashed.
  */
 export function canonicalJson(v: JsonValue): string {
-  return encodeJson(v, new Set<object>());
+  return encodeJson(v, canonicalNumber, new Set<object>());
 }
 
-function encodeJson(v: unknown, ancestors: Set<object>): string {
+/**
+ * canonicalJson as native builds before protocol 0.50 wrote it. Nothing is written so any more; the
+ * hashes that those builds saved are still recognised by it (SAD section 9.4).
+ */
+export function earlierJson(v: JsonValue): string {
+  return encodeJson(v, earlierNumber, new Set<object>());
+}
+
+function encodeJson(v: unknown, number: NumberText, ancestors: Set<object>): string {
   switch (typeof v) {
     case 'string':
       return JSON.stringify(v);
     case 'number':
-      return canonicalNumber(v);
+      return number(v);
     case 'boolean':
       return v ? 'true' : 'false';
     case 'object':
       if (v === null) return 'null';
-      return encodeContainer(v, ancestors);
+      return encodeContainer(v, number, ancestors);
     default:
       throw invalid(tx`A value of type ${typeof v} cannot be encoded as JSON.`);
   }
 }
 
-function encodeContainer(v: object, ancestors: Set<object>): string {
+function encodeContainer(v: object, number: NumberText, ancestors: Set<object>): string {
   if (ancestors.has(v)) throw invalid(tx`The value contains a reference cycle and cannot be encoded as JSON.`);
   // The open containers are exactly the ancestors, so their count is the nesting depth.
   if (ancestors.size >= MAX_JSON_DEPTH) {
@@ -67,32 +92,32 @@ function encodeContainer(v: object, ancestors: Set<object>): string {
   }
   ancestors.add(v);
   try {
-    if (Array.isArray(v)) return encodeArray(v, ancestors);
-    if (isPlainObject(v)) return encodeObject(v, ancestors);
+    if (Array.isArray(v)) return encodeArray(v, number, ancestors);
+    if (isPlainObject(v)) return encodeObject(v, number, ancestors);
     throw invalid(tx`A ${v.constructor?.name ?? 'non-plain'} object cannot be encoded as JSON.`);
   } finally {
     ancestors.delete(v);
   }
 }
 
-function encodeArray(items: readonly unknown[], ancestors: Set<object>): string {
+function encodeArray(items: readonly unknown[], number: NumberText, ancestors: Set<object>): string {
   const parts: string[] = [];
   for (let i = 0; i < items.length; i++) {
     const item: unknown = items[i];
     if (item === undefined) throw invalid(tx`Array element ${i} is undefined, which JSON cannot represent.`);
-    parts.push(encodeJson(item, ancestors));
+    parts.push(encodeJson(item, number, ancestors));
   }
   return `[${parts.join(',')}]`;
 }
 
-function encodeObject(obj: Record<string, unknown>, ancestors: Set<object>): string {
+function encodeObject(obj: Record<string, unknown>, number: NumberText, ancestors: Set<object>): string {
   // The default sort compares UTF-16 code units, which is the normative key order.
   const keys = Object.keys(obj).sort();
   const parts: string[] = [];
   for (const key of keys) {
     const value = obj[key];
     if (value === undefined) continue;
-    parts.push(`${JSON.stringify(key)}:${encodeJson(value, ancestors)}`);
+    parts.push(`${JSON.stringify(key)}:${encodeJson(value, number, ancestors)}`);
   }
   return `{${parts.join(',')}}`;
 }
@@ -107,18 +132,27 @@ function encodeObject(obj: Record<string, unknown>, ancestors: Set<object>): str
  * that no other engine reproduces, so it is refused instead.
  */
 export function canonicalCell(v: CellValue): string {
+  return encodeCell(v, canonicalNumber);
+}
+
+/** canonicalCell as native builds before protocol 0.50 wrote it, by which their digests are recognised. */
+export function earlierCell(v: CellValue): string {
+  return encodeCell(v, earlierNumber);
+}
+
+function encodeCell(v: CellValue, number: NumberText): string {
   if (v === null) return NULL_CELL;
   switch (typeof v) {
     case 'string':
       return `s:${v}`;
     case 'number':
-      return `n:${canonicalNumber(v)}`;
+      return `n:${number(v)}`;
     case 'boolean':
       return v ? 'b:1' : 'b:0';
   }
   if (isDateCell(v)) return `d:${inForm(v.date, isDateText, 'YYYY-MM-DD')}`;
   if (isDateTimeCell(v)) return `t:${inForm(v.datetime, isDateTimeText, 'YYYY-MM-DDTHH:mm:ss.sssZ')}`;
-  if (isGeometryCell(v)) return `g:${canonicalJson(v.geometry as unknown as JsonValue)}`;
+  if (isGeometryCell(v)) return `g:${encodeJson(v.geometry, number, new Set<object>())}`;
   throw invalid(tx`The value is not a cell value (null, string, number, boolean, date, datetime or geometry).`);
 }
 

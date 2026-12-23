@@ -62,6 +62,7 @@ import type { CheckSpec, RuleCategory, RulePack, Severity } from './rules';
 import type { ColumnRole, DateFormat, QuantityKind, SourceFormat, TimezoneMode } from './schema';
 import type { AggregationMethod, Calculation, CalculationOp, Predicate, ResampleInterval, StepInput } from './steps';
 import type { Recipe } from './recipes';
+import type { ReportBasis } from './report';
 import { ROLES, SIGN_OFF_STATUSES } from './review';
 import type { MappingTemplate } from './templates';
 import type { UnitConvention, UnitDef } from './units';
@@ -259,6 +260,7 @@ const OVERRIDABLE_PROPERTIES = members<OverridableProperty>()([
 ]);
 const EXPORT_PROFILE_IDS = members<ExportProfileId>()([
   'excel',
+  'production-report',
   'csv',
   'bi',
   'parquet',
@@ -269,6 +271,7 @@ const EXPORT_PROFILE_IDS = members<ExportProfileId>()([
   'geopackage',
   'pdf',
 ]);
+const REPORT_BASES = members<ReportBasis>()(['total', 'mean', 'last']);
 const VALIDATION_CHECK_IDS = members<ValidationCheck['id']>()([
   'RB-OPEN',
   'RB-ROWS',
@@ -278,6 +281,7 @@ const VALIDATION_CHECK_IDS = members<ValidationCheck['id']>()([
   'RB-XLSX-TYPES',
   'RB-XLSX-STRUCTURE',
   'RB-XLSX-VALUES',
+  'RB-REPORT-TOTALS',
   'RB-GEOJSON-STRUCTURE',
   'RB-SHP-STRUCTURE',
   'RB-SHP-GEOMETRY',
@@ -944,6 +948,28 @@ const exportColumn = z.strictObject({
   sha256,
 });
 
+/** What a daily or monthly report covers, as its export's manifest records it (SAD decision D-52). */
+const exportedReport = z.strictObject({
+  settings: z
+    .strictObject({
+      period: z.enum(['day', 'month']),
+      of: z.string(),
+      date: columnId,
+      series: z.array(columnId),
+      values: z.array(z.strictObject({ column: columnId, as: z.enum(REPORT_BASES) })).min(1),
+    })
+    .refine((x) => isDateText(x.period === 'day' ? x.of : `${x.of}-01`), {
+      message: 'Expected the day as YYYY-MM-DD, or the month as YYYY-MM.',
+      path: ['of'],
+    }),
+  from: calendarDate,
+  to: calendarDate,
+  series: count,
+  rows: count,
+  undated: count,
+  notes: count,
+});
+
 const exportManifest = z
   .strictObject({
     format: z.literal('tracewell-export'),
@@ -971,6 +997,7 @@ const exportManifest = z
     assumptions: z.array(assumption),
     substitutions: z.array(substitution),
     options: z.strictObject({ neutralizeFormulas: z.boolean() }).exactOptional(),
+    report: exportedReport.exactOptional(),
     conventions: conventions.exactOptional(),
     signOff: signOff.exactOptional(),
     files: z.array(z.strictObject({ path: packagePath, size: count, sha256, role: z.enum(EXPORT_FILE_ROLES) })),
@@ -1137,9 +1164,42 @@ const functionCase = z.strictObject({
   tolerance: methodTolerance,
 });
 
+/** A figure of a report that a case checks: null where the report has none, left out where it is not checked. */
+const checkedFigure = z.number().nullable().exactOptional();
+
 const datasetExpectation = z.union([
   z.strictObject({ column: methodText, unit: nonEmpty.nullable().exactOptional(), values: z.array(cellValue) }),
   z.strictObject({ rule: nonEmpty, column: methodText.exactOptional(), rows: z.array(z.int().min(1)) }),
+  z.strictObject({
+    report: z.strictObject({
+      period: z.enum(['day', 'month']),
+      of: nonEmpty.nullable(),
+      date: methodText,
+      series: z.array(methodText),
+      values: z.array(z.strictObject({ column: methodText, as: z.enum(REPORT_BASES) })).min(1),
+    }),
+    figures: z
+      .array(
+        z.strictObject({
+          value: methodText,
+          series: z.array(cellValue).nullable(),
+          day: checkedFigure,
+          before: checkedFigure,
+          change: checkedFigure,
+          amount: z
+            .strictObject({
+              day: z.number().nullable(),
+              before: z.number().nullable(),
+              change: z.number().nullable(),
+            })
+            .nullable()
+            .exactOptional(),
+          total: checkedFigure,
+          mean: checkedFigure,
+        }),
+      )
+      .min(1),
+  }),
 ]);
 
 const datasetCaseParts = {

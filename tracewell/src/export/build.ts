@@ -50,6 +50,8 @@ import { headerFor } from './profiles';
 import { readBack, type ShapefileParts } from './readback';
 import { issuesCsv, renderReadme } from './readme';
 import { reportChecksums, reportDoc } from './report';
+import type { ReportData } from './report-data';
+import { reportFacts, reportFileName, reportWords, reportWorkbookSheets, writeReportWorkbook } from './report-workbook';
 import { expectedShape, type ExpectedShape } from './shape';
 import { analyseFgb, expectedFgbGeometries, fgbColumns, fgbCrs, fgbFeatures } from './flatgeobuf';
 import {
@@ -110,6 +112,8 @@ export interface ExportInput {
   conventions?: Conventions;
   /** The dataset's latest sign-off (FR-AUD-04); the manifest and README state it. */
   signOff?: SignOff;
+  /** The daily or monthly report, worked out, for that profile (SAD decision D-52). */
+  report?: ReportData;
   /** Format limits; only tests lower them. */
   limits?: ExportLimits;
 }
@@ -147,11 +151,19 @@ function reportRows(input: ExportInput, plan: ExportPlan, shape: ExpectedShape):
   ];
 }
 
+/** The report to export; the engine works it out before it exports one. */
+function reportOf(input: ExportInput): ReportData {
+  if (input.report !== undefined) return input.report;
+  throw new EngineError('INTERNAL', tx`The report to export was not worked out.`, tx`Report this problem.`);
+}
+
 interface WrittenFile {
   path: string;
   kind: DataKind;
   bytes: Uint8Array;
   shape: ExpectedShape;
+  /** A daily or monthly report's sheets as they were written. */
+  report?: ReturnType<typeof reportWorkbookSheets>;
   /** The other files of a data file in several parts: a Shapefile's .shx, .dbf and the rest. */
   companions: { path: string; bytes: Uint8Array }[];
 }
@@ -280,6 +292,14 @@ function writeFiles(input: ExportInput, plan: ExportPlan, writers: ExportWriters
         const source = geometrySource(view) ?? 'latlon';
         return { ...one, bytes: writers.geojson(features(view, source)) };
       }
+      case 'report': {
+        const data = reportOf(input);
+        const facts = [...reportFacts(data), ...reportRows(input, plan, expectedShape(view))];
+        const report = reportWorkbookSheets(data, facts, input.audit);
+        const title = `${view.schema.name}: ${reportWords(data.report.settings)}`;
+        const book = { created: input.at, creator: input.owner, title };
+        return { ...one, report, bytes: writeReportWorkbook(report.sheets, book, writers) };
+      }
       case 'xlsx': {
         const sheets = [
           ...(f.columns.length > 0 ? [dataSheet(view, f.columns)] : []),
@@ -378,6 +398,8 @@ async function validateFile(
       );
     case 'parquet':
       return readBack.parquet(bytes, file.shape, file.path);
+    case 'report':
+      return readBack.workbook(bytes, file.path, file.report?.sheets ?? [], file.report?.additions);
     case 'xlsx':
       return readBack.xlsx(bytes, file.shape, file.path, {
         expectData: file.shape.columns.length > 0,
@@ -403,7 +425,14 @@ export async function buildExport(
   ctx: { signal: AbortSignal; onProgress(p: JobProgress): void; pausePoint?: () => Promise<void> },
   writers: ExportWriters = DEFAULT_WRITERS,
 ): Promise<ExportResult> {
-  const plan = planExport(input.view, input.profile, input.crs, input.limits ?? DEFAULT_LIMITS);
+  const reported = input.profile === 'production-report' ? reportOf(input).report : null;
+  const plan = planExport(
+    input.view,
+    input.profile,
+    input.crs,
+    input.limits ?? DEFAULT_LIMITS,
+    ...(reported === null ? [] : [reportFileName(reported.settings)]),
+  );
   if (!plan.available) {
     throw new EngineError(
       'EXPORT_REFUSED',
@@ -469,6 +498,19 @@ export async function buildExport(
     substitutions: plan.substitutions,
     // The Power BI and Tableau profile never neutralises formulas (decision D-41).
     options: { neutralizeFormulas: input.neutralizeFormulas === true && input.profile !== 'bi' },
+    ...(reported === null
+      ? {}
+      : {
+          report: {
+            settings: structuredClone(reported.settings),
+            from: reported.from,
+            to: reported.to,
+            series: reported.seriesCount,
+            rows: reported.rows,
+            undated: reported.undated,
+            notes: reported.noteCount,
+          },
+        }),
     ...(input.conventions === undefined || conventionsText(input.conventions) === null
       ? {}
       : { conventions: structuredClone(input.conventions) }),
@@ -476,12 +518,13 @@ export async function buildExport(
     validation,
     auditHead: input.auditHead,
   };
-  const draftManifest: ExportManifest = { ...manifestBase, files: [] };
-  const readmeBytes = encoder.encode(renderReadme(draftManifest, input.stepDescriptions));
+  const dataFiles = written.map((f) => entry(f.path, f.bytes, 'data'));
+  // The README lists the data files; the other files are written after it.
+  const readmeBytes = encoder.encode(renderReadme({ ...manifestBase, files: dataFiles }, input.stepDescriptions));
   const manifest: ExportManifest = {
     ...manifestBase,
     files: [
-      ...written.map((f) => entry(f.path, f.bytes, 'data')),
+      ...dataFiles,
       entry(readmeFile, readmeBytes, 'readme'),
       entry('audit.jsonl', auditBytes, 'audit'),
       entry('issues.csv', issuesBytes, 'issues'),

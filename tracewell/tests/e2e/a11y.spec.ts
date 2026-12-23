@@ -181,7 +181,7 @@ test('WCAG 2.2 AA: every view, dialog and menu, in the light theme', async ({ ap
   await page.waitForFunction(() => window.__tracewellReady === true);
   await expectConformant(page, 'empty workbench');
   await expect(page).toHaveTitle('Untitled project – Tracewell');
-  for (const name of ['File', 'Edit', 'View', 'Data', 'Review', 'Methane', 'Help']) {
+  for (const name of ['File', 'Edit', 'View', 'Data', 'Review', 'Methane', 'Reports', 'Help']) {
     await page.getByRole('menubar').getByRole('menuitem', { name, exact: true }).click();
     await expectConformant(page, `menu ${name}`);
     await page.keyboard.press('Escape');
@@ -384,6 +384,53 @@ test('WCAG 2.2 AA: values compared within a tolerance, in both themes and in a n
   await table.focus();
   await page.keyboard.press('ArrowRight');
   expect(await focusProblem(page), 'dark: the table of the differences').toBeNull();
+  await expect.poll(() => table.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+  expect(await view.evaluate((el) => el.scrollWidth - el.clientWidth), 'the view scrolls sideways').toBeLessThanOrEqual(
+    0,
+  );
+});
+
+test('WCAG 2.2 AA: daily and monthly reports, in both themes and in a narrow window', async ({ app, page }) => {
+  test.setTimeout(240_000);
+  await app.open();
+  await app.importText(
+    'wells.csv',
+    [
+      'Well,Day,Gas (MMscf/d),THP (barg)',
+      'W-1,2026-03-01,12.5,45.2',
+      'W-2,2026-03-01,8.25,',
+      'W-1,2026-03-02,12.4,45.1',
+      'W-2,2026-03-02,8.5,39.8',
+    ].join('\n'),
+  );
+  await menu(page, 'Reports', 'Daily or monthly report…');
+  const view = page.getByTestId('tw-report-view');
+  await expect(view.getByTestId('tw-report-notes')).toBeVisible();
+  await expectConformant(page, 'daily report');
+  await view.getByTestId('tw-report-export').click();
+  await expect(view.getByTestId('tw-export-status')).toHaveAttribute('data-state', 'validated', { timeout: 60_000 });
+  await view.locator('summary').click();
+  await expectConformant(page, 'daily report exported, its checks open');
+  await view.locator('summary').click();
+  await view.getByTestId('tw-report-day').fill('2026-03-09');
+  await view.getByTestId('tw-report-run').click();
+  await expect(view.getByRole('alert')).toBeVisible();
+  await expectConformant(page, 'daily report: a day without a row refused, the last report kept');
+  await menu(page, 'View', 'Light/Dark theme');
+  await expect(page.locator('.tw-app')).toHaveAttribute('data-theme', 'dark');
+  await view.getByTestId('tw-report-period-month').check();
+  await view.getByTestId('tw-report-month').fill('');
+  await view.getByTestId('tw-report-run').click();
+  await expect(view.getByRole('heading', { name: 'wells: monthly report, 2026-03' })).toBeVisible();
+  await expectConformant(page, 'dark: monthly report');
+
+  // In a narrow window the tables scroll, which the keyboard does too; the view itself does not.
+  await page.setViewportSize({ width: 900, height: 700 });
+  await expectConformant(page, 'dark, narrow: monthly report');
+  const table = view.getByRole('region', { name: 'Table of the series' });
+  await table.focus();
+  await page.keyboard.press('ArrowRight');
+  expect(await focusProblem(page), 'dark: the table of the series').toBeNull();
   await expect.poll(() => table.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
   expect(await view.evaluate((el) => el.scrollWidth - el.clientWidth), 'the view scrolls sideways').toBeLessThanOrEqual(
     0,

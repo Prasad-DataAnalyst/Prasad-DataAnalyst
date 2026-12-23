@@ -12,8 +12,10 @@ import {
   EXPORT_PROFILES,
   planExport,
   profileStatuses,
+  reportBaseName,
   type ExportInput,
   type MethaneExportInput,
+  type ReportData,
 } from '@tw/export';
 import { applyTemplate, creditTemplate, importSource, matchTemplate, previewSource, templateColumns } from '@tw/ingest';
 import { blobSource, bytesSource, sha256Hex } from '@tw/io';
@@ -96,6 +98,7 @@ import {
   type RecipePlan,
   type RecipeRun,
   type RecoveryInfo,
+  type ReportRequest,
   type RowId,
   type RowWindow,
   type RowWindowRequest,
@@ -176,6 +179,7 @@ import {
   type Prepared,
 } from './reducer';
 import { compareDatasets } from './compare';
+import { workOutReport } from './report';
 import { seriesWindow } from './series';
 import { emptyProject, type DatasetState, type ProjectState } from './state';
 import { methaneHierarchyOf } from './methane';
@@ -1350,6 +1354,23 @@ export class LocalEngine implements EngineImpl {
     );
   }
 
+  /**
+   * Works out the figures of a daily or monthly report (SAD decision D-52): read-only, for every
+   * role. Result: ProductionReport. Protocol 0.50.
+   */
+  async productionReport(req: ReportRequest): Promise<JobHandle> {
+    this.notWhilePaused();
+    this.project();
+    return this.jobs.start('report', (ctx) =>
+      this.exclusive(async () => {
+        ctx.progress({ ...phaseFields(tx`Working out the report`), done: 0, total: 1, unit: 'items' });
+        const { report } = workOutReport(this.project(), req, ctx);
+        ctx.progress({ ...phaseFields(tx`Working out the report`), done: 1, total: 1, unit: 'items' });
+        return report;
+      }),
+    );
+  }
+
   async listExportProfiles(datasetId: DatasetId): Promise<ExportProfileStatus[]> {
     const ds = this.dataset(datasetId);
     const view = outputView(ds);
@@ -1367,6 +1388,12 @@ export class LocalEngine implements EngineImpl {
       );
     }
     this.requireTarget(req.target);
+    if (req.profile === 'production-report' && req.report === undefined) {
+      throw invalid(
+        tx`A daily or monthly report needs its day or month, its date and series columns and its values.`,
+        tx`Make the report with Reports › Daily or monthly report, and export it there.`,
+      );
+    }
     const out = outputView(ds);
     const plan = planExport(out, req.profile, out.schema.crs);
     if (!plan.available) {
@@ -1383,7 +1410,13 @@ export class LocalEngine implements EngineImpl {
       this.exclusive(async () => {
         const state = this.writable();
         const current = datasetOf(state, req.datasetId);
-        const input = this.exportInput(state, current, req);
+        let report: ReportData | undefined;
+        if (req.profile === 'production-report' && req.report !== undefined) {
+          ctx.progress({ ...phaseFields(tx`Working out the report`), done: 0, total: 4, unit: 'items' });
+          await ctx.pausePoint();
+          report = workOutReport(state, { datasetId: req.datasetId, settings: req.report }, ctx);
+        }
+        const input = this.exportInput(state, current, req, report);
         const result: ExportResult = await buildExport(input, {
           signal: ctx.signal,
           onProgress: (p) => ctx.progress(p),
@@ -1702,13 +1735,18 @@ export class LocalEngine implements EngineImpl {
     return { input, schema, localTime };
   }
 
-  private exportInput(state: ProjectState, ds: DatasetState, req: ExportRequest): ExportInput {
+  private exportInput(
+    state: ProjectState,
+    ds: DatasetState,
+    req: ExportRequest,
+    report: ReportData | undefined,
+  ): ExportInput {
     const view = outputView(ds);
     const original = state.originals.get(ds.fileId);
     const signOff = signOffsOf(state.log.entries()).get(ds.id)?.at(-1);
     return {
       exportId: this.o.ids.newExportId(),
-      baseName: req.baseName?.trim() || ds.dataset.schema.name,
+      baseName: req.baseName?.trim() || (report === undefined ? ds.dataset.schema.name : reportBaseName(report.report)),
       neutralizeFormulas: req.neutralizeFormulas === true,
       profile: req.profile,
       at: this.o.clock.now().toISOString(),
@@ -1722,6 +1760,7 @@ export class LocalEngine implements EngineImpl {
       unitRegistry: { version: REGISTRY_VERSION, sha256: sha256Hex(REGISTRY_JSON) },
       conventions: structuredClone(conventionsOf(state, ds)),
       ...(signOff === undefined ? {} : { signOff }),
+      ...(report === undefined ? {} : { report }),
       steps: ds.steps,
       stepDescriptions: this.stepDescriptions(state, ds),
       excludedRows: ds.excluded.size,

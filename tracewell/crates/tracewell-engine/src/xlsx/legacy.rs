@@ -632,6 +632,11 @@ impl LegacyBook {
             .collect()
     }
 
+    /// Each cell style's number format.
+    pub fn formats(&self) -> &[CellFormat] {
+        &self.formats
+    }
+
     pub fn read_sheet(&self, name: &str) -> Result<Sheet> {
         let Some(entry) = self.entries.iter().find(|e| e.name == name) else {
             return Err(damaged(format!("the sheet \"{name}\" has no part.")));
@@ -658,8 +663,7 @@ impl LegacyBook {
         let mut pane: Option<(u32, u32)> = None;
         fn put(
             cells: &mut BTreeMap<u32, BTreeMap<u32, Cell>>,
-            r: u16,
-            c: u16,
+            (r, c, style): (u16, u16, u16),
             (v, t): (Raw, &'static str),
             formula: bool,
         ) {
@@ -667,6 +671,7 @@ impl LegacyBook {
                 c as u32,
                 Cell {
                     c: c as u32,
+                    style: style as u32,
                     is_date: matches!(v, Raw::Date(_) | Raw::DateTime(_)),
                     v,
                     formula,
@@ -679,6 +684,10 @@ impl LegacyBook {
                 .and_then(|k| serial_to_date_value(n, self.date1904, k))
                 .unwrap_or(Raw::Number(n));
             (v, "n")
+        };
+        // The row, the column and the style a cell's record starts with.
+        let place = |d: &[u8]| -> Result<(u16, u16, u16)> {
+            Ok((u16_at(d, 0)?, u16_at(d, 2)?, u16_at(d, 4)?))
         };
         for rec in records(&self.stream, entry.offset as usize) {
             let rec = rec?;
@@ -700,19 +709,20 @@ impl LegacyBook {
             }
             match rec.kind {
                 NUMBER => {
-                    let v = number(u16_at(d, 4)?, f64_at(d, 6)?);
-                    put(&mut cells, u16_at(d, 0)?, u16_at(d, 2)?, v, false);
+                    let at = place(d)?;
+                    put(&mut cells, at, number(at.2, f64_at(d, 6)?), false);
                 }
                 RK => {
-                    let v = number(u16_at(d, 4)?, rk_value(u32_at(d, 6)?));
-                    put(&mut cells, u16_at(d, 0)?, u16_at(d, 2)?, v, false);
+                    let at = place(d)?;
+                    put(&mut cells, at, number(at.2, rk_value(u32_at(d, 6)?)), false);
                 }
                 MULRK => {
                     let (r, first) = (u16_at(d, 0)?, u16_at(d, 2)?);
                     let count = d.len().saturating_sub(6) / 6;
                     for i in 0..count {
-                        let v = number(u16_at(d, 4 + i * 6)?, rk_value(u32_at(d, 6 + i * 6)?));
-                        put(&mut cells, r, first.wrapping_add(i as u16), v, false);
+                        let at = (r, first.wrapping_add(i as u16), u16_at(d, 4 + i * 6)?);
+                        let v = number(at.2, rk_value(u32_at(d, 6 + i * 6)?));
+                        put(&mut cells, at, v, false);
                     }
                 }
                 LABELSST => {
@@ -723,23 +733,11 @@ impl LegacyBook {
                             entry.name
                         )));
                     };
-                    put(
-                        &mut cells,
-                        u16_at(d, 0)?,
-                        u16_at(d, 2)?,
-                        (Raw::Text(text.clone()), "s"),
-                        false,
-                    );
+                    put(&mut cells, place(d)?, (Raw::Text(text.clone()), "s"), false);
                 }
                 LABEL => {
                     let text = simple_string(d, 6, false)?;
-                    put(
-                        &mut cells,
-                        u16_at(d, 0)?,
-                        u16_at(d, 2)?,
-                        (Raw::Text(text), "str"),
-                        false,
-                    );
+                    put(&mut cells, place(d)?, (Raw::Text(text), "str"), false);
                 }
                 BOOLERR => {
                     let value = d.get(6).copied();
@@ -748,25 +746,25 @@ impl LegacyBook {
                     } else {
                         (Raw::Bool(value != Some(0)), "b")
                     };
-                    put(&mut cells, u16_at(d, 0)?, u16_at(d, 2)?, v, false);
+                    put(&mut cells, place(d)?, v, false);
                 }
                 FORMULA => {
-                    let (r, c, ixfe) = (u16_at(d, 0)?, u16_at(d, 2)?, u16_at(d, 4)?);
+                    let at = place(d)?;
                     if d.get(12) == Some(&0xFF) && d.get(13) == Some(&0xFF) {
                         // Not a number: a string (in the STRING record that follows), a boolean,
                         // an error or empty.
                         let kind = d.get(6).copied();
                         if kind == Some(0) {
-                            pending = Some((r as u32, c as u32));
+                            pending = Some((at.0 as u32, at.1 as u32));
                         }
                         let v = match kind {
                             Some(1) => (Raw::Bool(d.get(8).is_some_and(|b| *b != 0)), "b"),
                             Some(2) => (Raw::Error(error_text(d.get(8).copied()).to_string()), "e"),
                             _ => (Raw::Null, "str"),
                         };
-                        put(&mut cells, r, c, v, true);
+                        put(&mut cells, at, v, true);
                     } else {
-                        put(&mut cells, r, c, number(ixfe, f64_at(d, 6)?), true);
+                        put(&mut cells, at, number(at.2, f64_at(d, 6)?), true);
                     }
                 }
                 STRING => {

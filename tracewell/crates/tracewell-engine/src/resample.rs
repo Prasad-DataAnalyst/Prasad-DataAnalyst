@@ -100,7 +100,7 @@ fn orderable(t: &str) -> bool {
 }
 
 /// True for a method that weighs each value by the time it holds for (timeWeighted, D-45).
-fn time_weighted(method: &str) -> bool {
+pub fn time_weighted(method: &str) -> bool {
     matches!(method, "time_mean" | "time_total" | "time_covered")
 }
 
@@ -795,21 +795,19 @@ fn period_start(interval: &str, p: i64) -> Value {
     }
 }
 
-/// The length in milliseconds of each period a resample makes, by the cell its Period column holds
-/// (periodLengths): a day of a zone is 23 or 25 hours long when its clocks change (SAD decision
-/// D-51).
-pub struct PeriodLengths {
+/// The periods a resample makes, as its Period column names them.
+pub struct Periods {
     interval: String,
     days: Days,
 }
 
-impl PeriodLengths {
-    pub fn of_step(s: &Value) -> Result<PeriodLengths> {
+impl Periods {
+    pub fn of_step(s: &Value) -> Result<Periods> {
         let zone = match s.get("zone") {
             Some(given) => Some(zone_of(Some(given))?.2),
             None => None,
         };
-        Ok(PeriodLengths {
+        Ok(Periods {
             interval: s["interval"].as_str().unwrap_or_default().to_string(),
             days: Days {
                 zone,
@@ -818,9 +816,10 @@ impl PeriodLengths {
         })
     }
 
-    /// None for a cell that is no date or date-time, and past the last year the zone's registry
-    /// holds.
-    pub fn of(&self, period: &Value) -> Option<i64> {
+    /// The length in milliseconds of the period a cell of the Period column names (periodLengths):
+    /// a day of a zone is 23 or 25 hours long when its clocks change (SAD decision D-51). None for
+    /// a cell that is no date or date-time, and past the last year the zone's registry holds.
+    pub fn length(&self, period: &Value) -> Option<i64> {
         // The Period column names a period by its first day, counted here from midnight UTC.
         let utc = Days {
             zone: None,
@@ -831,6 +830,19 @@ impl PeriodLengths {
         let to = period_begin(&self.interval, p + 1, self.days);
         (from != i64::MAX && to != i64::MAX).then(|| to - from)
     }
+
+    /// The cell the Period column holds for a time of the output before the resample (periodCells);
+    /// None for a row the resample leaves out: one with no time, or whose day the zone's registry
+    /// does not hold.
+    pub fn cell(&self, time: &Value) -> Option<Value> {
+        let p = period_of(&self.interval, crate::reconcile::time_ms(time)?, self.days)?;
+        Some(period_start(&self.interval, p))
+    }
+}
+
+/// An interval's name, as in 'resampled by week', kept for translation (intervalWord).
+pub fn interval_word(interval: &str) -> Text {
+    interval_words(interval).0
 }
 
 /// The date `days` days after a date written YYYY-MM-DD, or before it for a negative number
@@ -1309,8 +1321,8 @@ mod tests {
     #[test]
     fn periods_have_their_own_length_also_when_the_clocks_change() {
         let hours = |step: Value, period: Value| {
-            let lengths = PeriodLengths::of_step(&step).expect("the periods of a step");
-            lengths.of(&period).map(|ms| ms / MS_PER_HOUR)
+            let periods = Periods::of_step(&step).expect("the periods of a step");
+            periods.length(&period).map(|ms| ms / MS_PER_HOUR)
         };
         let day = |date: &str| json!({ "date": date });
         // The clocks of Great Britain went forward at 01:00 UTC on 29 March 2026 and back on 25 October.

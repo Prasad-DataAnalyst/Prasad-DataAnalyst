@@ -4,12 +4,12 @@
 //! its README, manifest, audit log, issues and checksums, re-open the package and verify everything
 //! again, and only then offer it. A package that fails any check is deleted, never offered.
 //!
-//! The native engine writes every profile: Excel, CSV, Power BI and Tableau (bi.rs), Parquet,
-//! GeoJSON, Shapefile (shapefile.rs), KML (kml.rs), FlatGeobuf (flatgeobuf.rs), GeoPackage
-//! (geopackage.rs) and the PDF report (report.rs, pdf.rs); the profile list is the same JSON file
-//! as the TypeScript engine's.
+//! The native engine writes every profile: Excel, a daily or monthly report (report_workbook.rs),
+//! CSV, Power BI and Tableau (bi.rs), Parquet, GeoJSON, Shapefile (shapefile.rs), KML (kml.rs),
+//! FlatGeobuf (flatgeobuf.rs), GeoPackage (geopackage.rs) and the PDF report (report.rs, pdf.rs);
+//! the profile list is the same JSON file as the TypeScript engine's.
 
-use crate::canonical::{canonical_json, json_string, sha256_hex, stringify};
+use crate::canonical::{Halves, canonical_json, json_string, sha256_hex, stringify};
 use crate::csv::{TableLayout, TableReader};
 use crate::digest::{Cell, ColumnDigest, cell_at, read_back_cell};
 use crate::encoding::TextDecoder;
@@ -17,11 +17,14 @@ use crate::error::{EngineError, Result, Text};
 use crate::import::{quote_ident, quote_text};
 use crate::json::J;
 use crate::parse::Kind;
+use crate::production_report::ReportData;
+use crate::report_workbook::{self, Built};
 use crate::stream::each_batch;
 use crate::tx;
 use crate::units::REGISTRY_JSON;
 use crate::xlsx::writer::{
-    Column as SheetColumn, EXCEL_MAX_CELL_CHARS, EXCEL_MAX_DATA_ROWS, SheetWriter, write_book,
+    Book, Column as SheetColumn, EXCEL_MAX_CELL_CHARS, EXCEL_MAX_DATA_ROWS, Formats, Layout,
+    SheetWriter, write_book,
 };
 use crate::zip::{Entry, ZipWriter, read_entries, read_entry};
 use duckdb::Connection;
@@ -36,8 +39,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 pub const PROFILES_JSON: &str = include_str!("../../../src/export/profiles.json");
 /// The profiles this engine writes: every one.
-pub const NATIVE_PROFILES: [&str; 10] = [
+pub const NATIVE_PROFILES: [&str; 11] = [
     "excel",
+    "production-report",
     "csv",
     "bi",
     "parquet",
@@ -102,6 +106,9 @@ pub fn refusal(columns: &[OutColumn], spatial: &Spatial, profile: &str) -> Optio
     if profile == "bi" {
         return crate::bi::refusal(columns);
     }
+    if profile == "production-report" {
+        return report_refusal(columns);
+    }
     if profile != "geojson" {
         return None;
     }
@@ -129,6 +136,27 @@ pub fn refusal(columns: &[OutColumn], spatial: &Spatial, profile: &str) -> Optio
             "Transform the coordinates to EPSG:4326 first (Data › Transform coordinates), or export as CSV or Excel."
         ),
     ))
+}
+
+/// A daily or monthly report needs a date for each row and a number to report; its settings say the
+/// rest (reportPlan, SAD decision D-52).
+fn report_refusal(columns: &[OutColumn]) -> Option<(Text, Text)> {
+    let has = |a: &str, b: &str| columns.iter().any(|c| c.typ == a || c.typ == b);
+    if !has("date", "datetime") {
+        return Some((
+            tx!(
+                "A daily or monthly report needs a date column, which says the day each row is of."
+            ),
+            tx!("Set the type of the column that holds the days to date."),
+        ));
+    }
+    if !has("number", "integer") {
+        return Some((
+            tx!("A daily or monthly report needs a number column to report."),
+            tx!("Set the type of the columns that hold the values to number."),
+        ));
+    }
+    None
 }
 
 /// Why the profile cannot write this dataset, from its plan, which may read the data.
@@ -178,6 +206,7 @@ enum DataKind {
     Bi,
     Parquet,
     Xlsx,
+    Report,
     GeoJson,
     Shapefile,
     Kml,
@@ -188,7 +217,7 @@ enum DataKind {
 
 /// A data file a profile writes: its path in the package and the columns of the view it holds.
 struct DataFile {
-    path: &'static str,
+    path: String,
     kind: DataKind,
     columns: Vec<usize>,
 }
@@ -252,10 +281,10 @@ fn plan_export_within(
     shapefile_max_bytes: u64,
 ) -> Result<Plan> {
     let all: Vec<usize> = (0..columns.len()).collect();
-    let single = |path, kind| Plan {
+    let single = |path: &str, kind| Plan {
         substitutions: Vec::new(),
         files: vec![DataFile {
-            path,
+            path: path.into(),
             kind,
             columns: (0..columns.len()).collect(),
         }],
@@ -273,8 +302,20 @@ fn plan_export_within(
         return Ok(Plan {
             substitutions: Vec::new(),
             files: vec![DataFile {
-                path: "report.pdf",
+                path: "report.pdf".into(),
                 kind: DataKind::Pdf,
+                columns: Vec::new(),
+            }],
+            refusal: None,
+        });
+    }
+    if profile == "production-report" {
+        // Its figures are worked out before it is written, and its file is named after their day.
+        return Ok(Plan {
+            substitutions: Vec::new(),
+            files: vec![DataFile {
+                path: "report.xlsx".into(),
+                kind: DataKind::Report,
                 columns: Vec::new(),
             }],
             refusal: None,
@@ -283,13 +324,13 @@ fn plan_export_within(
     if profile == "kml" {
         let p = crate::kml::plan(conn, view, columns, spatial)?;
         let mut files = vec![DataFile {
-            path: "data.kml",
+            path: "data.kml".into(),
             kind: DataKind::Kml,
             columns: p.attributes,
         }];
         if !p.unfit.is_empty() {
             files.push(DataFile {
-                path: "data-long-text.csv",
+                path: "data-long-text.csv".into(),
                 kind: DataKind::Csv,
                 columns: p.unfit,
             });
@@ -304,7 +345,7 @@ fn plan_export_within(
         let p = crate::flatgeobuf::plan(conn, view, columns, spatial)?;
         let files = if p.refusal.is_none() {
             vec![DataFile {
-                path: "data.fgb",
+                path: "data.fgb".into(),
                 kind: DataKind::FlatGeobuf,
                 columns: p.attributes,
             }]
@@ -321,7 +362,7 @@ fn plan_export_within(
         let p = crate::geopackage::plan(conn, view, columns, spatial)?;
         let files = if p.refusal.is_none() {
             vec![DataFile {
-                path: "data.gpkg",
+                path: "data.gpkg".into(),
                 kind: DataKind::GeoPackage,
                 columns: p.attributes,
             }]
@@ -339,19 +380,19 @@ fn plan_export_within(
         let mut files = Vec::new();
         if let Some(attributes) = p.flatgeobuf {
             files.push(DataFile {
-                path: "data.fgb",
+                path: "data.fgb".into(),
                 kind: DataKind::FlatGeobuf,
                 columns: attributes,
             });
         } else if p.refusal.is_none() {
             files.push(DataFile {
-                path: "data.shp",
+                path: "data.shp".into(),
                 kind: DataKind::Shapefile,
                 columns: p.dbf_columns,
             });
             if !p.unfit.is_empty() {
                 files.push(DataFile {
-                    path: "data-long-text.csv",
+                    path: "data-long-text.csv".into(),
                     kind: DataKind::Csv,
                     columns: p.unfit,
                 });
@@ -382,12 +423,12 @@ fn plan_export_within(
             })],
             files: vec![
                 DataFile {
-                    path: "data.csv",
+                    path: "data.csv".into(),
                     kind: DataKind::Csv,
                     columns: all,
                 },
                 DataFile {
-                    path: "data.xlsx",
+                    path: "data.xlsx".into(),
                     kind: DataKind::Xlsx,
                     columns: Vec::new(),
                 },
@@ -409,12 +450,12 @@ fn plan_export_within(
         })],
         files: vec![
             DataFile {
-                path: "data.xlsx",
+                path: "data.xlsx".into(),
                 kind: DataKind::Xlsx,
                 columns: all.into_iter().filter(|j| !long.contains(j)).collect(),
             },
             DataFile {
-                path: "data-long-text.csv",
+                path: "data-long-text.csv".into(),
                 kind: DataKind::Csv,
                 columns: long,
             },
@@ -433,13 +474,19 @@ pub struct OutColumn {
     pub role: String,
 }
 
+/// A name with its unit as a header has them (withUnit): 'Pressure [kPa]', or just the name without
+/// one.
+pub(crate) fn with_unit(name: &str, unit: Option<&str>) -> String {
+    match unit {
+        Some(u) => format!("{name} [{u}]"),
+        None => name.to_string(),
+    }
+}
+
 impl OutColumn {
     /// 'Pressure [kPa]', or just the name when the column has no unit (headerFor).
     pub fn header(&self) -> String {
-        match &self.unit {
-            Some(u) => format!("{} [{u}]", self.name),
-            None => self.name.clone(),
-        }
+        with_unit(&self.name, self.unit.as_deref())
     }
 }
 
@@ -482,6 +529,8 @@ pub struct ExportInput {
     pub neutralize: bool,
     /// The dataset's geometry column and coordinate system, for a GeoJSON file.
     pub spatial: Spatial,
+    /// The daily or monthly report, worked out, for that profile (SAD decision D-52).
+    pub production_report: Option<ReportData>,
 }
 
 pub struct ExportOutcome {
@@ -583,7 +632,7 @@ fn per_column<T: Send>(
         .collect()
 }
 
-fn order_by(ordered: bool) -> &'static str {
+pub(crate) fn order_by(ordered: bool) -> &'static str {
     if ordered { " ORDER BY __rid" } else { "" }
 }
 
@@ -624,7 +673,8 @@ fn scan_column(
 /**
  * The digest the TypeScript viewDigest gives a view without steps (SAD section 9.4):
  * the SHA-256 of the canonical JSON of its row count and each column's name, unit, type and value
- * digest. A project file records it, and opening the project compares it after replay.
+ * digest. A project file records it, and opening the project compares it after replay: with the
+ * numbers as they are written now, or as `halves` says builds before protocol 0.50 wrote them.
  */
 pub fn dataset_digest(
     conn: &Connection,
@@ -633,9 +683,10 @@ pub fn dataset_digest(
     columns: &[OutColumn],
     rows: u64,
     threads: usize,
+    halves: Halves,
 ) -> Result<String> {
     let digests = per_column(conn, columns, threads, |conn, c| {
-        let mut d = ColumnDigest::default();
+        let mut d = ColumnDigest::with(halves);
         scan_column(conn, view, ordered, c, |cell| d.push(&cell))?;
         Ok(d.finish())
     })?;
@@ -978,7 +1029,7 @@ fn report_rows(
 }
 
 /// One audit entry as a row of the Log sheet (logSheet); JSON members are written in sorted order.
-fn log_row(e: &Value) -> Vec<Cell> {
+pub(crate) fn log_row(e: &Value) -> Vec<Cell> {
     let actor = &e["actor"];
     let who = if actor["kind"] == "user" {
         format!("{} ({})", text(&actor["name"]), text(&actor["role"]))
@@ -1005,6 +1056,31 @@ fn log_row(e: &Value) -> Vec<Cell> {
     ]
 }
 
+/// The columns of a sheet of items with their values, such as Report (keyValueSheet).
+pub(crate) fn item_columns() -> Vec<SheetColumn> {
+    let column = |header: &str, width: f64| SheetColumn {
+        width: Some(width),
+        ..SheetColumn::new(header, Kind::String)
+    };
+    vec![column("Item", 28.0), column("Value", 100.0)]
+}
+
+/// The columns of the Log sheet (logSheet), whose rows are log_row's.
+pub(crate) fn log_columns() -> Vec<SheetColumn> {
+    vec![
+        SheetColumn::new("Seq", Kind::Integer),
+        SheetColumn::new("Time (UTC)", Kind::DateTime),
+        SheetColumn::new("Actor", Kind::String),
+        SheetColumn::new("Action", Kind::String),
+        SheetColumn::new("Target", Kind::String),
+        SheetColumn::new("Old", Kind::String),
+        SheetColumn::new("New", Kind::String),
+        SheetColumn::new("Reason", Kind::String),
+        SheetColumn::new("Method", Kind::String),
+        SheetColumn::new("Hash", Kind::String),
+    ]
+}
+
 /// Writes the workbook of the Excel profile: a Data sheet of the columns given (none when the
 /// data goes to a CSV file instead), the Report sheet and the Log sheet.
 fn write_xlsx(
@@ -1019,16 +1095,15 @@ fn write_xlsx(
     let parts = path.with_extension("parts");
     std::fs::create_dir_all(&parts)?;
     let mut sheets = Vec::new();
+    // Every number shows its full value.
+    let plain = Formats::default();
     if !cols.is_empty() {
         let columns: Vec<SheetColumn> = cols
             .iter()
-            .map(|&j| SheetColumn {
-                header: input.columns[j].header(),
-                kind: input.columns[j].kind,
-                width: None,
-            })
+            .map(|&j| SheetColumn::new(input.columns[j].header(), input.columns[j].kind))
             .collect();
-        let mut sheet = SheetWriter::create(&parts.join("data.xml"), "Data", columns, true, true)?;
+        let body = parts.join("data.xml");
+        let mut sheet = SheetWriter::create(&body, "Data", columns, Layout::TABLE, &plain)?;
         let kinds: Vec<Kind> = cols.iter().map(|&j| input.columns[j].kind).collect();
         let select: Vec<String> = cols
             .iter()
@@ -1055,56 +1130,29 @@ fn write_xlsx(
         })?;
         sheets.push(sheet.finish()?);
     }
-    let text_column = |header: &str, width: f64| SheetColumn {
-        header: header.into(),
-        kind: Kind::String,
-        width: Some(width),
+    let unfiltered = Layout {
+        auto_filter: false,
+        ..Layout::TABLE
     };
-    let mut report = SheetWriter::create(
-        &parts.join("report.xml"),
-        "Report",
-        vec![text_column("Item", 28.0), text_column("Value", 100.0)],
-        true,
-        false,
-    )?;
+    let body = parts.join("report.xml");
+    let mut report = SheetWriter::create(&body, "Report", item_columns(), unfiltered, &plain)?;
     for (item, value) in report_rows(input, plan, digests) {
         report.row(&[Cell::Text(item), Cell::Text(value)])?;
     }
     sheets.push(report.finish()?);
-    let column = |header: &str, kind| SheetColumn {
-        header: header.into(),
-        kind,
-        width: None,
-    };
-    let mut log = SheetWriter::create(
-        &parts.join("log.xml"),
-        "Log",
-        vec![
-            column("Seq", Kind::Integer),
-            column("Time (UTC)", Kind::DateTime),
-            column("Actor", Kind::String),
-            column("Action", Kind::String),
-            column("Target", Kind::String),
-            column("Old", Kind::String),
-            column("New", Kind::String),
-            column("Reason", Kind::String),
-            column("Method", Kind::String),
-            column("Hash", Kind::String),
-        ],
-        true,
-        true,
-    )?;
+    let body = parts.join("log.xml");
+    let mut log = SheetWriter::create(&body, "Log", log_columns(), Layout::TABLE, &plain)?;
     for e in &input.audit {
         log.row(&log_row(e))?;
     }
     sheets.push(log.finish()?);
-    write_book(
-        path,
-        &sheets,
-        &input.at,
-        &input.owner,
-        Some(&input.dataset_name),
-    )?;
+    let book = Book {
+        created: &input.at,
+        creator: &input.owner,
+        title: Some(&input.dataset_name),
+        formats: None,
+    };
+    write_book(path, &sheets, &book)?;
     std::fs::remove_dir_all(&parts)?;
     Ok(())
 }
@@ -1119,6 +1167,8 @@ pub struct Expected<'a> {
     pub digests: Vec<String>,
     /// The PDF report as laid out, for its read-back.
     pub report: Option<&'a crate::report::Report>,
+    /// A daily or monthly report's sheets as they were written, for theirs.
+    pub workbook: Option<&'a Built>,
 }
 
 /// 'Pressure [kPa]' → ('Pressure', Some('kPa')): only a trailing ' [unit]' is read as the unit.
@@ -1857,6 +1907,17 @@ fn read_back(
             !expected.columns.is_empty(),
             input.audit.len() as u64,
         )),
+        DataKind::Report => Ok(match expected.workbook {
+            Some(b) => {
+                crate::workbook::read_workbook_sheets(path, file, &b.sheets, Some(&b.additions))
+            }
+            None => vec![check(
+                "RB-OPEN",
+                false,
+                "The report was not laid out before it was read back.".into(),
+                Some(file),
+            )],
+        }),
         DataKind::GeoJson => read_back_geojson(path, expected, file, &input.spatial),
         DataKind::Pdf => Ok(match expected.report {
             Some(report) => crate::report::read_back(path, file, report),
@@ -1937,8 +1998,8 @@ fn expected_columns(input: &ExportInput, expected: &Expected) -> Vec<usize> {
 
 /// The files of a data file: itself, and a Shapefile's companions or the Power BI and Tableau
 /// profile's field list and script.
-fn parts_of(f: &DataFile) -> Vec<&'static str> {
-    let mut out = vec![f.path];
+fn parts_of(f: &DataFile) -> Vec<&str> {
+    let mut out = vec![f.path.as_str()];
     if f.kind == DataKind::Shapefile {
         out.extend(crate::shapefile::COMPANIONS);
     }
@@ -2273,6 +2334,7 @@ fn read_back_geojson(
         columns: &prop_columns,
         digests: props.iter().map(|&j| expected.digests[j].clone()).collect(),
         report: None,
+        workbook: None,
     };
     let got: Vec<Option<String>> = values
         .into_iter()
@@ -2306,6 +2368,56 @@ const BI_README: [&str; 10] = [
     "  type in Tableau and in Power BI, and the latitude and longitude columns their geographic role.",
     "",
 ];
+
+/// What a daily or monthly report covers, and what its sheets hold (reportReadme, SAD decision
+/// D-52).
+fn report_readme(r: &Value) -> Vec<String> {
+    let daily = r["settings"]["period"] == "day";
+    let sheets: &[&str] = if daily {
+        &[
+            "  Day: each series on the day, its change from the day before and its month to date.",
+            "  Month to date: each day of the month so far, over all the series.",
+        ]
+    } else {
+        &[
+            "  Month: each series over the month.",
+            "  Days: each day of the month, over all the series.",
+            "  Daily values: each series on each day of the month.",
+        ]
+    };
+    let mut lines = vec![
+        format!(
+            "{} REPORT, {}",
+            if daily { "DAILY" } else { "MONTHLY" },
+            text(&r["settings"]["of"])
+        ),
+        format!(
+            "  The days {} to {}. Series: {}. Rows read: {}.",
+            text(&r["from"]),
+            text(&r["to"]),
+            text(&r["series"]),
+            text(&r["rows"])
+        ),
+        format!(
+            "  Rows without a date, left out: {}. Notes: {}.",
+            text(&r["undated"]),
+            text(&r["notes"])
+        ),
+        "  Summary: each value over all the series, and how it adds up. The only sheet with totals."
+            .into(),
+    ];
+    lines.extend(sheets.iter().map(|s| s.to_string()));
+    lines.extend(
+        [
+            "  Notes: days without a row or a value, values for part of their day, and values changed by hand.",
+            "  Cells hold the full values and show them rounded; totals are of the full values. Nothing missing",
+            "  is filled in.",
+            "",
+        ]
+        .map(String::from),
+    );
+    lines
+}
 
 /// README.txt (readme.ts renderReadme).
 fn render_readme(m: &Value, steps: &[String]) -> String {
@@ -2460,9 +2572,21 @@ fn render_readme(m: &Value, steps: &[String]) -> String {
     if substitutions.is_empty() {
         lines.push("  none".into());
     }
+    lines.extend(substitutions.iter().map(|s| {
+        format!(
+            "  {}: {}. {} {}",
+            text(&s["ruleId"]),
+            text(&s["what"]),
+            text(&s["why"]),
+            text(&s["instead"])
+        )
+    }));
     lines.push(String::new());
     if m["profile"] == "bi" {
         lines.extend(BI_README.map(String::from));
+    }
+    if !m["report"].is_null() {
+        lines.extend(report_readme(&m["report"]));
     }
     lines.push("VALIDATION".into());
     lines.push(format!(
@@ -2543,6 +2667,28 @@ pub(crate) fn sorted_paths<T>(mut items: Vec<(String, T)>) -> Vec<(String, T)> {
     items
 }
 
+/// The most UTF-16 units of a package's base name (MAX_BASE).
+const MAX_BASE: usize = 80;
+
+/// The base name of a daily or monthly report's package (export/names.ts reportBaseName): its
+/// dataset's, cut to leave room for what the report is of, such as 'Alpha Field daily report
+/// 2026-12-05'.
+pub(crate) fn report_base(name: &str, monthly: bool, of: &str) -> String {
+    let what = if monthly { "monthly" } else { "daily" };
+    let what = format!(" {what} report {of}");
+    format!("{}{what}", cut(&safe_base(name), MAX_BASE - what.len()))
+}
+
+/// At most `units` UTF-16 units of a text, and never half a character.
+fn cut(text: &str, units: usize) -> &str {
+    let mut used = 0;
+    let end = text.char_indices().find(|(_, c)| {
+        used += c.len_utf16();
+        used > units
+    });
+    end.map_or(text, |(at, _)| &text[..at])
+}
+
 /// A file name that every file system accepts (export/names.ts safeBase).
 pub(crate) fn safe_base(name: &str) -> String {
     let replaced: String = name
@@ -2562,16 +2708,7 @@ pub(crate) fn safe_base(name: &str) -> String {
     if trimmed.is_empty() {
         return "export".into();
     }
-    let mut out = String::new();
-    let mut units = 0;
-    for c in trimmed.chars() {
-        units += c.len_utf16();
-        if units > 80 {
-            break;
-        }
-        out.push(c);
-    }
-    out
+    cut(trimmed, MAX_BASE).into()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2764,7 +2901,7 @@ pub fn build_export(
         progress(&phase, done);
         Ok(())
     };
-    let plan = plan_export(
+    let mut plan = plan_export(
         conn,
         &input.view,
         &input.columns,
@@ -2774,6 +2911,11 @@ pub fn build_export(
     )?;
     if let Some((reason, fix)) = plan.refusal {
         return Err(EngineError::new("EXPORT_REFUSED", reason, fix));
+    }
+    if let Some(d) = &input.production_report {
+        for f in plan.files.iter_mut().filter(|f| f.kind == DataKind::Report) {
+            f.path = report_workbook::file_name(d.settings.monthly, &d.period.of);
+        }
     }
     let tmp = input.workdir.join(format!("export-{}", input.export_id));
     std::fs::create_dir_all(&tmp)?;
@@ -2793,6 +2935,12 @@ pub fn build_export(
         .iter()
         .any(|f| f.kind == DataKind::Pdf)
         .then(|| crate::report::report(input, &exported, &view_digest));
+    // A daily or monthly report's sheets, the same for writing and for reading back.
+    let workbook = input.production_report.as_ref().map(|d| {
+        let mut facts = report_workbook::facts(d);
+        facts.extend(report_rows(input, &plan, &digests));
+        report_workbook::sheets(d, &facts, &input.audit)
+    });
     // Each data file with the columns it holds and their digests over exported values.
     let shapes: Vec<(Vec<OutColumn>, Vec<String>)> = plan
         .files
@@ -2811,7 +2959,7 @@ pub fn build_export(
         })
         .collect();
     for f in &plan.files {
-        let path = tmp.join(f.path);
+        let path = tmp.join(&f.path);
         match f.kind {
             DataKind::Csv => write_csv(
                 conn,
@@ -2832,6 +2980,20 @@ pub fn build_export(
                 std::fs::write(&path, crate::pdf::write_pdf(&report.layout))?;
             }
             DataKind::Xlsx => write_xlsx(conn, input, &plan, &f.columns, &digests, &path, cancel)?,
+            DataKind::Report => {
+                let (Some(d), Some(b)) = (&input.production_report, &workbook) else {
+                    return Err(EngineError::internal(tx!(
+                        "The report to export was not worked out."
+                    )));
+                };
+                let words = report_workbook::words(d.settings.monthly, &d.period.of);
+                let title = format!("{}: {words}", input.dataset_name);
+                let parts = tmp.join("report-parts");
+                std::fs::create_dir_all(&parts)?;
+                let about = (input.at.as_str(), input.owner.as_str(), title.as_str());
+                crate::workbook::write_sheets(&b.sheets, &parts, &path, about)?;
+                std::fs::remove_dir_all(&parts)?;
+            }
             DataKind::GeoJson => write_geojson(conn, input, &path, cancel)?,
             DataKind::Kml => crate::kml::write(
                 conn,
@@ -2889,6 +3051,7 @@ pub fn build_export(
         columns: &shapes[k].0,
         digests: shapes[k].1.clone(),
         report: report.as_ref(),
+        workbook: workbook.as_ref(),
     };
     let mut data_checks: Vec<Value> = Vec::new();
     for (k, f) in plan.files.iter().enumerate() {
@@ -2896,9 +3059,9 @@ pub fn build_export(
             conn,
             input,
             f.kind,
-            &tmp.join(f.path),
+            &tmp.join(&f.path),
             &expected_of(k),
-            f.path,
+            &f.path,
         )?);
     }
 
@@ -2956,9 +3119,12 @@ pub fn build_export(
         "auditHead": input.audit_head,
         "files": [],
     });
-    // Where the TypeScript manifest has them: after the options, the conventions when at least one
-    // is set, then the latest sign-off.
+    // Where the TypeScript manifest has them: after the options, what a daily or monthly report
+    // covers, the conventions when at least one is set, then the latest sign-off.
     let mut after_options = Vec::new();
+    if let Some(d) = &input.production_report {
+        after_options.push(("report", d.manifest()));
+    }
     if crate::conventions::text(&input.conventions).is_some() {
         after_options.push(("conventions", input.conventions.clone()));
     }
@@ -2978,11 +3144,13 @@ pub fn build_export(
         }
         manifest = Value::Object(ordered);
     }
-    let readme = render_readme(&manifest, &input.step_descriptions);
     let mut files: Vec<Value> = data_files
         .iter()
         .map(|(path, sha, size)| entry(path, *size, sha, "data"))
         .collect();
+    // The README lists the data files; the other files are written after it.
+    manifest["files"] = json!(files);
+    let readme = render_readme(&manifest, &input.step_descriptions);
     files.extend([
         entry(
             "README.txt",
@@ -3169,6 +3337,33 @@ pub(crate) fn scopeguard(dir: PathBuf) -> TempDir {
 mod tests {
     use super::*;
 
+    /// Each file a plan writes, with the places of its columns.
+    fn files(p: &Plan) -> Vec<(&str, DataKind, Vec<usize>)> {
+        p.files
+            .iter()
+            .map(|f| (f.path.as_str(), f.kind, f.columns.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn a_reports_package_is_named_by_its_dataset_cut_to_leave_room_for_the_day() {
+        assert_eq!(
+            report_base("Alpha Field", false, "2026-12-05"),
+            "Alpha Field daily report 2026-12-05"
+        );
+        assert_eq!(
+            report_base("a/b", true, "2026-12"),
+            "a_b monthly report 2026-12"
+        );
+        let long = report_base(&"n".repeat(200), false, "2026-12-05");
+        assert_eq!(long, format!("{} daily report 2026-12-05", "n".repeat(56)));
+        assert_eq!((long.len(), safe_base(&long)), (MAX_BASE, long));
+        assert_eq!(
+            report_base(&format!("{}🛢🛢", "n".repeat(55)), false, "2026-12-05"),
+            format!("{} daily report 2026-12-05", "n".repeat(55))
+        );
+    }
+
     #[test]
     fn delivers_a_shapefile_past_its_limit_as_flatgeobuf() {
         let conn = Connection::open_in_memory().unwrap();
@@ -3195,12 +3390,6 @@ mod tests {
         };
         let within = |limit| {
             plan_export_within(&conn, "v", &columns, 2, "shapefile", &spatial, limit).unwrap()
-        };
-        let files = |p: &Plan| {
-            p.files
-                .iter()
-                .map(|f| (f.path, f.kind, f.columns.clone()))
-                .collect::<Vec<_>>()
         };
         let fits = within(crate::shapefile::SHAPEFILE_MAX_BYTES);
         assert_eq!(
@@ -3247,12 +3436,6 @@ mod tests {
             column("c0", "note", Kind::String),
             column("c1", "rate", Kind::Number),
         ];
-        let files = |p: &Plan| {
-            p.files
-                .iter()
-                .map(|f| (f.path, f.kind, f.columns.clone()))
-                .collect::<Vec<_>>()
-        };
         // 16,384 two-byte characters are 32,768 bytes but only 16,384 UTF-16 units: they fit.
         let fits = plan_export(&conn, "v", &columns, 2, "excel", &Spatial::default()).unwrap();
         assert!(fits.substitutions.is_empty());
@@ -3362,5 +3545,7 @@ mod tests {
         // As build.ts: the trailing dot goes after the trim, so the space before it stays.
         assert_eq!(safe_base("  well: daily/2026 . "), "well_ daily_2026 ");
         assert_eq!(safe_base("..."), "export");
+        // Half a character is no name a file system takes.
+        assert_eq!(safe_base(&format!("{}🛢", "n".repeat(79))), "n".repeat(79));
     }
 }

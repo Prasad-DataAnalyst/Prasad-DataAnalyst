@@ -33,6 +33,7 @@ function spec(overrides: Partial<ViewSpec> = {}): ViewSpec {
 function kpa(id: ColumnId = 'c1~kPa'): DerivedColumn {
   return {
     schema: columnSchema(id, 'number', { unit: 'kPa' }),
+    reads: ['c1'],
     compute(get: (c: ColumnId, r: RowId) => CellValue, r: RowId): CellValue {
       const v = get('c1', r);
       return typeof v === 'number' ? v * 6.894757293168361 : null;
@@ -68,10 +69,26 @@ describe('View value resolution', () => {
   it('chains derived columns in step order', () => {
     const doubled: DerivedColumn = {
       schema: columnSchema('c1~x2', 'number'),
+      reads: ['c1~kPa'],
       compute: (get, r) => (get('c1~kPa', r) as number) * 2,
     };
     const view = new View(dataset(), spec({ derived: [kpa(), doubled] }));
     expect(view.value(1, 'c1~x2')).toBeCloseTo(2 * 68.94757293168361);
+  });
+
+  it("follows a column to the dataset's own columns its values come from", () => {
+    const both: DerivedColumn = {
+      schema: columnSchema('c1~sum', 'number'),
+      reads: ['c1~kPa', 'c0', 'c1'],
+      compute: () => null,
+    };
+    const view = new View(dataset(), spec({ derived: [kpa(), both], hidden: ['c1'] }));
+    expect(view.sources('c0')).toEqual(['c0']);
+    expect(view.sources('c1~kPa')).toEqual(['c1']);
+    expect(view.sources('c1~sum')).toEqual(['c1', 'c0']);
+    // A column replaced in place comes from the dataset's column of the same ID.
+    expect(new View(dataset(), spec({ derived: [kpa('c1')] })).sources('c1')).toEqual(['c1']);
+    expect(() => view.sources('c9')).toThrow(EngineError);
   });
 
   it('refuses unknown columns', () => {

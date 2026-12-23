@@ -559,6 +559,24 @@ export function periodLengths(s: ResampleStep): (period: CellValue) => number | 
 }
 
 /**
+ * The cell the Period column of a resample holds for a time of the output before it; null for a row
+ * the resample leaves out: one with no time, or whose day the zone's registry does not hold.
+ */
+export function periodCells(s: ResampleStep): (time: CellValue) => CellValue {
+  const rule = daysOf(s);
+  return (time) => {
+    const at = timeMs(time);
+    const p = at === null ? null : periodOf(s.interval, at, rule);
+    return p === null ? null : periodStart(s.interval, p);
+  };
+}
+
+/** An interval's name, as in 'resampled by week', kept for translation. */
+export function intervalWord(interval: ResampleInterval): Msg {
+  return INTERVAL_WORDS[interval].one;
+}
+
+/**
  * The date `days` days after a date written YYYY-MM-DD, or before it for a negative number; null
  * outside the years 0000 to 9999, which a date can name.
  */

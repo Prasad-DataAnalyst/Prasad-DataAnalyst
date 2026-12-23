@@ -9,6 +9,7 @@ export type CentreTabKind =
   | 'import'
   | 'issues'
   | 'export'
+  | 'report'
   | 'templates'
   | 'recipes'
   | 'map'

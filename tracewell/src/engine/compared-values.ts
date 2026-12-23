@@ -195,7 +195,7 @@ export class GroupTallies {
 /** The quantities whose values are amounts, which a comparison totals; it takes the mean of any other. */
 const AMOUNTS: ReadonlySet<QuantityKind> = new Set(['volume', 'std_volume', 'mass', 'energy', 'time']);
 /** Lengths and areas add up too, when the request asks for totals. */
-const ADDABLE: ReadonlySet<QuantityKind> = new Set([...AMOUNTS, 'length', 'area']);
+export const ADDABLE: ReadonlySet<QuantityKind> = new Set([...AMOUNTS, 'length', 'area']);
 
 /** A pair of values, checked: its two columns, the left's conversion, its limits and its basis. */
 export interface CheckedPair {
@@ -369,21 +369,26 @@ const MARK = '~agg-';
  * How to read what is behind the values of a resampled output's column: its Rows column says whether
  * the period has readings, and the hours with a value of the same source, when the resample made
  * them, how much of the period they cover. Null for a side that is not resampled and for a column the
- * resample did not make.
+ * resample did not make. `hours` has the same rows, with the hours the output lacks.
  */
-export function readingsOf(ds: DatasetState, view: View, column: SideColumn): ((row: RowId) => Readings) | null {
+export function readingsOf(
+  ds: DatasetState,
+  view: View,
+  column: SideColumn,
+  hours: View = view,
+): ((row: RowId) => Readings) | null {
   if (view.dataset === ds.dataset) return null;
   const step = ds.steps.find((s) => s.kind === 'resample');
   const at = column.id.lastIndexOf(MARK);
   if (step === undefined || step.kind !== 'resample' || at < 0) return null;
   const covered = `${column.id.slice(0, at)}${MARK}time_covered`;
-  const timed = view.findColumn(covered) !== undefined;
+  const timed = hours.findColumn(covered) !== undefined;
   const lengthOf = periodLengths(step);
   return (row) => {
-    const hours = timed ? view.value(row, covered) : null;
+    const has = timed ? hours.value(row, covered) : null;
     return {
       read: view.value(row, `${step.time}${MARK}rows`) !== 0,
-      covered: typeof hours === 'number' ? Math.round(hours * MS_PER_HOUR) : null,
+      covered: typeof has === 'number' ? Math.round(has * MS_PER_HOUR) : null,
       length: lengthOf(view.value(row, `${step.time}${MARK}period`)),
     };
   };
@@ -402,7 +407,7 @@ export function isPartial(r: Readings | null): boolean {
 }
 
 /** Milliseconds in hours, to the hundredth below, so that hours short of the whole never read as whole. */
-function hoursText(ms: number): string {
+export function hoursText(ms: number): string {
   return canonicalNumber(Math.floor((ms / MS_PER_HOUR) * 100 + 1e-9) / 100);
 }
 

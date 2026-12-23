@@ -80,16 +80,20 @@ import {
   type EngineError,
   type MethaneExportResult,
   type ExportRecord,
+  type ProductionReport,
+  type ReportSettings,
   schemas,
 } from '@tw/model';
 import { parsePolicy } from '@tw/rules';
 import { columnDigest } from '@tw/table';
 import { parquetWriteBuffer } from 'hyparquet-writer';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { opensBefore050, savedNowAndBefore050 } from './earlier-numbers';
 import { ENGINE_FACTORIES, PROFILE, START, engineWithPolicy } from './harness';
 import { PACK, publisherKey, signPack } from './rulepack-signing';
 import { beforeD47 } from './releases';
 import { checkDatasetCase, runDatasetCase } from './methods';
+import { basisDrawn, DRAWN_SERIES, draws, drawnDays, refusedOfTanks, TANKS } from './report-cases';
 import { NATIVE_BINARY, nativeBuilt, startNative, stopNative, type NativeProcess } from './native-process';
 
 async function allRows(engine: EngineClient, datasetId: string): Promise<RowWindow['rows']> {
@@ -297,6 +301,52 @@ function sameShapefile(a: Uint8Array, b: Uint8Array, what: string): void {
   }
 }
 
+/**
+ * A package's README without what the engines may write differently: the time of their clocks, the
+ * export's ID, and the size and hash of the data files each engine writes in bytes of its own.
+ */
+function readmeText(r: ExportResult, ownBytes: readonly string[] = []): string {
+  const lines = readZip(r.bytes as Uint8Array)
+    .readText('README.txt')
+    .replace(`Export ID: ${r.exportId}`, 'Export ID: <ID>')
+    .replace(`Created: ${r.manifest.createdAt} by`, 'Created: <time> by')
+    .split('\n');
+  return lines
+    .map((line) => {
+      const file = /^ {2}(\S.*) {2}\d+ bytes {2}SHA-256 [0-9a-f]{64}$/.exec(line)?.[1];
+      return file !== undefined && ownBytes.includes(file) ? `  ${file}  <size and hash>` : line;
+    })
+    .join('\n');
+}
+
+/**
+ * Two packages of a daily or monthly report say and hold the same: every part of the workbook but
+ * its log byte for byte, apart from the times each engine's own clock gave.
+ */
+function sameReport(a: ExportResult, b: ExportResult, what: string): void {
+  expect([a.ok, a.packageName], what).toEqual([true, b.packageName]);
+  expect(a.validation, `${what}: read-back checks`).toEqual(b.validation);
+  const facts = ({ createdAt: _at, auditHead, files, ...rest }: ExportResult['manifest']) => ({
+    ...rest,
+    entries: auditHead.seq,
+    files: files.map((f) => [f.path, f.role]),
+  });
+  expect(facts(a.manifest), `${what}: manifest`).toEqual(facts(b.manifest));
+  const file = b.manifest.files[0]?.path ?? '';
+  expect(readmeText(a, [file]), `${what}: README`).toBe(readmeText(b, [file]));
+  const [x, y] = [a, b].map((r) => readZip(r.bytes as Uint8Array).read(file)) as [Uint8Array, Uint8Array];
+  const [p, q] = [readZip(x), readZip(y)];
+  expect(p.paths(), `${what}: parts`).toEqual(q.paths());
+  const clock = new RegExp(`${START.slice(0, 11)}\\d\\d:\\d\\d:\\d\\d(\\.\\d{3})?Z`, 'g');
+  // The Log sheet comes last, and holds the times and hashes of the entries.
+  for (const part of q.paths().slice(0, -1)) {
+    expect(p.readText(part).replace(clock, '<time>'), `${what}: ${part}`).toBe(
+      q.readText(part).replace(clock, '<time>'),
+    );
+  }
+  expect(workbookSheet(x, 'Log'), `${what}: Log sheet`).toEqual(workbookSheet(y, 'Log'));
+}
+
 const cell = (ref: string, inner: string, attrs = '') => `<c r="${ref}"${attrs}>${inner}</c>`;
 const val = (x: string | number) => `<v>${x}</v>`;
 
@@ -434,6 +484,8 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
         const zip = a.bytes as Uint8Array;
         expect(readBack.package(zip, a.manifest).filter((c) => !c.ok)).toEqual([]);
         const dataFile = profile === 'excel' ? 'data.xlsx' : profile === 'bi' ? 'data.csv' : `data.${profile}`;
+        const ownBytes = profile === 'excel' || profile === 'parquet' ? [dataFile] : [];
+        expect(readmeText(a, ownBytes), `${profile}: README`).toBe(readmeText(b, ownBytes));
         const data = readZip(zip).read(dataFile);
         const shape = { rowCount: a.manifest.dataset.rowCount, columns: a.manifest.dataset.columns };
         const parts = (r: ExportResult) => {
@@ -556,6 +608,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
           y.validation.checks.map((c) => [c.id, c.file ?? '', c.detail]),
         );
         expect(readBack.package(x.bytes as Uint8Array, x.manifest).filter((c) => !c.ok)).toEqual([]);
+        expect(readmeText(x, ['data.xlsx']), `${path}: README`).toBe(readmeText(y, ['data.xlsx']));
         const [zx, zy] = [readZip(x.bytes as Uint8Array), readZip(y.bytes as Uint8Array)];
         for (const sheet of ['Data', 'Report', 'Log']) {
           expect(workbookSheet(zx.read('data.xlsx'), sheet), `${path}: ${sheet} sheet`).toEqual(
@@ -2499,6 +2552,19 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
     }
   });
 
+  it('opens a project that a build before protocol 0.50 saved, whose text of some numbers was another', async () => {
+    const [made, read] = [startNative(['--fixed-clock', START, '--seed', '1']), startNative(['--seed', '2'])];
+    const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+    try {
+      const project = await savedNowAndBefore050(made.client);
+      for (const opener of [read.client, lite]) await opensBefore050(opener, project);
+    } finally {
+      stopNative(made);
+      stopNative(read);
+      lite.close();
+    }
+  });
+
   const allAudit = async (e: EngineClient): Promise<AuditEntry[]> => {
     const out: AuditEntry[] = [];
     for (let offset = 0; ; offset += 500) {
@@ -2732,7 +2798,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
           cases++;
         }
       }
-      expect(cases).toBe(47);
+      expect(cases).toBe(53);
     } finally {
       stopNative(nat);
       lite.close();
@@ -7120,6 +7186,399 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
     }
   }, 120_000);
 
+  /** Two engines side by side: every answer alike, in the order of its members too. */
+  const sideBySide = async () => {
+    const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
+    const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+    const both = async <T>(what: string, run: (e: EngineClient) => Promise<T>): Promise<T> => {
+      const [x, y] = [await settled(() => run(nat.client)), await settled(() => run(lite))];
+      expect(x, what).toEqual(y);
+      const found = new Map<string, string>();
+      orderDifferences(x, y, what, found);
+      expect([...found]).toEqual([]);
+      return y as T;
+    };
+    return {
+      nat: nat.client,
+      lite,
+      both,
+      importing: (what: string, name: string, text: string) =>
+        both(what, async (e) =>
+          e.awaitJob<DatasetSummary>(
+            await e.importFile({ kind: 'bytes', bytes: new TextEncoder().encode(text), name }),
+          ),
+        ),
+      /** The IDs of a dataset's columns by name, those its steps made too. */
+      columns: async (datasetId: string) => {
+        const { columns } = await lite.getSchema(datasetId, 'output');
+        return (name: string) => columns.find((c) => c.name === name)?.id ?? `no column ${name}`;
+      },
+      step: (what: string, datasetId: string, step: StepInput) =>
+        both(what, async (e) => {
+          const r = await e.awaitJob<StepResult>(await e.applyStep(datasetId, step, 'For the report'));
+          return [r.description, r.outputRows];
+        }),
+      decide: (what: string, decision: Decision) => both(what, async (e) => (await e.decide(decision)).map(content)),
+      report: (what: string, datasetId: string, settings: unknown) =>
+        both(what, async (e) =>
+          e.awaitJob<ProductionReport>(await e.productionReport({ datasetId, settings: settings as ReportSettings })),
+        ),
+      /** The report's package from both engines, or the refusal both gave. */
+      exporting: async (what: string, datasetId: string, settings: unknown) => {
+        const request = { datasetId, profile: 'production-report' as const, report: settings as ReportSettings };
+        const [a, b] = (await Promise.all(
+          [nat.client, lite].map((e) => settled(async () => e.awaitJob<ExportResult>(await e.exportData(request)))),
+        )) as [ExportResult, ExportResult];
+        if (a.validation === undefined || b.validation === undefined) expect(a, what).toEqual(b);
+        else sameReport(a, b, what);
+        return b;
+      },
+      close: () => {
+        stopNative(nat);
+        lite.close();
+      },
+    };
+  };
+
+  it('makes daily and monthly reports as the TypeScript engine does: figures, notes, workbooks and refusals', async () => {
+    const { nat, lite, both, importing, columns, step, decide, report, exporting, close } = await sideBySide();
+    const fixture = (name: FixtureName) =>
+      both(name, async (e) =>
+        e.awaitJob<DatasetSummary>(await e.importFile({ kind: 'path', path: fixturePath(name) })),
+      );
+    const edit = (datasetId: string, rowId: number, columnId: string, text: string) =>
+      decide(`edit row ${rowId}`, {
+        kind: 'edit_cell',
+        datasetId,
+        rowId,
+        columnId,
+        value: { text },
+        reason: 'As metered',
+      });
+    const all = (names: string[], id: (name: string) => string, as: string) =>
+      names.map((n) => ({ column: id(n), as }));
+    try {
+      for (const e of [nat, lite]) await e.newProject({ name: 'Reports', profile: { ...PROFILE } });
+
+      // A month of daily reports, one row repeated until it is left out, and some values edited.
+      const month = await fixture('xlsx_daily_reports_month.xlsx');
+      const well = await columns(month.id);
+      const daily = {
+        period: 'day',
+        of: null,
+        date: well('Report date'),
+        series: [well('Well')],
+        values: [...all(['Hours on', 'Oil', 'Gas', 'Water'], well, 'total'), { column: well('THP'), as: 'mean' }],
+      };
+      expect(await report('a repeated row', month.id, daily)).toMatchObject({ code: 'INVALID_INPUT' });
+      expect(await exporting('a repeated row, exported', month.id, daily)).toMatchObject({ code: 'INVALID_INPUT' });
+      await report('the day before it', month.id, { ...daily, of: '2026-12-04' });
+      await decide('leave the row out', {
+        kind: 'exclude_rows',
+        datasetId: month.id,
+        rows: [27],
+        reason: 'The same row twice',
+      });
+      expect(await report('the last day', month.id, daily)).toMatchObject({ rows: 30, seriesCount: 6, noteCount: 1 });
+      await exporting('the last day, exported', month.id, daily);
+      await edit(month.id, 19, well('Oil'), '850');
+      await edit(month.id, 25, well('Gas'), '1400.25');
+      await edit(month.id, 25, well('Gas'), '1430.125');
+      await edit(month.id, 20, well('Well'), 'A-07');
+      for (const [what, settings] of [
+        ['the month so far', { ...daily, period: 'month' }],
+        ['a day of it', { ...daily, of: '2026-12-03' }],
+        ['the first day', { ...daily, of: '2026-12-01' }],
+        ['by status', { ...daily, period: 'month', of: '2026-12', series: [well('Status'), well('Well')] }],
+        ['the last values', { ...daily, period: 'month', values: all(['Oil', 'THP'], well, 'last') }],
+        ['means', { ...daily, values: all(['Hours on', 'Oil', 'THP'], well, 'mean') }],
+      ] as const) {
+        const r = await report(what, month.id, settings);
+        expect(r.lines?.length, what).toBeGreaterThan(5);
+        expect((await exporting(`${what}, exported`, month.id, settings)).ok, what).toBe(true);
+      }
+      await both('the status as a value', async (e) =>
+        e.awaitJob(
+          await e.productionReport({
+            datasetId: month.id,
+            settings: { ...daily, values: [{ column: well('Status'), as: 'last' }] } as ReportSettings,
+          }),
+        ),
+      );
+
+      // Gas days made from a historian's readings, one of them changed and one left out.
+      const historian = await fixture('csv_historian_gas_meters.csv');
+      const reading = await columns(historian.id);
+      await edit(historian.id, 5, reading('Flow'), '59.90');
+      await decide('leave a reading out', {
+        kind: 'exclude_rows',
+        datasetId: historian.id,
+        rows: [40],
+        reason: 'A spike',
+      });
+      const readings = {
+        period: 'day',
+        of: null,
+        date: reading('Timestamp'),
+        series: [reading('Meter')],
+        values: all(['Flow'], reading, 'total'),
+      };
+      expect(await report('readings', historian.id, readings)).toMatchObject({ code: 'INVALID_INPUT' });
+      const resample = (interval: 'day' | 'month'): StepInput => ({
+        kind: 'resample',
+        time: reading('Timestamp'),
+        interval,
+        by: [reading('Meter')],
+        ...(interval === 'day' ? { zone: 'America/Chicago', dayStart: 9 } : {}),
+        interpolation: 'step',
+        gaps: 'mark',
+        aggregations: (['time_mean', 'time_total', 'time_covered', 'last'] as const).map((method) => ({
+          column: reading('Flow'),
+          method,
+        })),
+      });
+      await step('by the month', historian.id, resample('month'));
+      const gas = await columns(historian.id);
+      const gasDays = {
+        ...readings,
+        date: gas('Period'),
+        values: [
+          ...all(['Flow (time-weighted mean)', 'Flow (total over time)', 'Flow (hours with a value)'], gas, 'total'),
+          ...all(['Flow (last)'], gas, 'last'),
+        ],
+      };
+      expect(await report('months', historian.id, gasDays)).toMatchObject({ code: 'INVALID_INPUT' });
+      await both('without the step', (e) => e.removeStep(historian.id, 's1', 'By the day instead').then(content));
+      await step('by the day', historian.id, resample('day'));
+      for (const [period, of] of [
+        ['day', null],
+        ['day', '2026-03-31'],
+        ['month', '2026-03'],
+        ['month', null],
+      ] as const) {
+        const what = `gas days, ${period} ${of ?? 'last'}`;
+        const r = await report(what, historian.id, { ...gasDays, period, of });
+        if (of === '2026-03') expect(r.notes.map((n) => n.kind)).toContain('changed');
+        expect((await exporting(`${what}, exported`, historian.id, { ...gasDays, period, of })).ok, what).toBe(true);
+      }
+
+      // Rates, stocks and means over the turn of a month, a filter, and every request refused.
+      const tanks = await importing('tanks', 'tanks.csv', `${TANKS.join('\n')}\n`);
+      const tank = await columns(tanks.id);
+      const stocks = {
+        period: 'day',
+        of: null,
+        date: tank('date'),
+        series: [tank('tank')],
+        values: [
+          ...all(['stock', 'counter'], tank, 'last'),
+          ...all(['temp'], tank, 'mean'),
+          ...all(['flow'], tank, 'total'),
+        ],
+      };
+      for (const [period, of] of [
+        ['day', null],
+        ['day', '2026-03-01'],
+        ['day', '2026-02-28'],
+        ['month', '2026-02'],
+        ['month', '2026-03'],
+      ] as const) {
+        const what = `tanks, ${period} ${of ?? 'last'}`;
+        await report(what, tanks.id, { ...stocks, period, of });
+        expect((await exporting(`${what}, exported`, tanks.id, { ...stocks, period, of })).ok, what).toBe(true);
+      }
+      for (const [what, settings] of [
+        ...refusedOfTanks(tank),
+        ['a date column there is not', { ...stocks, date: 'c99' }],
+        ['a series column there is not', { ...stocks, series: ['c99'] }],
+        ['a value there is not', { ...stocks, values: [{ column: 'c99', as: 'last' }] }],
+        ['a number for the period', { ...stocks, period: 1 }],
+        ['settings that are a list', [stocks]],
+        ['settings that are null', null],
+        ['a date that is no name', { ...stocks, date: 5 }],
+        ['a series column that is no name', { ...stocks, series: [5] }],
+        ['a basis of its own', { ...stocks, values: [{ column: tank('stock'), as: 'sum' }] }],
+        ['a month that is a year', { ...stocks, period: 'month', of: '2026' }],
+        ['a month there is not', { ...stocks, period: 'month', of: '2026-13' }],
+      ] as [string, unknown][]) {
+        expect(await report(`refuses ${what}`, tanks.id, settings), what).toMatchObject({
+          code: expect.any(String),
+          fix: expect.any(String),
+        });
+      }
+      expect(await report('no dataset', 'd99', stocks)).toMatchObject({ code: 'NOT_FOUND' });
+      await both('an export without settings', async (e) =>
+        e.awaitJob(await e.exportData({ datasetId: tanks.id, profile: 'production-report' })),
+      );
+      await step('one tank', tanks.id, {
+        kind: 'filter',
+        predicate: { op: 'eq', column: tank('tank'), value: 'T1' },
+      });
+      const one = { ...stocks, series: [], values: all(['flow'], tank, 'mean') };
+      expect(await report('one series', tanks.id, one)).toMatchObject({ seriesColumns: [], seriesCount: 1 });
+      expect((await exporting('one series, exported', tanks.id, { ...one, period: 'month' })).ok).toBe(true);
+
+      // More series and notes than an answer lists, which the workbook has all of; and too many.
+      const wide = (series: number, days: number) =>
+        [
+          'day,name,volume (Mscf),pressure (psig)',
+          ...Array.from({ length: series * days }, (_, i) => {
+            const [n, d] = [i % series, Math.floor(i / series)];
+            return (n + d) % 5 === 0 ? '' : `2026-05-0${d + 1},s${n},${n / 7},${(n * d) % 4 === 0 ? '' : 60 + d / 3}`;
+          }).filter((line) => line !== ''),
+          '',
+        ].join('\n');
+      const many = await importing('many series', 'many.csv', wide(900, 4));
+      const named = await columns(many.id);
+      const wells = {
+        period: 'day',
+        of: null,
+        date: named('day'),
+        series: [named('name')],
+        values: [...all(['volume'], named, 'total'), ...all(['pressure'], named, 'mean')],
+      };
+      const shown = await report('many series', many.id, wells);
+      expect(shown).toMatchObject({ seriesCount: 900, lines: { length: 500 }, notes: { length: 500 } });
+      expect(shown.noteCount).toBeGreaterThan(900);
+      const packed = await exporting('many series, exported', many.id, { ...wells, period: 'month' });
+      const book = openWorkbook(readZip(packed.bytes as Uint8Array).read('monthly-report-2026-05.xlsx'));
+      expect(book.readSheet('Month').rows).toHaveLength(901);
+      const tooMany = await importing('too many series', 'crowd.csv', wide(12_600, 1));
+      expect(await report('too many series', tooMany.id, wells)).toMatchObject({ code: 'INVALID_INPUT' });
+
+      // Excel has no dates before 1900: the report is made, and its workbook is refused.
+      const early = await importing('early', 'early.csv', 'day,well,oil (bbl)\n1899-12-30,A,1\n1899-12-31,A,2\n');
+      const old = await columns(early.id);
+      const oil = {
+        period: 'day',
+        of: null,
+        date: old('day'),
+        series: [old('well')],
+        values: all(['oil'], old, 'total'),
+      };
+      expect(await report('early', early.id, oil)).toMatchObject({ all: [{ day: 2, change: 1, total: 3 }] });
+      expect(await exporting('early, exported', early.id, oil)).toMatchObject({ code: expect.any(String) });
+
+      // Every export is in the log of both engines; the reports on the screen are in neither.
+      const entries = await both('the log', async (e) =>
+        (await e.listAudit({ offset: 0, limit: 500 })).items.map(content).map((entry) => {
+          const { record } = (entry.payload ?? {}) as { record?: ExportRecord };
+          if (record === undefined) return entry;
+          const { createdAt: _at, packageSha256: _hash, ...rest } = record;
+          return { ...entry, payload: rest };
+        }),
+      );
+      expect(entries.filter((e) => e.action === 'export.create')).toHaveLength(18);
+    } finally {
+      close();
+    }
+  }, 120_000);
+
+  it('makes the reports of generated datasets as the TypeScript engine does', async () => {
+    const { nat, lite, importing, columns, step, decide, report, exporting, close } = await sideBySide();
+    const seen = new Map<string, number>();
+    const count = (what: string) => seen.set(what, (seen.get(what) ?? 0) + 1);
+    try {
+      for (const e of [nat, lite]) await e.newProject({ name: 'Generated', profile: { ...PROFILE } });
+      for (let seed = 1; seed <= 30; seed++) {
+        const d = draws(seed);
+        const drawn = drawnDays(d);
+        const ds = await importing(`${seed}: import`, `generated-${seed}.csv`, drawn.text);
+        const own = await columns(ds.id);
+        const names = DRAWN_SERIES.map(own);
+        const edit = (name: string, text: string) =>
+          decide(`${seed}: edit ${name}`, {
+            kind: 'edit_cell',
+            datasetId: ds.id,
+            rowId: d.below(ds.rowCount),
+            columnId: own(name),
+            value: { text },
+            reason: 'As metered',
+          });
+        if (d.chance(0.4)) await edit(d.pick(['oil', 'rate', 'well', 'press']), '12.5');
+        if (d.chance(0.3)) {
+          const expression = { op: 'multiply' as const, left: { column: own('oil') }, right: { value: 2 } };
+          await step(`${seed}: calculate`, ds.id, { kind: 'calculate', name: 'twice', expression });
+        }
+        const timed = drawn.dated !== 'date';
+        if (drawn.dated === 'clock') {
+          const zone = d.pick(['UTC', 'Europe/London', 'America/Chicago']);
+          await step(`${seed}: zone`, ds.id, { kind: 'local_time', columnId: own('when'), zone, by: [] });
+        }
+        // The zone's step gives the instants in a column of its own.
+        const when = (await columns(ds.id))('when');
+        if (d.chance(0.2)) {
+          await decide(`${seed}: exclude`, {
+            kind: 'exclude_rows',
+            datasetId: ds.id,
+            rows: [d.below(ds.rowCount)],
+            reason: 'Not needed',
+          });
+        }
+        if (d.chance(0.2)) {
+          await step(`${seed}: filter`, ds.id, { kind: 'filter', predicate: { op: 'not_null', column: own('oil') } });
+        }
+        const by = names.filter(() => d.chance(0.6));
+        if (d.chance(timed ? 0.7 : 0.3)) {
+          const interval = d.pick(['day', 'day', 'day', 'day', 'month']);
+          await step(`${seed}: resample`, ds.id, {
+            kind: 'resample',
+            time: when,
+            interval,
+            ...(timed && interval === 'day' && d.chance(0.5) ? { zone: 'America/Chicago', dayStart: 9 } : {}),
+            by,
+            gaps: d.pick(['mark', 'omit']),
+            ...(timed ? { interpolation: d.pick(['step', 'linear']) } : {}),
+            aggregations: [
+              { column: own('oil'), method: d.pick(['sum', 'mean', 'last']) },
+              { column: own('rate'), method: d.pick(['mean', 'min', 'count']) },
+              ...(timed ? [{ column: own('flow'), method: 'time_mean' as const }] : []),
+              // The hours with a value are in the output or left for the report to work out.
+              ...(timed && d.chance(0.5) ? [{ column: own('flow'), method: 'time_covered' as const }] : []),
+              ...(timed ? [{ column: own('rate'), method: 'time_total' as const }] : []),
+            ],
+          });
+        }
+        if (d.chance(0.3)) await edit(d.pick(['oil', 'rate', 'flow', 'since', 'when']), d.pick(['3', '2025-06-01']));
+
+        // A step may have been refused: a drawn column can hold a text, which no method adds up.
+        const output = (await lite.getSchema(ds.id, 'output')).columns;
+        const date = output.find((c) => c.name === 'Period');
+        if (date !== undefined) count('resampled');
+        if (output.some((c) => c.name.startsWith('twice'))) count('calculated');
+        const series = date !== undefined || d.chance(0.2) ? by : names;
+        const numbers = output.filter(
+          (c) => ['number', 'integer'].includes(c.type.value) && !series.includes(c.id) && !names.includes(c.id),
+        );
+        for (let n = 0; n < 4; n++) {
+          const period = d.pick(['day', 'month']);
+          const day = new Date(drawn.start + d.below(drawn.days) * 86_400_000).toISOString().slice(0, 10);
+          const settings = {
+            period,
+            of: d.chance(0.3) ? null : period === 'day' ? day : day.slice(0, 7),
+            date: date?.id ?? when,
+            series,
+            values: numbers.filter(() => d.chance(0.7)).map((c) => ({ column: c.id, as: basisDrawn(d, c.unit.value) })),
+          };
+          const what = `${seed}: report ${n + 1}`;
+          const r = await report(what, ds.id, settings);
+          count(r.lines === undefined ? 'refused' : `a report of a ${period}`);
+          for (const kind of new Set(r.notes?.map((x) => x.kind))) count(`notes: ${kind}`);
+          if (n === 0) {
+            const made = await exporting(`${what}, exported`, ds.id, settings);
+            if (made.ok) count('exported');
+          }
+        }
+      }
+      // The drawing reaches every kind of case.
+      const kinds = ['calculated', 'resampled', 'refused', 'exported', 'a report of a day', 'a report of a month'];
+      const notes = ['no-row', 'no-rows', 'no-value', 'part', 'changed', 'held'].map((k) => `notes: ${k}`);
+      expect([...kinds, ...notes].filter((k) => (seen.get(k) ?? 0) < 3)).toEqual([]);
+    } finally {
+      close();
+    }
+  }, 120_000);
+
   it('resamples time series as the TypeScript engine does: outputs, exports, comparisons, recipes, project files and refusals', async () => {
     const nat = startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']);
     const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
@@ -10897,6 +11356,11 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
             left: { datasetId: 'd1', stage: 'working' },
             right: { datasetId: 'd1', stage: 'output' },
             key: [],
+          }),
+        productionReport: (e) =>
+          e.productionReport({
+            datasetId: 'd1',
+            settings: { period: 'day', of: null, date: 'c1', series: ['c0'], values: [{ column: 'c2', as: 'total' }] },
           }),
         reconcile: (e) => e.reconcile(),
         attribute: (e) => e.attribute(),

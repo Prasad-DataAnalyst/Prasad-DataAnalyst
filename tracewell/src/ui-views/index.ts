@@ -1,7 +1,7 @@
 // Public entry point of the ui-views module, imported elsewhere as '@tw/ui-views': the content of
-// the workbench (data grid, import preview, issues register, export centre, mapping templates, recipes,
-// map, chart, comparison, sites and sources, reconciliation, attribution, properties and the bottom
-// panels), the dialogs, the concrete command list and the stable test hooks.
+// the workbench (data grid, import preview, issues register, export centre, daily and monthly report,
+// mapping templates, recipes, map, chart, comparison, sites and sources, reconciliation, attribution,
+// properties and the bottom panels), the dialogs, the concrete command list and the stable test hooks.
 import type { ShellViews } from '@tw/ui-shell';
 import { AttributionView } from './AttributionView';
 import { ChartView } from './ChartView';
@@ -17,6 +17,7 @@ import { PropertiesPanel } from './PropertiesPanel';
 import { ViewsHost } from './dialogs';
 import { RecipesView } from './RecipesView';
 import { ReconciliationView } from './ReconciliationView';
+import { ReportView } from './ReportView';
 import { TemplatesView } from './TemplatesView';
 import './views.css';
 
@@ -30,6 +31,7 @@ export { ExportCentreView } from './ExportCentreView';
 export { HierarchyView } from './HierarchyView';
 export { MapView } from './MapView';
 export { RecipesView } from './RecipesView';
+export { ReportView } from './ReportView';
 export { TemplatesView } from './TemplatesView';
 export { PropertiesPanel } from './PropertiesPanel';
 export { JobsPanel, LogPanel } from './panels';
@@ -55,6 +57,7 @@ export const SHELL_VIEWS: ShellViews = {
     import: ImportPreviewView,
     issues: IssuesView,
     export: ExportCentreView,
+    report: ReportView,
     templates: TemplatesView,
     recipes: RecipesView,
     map: MapView,

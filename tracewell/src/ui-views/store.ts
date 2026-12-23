@@ -1,23 +1,29 @@
 /**
  * State the views share that is not project state: the dialog a command asked for, a pending
- * "go to row", files waiting in the import preview, the latest export job per destination, the
- * latest reconciliation and the site whose rows it shows, the latest attribution and the
- * measurement picked in it, and the changes Redo can make again.
+ * "go to row", files waiting in the import preview, the latest export job per destination, each
+ * dataset's daily or monthly report, the latest reconciliation and the site whose rows it shows, the
+ * latest attribution and the measurement picked in it, and the changes Redo can make again.
  * A small external store read with useSyncExternalStore, so this module depends on React alone.
  */
 import { useSyncExternalStore } from 'react';
 import type {
   ColumnId,
   DatasetId,
+  EngineErrorData,
   ExportProfileId,
   ImportPreview,
   IssueId,
   JobHandle,
   MethaneOutputId,
+  ProductionReport,
+  ProjectId,
   ProjectOpenReport,
+  ProjectSummary,
+  ReportSettings,
   RowId,
 } from '@tw/model';
 import type { RedoStack } from './redo';
+import type { ReportForm } from './report-form';
 
 export type DialogRequest =
   | { kind: 'convert'; datasetId: DatasetId; columnId?: ColumnId }
@@ -47,10 +53,26 @@ export type DialogRequest =
   | { kind: 'profile' }
   | { kind: 'newProject' };
 
+/** A dataset's daily or monthly report, kept while the session lasts (SAD decision D-52). */
+export interface KeptReport {
+  /** The form as the analyst left it; null while it is the one proposed. */
+  form: ReportForm | null;
+  /** Whether a report is being worked out, and its job once it has one. */
+  busy: boolean;
+  job: JobHandle | null;
+  /** The latest report, the settings it was asked for with and the head of the log it was made at. */
+  made: { report: ProductionReport; asked: ReportSettings; at: ProjectSummary['auditHead'] } | null;
+  /** Why the last one asked for could not be made. */
+  error: EngineErrorData | null;
+}
+
 export interface ViewsState {
   dialog: DialogRequest | null;
   goto: { datasetId: DatasetId; rowId: RowId; columnId?: ColumnId; nonce: number } | null;
+  /** The latest export job of each dataset and destination, by `exportKey`. */
   exports: Record<string, JobHandle>;
+  /** Each dataset's daily or monthly report, by `datasetKey`. */
+  reports: Record<string, KeptReport>;
   /** Moves on when Edit › Edit cell asks the grid to edit its active cell. */
   editNonce: number;
   /** The changes undone in this session that Edit › Redo can make again (decision D-28). */
@@ -100,6 +122,7 @@ export const views = createStore<ViewsState>({
   dialog: null,
   goto: null,
   exports: {},
+  reports: {},
   editNonce: 0,
   redo: null,
   reconcile: null,
@@ -128,8 +151,13 @@ export function gotoRow(datasetId: DatasetId, rowId: RowId, columnId?: ColumnId)
   views.set({ goto: { datasetId, rowId, ...(columnId === undefined ? {} : { columnId }), nonce: ++gotoNonce } });
 }
 
-export function exportKey(datasetId: DatasetId, profile: ExportProfileId): string {
-  return `${datasetId}:${profile}`;
+/** What a dataset's exports and report are kept under: every project has a dataset d1, so its own ID is not enough. */
+export function datasetKey(projectId: ProjectId | undefined, datasetId: DatasetId): string {
+  return `${projectId ?? ''}:${datasetId}`;
+}
+
+export function exportKey(projectId: ProjectId | undefined, datasetId: DatasetId, profile: ExportProfileId): string {
+  return `${datasetKey(projectId, datasetId)}:${profile}`;
 }
 
 /** Files picked for import, waiting in their preview tab. Files cannot live in a serialisable store. */

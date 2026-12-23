@@ -509,7 +509,7 @@ fn row_entries(side: &Side, key: &[KeyColumn], reads: &[&Read]) -> Vec<Entry> {
             readings: if any {
                 reads
                     .iter()
-                    .map(|c| c.readings.as_ref().map(|r| r.read(cells)))
+                    .map(|c| c.readings.as_ref().map(|r| r.read(|c| cells[c].clone())))
                     .collect()
             } else {
                 Vec::new()
@@ -549,7 +549,7 @@ fn total_entries(side: &Side, key: &[KeyColumn], reads: &[&Read], counted: bool)
                 g.sums[i] = Some(g.sums[i].unwrap_or(0.0) + v);
             }
             if let Some(r) = &c.readings {
-                g.readings[i] = Some(together(g.readings[i], r.read(cells)));
+                g.readings[i] = Some(together(g.readings[i], r.read(|c| cells[c].clone())));
             }
         }
     }

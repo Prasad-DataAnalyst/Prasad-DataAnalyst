@@ -44,6 +44,41 @@ describe('methods-format', () => {
     ]);
   });
 
+  it('writes the figures of a report by value and series, and its settings under the file', () => {
+    const report = {
+      period: 'day' as const,
+      of: '2026-04-02',
+      date: 'Day',
+      series: ['Meter'],
+      values: [{ column: 'Vent', as: 'total' as const }],
+    };
+    const reported: DatasetCase = {
+      title: 'Rates',
+      source: 'By hand',
+      kind: 'dataset',
+      csv: ['Meter,Day,Vent (kg/h)', 'FT-1,2026-04-02,20'],
+      steps: [],
+      expect: [
+        {
+          report,
+          figures: [
+            { value: 'Vent', series: null, day: 20, change: null, amount: { day: 480, before: null, change: null } },
+            { value: 'Vent', series: ['FT-1', { date: '2026-04-02' }], amount: null, total: 480 },
+          ],
+        },
+        { column: 'Vent', values: [20] },
+      ],
+      tolerance: 0,
+    };
+    expect(expectedLines(reported, t)).toEqual([
+      'Vent, all series: day = 20, change = none, amount.day = 480, amount.before = none, amount.change = none',
+      'Vent, FT-1, 2026-04-02: total = 480, amount = none',
+      'Vent: 20',
+    ]);
+    expect(caseInput(reported)).toBe(`Meter,Day,Vent (kg/h)\nFT-1,2026-04-02,20\n\n${JSON.stringify({ report })}`);
+    expect(caseTolerance(reported, t)).toBe('exactly');
+  });
+
   it('states the refusal of a case that expects one, with no tolerance', () => {
     const refused: DatasetCase = {
       title: 'Gauge',

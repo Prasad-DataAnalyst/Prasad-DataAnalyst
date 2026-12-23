@@ -32,9 +32,11 @@ import {
   type PdfReadText,
 } from '@tw/formats-pdf';
 import {
+  numberFormatCode,
   openWorkbook,
   type XlsxCell,
   type XlsxColumnKind,
+  type XlsxNumberFormat,
   type XlsxSheet,
   type XlsxWriteValue,
 } from '@tw/formats-xlsx';
@@ -366,8 +368,23 @@ function readXlsx(
 /** A sheet as it must read back: its columns and the values written in them. */
 export interface ExpectedSheet {
   name: string;
-  columns: readonly { header: string; kind: XlsxColumnKind }[];
+  columns: readonly { header: string; kind: XlsxColumnKind; format?: XlsxNumberFormat | null }[];
   rows: readonly (readonly XlsxWriteValue[])[];
+  /** The number formats of each row's cells, in place of the columns'. */
+  rowFormats?: readonly (readonly (XlsxNumberFormat | null)[])[];
+  /** Whether a filter covers its rows; one does unless this says not. */
+  filtered?: boolean;
+  /** The columns frozen beside its header; none without it. */
+  page?: { frozenColumns: number };
+}
+
+/** Cells of one sheet that add up to a cell of another, by their 0-based rows and columns. */
+export interface ExpectedAddition {
+  sheet: string;
+  column: number;
+  from: number;
+  to: number;
+  total: { sheet: string; row: number; column: number };
 }
 
 /** A cell's A1 reference, from its 0-based row and column. */
@@ -400,11 +417,65 @@ function sameValue(written: Exclude<XlsxWriteValue, null>, read: RawField): bool
 }
 
 /**
- * Reads back a workbook of typed sheets, each with its header frozen and a filter over its rows,
- * against the values written (an output of the methane reconciliation, decision D-40): the
- * sheets in order, every cell stored as its column's kind, and every value as written.
+ * How far the cells of a file, added up again, may be from their total, as a share of the sizes added
+ * up: what adding the same doubles in another order may differ by, and far less than any figure shows.
  */
-function readWorkbookSheets(bytes: Uint8Array, file: string, sheets: readonly ExpectedSheet[]): ValidationCheck[] {
+const ADDING = 1e-9;
+
+/** Adds the file's own cells up again (decision D-52); `cells` are each sheet's, by row and column. */
+function addedUp(
+  additions: readonly ExpectedAddition[],
+  cells: ReadonlyMap<string, ReadonlyMap<string, XlsxCell>>,
+  file: string,
+): ValidationCheck {
+  const numberAt = (sheet: string, r: number, c: number) => {
+    const v = cells.get(sheet)?.get(`${r}:${c}`)?.v;
+    return typeof v === 'number' ? v : null;
+  };
+  const wrong: string[] = [];
+  let added = 0;
+  for (const { sheet, column, from, to, total } of additions) {
+    let [n, sum, size] = [0, 0, 0];
+    for (let r = from; r <= to; r++) {
+      const v = numberAt(sheet, r, column);
+      if (v === null) continue;
+      n += 1;
+      sum += v;
+      size += Math.abs(v);
+    }
+    added += n;
+    const stated = numberAt(total.sheet, total.row, total.column);
+    const agrees = stated === null ? n === 0 : n > 0 && Math.abs(sum - stated) <= ADDING * size;
+    if (!agrees) wrong.push(`${total.sheet}!${a1(total.row, total.column)}`);
+  }
+  if (additions.length === 0) return check('RB-REPORT-TOTALS', true, 'The report has no totals to add up again.', file);
+  return wrong.length === 0
+    ? check(
+        'RB-REPORT-TOTALS',
+        true,
+        `The file's own cells add up again to its totals (sums: ${additions.length}, values added: ${added}).`,
+        file,
+      )
+    : check(
+        'RB-REPORT-TOTALS',
+        false,
+        `Totals that the file's own cells do not add up to: ${wrong.slice(0, 5).join(', ')}${wrong.length > 5 ? ', …' : ''}.`,
+        file,
+      );
+}
+
+/**
+ * Reads back a workbook of typed sheets, each with its header frozen and a filter over its rows,
+ * against the values written (an output of the methane reconciliation, decision D-40, or a daily or
+ * monthly report, decision D-52): the sheets in order, every cell stored as its column's kind and
+ * shown with its number format, every value as written, and with `additions` the cells added up again.
+ */
+function readWorkbookSheets(
+  bytes: Uint8Array,
+  file: string,
+  sheets: readonly ExpectedSheet[],
+  additions?: readonly ExpectedAddition[],
+): ValidationCheck[] {
   let book;
   try {
     book = openWorkbook(bytes);
@@ -422,6 +493,7 @@ function readWorkbookSheets(bytes: Uint8Array, file: string, sheets: readonly Ex
   }
   let rows = 0;
   let cells = 0;
+  const read = new Map<string, ReadonlyMap<string, XlsxCell>>();
   for (const s of sheets) {
     let sheet: XlsxSheet;
     try {
@@ -431,15 +503,19 @@ function readWorkbookSheets(bytes: Uint8Array, file: string, sheets: readonly Ex
       continue;
     }
     const width = s.columns.length;
-    if (sheet.frozen === null || sheet.frozen.r !== 1 || sheet.frozen.c !== 0) {
-      structure.push(`the header of the ${s.name} sheet is not frozen at A2`);
+    const beside = s.page?.frozenColumns ?? 0;
+    if (sheet.frozen === null || sheet.frozen.r !== 1 || sheet.frozen.c !== beside) {
+      structure.push(`the header of the ${s.name} sheet is not frozen at ${a1(1, beside)}`);
     }
     const f = sheet.autoFilter;
-    if (f === null || f.s.r !== 0 || f.s.c !== 0 || f.e.c !== width - 1 || f.e.r !== s.rows.length) {
+    if (s.filtered === false) {
+      if (f !== null) structure.push(`the ${s.name} sheet has a filter where none was written`);
+    } else if (f === null || f.s.r !== 0 || f.s.c !== 0 || f.e.c !== width - 1 || f.e.r !== s.rows.length) {
       structure.push(`the filter of the ${s.name} sheet does not cover its header and rows`);
     }
     if (sheet.merges.length > 0) structure.push(`the ${s.name} sheet has ${sheet.merges.length} merged ranges`);
     const at = new Map<string, XlsxCell>();
+    read.set(s.name, at);
     let stray = 0;
     for (const row of sheet.rows) {
       for (const cell of row.cells) {
@@ -466,18 +542,24 @@ function readWorkbookSheets(bytes: Uint8Array, file: string, sheets: readonly Ex
           values.push(where(i + 1, c));
           return;
         }
-        if (!storedAs(s.columns[c]?.kind ?? 'string', cell)) types.push(where(i + 1, c));
+        const col = s.columns[c];
+        const format = s.rowFormats === undefined ? col?.format : s.rowFormats[i]?.[c];
+        const shown = !format || cell.numFmt === numberFormatCode(format);
+        if (!storedAs(col?.kind ?? 'string', cell) || !shown) types.push(where(i + 1, c));
         if (!sameValue(v, cell.v)) values.push(where(i + 1, c));
       });
     });
   }
   const listed = (refs: string[]) => `${refs.slice(0, 5).join(', ')}${refs.length > 5 ? ', …' : ''}`;
+  const alike = sheets.every((s) => s.filtered !== false && (s.page?.frozenColumns ?? 0) === 0);
   checks.push(
     structure.length === 0
       ? check(
           'RB-XLSX-STRUCTURE',
           true,
-          `Sheets ${written.join(', ')} in order, each with its header frozen at A2, a filter over its rows and no merged cells.`,
+          alike
+            ? `Sheets ${written.join(', ')} in order, each with its header frozen at A2, a filter over its rows and no merged cells.`
+            : `Sheets ${written.join(', ')} in order, with the frozen headers and columns and the filters they were given, and no merged cells.`,
           file,
         )
       : check('RB-XLSX-STRUCTURE', false, `Workbook structure problems: ${structure.join('; ')}.`, file),
@@ -497,6 +579,7 @@ function readWorkbookSheets(bytes: Uint8Array, file: string, sheets: readonly Ex
         )
       : check('RB-XLSX-VALUES', false, `Cells that do not read back as written: ${listed(values)}.`, file),
   );
+  if (additions !== undefined) checks.push(addedUp(additions, read, file));
   return checks;
 }
 
@@ -1473,7 +1556,12 @@ export const readBack: {
   flatgeobuf(bytes: Uint8Array, expected: ExpectedShape, file: string, o: FlatGeobufReadOptions): ValidationCheck[];
   geopackage(bytes: Uint8Array, expected: ExpectedShape, file: string, o: GeoPackageReadOptions): ValidationCheck[];
   pdf(bytes: Uint8Array, file: string, o: PdfReadOptions): ValidationCheck[];
-  workbook(bytes: Uint8Array, file: string, sheets: readonly ExpectedSheet[]): ValidationCheck[];
+  workbook(
+    bytes: Uint8Array,
+    file: string,
+    sheets: readonly ExpectedSheet[],
+    additions?: readonly ExpectedAddition[],
+  ): ValidationCheck[];
   json(bytes: Uint8Array, file: string, o: { json: JsonValue; sha256: string }): ValidationCheck[];
   package(zip: Uint8Array, manifest: ExportManifest): ValidationCheck[];
   methanePackage(zip: Uint8Array, manifest: MethaneExportManifest): ValidationCheck[];

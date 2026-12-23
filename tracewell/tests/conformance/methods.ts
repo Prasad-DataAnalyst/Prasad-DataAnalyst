@@ -1,7 +1,8 @@
 /**
  * The dataset cases of the register of calculation methods (FR-PRC-05, SAD decision D-42), run
  * through the engine protocol alone: each case's CSV imported into a new project, its steps
- * applied with their columns found by name, and what it expects read back. The conformance suite
+ * applied with their columns found by name, and what it expects read back, a daily or monthly
+ * report made with its columns found by name too. The conformance suite
  * runs them on every engine registered there, and the parity suite on the native engine beside the
  * reference engine.
  */
@@ -13,13 +14,16 @@ import {
   type DatasetCase,
   type DatasetSummary,
   type JsonValue,
+  type ProductionReport,
+  type ReportExpectation,
+  type ReportFigures,
   type RowWindow,
   type StepInput,
 } from '@tw/model';
 import { newProject, runChecks } from './harness';
 
-/** What an expectation reads from an engine: a column's unit and values, or the rows a rule flags. */
-export type Reading = { unit: string | null; values: CellValue[] } | { rows: number[] };
+/** What an expectation reads from an engine: a column's unit and values, the rows a rule flags, or figures of a report. */
+export type Reading = { unit: string | null; values: CellValue[] } | { rows: number[] } | { figures: ReportFigures[] };
 
 /** What an engine gave for a case. */
 export interface DatasetCaseResult {
@@ -101,6 +105,18 @@ function columnId(window: RowWindow, name: JsonValue | undefined): string {
   return c.id;
 }
 
+/** What a report gives of the value and the series an expectation names. */
+function figuresOf(report: ProductionReport, x: ReportExpectation): ReportFigures {
+  const v = report.values.findIndex((c) => c.name === x.value);
+  const of = x.series === null ? report.all : report.lines.find((l) => same(l.series, x.series))?.values;
+  const figures = of?.[v];
+  if (figures === undefined) {
+    throw new Error(`The report has no ${x.value} of ${x.series === null ? 'all series' : JSON.stringify(x.series)}.`);
+  }
+  const { day, before, change, amount, total, mean } = figures;
+  return { day, before, change, amount, total, mean };
+}
+
 function codeOf(e: unknown): string {
   const code = (e as { code?: unknown } | null)?.code;
   return typeof code === 'string' ? code : `not an engine error: ${String(e)}`;
@@ -125,7 +141,24 @@ export async function runDatasetCase(engine: EngineClient, c: DatasetCase): Prom
   const needsChecks = c.expect.some((e) => 'rule' in e);
   const issues = needsChecks ? await runChecks(engine, ds.id) : [];
   const working = needsChecks ? await rowsOf(engine, ds.id, 'working') : output;
+  const reports: ProductionReport[] = [];
+  for (const e of c.expect) {
+    if (!('report' in e)) continue;
+    const settings = {
+      ...e.report,
+      date: columnId(output, e.report.date),
+      series: e.report.series.map((name) => columnId(output, name)),
+      values: e.report.values.map((v) => ({ ...v, column: columnId(output, v.column) })),
+    };
+    reports.push(
+      await engine.awaitJob<ProductionReport>(await engine.productionReport({ datasetId: ds.id, settings })),
+    );
+  }
   const readings = c.expect.map((e): Reading => {
+    if ('report' in e) {
+      const report = reports.shift() as ProductionReport;
+      return { figures: e.figures.map((x) => figuresOf(report, x)) };
+    }
     if ('rule' in e) {
       const column = e.column === undefined ? null : columnId(working, e.column);
       const rows = new Set<number>();
@@ -142,9 +175,32 @@ export async function runDatasetCase(engine: EngineClient, c: DatasetCase): Prom
   return { refusal: null, readings };
 }
 
+function same(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
 function close(got: CellValue, want: CellValue, tolerance: number): boolean {
   if (typeof got === 'number' && typeof want === 'number') return Math.abs(got - want) <= tolerance;
-  return JSON.stringify(got) === JSON.stringify(want);
+  return same(got, want);
+}
+
+/** Checks the figures of a report that an expectation gives; the others it leaves open. */
+function checkFigures(title: string, x: ReportExpectation, got: ReportFigures, tolerance: number): void {
+  const { value, series, amount, ...figures } = x;
+  const check = (name: string, had: number | null | undefined, want: number | null) => {
+    const what = `${title}: ${value} of ${series === null ? 'all series' : JSON.stringify(series)}, ${name}`;
+    expect(
+      close(had ?? null, want, tolerance),
+      `${what} is ${String(had)}, expected ${String(want)} ± ${tolerance}`,
+    ).toBe(true);
+  };
+  for (const [name, want] of Object.entries(figures)) check(name, got[name as keyof typeof figures], want);
+  if (amount === null) expect(got.amount, `${title}: ${value} has an amount`).toBeNull();
+  else if (amount !== undefined) {
+    for (const [name, want] of Object.entries(amount)) {
+      check(`the amount's ${name}`, got.amount?.[name as keyof typeof amount], want);
+    }
+  }
 }
 
 /** Checks what an engine gave against what the case expects, within its tolerance. */
@@ -156,6 +212,13 @@ export function checkDatasetCase(c: DatasetCase, result: DatasetCaseResult): voi
   expect(result.refusal, `${c.title}: refused`).toBeNull();
   c.expect.forEach((e, k) => {
     const reading = result.readings[k];
+    if ('report' in e) {
+      if (reading === undefined || !('figures' in reading)) throw new Error(`${c.title}: the report was not read.`);
+      e.figures.forEach((x, i) => {
+        checkFigures(c.title, x, reading.figures[i] as ReportFigures, c.tolerance);
+      });
+      return;
+    }
     if ('rule' in e) {
       expect(reading, `${c.title}: the rows ${e.rule} flags`).toEqual({ rows: e.rows });
       return;

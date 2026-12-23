@@ -739,6 +739,16 @@
   font-weight: 600;
   margin: 4px 0;
 }
+.tw-outcome > .tw-kv {
+  margin-bottom: 6px;
+}
+.tw-outcome-checks {
+  margin: 8px 0 4px;
+}
+.tw-outcome-checks > summary {
+  cursor: pointer;
+  min-height: 24px;
+}
 .tw-checklist {
   list-style: none;
   margin: 0;
@@ -1569,6 +1579,68 @@ li.tw-health-poor strong {
   .tw-chart-tick {
     fill: CanvasText;
   }
+}
+
+/* Daily and monthly report (FR-EXP-02) */
+.tw-report-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  gap: 8px;
+  padding: 8px var(--tw-pad);
+}
+.tw-report-side {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.tw-report-form .tw-conditions {
+  align-items: flex-start;
+  margin: 6px 0;
+}
+.tw-app .tw-report-form select {
+  max-width: 100%;
+}
+.tw-report-result {
+  padding: 0 var(--tw-pad) 12px;
+}
+.tw-report-title {
+  margin: 10px 0 2px;
+  font-size: 14px;
+}
+.tw-report-result th,
+.tw-report-result td {
+  padding-inline: 6px;
+}
+.tw-report-result td.tw-num,
+.tw-report-name {
+  white-space: nowrap;
+}
+/* A line parts one value's figures from the next's, and a series' name stays in view beside them. */
+.tw-table .tw-report-first {
+  border-inline-start: 1px solid var(--tw-border);
+}
+.tw-table th.tw-report-value {
+  text-align: center;
+}
+/* Borders of their own, which go with the cells that stay. */
+.tw-table.tw-report-series {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.tw-table.tw-report-series th[scope='row'],
+.tw-table.tw-report-series thead tr:first-child > th:first-child {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  border-inline-end: 1px solid var(--tw-border);
+}
+.tw-table.tw-report-series th[scope='row'] {
+  background: var(--tw-surface);
+  white-space: nowrap;
+}
+.tw-table.tw-report-series thead tr:first-child > th:first-child {
+  z-index: 2;
 }
 
 /* Comparison (FR-AUD-05) */

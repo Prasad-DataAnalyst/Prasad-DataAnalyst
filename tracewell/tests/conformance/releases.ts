@@ -1,7 +1,8 @@
 /**
  * Project files as a version of Tracewell before SAD decision D-47 saved them, for the parity
  * suite: the creation entry names no releases of the built-in rule packs, so the project runs the
- * first ones, and the file stores those releases.
+ * first ones, and the file stores those releases. A browser test loads this file as well, so it
+ * imports no test runner.
  */
 import { AuditLog } from '@tw/audit';
 import type { JsonValue } from '@tw/model';

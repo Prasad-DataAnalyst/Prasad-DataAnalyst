@@ -21,17 +21,20 @@ import { downloadBytes, useReasonPrompt } from './common';
 import { attempt, datasetFor, useProject } from './hooks';
 import { TID } from './testids';
 
-const PROFILES: { id: ExportProfileId; label: string }[] = [
-  { id: 'excel', label: 'Excel' },
-  { id: 'csv', label: 'CSV' },
-  { id: 'parquet', label: 'Parquet' },
-  { id: 'geojson', label: 'GeoJSON' },
-  { id: 'shapefile', label: 'Shapefile' },
-  { id: 'kml', label: 'KML' },
-  { id: 'flatgeobuf', label: 'FlatGeobuf' },
-  { id: 'geopackage', label: 'GeoPackage' },
-  { id: 'pdf', label: msg('PDF report') },
-];
+/** Every export a recipe can end with, by the short name the lists and sentences here give it. */
+const PROFILES: Readonly<Record<ExportProfileId, string>> = {
+  excel: 'Excel',
+  'production-report': msg('Daily or monthly report (Excel)'),
+  csv: 'CSV',
+  bi: 'Power BI / Tableau',
+  parquet: 'Parquet',
+  geojson: 'GeoJSON',
+  shapefile: 'Shapefile',
+  kml: 'KML',
+  flatgeobuf: 'FlatGeobuf',
+  geopackage: 'GeoPackage',
+  pdf: msg('PDF report'),
+};
 
 export function RecipesView(p: CentreViewProps): React.JSX.Element {
   const t = useT();
@@ -186,9 +189,9 @@ function Recipes(p: { engine: EngineClient; datasetId: DatasetId }): React.JSX.E
                 onChange={(e) => setProfile(e.target.value as ExportProfileId | '')}
               >
                 <option value="">{t('None')}</option>
-                {PROFILES.map((x) => (
-                  <option key={x.id} value={x.id}>
-                    {t(x.label)}
+                {Object.entries(PROFILES).map(([id, label]) => (
+                  <option key={id} value={id}>
+                    {t(label)}
                   </option>
                 ))}
               </select>
@@ -234,7 +237,7 @@ function Plan(p: { plan: RecipePlan }): React.JSX.Element {
         {r.check === null
           ? t('Runs no checks.')
           : t('Checks with {packs}.', { packs: formatList(r.check.packs.map((x) => `${x.id} ${x.version}`)) })}{' '}
-        {r.export === null ? '' : t('Exports with the {profile} profile.', { profile: r.export.profile.toUpperCase() })}
+        {r.export === null ? '' : t('Exports with the {profile} profile.', { profile: t(PROFILES[r.export.profile]) })}
       </p>
       {plan.columns.length > 0 && (
         <table className="tw-table">
@@ -306,7 +309,7 @@ function RunResult(p: { run: RecipeRun; onIssues(): void }): React.JSX.Element {
             )}
         {run.export === null
           ? ''
-          : ` ${t('Export with the {profile} profile next.', { profile: run.export.profile.toUpperCase() })}`}
+          : ` ${t('Export with the {profile} profile next.', { profile: t(PROFILES[run.export.profile]) })}`}
       </span>
       {run.checked && (
         <button type="button" className="tw-link" data-testid={TID.recipeIssues} onClick={p.onIssues}>

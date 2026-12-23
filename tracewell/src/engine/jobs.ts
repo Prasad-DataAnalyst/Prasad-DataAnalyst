@@ -56,6 +56,7 @@ const CANCELLED: Readonly<Record<JobKind, Msg>> = {
   open: tx`The project opening was cancelled.`,
   recipe: tx`The recipe run was cancelled.`,
   compare: tx`The comparison was cancelled.`,
+  report: tx`The report was cancelled.`,
   reconcile: tx`The reconciliation was cancelled.`,
   attribute: tx`The attribution was cancelled.`,
 };

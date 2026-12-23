@@ -1,21 +1,18 @@
 //! The OGMP 2.0 reconciliation workbook (export/methane-workbook.ts, FR-MET-12, SAD decision
 //! D-40): the values a Level 5 report draws on, at full precision and with numbers stored as
 //! numbers, with every checksum the report names, in the same sheets, rows and cells as the
-//! TypeScript engine writes. Its read-back
-//! compares every cell with what was written, with the same checks and messages
-//! (readWorkbookSheets in export/readback.ts).
+//! TypeScript engine writes. workbook.rs writes them and reads them back.
 
 use crate::digest::Cell;
-use crate::error::{EngineError, Result};
-use crate::export::{check, text};
+use crate::error::Result;
+use crate::export::text;
 use crate::methane_export::{
     Facts, MethaneInput, agreement_word, cause_text, decisions, f64_of, list, note_text,
     run_condition_text, skip_text, status_text, triggers_text,
 };
-use crate::parse::{Kind, Raw};
-use crate::tx;
-use crate::xlsx::column_name;
-use crate::xlsx::writer::{Column, SheetWriter, write_book};
+use crate::parse::Kind;
+use crate::workbook::{WorkbookSheet, write_sheets};
+use crate::xlsx::writer::{Column, Layout};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -23,26 +20,18 @@ use std::path::Path;
 /// The workbook's file in the package (METHANE_WORKBOOK_FILE).
 pub const METHANE_WORKBOOK_FILE: &str = "ogmp-reconciliation.xlsx";
 
-/// A sheet of the workbook with its rows held, so that the read-back can compare every cell
-/// (WorkbookSheet). A day is a Cell::Date; a time is a Cell::DateTimeText, as the log gives it.
-pub struct WorkbookSheet {
-    pub name: &'static str,
-    pub columns: Vec<(&'static str, Kind)>,
-    pub rows: Vec<Vec<Cell>>,
-}
-
 type Row = Vec<Cell>;
 
-fn t(header: &'static str) -> (&'static str, Kind) {
-    (header, Kind::String)
+fn t(header: &str) -> Column {
+    Column::new(header, Kind::String)
 }
 
-fn n(header: &'static str) -> (&'static str, Kind) {
-    (header, Kind::Number)
+fn n(header: &str) -> Column {
+    Column::new(header, Kind::Number)
 }
 
-fn c(header: &'static str) -> (&'static str, Kind) {
-    (header, Kind::Integer)
+fn c(header: &str) -> Column {
+    Column::new(header, Kind::Integer)
 }
 
 fn txt(s: impl Into<String>) -> Cell {
@@ -81,7 +70,7 @@ fn range(e: &Value) -> [Cell; 3] {
 }
 
 /// Every empty text becomes an empty cell, which is how a workbook holds no text.
-fn sheet(name: &'static str, columns: Vec<(&'static str, Kind)>, rows: Vec<Row>) -> WorkbookSheet {
+fn sheet(name: &'static str, columns: Vec<Column>, rows: Vec<Row>) -> WorkbookSheet {
     let rows = rows
         .into_iter()
         .map(|row| {
@@ -97,6 +86,8 @@ fn sheet(name: &'static str, columns: Vec<(&'static str, Kind)>, rows: Vec<Row>)
         name,
         columns,
         rows,
+        formats: None,
+        layout: Layout::TABLE,
     }
 }
 
@@ -477,7 +468,7 @@ fn visits(input: &MethaneInput) -> WorkbookSheet {
             t("Dataset"),
             t("Dataset ID"),
             t("Technology"),
-            ("Day", Kind::Date),
+            Column::new("Day", Kind::Date),
             n("Rate [kg/h]"),
             c("Measurements"),
             c("Non-detects"),
@@ -702,7 +693,7 @@ fn technologies(input: &MethaneInput) -> WorkbookSheet {
             n("Threshold low [kg/h]"),
             n("Threshold high [kg/h]"),
             n("Uncertainty [%]"),
-            ("Site-level", Kind::Boolean),
+            Column::new("Site-level", Kind::Boolean),
             t("References"),
             t("Note"),
         ],
@@ -738,7 +729,7 @@ fn decisions_sheet(input: &MethaneInput) -> WorkbookSheet {
         "Decisions",
         vec![
             c("No."),
-            ("Time", Kind::DateTime),
+            Column::new("Time", Kind::DateTime),
             t("By"),
             t("Role"),
             t("Action"),
@@ -763,27 +754,6 @@ pub fn workbook_sheets(input: &MethaneInput, facts: &Facts) -> Vec<WorkbookSheet
     ]
 }
 
-/// A cell as the writer takes it: a time as the instant its text names.
-fn written(v: &Cell) -> Result<Cell> {
-    Ok(match v {
-        Cell::DateTimeText(s) => match crate::time::millis_from_iso(s) {
-            Some(ms) if crate::time::iso_from_millis(ms) == *s => Cell::DateTime(ms),
-            _ => {
-                return Err(EngineError::new(
-                    "INVALID_INPUT",
-                    tx!(
-                        "The value is not a date (YYYY-MM-DD) or an instant (YYYY-MM-DDTHH:mm:ss.sssZ)."
-                    ),
-                    tx!(
-                        "Correct the value passed to the function; this is a defect in the calling code, not in the data."
-                    ),
-                ));
-            }
-        },
-        v => v.clone(),
-    })
-}
-
 /// Writes the workbook to `out`, each sheet's rows first to a file in `dir` (methaneWorkbook):
 /// every sheet's header frozen, with a filter over its rows.
 pub fn write_workbook(
@@ -796,450 +766,10 @@ pub fn write_workbook(
         sheets,
         dir,
         out,
-        true,
         (
             &input.at,
             &input.owner,
             &format!("OGMP 2.0 reconciliation: {}", text(&input.project["name"])),
         ),
     )
-}
-
-/// Writes sheets to a workbook, each with a filter over its rows; `about` is its creation time,
-/// its creator and its title.
-fn write_sheets(
-    sheets: &[WorkbookSheet],
-    dir: &Path,
-    out: &Path,
-    freeze_header: bool,
-    about: (&str, &str, &str),
-) -> Result<()> {
-    let mut done = Vec::with_capacity(sheets.len());
-    for (k, s) in sheets.iter().enumerate() {
-        let columns = s
-            .columns
-            .iter()
-            .map(|(header, kind)| Column {
-                header: (*header).to_string(),
-                kind: *kind,
-                width: None,
-            })
-            .collect();
-        let mut w = SheetWriter::create(
-            &dir.join(format!("workbook-sheet-{k}.xml")),
-            s.name,
-            columns,
-            freeze_header,
-            true,
-        )?;
-        for row in &s.rows {
-            w.row(&row.iter().map(written).collect::<Result<Vec<_>>>()?)?;
-        }
-        done.push(w.finish()?);
-    }
-    let (created, creator, title) = about;
-    write_book(out, &done, created, creator, Some(title))
-}
-
-/// Whether a cell is stored as its column's kind is written: numbers, dates, booleans or text
-/// (storedAs).
-fn stored_as(kind: Kind, cell: &crate::xlsx::Cell) -> bool {
-    match kind {
-        Kind::Number | Kind::Integer => {
-            cell.t == "n" && !cell.is_date && matches!(cell.v, Raw::Number(_))
-        }
-        Kind::Date | Kind::DateTime => cell.t == "n" && cell.is_date,
-        Kind::Boolean => cell.t == "b",
-        Kind::String | Kind::Geometry => matches!(cell.t, "inlineStr" | "s" | "str"),
-    }
-}
-
-/// Whether a cell reads back as the value written (sameValue).
-fn same_value(written: &Cell, read: &Raw) -> bool {
-    match (written, read) {
-        (Cell::Text(w), Raw::Text(r)) => w == r,
-        (Cell::Num(w), Raw::Number(r)) => w == r,
-        (Cell::Bool(w), Raw::Bool(r)) => w == r,
-        (Cell::Date(w), Raw::Date(r)) => crate::time::date_text(*w) == *r,
-        (Cell::DateTimeText(w), Raw::DateTime(r)) => w == r,
-        _ => false,
-    }
-}
-
-/// Reads back a workbook of typed sheets, each with its header frozen and a filter over its rows,
-/// against the values written (readWorkbookSheets): the sheets in order, every cell stored as its
-/// column's kind, and every value as written.
-pub fn read_workbook_sheets(path: &Path, file: &str, sheets: &[WorkbookSheet]) -> Vec<Value> {
-    let mut book = match crate::xlsx::open(path) {
-        Ok(b) => b,
-        Err(e) => {
-            return vec![check(
-                "RB-OPEN",
-                false,
-                format!("The workbook does not open: {}", e.message),
-                Some(file),
-            )];
-        }
-    };
-    let mut checks = vec![check(
-        "RB-OPEN",
-        true,
-        "The workbook opens.".into(),
-        Some(file),
-    )];
-    let mut structure: Vec<String> = Vec::new();
-    let mut types: Vec<String> = Vec::new();
-    let mut values: Vec<String> = Vec::new();
-    let names: Vec<String> = book.sheets.iter().map(|(name, _)| name.clone()).collect();
-    let expected: Vec<&str> = sheets.iter().map(|s| s.name).collect();
-    if names.len() != expected.len() || names.iter().zip(&expected).any(|(a, b)| a != b) {
-        structure.push(format!(
-            "the sheets are {} where {} were written",
-            names.join(", "),
-            expected.join(", ")
-        ));
-    }
-    let mut rows = 0u64;
-    let mut cells = 0u64;
-    for s in sheets {
-        let sheet = match book.read_sheet(s.name) {
-            Ok(sheet) => sheet,
-            Err(e) => {
-                structure.push(format!(
-                    "the {} sheet cannot be read: {}",
-                    s.name, e.message
-                ));
-                continue;
-            }
-        };
-        let width = s.columns.len();
-        if sheet.frozen != Some((1, 0)) {
-            structure.push(format!(
-                "the header of the {} sheet is not frozen at A2",
-                s.name
-            ));
-        }
-        let covered = sheet.auto_filter.is_some_and(|f| {
-            f.sr == 0 && f.sc == 0 && f.ec as usize + 1 == width && f.er as usize == s.rows.len()
-        });
-        if !covered {
-            structure.push(format!(
-                "the filter of the {} sheet does not cover its header and rows",
-                s.name
-            ));
-        }
-        if !sheet.merges.is_empty() {
-            structure.push(format!(
-                "the {} sheet has {} merged ranges",
-                s.name,
-                sheet.merges.len()
-            ));
-        }
-        let mut at: HashMap<(usize, usize), &crate::xlsx::Cell> = HashMap::new();
-        let mut stray = 0u64;
-        for row in &sheet.rows {
-            for cell in &row.cells {
-                if row.r as usize > s.rows.len() || cell.c as usize >= width {
-                    stray += 1;
-                } else {
-                    at.insert((row.r as usize, cell.c as usize), cell);
-                }
-            }
-        }
-        if stray > 0 {
-            structure.push(format!(
-                "{stray} cells of the {} sheet lie outside its rows and columns",
-                s.name
-            ));
-        }
-        let place = |r: usize, c: usize| format!("{}!{}{}", s.name, column_name(c as u32), r + 1);
-        for (c, (header, _)) in s.columns.iter().enumerate() {
-            let same = at
-                .get(&(0, c))
-                .is_some_and(|cell| matches!(&cell.v, Raw::Text(t) if t == header));
-            if !same {
-                values.push(place(0, c));
-            }
-        }
-        for (i, row) in s.rows.iter().enumerate() {
-            rows += 1;
-            for (c, v) in row.iter().enumerate() {
-                let cell = at.get(&(i + 1, c));
-                if matches!(v, Cell::Null) {
-                    if cell.is_some_and(|x| !matches!(x.v, Raw::Null)) {
-                        values.push(place(i + 1, c));
-                    }
-                    continue;
-                }
-                cells += 1;
-                let Some(cell) = cell else {
-                    values.push(place(i + 1, c));
-                    continue;
-                };
-                let kind = s.columns.get(c).map_or(Kind::String, |col| col.1);
-                if !stored_as(kind, cell) {
-                    types.push(place(i + 1, c));
-                }
-                if !same_value(v, &cell.v) {
-                    values.push(place(i + 1, c));
-                }
-            }
-        }
-    }
-    let listed = |refs: &[String]| {
-        format!(
-            "{}{}",
-            refs[..refs.len().min(5)].join(", "),
-            if refs.len() > 5 { ", …" } else { "" }
-        )
-    };
-    checks.push(if structure.is_empty() {
-        check(
-            "RB-XLSX-STRUCTURE",
-            true,
-            format!(
-                "Sheets {} in order, each with its header frozen at A2, a filter over its rows and no merged cells.",
-                expected.join(", ")
-            ),
-            Some(file),
-        )
-    } else {
-        check(
-            "RB-XLSX-STRUCTURE",
-            false,
-            format!("Workbook structure problems: {}.", structure.join("; ")),
-            Some(file),
-        )
-    });
-    checks.push(if types.is_empty() {
-        check(
-            "RB-XLSX-TYPES",
-            true,
-            "Numbers are stored as numbers, dates carry date formats, and text is text.".into(),
-            Some(file),
-        )
-    } else {
-        check(
-            "RB-XLSX-TYPES",
-            false,
-            format!("Cells with the wrong storage type: {}.", listed(&types)),
-            Some(file),
-        )
-    });
-    checks.push(if values.is_empty() {
-        check(
-            "RB-XLSX-VALUES",
-            true,
-            format!(
-                "Every cell of the {} sheets reads back as written: {rows} rows, {cells} values.",
-                sheets.len()
-            ),
-            Some(file),
-        )
-    } else {
-        check(
-            "RB-XLSX-VALUES",
-            false,
-            format!(
-                "Cells that do not read back as written: {}.",
-                listed(&values)
-            ),
-            Some(file),
-        )
-    });
-    checks
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::time::days_from_civil;
-
-    fn sheets() -> Vec<WorkbookSheet> {
-        vec![
-            WorkbookSheet {
-                name: "Summary",
-                columns: vec![t("Item"), n("Value")],
-                rows: vec![
-                    vec![txt("Sites"), num(4.0)],
-                    vec![txt("Seed"), num(3.0)],
-                    vec![txt("Note"), Cell::Null],
-                ],
-            },
-            WorkbookSheet {
-                name: "Visits",
-                columns: vec![
-                    t("Site"),
-                    ("Day", Kind::Date),
-                    n("Rate [kg/h]"),
-                    c("Rows"),
-                    ("Site-level", Kind::Boolean),
-                    ("Time", Kind::DateTime),
-                ],
-                rows: vec![
-                    vec![
-                        txt("North"),
-                        Cell::Date(days_from_civil(2026, 3, 2)),
-                        num(8.000000000000002),
-                        num(2.0),
-                        Cell::Bool(true),
-                        Cell::DateTimeText("2026-03-02T10:00:00.123Z".into()),
-                    ],
-                    vec![
-                        txt(" Pad 9\n"),
-                        Cell::Date(days_from_civil(2026, 6, 11)),
-                        num(1e-7),
-                        num(1.0),
-                        Cell::Bool(false),
-                        Cell::Null,
-                    ],
-                ],
-            },
-        ]
-    }
-
-    /// Writes the sheets to a workbook of their own and reads it back against the sheets given.
-    fn read_back(
-        name: &str,
-        written: &[WorkbookSheet],
-        freeze_header: bool,
-        expected: &[WorkbookSheet],
-    ) -> Vec<Value> {
-        let dir =
-            std::env::temp_dir().join(format!("tw-methane-workbook-{}-{name}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("w.xlsx");
-        write_sheets(
-            written,
-            &dir,
-            &path,
-            freeze_header,
-            ("2026-12-14T09:30:00.000Z", "Tess", "Test"),
-        )
-        .unwrap();
-        let checks = read_workbook_sheets(&path, "w.xlsx", expected);
-        let _ = std::fs::remove_dir_all(&dir);
-        checks
-    }
-
-    fn failed(checks: &[Value]) -> Vec<(String, String)> {
-        checks
-            .iter()
-            .filter(|c| c["ok"] == false)
-            .map(|c| (text(&c["id"]), text(&c["detail"])))
-            .collect()
-    }
-
-    #[test]
-    fn finds_every_cell_as_written() {
-        let checks = read_back("same", &sheets(), true, &sheets());
-        let got: Vec<(String, bool, String, String)> = checks
-            .iter()
-            .map(|c| {
-                (
-                    text(&c["id"]),
-                    c["ok"] == true,
-                    text(&c["detail"]),
-                    text(&c["file"]),
-                )
-            })
-            .collect();
-        let row = |id: &str, detail: &str| {
-            (
-                id.to_string(),
-                true,
-                detail.to_string(),
-                "w.xlsx".to_string(),
-            )
-        };
-        assert_eq!(
-            got,
-            [
-                row("RB-OPEN", "The workbook opens."),
-                row(
-                    "RB-XLSX-STRUCTURE",
-                    "Sheets Summary, Visits in order, each with its header frozen at A2, a filter over its rows and no merged cells."
-                ),
-                row(
-                    "RB-XLSX-TYPES",
-                    "Numbers are stored as numbers, dates carry date formats, and text is text."
-                ),
-                row(
-                    "RB-XLSX-VALUES",
-                    "Every cell of the 2 sheets reads back as written: 5 rows, 16 values."
-                ),
-            ]
-        );
-    }
-
-    #[test]
-    fn finds_a_value_that_changed() {
-        let mut changed = sheets();
-        changed[1].rows[0][2] = num(8.0);
-        assert_eq!(
-            failed(&read_back("changed", &changed, true, &sheets())),
-            [(
-                "RB-XLSX-VALUES".to_string(),
-                "Cells that do not read back as written: Visits!C2.".to_string()
-            )]
-        );
-    }
-
-    #[test]
-    fn finds_numbers_written_as_text() {
-        let mut as_text = sheets();
-        as_text[0].columns[1] = t("Value");
-        as_text[0].rows[0][1] = txt("4");
-        as_text[0].rows[1][1] = txt("3");
-        assert_eq!(
-            failed(&read_back("text", &as_text, true, &sheets())),
-            [
-                (
-                    "RB-XLSX-TYPES".to_string(),
-                    "Cells with the wrong storage type: Summary!B2, Summary!B3.".to_string()
-                ),
-                (
-                    "RB-XLSX-VALUES".to_string(),
-                    "Cells that do not read back as written: Summary!B2, Summary!B3.".to_string()
-                ),
-            ]
-        );
-    }
-
-    #[test]
-    fn finds_a_sheet_missing_and_a_header_not_frozen() {
-        let mut one = sheets();
-        one.truncate(1);
-        let missing = failed(&read_back("one", &one, true, &sheets()));
-        assert_eq!(missing.len(), 1);
-        assert_eq!(missing[0].0, "RB-XLSX-STRUCTURE");
-        assert!(
-            missing[0].1.starts_with(
-                "Workbook structure problems: the sheets are Summary where Summary, Visits were written; the Visits sheet cannot be read: "
-            ),
-            "{}",
-            missing[0].1
-        );
-        assert_eq!(
-            failed(&read_back("unfrozen", &sheets(), false, &sheets())),
-            [(
-                "RB-XLSX-STRUCTURE".to_string(),
-                "Workbook structure problems: the header of the Summary sheet is not frozen at A2; the header of the Visits sheet is not frozen at A2.".to_string()
-            )]
-        );
-    }
-
-    #[test]
-    fn stops_at_a_file_that_is_not_a_workbook() {
-        let dir =
-            std::env::temp_dir().join(format!("tw-methane-workbook-{}-bytes", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("w.xlsx");
-        std::fs::write(&path, [1u8, 2, 3]).unwrap();
-        let checks = read_workbook_sheets(&path, "w.xlsx", &sheets());
-        let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(checks.len(), 1);
-        assert_eq!(checks[0]["id"], "RB-OPEN");
-        assert_eq!(checks[0]["ok"], false);
-    }
 }

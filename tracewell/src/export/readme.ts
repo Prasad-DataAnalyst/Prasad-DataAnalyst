@@ -1,6 +1,6 @@
 /** README.txt and issues.csv inside an export package (SAD section 10.4). */
 import { writeCsv } from '@tw/formats-csv';
-import { conventionsText, signOffText, type ExportManifest, type Issue } from '@tw/model';
+import { conventionsText, signOffText, type ExportManifest, type ExportedReport, type Issue } from '@tw/model';
 
 /** How to open the Power BI and Tableau profile's files in each tool (decision D-41). */
 const BI_README: readonly string[] = [
@@ -15,6 +15,33 @@ const BI_README: readonly string[] = [
   '  type in Tableau and in Power BI, and the latitude and longitude columns their geographic role.',
   '',
 ];
+
+/** What a daily or monthly report covers, and what its sheets hold (decision D-52). */
+function reportReadme(r: ExportedReport): string[] {
+  const { period, of } = r.settings;
+  const sheets =
+    period === 'day'
+      ? [
+          '  Day: each series on the day, its change from the day before and its month to date.',
+          '  Month to date: each day of the month so far, over all the series.',
+        ]
+      : [
+          '  Month: each series over the month.',
+          '  Days: each day of the month, over all the series.',
+          '  Daily values: each series on each day of the month.',
+        ];
+  return [
+    `${period === 'day' ? 'DAILY' : 'MONTHLY'} REPORT, ${of}`,
+    `  The days ${r.from} to ${r.to}. Series: ${r.series}. Rows read: ${r.rows}.`,
+    `  Rows without a date, left out: ${r.undated}. Notes: ${r.notes}.`,
+    '  Summary: each value over all the series, and how it adds up. The only sheet with totals.',
+    ...sheets,
+    '  Notes: days without a row or a value, values for part of their day, and values changed by hand.',
+    '  Cells hold the full values and show them rounded; totals are of the full values. Nothing missing',
+    '  is filled in.',
+    '',
+  ];
+}
 
 export function renderReadme(m: ExportManifest, stepDescriptions: string[]): string {
   const data = m.files.filter((f) => f.role === 'data');
@@ -71,6 +98,7 @@ export function renderReadme(m: ExportManifest, stepDescriptions: string[]): str
       : m.substitutions.map((s) => `  ${s.ruleId}: ${s.what}. ${s.why} ${s.instead}`)),
     '',
     ...(m.profile === 'bi' ? BI_README : []),
+    ...(m.report === undefined ? [] : reportReadme(m.report)),
     'VALIDATION',
     `  ${m.validation.ok ? 'Passed' : 'FAILED'}: ${passed} of ${m.validation.checks.length} read-back checks passed before the package was assembled.`,
     ...m.validation.checks.map(

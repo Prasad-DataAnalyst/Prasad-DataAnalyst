@@ -171,6 +171,36 @@
       "expected": "-4.35e-10"
     },
     {
+      "name": "a double halfway between two shortest forms takes the even last digit",
+      "kind": "number",
+      "input": "189393224039563.125",
+      "expected": "189393224039563.12"
+    },
+    {
+      "name": "halfway, and the even last digit is the greater",
+      "kind": "number",
+      "input": "1125899906842623.75",
+      "expected": "1125899906842623.8"
+    },
+    {
+      "name": "a 32-bit reading halfway",
+      "kind": "number",
+      "input": "0.50000762939453125",
+      "expected": "0.5000076293945312"
+    },
+    {
+      "name": "halfway in exponent form",
+      "kind": "number",
+      "input": "-2.98023223876953125e-8",
+      "expected": "-2.9802322387695312e-8"
+    },
+    {
+      "name": "halfway, and only the odd last digit reads back as the same double",
+      "kind": "number",
+      "input": "5.9604644775390625e-8",
+      "expected": "5.960464477539063e-8"
+    },
+    {
       "name": "object keys are sorted",
       "kind": "json",
       "input": "{\"b\":1,\"a\":2}",

@@ -12,13 +12,12 @@ use crate::export::{
     scopeguard, sorted_paths, text,
 };
 use crate::methane_rows::{COUNTED_AS, RowsFile, RowsInput, write_rows_files};
-use crate::methane_workbook::{
-    METHANE_WORKBOOK_FILE, WorkbookSheet, read_workbook_sheets, workbook_sheets, write_workbook,
-};
+use crate::methane_workbook::{METHANE_WORKBOOK_FILE, workbook_sheets, write_workbook};
 use crate::pdf::{CONTENT_WIDTH, Column, Doc, Font, Info, Section, Table};
 use crate::project::{OriginalSource, hash_source};
 use crate::report::Report;
 use crate::tx;
+use crate::workbook::{WorkbookSheet, read_workbook_sheets};
 use crate::zip::{ZipWriter, read_entries, read_entry};
 use duckdb::Connection;
 use serde_json::{Value, json};
@@ -1602,7 +1601,7 @@ impl Written {
                 crate::report::read_back_bytes(Ok(b.clone()), file, report)
             }
             (Reader::Report(report), Some(p), None) => crate::report::read_back(p, file, report),
-            (Reader::Workbook(sheets), Some(p), _) => read_workbook_sheets(p, file, sheets),
+            (Reader::Workbook(sheets), Some(p), _) => read_workbook_sheets(p, file, sheets, None),
             (Reader::Json(json, sha256), _, Some(b)) => read_json(b, file, json, sha256),
             (Reader::Json(json, sha256), Some(p), None) => {
                 read_json(&std::fs::read(p)?, file, json, sha256)

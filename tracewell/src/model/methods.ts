@@ -7,9 +7,10 @@
  *
  * A function case is run by each engine's own tests through that engine's function; a dataset case
  * is run through the engine protocol by the conformance suites, in both engines: its CSV imported,
- * its steps applied and what it expects read back.
+ * its steps applied and what it expects read back, the figures of a report among it.
  */
 import type { JsonValue } from './ids';
+import type { ReportFigures, ReportSettings } from './report';
 import type { CellValue } from './values';
 
 /** Where a method belongs, in the order the register lists them. */
@@ -22,6 +23,7 @@ export const METHOD_CATEGORIES = [
   'checks',
   'quality',
   'comparison',
+  'reports',
   'methane',
 ] as const;
 export type MethodCategory = (typeof METHOD_CATEGORIES)[number];
@@ -66,12 +68,21 @@ export interface FunctionCase {
 }
 
 /**
+ * What a report gives of one of its values: of the series its columns' values name, or of all of them
+ * for null. Only the figures given are checked; null expects that there is none.
+ */
+export type ReportExpectation = { value: string; series: CellValue[] | null } & Partial<ReportFigures>;
+
+/**
  * What a dataset case reads back: a column of the output by name, with its unit when `unit` is
  * given (null for none) and its values in row order; or the rows a rule flags, counted from 1 as
- * the data rows under the header, in one column when `column` is given.
+ * the data rows under the header, in one column when `column` is given; or the figures of a daily or
+ * monthly report of the output, whose settings name the columns too.
  */
 export type DatasetExpectation =
-  { column: string; unit?: string | null; values: CellValue[] } | { rule: string; column?: string; rows: number[] };
+  | { column: string; unit?: string | null; values: CellValue[] }
+  | { rule: string; column?: string; rows: number[] }
+  | { report: ReportSettings; figures: ReportExpectation[] };
 
 /** What every dataset case has: the CSV's lines and the steps, with columns named, not given by ID. */
 interface DatasetCaseBase {

@@ -54,6 +54,8 @@ impl CellRange {
 pub struct Cell {
     /// 0-based column.
     pub c: u32,
+    /// Its style, which gives its number format (Workbook::number_format).
+    pub style: u32,
     pub v: Raw,
     pub formula: bool,
     /// The cell's storage type (ST_CellType): 'n', 's', 'b', 'e', 'str', 'inlineStr' or 'd'.
@@ -161,6 +163,15 @@ impl Workbook {
             Kind::Package(p) => p.read_sheet(name, date1904),
             Kind::Legacy(b) => b.read_sheet(name),
         }
+    }
+
+    /// The number format of a cell read (XlsxCell.numFmt), such as '#,##0.00'; None for General.
+    pub fn number_format(&self, style: u32) -> Option<&str> {
+        let formats = match &self.kind {
+            Kind::Package(p) => p.formats(),
+            Kind::Legacy(b) => b.formats(),
+        };
+        formats.get(style as usize)?.code.as_deref()
     }
 }
 

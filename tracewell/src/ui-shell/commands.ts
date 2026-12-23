@@ -17,7 +17,7 @@ export interface CommandContext {
 export interface Command {
   id: string;
   label: string;
-  menu?: 'file' | 'edit' | 'view' | 'data' | 'review' | 'methane' | 'help';
+  menu?: 'file' | 'edit' | 'view' | 'data' | 'review' | 'methane' | 'reports' | 'help';
   stage?: Stage;
   /** Written as 'Ctrl+S'; Ctrl also matches Cmd on macOS. */
   shortcut?: string;

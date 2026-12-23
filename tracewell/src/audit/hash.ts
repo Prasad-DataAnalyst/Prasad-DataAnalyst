@@ -19,9 +19,10 @@ export function genesisHash(projectId: ProjectId): Sha256Hex {
 
 /**
  * SHA-256(utf8(canonicalJson(entry without hash))). A stray `hash` key is ignored rather than
- * hashed, so passing a whole entry gives the same digest as passing its draft form.
+ * hashed, so passing a whole entry gives the same digest as passing its draft form. Another `encode`
+ * is for recognising the hash of an entry an earlier build wrote.
  */
-export function hashEntry(e: Omit<AuditEntry, 'hash'>): Sha256Hex {
+export function hashEntry(e: Omit<AuditEntry, 'hash'>, encode = canonicalJson): Sha256Hex {
   const { hash: _ignored, ...rest } = e as Omit<AuditEntry, 'hash'> & { hash?: unknown };
-  return sha256Hex(canonicalJson(rest as unknown as JsonValue));
+  return sha256Hex(encode(rest as unknown as JsonValue));
 }

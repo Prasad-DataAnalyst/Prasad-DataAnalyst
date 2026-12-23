@@ -14,7 +14,7 @@ use std::sync::{Condvar, Mutex};
 pub const PAUSABLE_JOBS: [&str; 5] = ["import", "check", "export", "save", "open"];
 
 /// The calls refused while a job is paused or asked to pause (engine-api HELD_WHILE_PAUSED).
-pub const HELD_WHILE_PAUSED: [&str; 17] = [
+pub const HELD_WHILE_PAUSED: [&str; 18] = [
     "newProject",
     "setProfile",
     "openProject",
@@ -26,6 +26,7 @@ pub const HELD_WHILE_PAUSED: [&str; 17] = [
     "applyStep",
     "removeStep",
     "compareDatasets",
+    "productionReport",
     "reconcile",
     "attribute",
     "exportData",
@@ -40,6 +41,7 @@ pub fn not_pausable(kind: &str) -> EngineError {
         "step" => tx!("A step being applied cannot be paused."),
         "recipe" => tx!("A recipe run cannot be paused."),
         "compare" => tx!("A comparison cannot be paused."),
+        "report" => tx!("A report being worked out cannot be paused."),
         "reconcile" => tx!("A reconciliation cannot be paused."),
         "attribute" => tx!("An attribution cannot be paused."),
         _ => tx!("This job cannot be paused."),

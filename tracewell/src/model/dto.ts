@@ -356,7 +356,18 @@ export interface StepResult {
 
 export interface JobHandle {
   jobId: JobId;
-  kind: 'import' | 'check' | 'step' | 'export' | 'save' | 'open' | 'recipe' | 'compare' | 'reconcile' | 'attribute';
+  kind:
+    | 'import'
+    | 'check'
+    | 'step'
+    | 'export'
+    | 'save'
+    | 'open'
+    | 'recipe'
+    | 'compare'
+    | 'report'
+    | 'reconcile'
+    | 'attribute';
 }
 
 export interface JobProgress {

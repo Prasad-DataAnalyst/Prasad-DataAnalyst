@@ -2,11 +2,12 @@
 //! UTF-8 byte length of its canonical encoding in ASCII decimal, ':', then the encoding itself.
 //! The canonical encoding is canonical.rs canonical_cell, written here straight from typed values.
 
-use crate::canonical::{canonical_json, canonical_number, write_canonical_number};
+use crate::canonical::{Halves, canonical_number, json_with, write_number};
 use crate::parse::Kind;
 use crate::time::{date_text, iso_from_millis};
 use duckdb::arrow::array::{Array, ArrayRef, AsArray};
 use duckdb::arrow::datatypes::{DataType, Float64Type, Int32Type, Int64Type, TimeUnit};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 /// A cell as the digest and the text writers see it.
@@ -31,11 +32,16 @@ pub enum Cell {
 impl Cell {
     /// The canonical cell encoding (canonical_cell).
     pub fn canonical(&self, out: &mut String) {
+        self.encode(Halves::Even, out);
+    }
+
+    /// The same, with its numbers written as `halves` says.
+    fn encode(&self, halves: Halves, out: &mut String) {
         match self {
             Cell::Null => out.push_str("\u{0}N"),
             Cell::Num(x) => {
                 out.push_str("n:");
-                write_canonical_number(*x, out);
+                write_number(*x, halves, out);
             }
             Cell::Bool(b) => out.push_str(if *b { "b:1" } else { "b:0" }),
             Cell::Text(s) => {
@@ -61,11 +67,26 @@ impl Cell {
             Cell::Geometry(text) => {
                 out.push_str("g:");
                 // The canonical form sorts the members; text that is not JSON stands as it is.
-                match serde_json::from_str::<serde_json::Value>(text) {
-                    Ok(v) => out.push_str(&canonical_json(&v)),
+                match serde_json::from_str::<Value>(text) {
+                    Ok(v) => out.push_str(&json_with(&v, halves)),
                     Err(_) => out.push_str(text),
                 }
             }
+        }
+    }
+
+    /// The cell as the protocol carries it (CellValue).
+    pub fn json(&self) -> Value {
+        match self {
+            Cell::Null => Value::Null,
+            Cell::Num(x) => json!(x),
+            Cell::Bool(b) => json!(b),
+            Cell::Text(s) => json!(s),
+            Cell::Date(d) => json!({ "date": date_text(*d) }),
+            Cell::DateTime(t) => json!({ "datetime": iso_from_millis(*t) }),
+            Cell::DateText(s) => json!({ "date": s }),
+            Cell::DateTimeText(s) => json!({ "datetime": s }),
+            Cell::Geometry(text) => crate::engine::geometry_cell(text),
         }
     }
 
@@ -194,6 +215,7 @@ pub fn read_back_cell(a: &ArrayRef, i: usize, kind: Kind) -> Option<Cell> {
 
 /// A column digest being computed, one cell at a time (columnDigest).
 pub struct ColumnDigest {
+    halves: Halves,
     hash: Sha256,
     cell: String,
     block: Vec<u8>,
@@ -201,19 +223,25 @@ pub struct ColumnDigest {
 
 impl Default for ColumnDigest {
     fn default() -> Self {
+        ColumnDigest::with(Halves::Even)
+    }
+}
+
+impl ColumnDigest {
+    /// A digest of cells whose numbers are written as `halves` says.
+    pub fn with(halves: Halves) -> Self {
         ColumnDigest {
+            halves,
             hash: Sha256::new(),
             cell: String::new(),
             block: Vec::with_capacity(1 << 16),
         }
     }
-}
 
-impl ColumnDigest {
     pub fn push(&mut self, c: &Cell) {
         use std::io::Write;
         self.cell.clear();
-        c.canonical(&mut self.cell);
+        c.encode(self.halves, &mut self.cell);
         let _ = write!(self.block, "{}:", self.cell.len());
         self.block.extend_from_slice(self.cell.as_bytes());
         if self.block.len() >= 1 << 16 {

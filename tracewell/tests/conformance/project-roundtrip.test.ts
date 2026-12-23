@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { expect } from 'vitest';
 import type { EngineClient } from '@tw/engine-api';
 import type { Issue, ProjectOpenReport, SaveResult } from '@tw/model';
+import { opensBefore050, savedNowAndBefore050 } from './earlier-numbers';
 import { defineConformance, importFixture, newProject, runChecks } from './harness';
 
 async function snapshot(engine: EngineClient, datasetId: string) {
@@ -48,3 +49,16 @@ defineConformance('project-roundtrip: save to a file and open it in a new engine
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+defineConformance(
+  'project-roundtrip: a project of a native build before protocol 0.50, whose text of some numbers was another',
+  async (engine, fresh) => {
+    const project = await savedNowAndBefore050(engine);
+    const other = await fresh();
+    try {
+      await opensBefore050(other, project);
+    } finally {
+      other.close();
+    }
+  },
+);

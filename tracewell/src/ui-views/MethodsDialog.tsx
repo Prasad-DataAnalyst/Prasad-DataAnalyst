@@ -60,7 +60,7 @@ function MethodEntry(p: { method: CalculationMethod }): React.JSX.Element {
                 {t(c.title)}
                 <div className="tw-muted">{c.source}</div>
                 <details>
-                  <summary>{c.kind === 'function' ? t('Input') : t('File and steps')}</summary>
+                  <summary>{c.kind === 'function' ? t('Input') : t('File and settings')}</summary>
                   <pre className="tw-calc-method-input">{caseInput(c)}</pre>
                 </details>
               </td>

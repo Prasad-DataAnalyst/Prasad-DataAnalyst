@@ -9,7 +9,9 @@
 import { AuditLog } from '@tw/audit';
 import { sha256Hex } from '@tw/io';
 import {
+  canonicalCell,
   canonicalJson,
+  earlierCell,
   EngineError,
   type AuditEntry,
   type IntegrityCheck,
@@ -19,15 +21,16 @@ import {
   type ProjectId,
   type ProjectManifest,
   type RulePackRef,
+  type Sha256Hex,
   tx,
 } from '@tw/model';
 import { readTwp, writeTwp } from '@tw/project';
 import { builtinRelease, systemIssue } from '@tw/rules';
-import { viewDigest } from '@tw/table';
+import { viewDigest, type View } from '@tw/table';
 import { REGISTRY_JSON, REGISTRY_VERSION } from '@tw/units';
 import { cancelledError } from './jobs';
 import { applyEntry } from './reducer';
-import { emptyProject, type ProjectState } from './state';
+import { emptyProject, type DatasetState, type ProjectState } from './state';
 import { outputView, workingView } from './views';
 
 export type DatasetDigest = ProjectManifest['datasets'][number];
@@ -243,6 +246,20 @@ export async function openJournal(j: JournalContents, ctx: OpenContext): Promise
   return finish(state, checks);
 }
 
+/** What a rebuilt dataset gives other than was saved; null when nothing. */
+function difference(ds: DatasetState, saved: DatasetDigest): string | null {
+  const { rowCount } = ds.dataset;
+  if (rowCount !== saved.rowCount) return `${rowCount} rows instead of the ${saved.rowCount} saved`;
+  if (!isDigestOf(workingView(ds), saved.workingDigest)) return 'working data that differs from the saved digest';
+  if (!isDigestOf(outputView(ds), saved.outputDigest)) return 'output data that differs from the saved digest';
+  return null;
+}
+
+/** Whether a digest is a view's, with its numbers as they are written now or as native builds before protocol 0.50 did. */
+function isDigestOf(view: View, digest: Sha256Hex): boolean {
+  return [canonicalCell, earlierCell].some((encode) => viewDigest(view, encode).sha256 === digest);
+}
+
 function replayChecks(
   state: ProjectState,
   manifest: ProjectManifest,
@@ -257,7 +274,7 @@ function replayChecks(
       ),
     ];
   }
-  const rebuilt = new Map(datasetDigests(state).map((d) => [d.id, d]));
+  const rebuilt = new Map(state.datasets);
   const failures: IntegrityCheck[] = [];
   for (const saved of manifest.datasets) {
     const now = rebuilt.get(saved.id);
@@ -271,17 +288,10 @@ function replayChecks(
           saved.id,
         ),
       );
-    } else if (
-      now.rowCount !== saved.rowCount ||
-      now.workingDigest !== saved.workingDigest ||
-      now.outputDigest !== saved.outputDigest
-    ) {
-      const what =
-        now.rowCount !== saved.rowCount
-          ? `${now.rowCount} rows instead of the ${saved.rowCount} saved`
-          : now.workingDigest !== saved.workingDigest
-            ? 'working data that differs from the saved digest'
-            : 'output data that differs from the saved digest';
+      continue;
+    }
+    const what = difference(now, saved);
+    if (what !== null) {
       failures.push(
         fail('replay-digest', `Rebuilding dataset ${saved.id} (${saved.name}) gives ${what}.`, 'TW-PRJ-003', saved.id),
       );

@@ -329,6 +329,17 @@ difference and its percentage, for all rows, by meter and by day. A difference s
 historian has a value for only part of the day. When the two sides agree clearly better with the
 days moved by one, the summary says so: one of them may name each day by the date it ends on.
 
+Reports › Daily or monthly report… makes the report a production engineer sends on (SAD decision
+D-52): what each well came to on a day, the change from the day before and the month to date, or a
+whole month. It reads a dataset with one row for each well and day, so resample readings by the day
+first. Say how each value adds up: amounts and rates to a total, a pressure to its mean, a tank's
+stock to its last value. A rate adds up over the days as the amount it makes, in the hours that have
+a value. Nothing missing is filled in. The notes name each day without a row or a value, each value
+for only part of its day, and each one changed by hand with its entry in the log. Export writes an
+Excel workbook of plain sheets: units in the headers, no merged cells, no formulas and totals on the
+Summary alone. The cells of the finished file are added up again and must come to those totals
+before the package is offered.
+
 Data › Local time… reads a column of times kept as the plant's clocks showed them, with no offset
 from UTC, as historians and daily reports often keep them (SAD decision D-43). It replaces them with
 the instants they were. Choose the time zone by country from the IANA Time Zone Database (release

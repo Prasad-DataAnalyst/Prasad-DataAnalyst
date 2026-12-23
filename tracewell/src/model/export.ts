@@ -9,13 +9,24 @@ import type { AuditSeq, ColumnId, DatasetId, FileId, IsoUtc, ProjectId, RowId, S
 import type { Conventions } from './conventions';
 import type { MethaneRoleKind, RunCondition } from './methane';
 import type { ReconciliationDataset, ReconciliationSettings, RowNote, SkipReason } from './reconciliation';
+import type { ExportedReport, ReportSettings } from './report';
 import type { SignOff } from './review';
 import type { RulePackRef } from './rules';
 import type { Step } from './steps';
 import type { LogicalType } from './values';
 
 export type ExportProfileId =
-  'excel' | 'csv' | 'bi' | 'parquet' | 'geojson' | 'shapefile' | 'kml' | 'flatgeobuf' | 'geopackage' | 'pdf';
+  | 'excel'
+  | 'production-report'
+  | 'csv'
+  | 'bi'
+  | 'parquet'
+  | 'geojson'
+  | 'shapefile'
+  | 'kml'
+  | 'flatgeobuf'
+  | 'geopackage'
+  | 'pdf';
 
 export interface ExportProfile {
   id: ExportProfileId;
@@ -49,6 +60,8 @@ export interface ExportRequest {
    * would show in every visual (decision D-41).
    */
   neutralizeFormulas?: boolean;
+  /** What the daily or monthly report covers; that profile needs it and no other uses it (protocol 0.50). */
+  report?: ReportSettings;
 }
 
 /** Settings that change how values are written, recorded in the manifest. */
@@ -74,6 +87,7 @@ export interface ValidationCheck {
     | 'RB-XLSX-TYPES'
     | 'RB-XLSX-STRUCTURE'
     | 'RB-XLSX-VALUES'
+    | 'RB-REPORT-TOTALS'
     | 'RB-GEOJSON-STRUCTURE'
     | 'RB-SHP-STRUCTURE'
     | 'RB-SHP-GEOMETRY'
@@ -149,6 +163,8 @@ export interface ExportManifest {
   substitutions: Substitution[];
   /** Absent in packages written before slice 2. */
   options?: ExportOptions;
+  /** What a daily or monthly report covers, for that profile (SAD decision D-52). */
+  report?: ExportedReport;
   /** The project's conventions, when at least one is set (FR-CNV-02). */
   conventions?: Conventions;
   /** The dataset's latest sign-off, when it has one (FR-AUD-04). */

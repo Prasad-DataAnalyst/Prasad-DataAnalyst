@@ -10,10 +10,12 @@ export type {
   XlsxCell,
   XlsxCellType,
   XlsxColumnKind,
+  XlsxNumberFormat,
   XlsxRow,
   XlsxSheet,
   XlsxWorkbook,
   XlsxWriteBook,
+  XlsxWriteColumn,
   XlsxWriteSheet,
   XlsxWriteValue,
 } from './types';
@@ -23,4 +25,4 @@ export { cellToSerial, serialToCell } from './dates';
 export { isDateFormat } from './numfmt';
 export { detectTables } from './layout';
 export { sniffXlsxWith, xlsxImporter } from './importer';
-export { writeXlsx } from './writer';
+export { numberFormatCode, writeXlsx } from './writer';

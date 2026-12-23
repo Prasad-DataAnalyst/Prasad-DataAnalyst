@@ -4,6 +4,7 @@ import profilesText from './profiles.json?raw';
 
 const PROFILE_IDS: readonly ExportProfileId[] = [
   'excel',
+  'production-report',
   'csv',
   'bi',
   'parquet',
@@ -58,10 +59,14 @@ export function loadProfiles(text: string): readonly ExportProfile[] {
   );
 }
 
+/** A name with its unit as a header has them: 'Pressure [kPa]', or just the name without one. */
+export function withUnit(name: string, unit: string | null): string {
+  return unit === null ? name : `${name} [${unit}]`;
+}
+
 /** 'Pressure [kPa]', or just the name when the column has no unit. */
 export function headerFor(col: Pick<ColumnSchema, 'name' | 'unit'>): string {
-  const unit = col.unit.value;
-  return unit === null ? col.name : `${col.name} [${unit}]`;
+  return withUnit(col.name, col.unit.value);
 }
 
 /** The inverse of headerFor: only a trailing ' [unit]' is read as the unit. */

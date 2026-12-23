@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AuditEntry, AuditQuery } from '@tw/model';
-import { canRedo, heldRedo, newestSeq, redoAction, redoStackAfter, type RedoStack } from './redo';
+import { canRedo, heldRedo, newestSeq, redoAction, redoStackAfter, unchangedSince, type RedoStack } from './redo';
 
 const entry = (seq: number, action: AuditEntry['action'], more: Partial<AuditEntry> = {}): AuditEntry =>
   ({
@@ -164,5 +164,29 @@ describe('the redo stack', () => {
     const full = { listAudit: () => Promise.resolve({ items: [entry(7, 'project.save')], total: 1001, offset: 0 }) };
     expect(await heldRedo(full, stack, 'p1')).toBeNull();
     expect(await newestSeq({ listAudit: () => Promise.resolve({ items: [], total: 0, offset: 0 }) })).toBe(0);
+  });
+});
+
+describe('unchangedSince', () => {
+  const at = { hash: 'h7' };
+  const log = (...later: AuditEntry['action'][]) => {
+    const items = [
+      entry(7, 'step.apply', { hash: 'h7' }),
+      ...later.map((a, i) => entry(8 + i, a, { hash: `h${8 + i}` })),
+    ];
+    return { items, total: items.length, offset: 0 };
+  };
+
+  it('holds over saves and exports, and over no other change', () => {
+    expect(unchangedSince(at, log())).toBe(true);
+    expect(unchangedSince(at, log('project.save', 'export.create', 'project.save'))).toBe(true);
+    expect(unchangedSince(at, log('project.save', 'cell.edit'))).toBe(false);
+    expect(unchangedSince(at, log('step.remove', 'export.create'))).toBe(false);
+  });
+
+  it('does not hold when the entry is another project state, or the log goes on past what was read', () => {
+    expect(unchangedSince({ hash: 'another' }, log())).toBe(false);
+    expect(unchangedSince(at, { items: [], total: 0, offset: 0 })).toBe(false);
+    expect(unchangedSince(at, { ...log('project.save'), total: 1200 })).toBe(false);
   });
 });

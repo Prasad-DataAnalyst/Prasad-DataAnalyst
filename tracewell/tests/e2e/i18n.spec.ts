@@ -40,7 +40,7 @@ test('every message of the frame and the views goes through the translation, the
 
   // The menu bar, every menu, the toolbar, the dock headings and the status bar.
   expect(await untranslated(page.locator('[data-menu]'))).toEqual([]);
-  for (const menu of ['file', 'edit', 'view', 'data', 'review', 'methane', 'help']) {
+  for (const menu of ['file', 'edit', 'view', 'data', 'review', 'methane', 'reports', 'help']) {
     await page.locator(`[data-menu="${menu}"]`).click();
     expect(await untranslated(page.locator('[role="menu"] [data-command] > span')), menu).toEqual([]);
     await page.keyboard.press('Escape');
@@ -204,6 +204,32 @@ test('a unit conversion’s refusal shows in the language chosen, whole sentence
   await expect(refusal.locator('strong + div')).toHaveText(
     "[Çĥööööšéé áá ûûñîîţ ţĥááţ îîš ááļšöö ááƀšööļûûţéé: Pa, kPa, MPa, bar, psi. ÎÎƒ ţĥéé ṽááļûûééš ááŕéé ŕééááļļý ĝááûûĝéé ŕééááðîîñĝš, çĥááñĝéé ţĥéé çööļûûɱñ'š ûûñîîţ ţöö psig îîñšţééááð ööƒ çööñṽééŕţîîñĝ.]",
   );
+});
+
+test('a report shows in the language chosen, with the names, the days and the units as the data has them', async ({
+  app,
+  page,
+}) => {
+  await app.open();
+  await app.importText(
+    'wells.csv',
+    'Well,Day,Gas (MMscf/d),THP (barg)\nW-1,2026-03-01,12.5,45.2\nW-1,2026-03-02,12.4,\nW-2,2026-03-02,8.5,39.8',
+  );
+  await chooseLanguage(page, 'en-XA');
+  await command(page, 'reports.production');
+  const view = page.getByTestId('tw-report-view');
+  await expect(view.getByTestId('tw-report-notes')).toBeVisible();
+  const words = 'legend, .tw-radio, .tw-field > span, .tw-hint, .tw-actions button, .tw-conditions > span, h3, h4';
+  expect(await untranslated(view.locator(words))).toEqual([]);
+  expect(await untranslated(view.locator('.tw-compare-note, [data-kind] td:last-child'))).toEqual([]);
+  expect(await untranslated(view.getByTestId('tw-report-value-0-as').locator('option'))).toEqual([]);
+  // What the data names stays: the column that names the series, and each value with its unit.
+  expect(await untranslated(view.locator('table th[scope="col"], table th[scope="colgroup"]'))).toEqual([
+    ...['Well', 'Gas [MMscf/d]', 'THP [barg]'],
+    ...['Gas [MMscf/d]', 'THP [barg]'],
+    'Well',
+  ]);
+  await expect(view.locator('[data-kind="no-row"] td').last()).toHaveText('[Ţĥééŕéé îîš ñöö ŕööŵ.]');
 });
 
 test('a right-to-left language mirrors the frame, its keys follow the eye, and numbers stay left to right', async ({

@@ -15,6 +15,8 @@ import { tx } from '@tw/model';
 
 export interface DerivedColumn {
   schema: ColumnSchema;
+  /** Every column its values are computed from. */
+  reads: readonly ColumnId[];
   /** `get` resolves edits, derived columns listed earlier, and base columns, so steps chain in order. */
   compute(get: (c: ColumnId, r: RowId) => CellValue, r: RowId): CellValue;
 }
@@ -128,6 +130,19 @@ export class View {
 
   isEdited(r: RowId, c: ColumnId): boolean {
     return this.spec.overlay.has(r, c);
+  }
+
+  /** The dataset's own columns that a column's values come from: itself, or all that its steps read. */
+  sources(c: ColumnId): ColumnId[] {
+    const found = new Set<ColumnId>();
+    const walk = (id: ColumnId, limit: number) => {
+      const at = latestBefore(this.derivedAt.get(id), limit);
+      if (at >= 0) for (const read of (this.spec.derived[at] as DerivedColumn).reads) walk(read, at);
+      else if (this.hasBase(id)) found.add(id);
+      else throw this.unknownColumn(id);
+    };
+    walk(c, this.spec.derived.length);
+    return [...found];
   }
 
   /** A page of visible rows; `values[i][j]` is row i's value in column `cols[j]`. */

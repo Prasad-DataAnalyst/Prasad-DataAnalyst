@@ -61,6 +61,7 @@ import {
   type RecipePlan,
   type RecipeRun,
   type RecoveryInfo,
+  type ReportRequest,
   type RowId,
   type RowWindow,
   type RowWindowRequest,
@@ -566,6 +567,16 @@ class StubEngine implements EngineImpl {
       'INVALID_INPUT',
       tx`The stub engine does not compare datasets.`,
       tx`Use the Lite or the desktop engine to compare datasets.`,
+    );
+  }
+
+  /** The stub makes no reports. */
+  async productionReport(_req: ReportRequest): Promise<JobHandle> {
+    this.notWhilePaused();
+    throw new EngineError(
+      'INVALID_INPUT',
+      tx`The stub engine makes no daily or monthly reports.`,
+      tx`Use the Lite or the desktop engine to make a report.`,
     );
   }
 

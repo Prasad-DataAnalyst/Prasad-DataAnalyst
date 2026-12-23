@@ -5,10 +5,18 @@
  */
 import { useState } from 'react';
 import type { EngineClient } from '@tw/engine-api';
-import type { DatasetId, ExportProfileId, ExportProfileStatus, ExportResult, ValidationCheck } from '@tw/model';
+import type {
+  DatasetId,
+  ExportProfileId,
+  ExportProfileStatus,
+  ExportRequest,
+  ExportResult,
+  ValidationCheck,
+} from '@tw/model';
 import { engineText, msg, useJob, useT, useWorkbench, type CentreViewProps, type Translate } from '@tw/ui-shell';
 import { ErrorNote, Progress, downloadBytes, formatBytes } from './common';
 import { attempt, datasetFor, useEngineQuery, useProject } from './hooks';
+import { openReport } from './report-job';
 import { exportKey, useViews, views } from './store';
 import { TID } from './testids';
 
@@ -21,6 +29,7 @@ const CHECK_LABELS: Record<string, string> = {
   'RB-XLSX-TYPES': msg('Cell types are right (numbers, dates, text)'),
   'RB-XLSX-STRUCTURE': msg('Workbook structure (sheets, frozen header, filter)'),
   'RB-XLSX-VALUES': msg('Every cell reads back as written'),
+  'RB-REPORT-TOTALS': msg('The totals add up from the sheets'),
   'RB-GEOJSON-STRUCTURE': msg('Valid GeoJSON in WGS84'),
   'RB-PARQUET-TYPES': msg('Parquet column types are right (numbers, dates, timestamps)'),
   'RB-PDF-STRUCTURE': msg('A4 pages in the standard fonts, with the document properties'),
@@ -32,6 +41,16 @@ const CHECK_LABELS: Record<string, string> = {
   'RB-PKG-CHECKSUMS': msg('Package checksums verify'),
   'RB-PKG-CONTENTS': msg('Package contents complete'),
 };
+
+/** Starts an export and keeps its job for the Export centre and for the view that asked for it. */
+export async function startExport(engine: EngineClient, request: ExportRequest, title: string): Promise<void> {
+  const { project, trackJob } = useWorkbench.getState();
+  const job = await attempt(() => engine.exportData(request));
+  if (job === null) return;
+  trackJob(job, title);
+  const key = exportKey(project?.id, request.datasetId, request.profile);
+  views.set((s) => ({ exports: { ...s.exports, [key]: job } }));
+}
 
 /** A read-back check's name, or its ID for a check this view does not name. */
 function checkLabel(id: string, t: Translate): string {
@@ -106,25 +125,20 @@ function ExportCard(p: {
   const t = useT();
   const { engine, datasetId, status } = p;
   const profile = status.profile;
-  const key = exportKey(datasetId, profile.id);
+  const key = exportKey(useProject()?.id, datasetId, profile.id);
   const handle = useViews((s) => s.exports[key] ?? null);
   const job = useJob<ExportResult>(handle);
   const readOnly = useWorkbench((s) => s.project?.readOnly === true);
   const [neutralize, setNeutralize] = useState(false);
-  const result = job.result;
 
-  const start = async () => {
-    const h = await attempt(() =>
-      engine.exportData({
-        datasetId,
-        profile: profile.id,
-        ...(p.baseName.trim() === '' ? {} : { baseName: p.baseName.trim() }),
-        ...(profile.id === 'csv' && neutralize ? { neutralizeFormulas: true } : {}),
-      }),
-    );
-    if (h === null) return;
-    useWorkbench.getState().trackJob(h, t('Export {profile}', { profile: profile.label }));
-    views.set((s) => ({ exports: { ...s.exports, [key]: h } }));
+  const start = () => {
+    const request: ExportRequest = {
+      datasetId,
+      profile: profile.id,
+      ...(p.baseName.trim() === '' ? {} : { baseName: p.baseName.trim() }),
+      ...(profile.id === 'csv' && neutralize ? { neutralizeFormulas: true } : {}),
+    };
+    return startExport(engine, request, t('Export {profile}', { profile: profile.label }));
   };
 
   return (
@@ -168,41 +182,66 @@ function ExportCard(p: {
         </label>
       )}
       <div className="tw-card-actions">
-        <button
-          type="button"
-          className="tw-primary"
-          data-testid={TID.exportButton(profile.id)}
-          disabled={!status.available || readOnly || job.state === 'running'}
-          onClick={() => void start()}
-        >
-          {job.state === 'running' ? t('Exporting…') : t('Export {profile}', { profile: profile.label })}
-        </button>
+        {profile.id === 'production-report' ? (
+          // It has a day or month, series and values to choose first, and is exported where it is shown.
+          <button
+            type="button"
+            className="tw-primary"
+            data-testid={TID.exportButton(profile.id)}
+            onClick={() => void openReport(engine, datasetId, t)}
+          >
+            {t('Open the report')}
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="tw-primary"
+            data-testid={TID.exportButton(profile.id)}
+            disabled={!status.available || readOnly || job.state === 'running'}
+            onClick={() => void start()}
+          >
+            {job.state === 'running' ? t('Exporting…') : t('Export {profile}', { profile: profile.label })}
+          </button>
+        )}
         {job.state === 'running' && (
           <button type="button" onClick={job.cancel}>
             {t('Cancel')}
           </button>
         )}
       </div>
-      <div
-        data-testid={TID.exportStatus}
-        data-state={job.state === 'done' ? (result?.ok === true ? 'validated' : 'failed') : job.state}
-      >
-        {job.state === 'running' && (
-          <Progress
-            done={job.progress?.done ?? 0}
-            {...(job.progress?.total === undefined ? {} : { total: job.progress.total })}
-            label={
-              job.progress?.phase === undefined
-                ? t('Starting')
-                : engineText(job.progress.phase, job.progress.phaseText, t)
-            }
-          />
-        )}
-        {job.state === 'failed' && <ErrorNote error={job.error} />}
-        {job.state === 'cancelled' && <p className="tw-muted">{t('Export cancelled; nothing was written.')}</p>}
-        {result !== null && <ExportOutcome result={result} />}
-      </div>
+      <ExportStatus job={job} />
     </article>
+  );
+}
+
+/**
+ * An export's progress, or what came of it: its checks and, when every one passed, the package to
+ * save. `brief` folds the checks that passed away under the package, where something else is shown too.
+ */
+export function ExportStatus(p: { job: ReturnType<typeof useJob<ExportResult>>; brief?: boolean }): React.JSX.Element {
+  const t = useT();
+  const { job } = p;
+  const result = job.result;
+  return (
+    <div
+      data-testid={TID.exportStatus}
+      data-state={job.state === 'done' ? (result?.ok === true ? 'validated' : 'failed') : job.state}
+    >
+      {job.state === 'running' && (
+        <Progress
+          done={job.progress?.done ?? 0}
+          {...(job.progress?.total === undefined ? {} : { total: job.progress.total })}
+          label={
+            job.progress?.phase === undefined
+              ? t('Starting')
+              : engineText(job.progress.phase, job.progress.phaseText, t)
+          }
+        />
+      )}
+      {job.state === 'failed' && <ErrorNote error={job.error} />}
+      {job.state === 'cancelled' && <p className="tw-muted">{t('Export cancelled; nothing was written.')}</p>}
+      {result !== null && <ExportOutcome result={result} brief={p.brief === true} />}
+    </div>
   );
 }
 
@@ -232,16 +271,18 @@ export function ReadBackChecks(p: { checks: readonly ValidationCheck[] }): React
   );
 }
 
-function ExportOutcome(p: { result: ExportResult }): React.JSX.Element {
+function ExportOutcome(p: { result: ExportResult; brief: boolean }): React.JSX.Element {
   const t = useT();
   const r = p.result;
   const m = r.manifest;
+  const checks = r.validation.checks;
+  const folded = p.brief && r.ok;
   return (
     <div className="tw-outcome">
       <div className={`tw-outcome-head ${r.ok ? 'tw-ok' : 'tw-fail'}`} role="status">
         {r.ok ? t('✓ Validated') : t('✗ Validation failed (TW-EXP-001): no package is offered')}
       </div>
-      <ReadBackChecks checks={r.validation.checks} />
+      {!folded && <ReadBackChecks checks={checks} />}
       {r.ok && (
         <>
           <dl className="tw-kv">
@@ -252,7 +293,14 @@ function ExportOutcome(p: { result: ExportResult }): React.JSX.Element {
             <dt>{t('SHA-256')}</dt>
             <dd className="tw-mono tw-break">{r.packageSha256}</dd>
             <dt>{t('Rows')}</dt>
-            <dd>{t('{rows} ({excluded} excluded)', { rows: m.dataset.rowCount, excluded: m.excludedRows })}</dd>
+            <dd>
+              {m.report === undefined
+                ? t('{rows} ({excluded} excluded)', { rows: m.dataset.rowCount, excluded: m.excludedRows })
+                : t('{rows, plural, one {# row} other {# rows}} of {series, plural, one {# series} other {# series}}', {
+                    rows: m.report.rows,
+                    series: m.report.series,
+                  })}
+            </dd>
             <dt>{t('Open issues')}</dt>
             <dd>
               {t(
@@ -279,6 +327,16 @@ function ExportOutcome(p: { result: ExportResult }): React.JSX.Element {
             </button>
           )}
         </>
+      )}
+      {folded && (
+        <details className="tw-outcome-checks">
+          <summary>
+            {t('{count, plural, one {# read-back check passed} other {# read-back checks passed}}', {
+              count: checks.length,
+            })}
+          </summary>
+          <ReadBackChecks checks={checks} />
+        </details>
       )}
     </div>
   );

@@ -8,6 +8,13 @@
       "description": "A workbook with a Data sheet (numbers stored as numbers, real dates, one header row, frozen header, filters), a Report sheet describing the sources, rules and steps, and a Log sheet with the audit log."
     },
     {
+      "id": "production-report",
+      "label": "Daily or monthly report (Excel)",
+      "destinations": ["Microsoft Excel", "LibreOffice Calc", "Google Sheets"],
+      "dataExtension": ".xlsx",
+      "description": "A workbook to send on: a day of each well or meter with its month to date, or a month, with totals, means, the days missing and the values changed by hand. Numbers stored as numbers, units in the headers, ready to filter and to print, with Report and Log sheets."
+    },
+    {
       "id": "csv",
       "label": "Databases, Python, R (CSV)",
       "destinations": ["Python (pandas)", "R", "SQL databases"],

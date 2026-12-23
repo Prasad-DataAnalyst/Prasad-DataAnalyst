@@ -3,7 +3,7 @@
 //! project's history means the same thing whichever engine wrote it.
 
 use crate::audit::AuditLog;
-use crate::canonical::sha256_hex;
+use crate::canonical::{Halves, sha256_hex};
 use crate::checks::{Change, CheckCtx, Col, summarize};
 use crate::csv::Note;
 use crate::detect::geometry_column_of;
@@ -34,7 +34,7 @@ use std::time::Instant;
 
 pub const ENGINE_NAME: &str = "tracewell-native";
 /// The protocol this engine speaks (engine-api/protocol.ts); the parity suite holds the two equal.
-pub const PROTOCOL_VERSION: &str = "0.49.0";
+pub const PROTOCOL_VERSION: &str = "0.50.0";
 
 /// The most features one answer to getPlaces gives, and how many it gives when not asked.
 const PLACES_MAX: u64 = 100_000;
@@ -209,7 +209,7 @@ impl Dataset {
 
     /// Whether reading the output view in row order needs ORDER BY: the working view does, or it
     /// reads the table of a resample's periods.
-    fn out_ordered(&self) -> bool {
+    pub(crate) fn out_ordered(&self) -> bool {
         self.working_ordered() || self.resampled()
     }
 }
@@ -2388,7 +2388,7 @@ fn stored_value(v: &Value, kind: Kind) -> Option<duckdb::types::Value> {
 /// The SQL of the output before a resample, for steps that start with the dataset's own: its
 /// working view, with the columns of conversions not applied to it yet, less the rows the filters
 /// drop.
-fn output_before(d: &Dataset, stages: &Stages) -> Result<String> {
+pub(crate) fn output_before(d: &Dataset, stages: &Stages) -> Result<String> {
     let base = working_before(d, stages)?;
     Ok(if stages.filters.is_empty() {
         base
@@ -2493,6 +2493,32 @@ fn resampler(conn: &Connection, before: &str, r: &Resampled) -> Result<crate::re
         out.push(at, row.get::<_, i64>(rid)?, key, &cells);
     }
     Ok(out)
+}
+
+/// The hours with a value of columns that a resample of the output reads, each column's by the
+/// output's rows: the resample made for them alone, whose rows are the same (hoursView).
+pub(crate) fn resampled_hours(
+    conn: &Connection,
+    d: &Dataset,
+    stages: &Stages,
+    r: &Resampled,
+    columns: &[&str],
+) -> Result<Vec<Vec<Option<f64>>>> {
+    let mut step = r.step.clone();
+    step["aggregations"] = columns
+        .iter()
+        .map(|c| json!({ "column": c, "method": "time_covered" }))
+        .collect();
+    let hours = Resampled {
+        step,
+        reads: r.reads.clone(),
+    };
+    let rows = resampler(conn, &output_before(d, stages)?, &hours)?.rows()?;
+    // A row has the series, the period and then the hours of each column.
+    let first = r.step["by"].as_array().map_or(0, Vec::len) + 1;
+    Ok((first..first + columns.len())
+        .map(|at| rows.iter().map(|row| row[at].as_f64()).collect())
+        .collect())
 }
 
 /// The rows a step list that ends with a resample would make, refused past the most a resample
@@ -7373,6 +7399,34 @@ pub fn compare_datasets(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
     Ok(json!({ "jobId": job, "kind": "compare" }))
 }
 
+/// Works out the figures of a daily or monthly report as a job (productionReport, SAD decision
+/// D-52): read-only, for every role. Result: ProductionReport. Protocol 0.50.
+pub fn production_report(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
+    let mut engine = shared
+        .engine
+        .lock()
+        .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
+    engine.project()?;
+    let (job, cancel) = engine.start_job("report");
+    drop(engine);
+    let shared = shared.clone();
+    let req = req.clone();
+    let job_id = job.clone();
+    std::thread::spawn(move || {
+        let outcome = shared
+            .engine
+            .lock()
+            .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))
+            .and_then(|engine| {
+                let (dataset, settings) = (&req["datasetId"], &req["settings"]);
+                crate::production_report::work_out(&engine, dataset, settings, &cancel)
+            })
+            .map(|report| report.json());
+        finish_job(&shared, &job_id, outcome, &[], "");
+    });
+    Ok(json!({ "jobId": job, "kind": "report" }))
+}
+
 /// Reconciles the project's methane inventory with its measurements as a job (reconcile,
 /// FR-MET-04 to FR-MET-07, SAD decision D-36): read-only, for every role. The rows are read while
 /// the job holds the engine; the draws are made without it, so a cancel gets through. Result:
@@ -7676,6 +7730,15 @@ pub fn export_data(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
         ));
     }
     let target = target_path(&req["target"])?;
+    let reports = profile == "production-report";
+    if reports && req["report"].is_null() {
+        return Err(EngineError::invalid(
+            tx!(
+                "A daily or monthly report needs its day or month, its date and series columns and its values."
+            ),
+            tx!("Make the report with Reports › Daily or monthly report, and export it there."),
+        ));
+    }
     let stages = d.stages()?;
     let columns = out_columns(&stages.output);
     let spatial = stages.output_places().spatial();
@@ -7696,14 +7759,132 @@ pub fn export_data(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
     {
         return Err(EngineError::new("EXPORT_REFUSED", reason, fix));
     }
+    let dataset_id = d.id.clone();
+    // A daily or monthly report is worked out first, in the job, which then takes the rest with it.
+    let taken = if reports {
+        None
+    } else {
+        Some(export_input(&mut engine, req, target.clone(), None)?)
+    };
+    let conn = engine.conn.try_clone()?;
+    let (job, cancel) = engine.start_job("export");
+    let pause = engine.pause_of(&job);
+    drop(engine);
+
+    let shared = shared.clone();
+    let req = req.clone();
+    let job_id = job.clone();
+    std::thread::spawn(move || {
+        let progress_shared = shared.clone();
+        let progress_job = job_id.clone();
+        let progress_cancel = cancel.clone();
+        let mut progress = move |phase: &Text, done: u64| {
+            if !pause_point(&progress_shared, &progress_job, &pause, &progress_cancel) {
+                return;
+            }
+            let p = job_progress(phase, done, Some(4), "items");
+            if let Ok(mut e) = progress_shared.engine.lock() {
+                e.jobs.insert(
+                    progress_job.clone(),
+                    json!({ "state": "running", "progress": p }),
+                );
+            }
+            progress_shared
+                .event(json!({ "type": "job.progress", "jobId": progress_job, "progress": p }));
+        };
+        let lock = || {
+            shared
+                .engine
+                .lock()
+                .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))
+        };
+        let still_open = |engine: &Engine| {
+            if engine.project.as_ref().map(|p| p.id.as_str()) == Some(project_id.as_str()) {
+                return Ok(());
+            }
+            Err(EngineError::new(
+                "CANCELLED",
+                tx!("The project was closed before the export finished."),
+                tx!("Export again from the open project."),
+            ))
+        };
+        let outcome = (|| -> Result<Value> {
+            let input = match taken {
+                Some(input) => input,
+                None => {
+                    progress(&tx!("Working out the report"), 0);
+                    let mut engine = lock()?;
+                    still_open(&engine)?;
+                    let (dataset, settings) = (&req["datasetId"], &req["report"]);
+                    let report =
+                        crate::production_report::work_out(&engine, dataset, settings, &cancel)?;
+                    export_input(&mut engine, &req, target.clone(), Some(report))?
+                }
+            };
+            let out = crate::export::build_export(&conn, &input, &cancel, &mut progress)?;
+            let mut engine = lock()?;
+            if let Some(record) = out.record {
+                still_open(&engine)?;
+                // The figures were read before the columns' digests, which would be of other rows.
+                let (seq, hash) = engine.project()?.log.head();
+                if reports && json!({ "seq": seq, "hash": hash }) != input.audit_head {
+                    return Err(EngineError::new(
+                        "CANCELLED",
+                        tx!("The project changed while the report was being exported."),
+                        tx!("Export the report again."),
+                    ));
+                }
+                let mut entry = draft("export.create", json!({ "datasetId": input.dataset_id }));
+                entry.insert(
+                    "new".into(),
+                    json!({ "packageName": out.result["packageName"] }),
+                );
+                entry.insert("payload".into(), json!({ "record": record }));
+                // The project lists the record as the log holds it.
+                let record = engine.append(entry, None)?["payload"]["record"].clone();
+                if let Some(p) = engine.project.as_mut() {
+                    p.exports.push(record);
+                }
+            }
+            if let Some(bytes) = out.bytes {
+                engine.job_bytes.insert(job_id.clone(), bytes);
+            }
+            Ok(out.result)
+        })();
+        if outcome.is_err()
+            && let Some(t) = &target
+        {
+            let _ = std::fs::remove_file(t);
+        }
+        finish_job(
+            &shared,
+            &job_id,
+            outcome,
+            &["project", "exports", "audit"],
+            &dataset_id,
+        );
+    });
+    Ok(json!({ "jobId": job, "kind": "export" }))
+}
+
+/// What an export is made from (exportInput), with its ID and time drawn; `report` is worked out
+/// for a daily or monthly report before either is drawn, as in the TypeScript engine, so seeded
+/// runs give the same.
+fn export_input(
+    engine: &mut Engine,
+    req: &Value,
+    target: Option<PathBuf>,
+    report: Option<crate::production_report::ReportData>,
+) -> Result<crate::export::ExportInput> {
+    let d = engine.dataset(&req["datasetId"])?;
+    let stages = d.stages()?;
+    let p = engine.project()?;
     let step_descriptions: Vec<String> = d
         .steps
         .iter()
         .map(|st| {
-            engine
-                .project()
-                .map(|p| p.log.entries())
-                .unwrap_or_default()
+            p.log
+                .entries()
                 .iter()
                 .find(|e| e["seq"] == st["seq"])
                 .and_then(|e| e["payload"]["description"].as_str().map(String::from))
@@ -7714,8 +7895,13 @@ pub fn export_data(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
         .as_str()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map_or_else(|| d.name.clone(), String::from);
-    let p = engine.project()?;
+        .map(String::from)
+        .or_else(|| {
+            report
+                .as_ref()
+                .map(|r| crate::export::report_base(&r.name, r.settings.monthly, &r.period.of))
+        })
+        .unwrap_or_else(|| d.name.clone());
     let sources: Vec<Value> = p
         .originals
         .iter()
@@ -7737,7 +7923,7 @@ pub fn export_data(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
         .clone(),
         sign_off,
         base_name,
-        profile: profile.clone(),
+        profile: req["profile"].as_str().unwrap_or("").to_string(),
         at: String::new(),
         app_version: engine.version.clone(),
         owner: engine.owner.clone(),
@@ -7749,7 +7935,7 @@ pub fn export_data(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
         excluded_rows: d.excluded.count(),
         steps: d.steps.clone(),
         step_descriptions,
-        columns,
+        columns: out_columns(&stages.output),
         sources,
         rule_packs: d.check_packs.clone(),
         assumptions: d.assumptions.clone(),
@@ -7760,87 +7946,17 @@ pub fn export_data(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
             .collect(),
         audit: p.log.entries().to_vec(),
         audit_head: json!({ "seq": seq, "hash": hash }),
-        workdir: engine.workdir.join(&project_id),
+        workdir: engine.workdir.join(&p.id),
         target,
         threads: engine.threads,
         ordered: d.out_ordered(),
         neutralize: req["neutralizeFormulas"] == true,
-        spatial,
+        spatial: stages.output_places().spatial(),
+        production_report: report,
     };
-    // In the order the TypeScript engine draws them, so seeded runs give the same IDs and times.
     input.export_id = engine.ids.new_export_id();
     input.at = engine.clock.now_iso();
-    let conn = engine.conn.try_clone()?;
-    let (job, cancel) = engine.start_job("export");
-    let pause = engine.pause_of(&job);
-    drop(engine);
-
-    let shared = shared.clone();
-    let job_id = job.clone();
-    std::thread::spawn(move || {
-        let progress_shared = shared.clone();
-        let progress_job = job_id.clone();
-        let progress_cancel = cancel.clone();
-        let mut progress = move |phase: &Text, done: u64| {
-            if !pause_point(&progress_shared, &progress_job, &pause, &progress_cancel) {
-                return;
-            }
-            let p = job_progress(phase, done, Some(4), "items");
-            if let Ok(mut e) = progress_shared.engine.lock() {
-                e.jobs.insert(
-                    progress_job.clone(),
-                    json!({ "state": "running", "progress": p }),
-                );
-            }
-            progress_shared
-                .event(json!({ "type": "job.progress", "jobId": progress_job, "progress": p }));
-        };
-        let outcome =
-            crate::export::build_export(&conn, &input, &cancel, &mut progress).and_then(|out| {
-                let mut engine = shared
-                    .engine
-                    .lock()
-                    .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
-                if let Some(record) = out.record {
-                    if engine.project.as_ref().map(|p| p.id.as_str()) != Some(project_id.as_str()) {
-                        return Err(EngineError::new(
-                            "CANCELLED",
-                            tx!("The project was closed before the export finished."),
-                            tx!("Export again from the open project."),
-                        ));
-                    }
-                    let mut entry =
-                        draft("export.create", json!({ "datasetId": input.dataset_id }));
-                    entry.insert(
-                        "new".into(),
-                        json!({ "packageName": out.result["packageName"] }),
-                    );
-                    entry.insert("payload".into(), json!({ "record": record }));
-                    // The project lists the record as the log holds it.
-                    let record = engine.append(entry, None)?["payload"]["record"].clone();
-                    if let Some(p) = engine.project.as_mut() {
-                        p.exports.push(record);
-                    }
-                }
-                if let Some(bytes) = out.bytes {
-                    engine.job_bytes.insert(job_id.clone(), bytes);
-                }
-                Ok(out.result)
-            });
-        if outcome.is_err()
-            && let Some(t) = &input.target
-        {
-            let _ = std::fs::remove_file(t);
-        }
-        finish_job(
-            &shared,
-            &job_id,
-            outcome,
-            &["project", "exports", "audit"],
-            &input.dataset_id,
-        );
-    });
-    Ok(json!({ "jobId": job, "kind": "export" }))
+    Ok(input)
 }
 
 /// Exports the project's methane reconciliation as a validated package (exportMethane, FR-MET-12,
@@ -8331,7 +8447,13 @@ pub fn save_project(shared: &Arc<Shared>, target: &Value) -> Result<Value> {
             for d in &datasets {
                 progress(&tx!("Computing the dataset digests"), 0);
                 let sha = crate::export::dataset_digest(
-                    &conn, &d.view, d.ordered, &d.columns, d.visible, threads,
+                    &conn,
+                    &d.view,
+                    d.ordered,
+                    &d.columns,
+                    d.visible,
+                    threads,
+                    Halves::Even,
                 )?;
                 let out = crate::export::dataset_digest(
                     &conn,
@@ -8340,6 +8462,7 @@ pub fn save_project(shared: &Arc<Shared>, target: &Value) -> Result<Value> {
                     &d.output,
                     d.output_rows,
                     threads,
+                    Halves::Even,
                 )?;
                 digests.push(json!({ "id": d.id, "name": d.name, "rowCount": d.rows, "workingDigest": sha, "outputDigest": out }));
                 if cancel.load(Ordering::Relaxed) {
@@ -9550,6 +9673,17 @@ impl Reopen<'_> {
     }
 }
 
+/// Whether a saved digest is the one `of` gives, with its numbers as they are written now or as
+/// builds before protocol 0.50 wrote them (isDigestOf).
+fn is_digest(saved: &Value, of: impl Fn(Halves) -> Result<String>) -> Result<bool> {
+    for halves in [Halves::Even, Halves::Up] {
+        if saved.as_str() == Some(of(halves)?.as_str()) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /**
  * Opens a .twp project file (SAD section 11, decision D-13): every integrity check the TypeScript
  * reader makes, then a replay of the audit log, with each dataset restored from its caches when
@@ -9728,30 +9862,36 @@ pub fn open_project(shared: &Arc<Shared>, msg: &Incoming, file: &Value) -> Resul
                     };
                     progress(&tx!("Comparing the dataset digests"), 0);
                     let stages = d.stages()?;
-                    let working = crate::export::dataset_digest(
-                        &conn,
-                        &quote_ident(&d.view),
-                        d.working_ordered(),
-                        &out_columns(&stages.working),
-                        d.visible_rows(),
-                        threads,
-                    )?;
-                    let output = crate::export::dataset_digest(
-                        &conn,
-                        &quote_ident(&d.out_view()),
-                        d.out_ordered(),
-                        &out_columns(&stages.output),
-                        d.output_rows,
-                        threads,
-                    )?;
+                    let working = |halves| {
+                        crate::export::dataset_digest(
+                            &conn,
+                            &quote_ident(&d.view),
+                            d.working_ordered(),
+                            &out_columns(&stages.working),
+                            d.visible_rows(),
+                            threads,
+                            halves,
+                        )
+                    };
+                    let output = |halves| {
+                        crate::export::dataset_digest(
+                            &conn,
+                            &quote_ident(&d.out_view()),
+                            d.out_ordered(),
+                            &out_columns(&stages.output),
+                            d.output_rows,
+                            threads,
+                            halves,
+                        )
+                    };
                     let what = if s["rowCount"].as_u64() != Some(d.row_count) {
                         Some(format!(
                             "{} rows instead of the {} saved",
                             d.row_count, s["rowCount"]
                         ))
-                    } else if s["workingDigest"].as_str() != Some(working.as_str()) {
+                    } else if !is_digest(&s["workingDigest"], working)? {
                         Some("working data that differs from the saved digest".to_string())
-                    } else if s["outputDigest"].as_str() != Some(output.as_str()) {
+                    } else if !is_digest(&s["outputDigest"], output)? {
                         Some("output data that differs from the saved digest".to_string())
                     } else {
                         None

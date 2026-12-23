@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { canonicalCell, canonicalJson, canonicalNumber, utf8 } from './canonical';
+import { canonicalCell, canonicalJson, canonicalNumber, earlierCell, earlierJson, utf8 } from './canonical';
 import { EngineError } from './errors';
 import type { JsonValue } from './ids';
 import type { CellValue, Geometry } from './values';
@@ -116,6 +116,43 @@ describe('canonicalNumber', () => {
       }),
       { numRuns: 2000 },
     );
+  });
+});
+
+describe('the numbers of native builds before protocol 0.50', () => {
+  // Doubles as near to two shortest numbers, the canonical text and those builds' own.
+  it.each([
+    [189393224039563.125, '189393224039563.12', '189393224039563.13'],
+    [1125899906842623.75, '1125899906842623.8', '1125899906842623.8'],
+    [-562949953421312.25, '-562949953421312.2', '-562949953421312.3'],
+    [65537 / 131072, '0.5000076293945312', '0.5000076293945313'],
+    [2 ** -25, '2.9802322387695312e-8', '2.9802322387695313e-8'],
+    [2 ** -24, '5.960464477539063e-8', '5.960464477539063e-8'],
+  ])('writes %f with the even digit now, and as the greater then', (x, now, then) => {
+    expect(canonicalNumber(x)).toBe(now);
+    expect(earlierCell(x)).toBe(`n:${then}`);
+    expect(earlierJson({ x: [x] })).toBe(`{"x":[${then}]}`);
+    expect(earlierCell({ geometry: { type: 'Point', coordinates: [x, 0] } })).toBe(
+      `g:{"coordinates":[${then},0],"type":"Point"}`,
+    );
+  });
+
+  it('are otherwise the canonical ones', () => {
+    // 2^-44 is nearer to 5.684341886080801e-14, which reads back as another double.
+    const others = [0, -0, 0.1, 1 / 3, 2 ** -44, 5e-324, Number.MAX_VALUE, 1e21, 123456789012345680000, 1e-7, 42];
+    for (const x of others) expect(earlierCell(x), String(x)).toBe(canonicalCell(x));
+    fc.assert(
+      fc.property(fc.double({ noNaN: true, noDefaultInfinity: true }), (x) => {
+        const [then, now] = [earlierCell(x).slice(2), canonicalNumber(x)];
+        expect(Number(then)).toBe(Object.is(x, -0) ? 0 : x);
+        expect(then.length).toBe(now.length);
+      }),
+    );
+  });
+
+  it('leave every other value as it is', () => {
+    const cells: CellValue[] = [null, 'a', true, { date: '2026-04-01' }, { datetime: '2026-04-01T00:00:00.000Z' }];
+    for (const v of cells) expect(earlierCell(v)).toBe(canonicalCell(v));
   });
 });
 

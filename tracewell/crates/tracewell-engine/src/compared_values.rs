@@ -10,7 +10,7 @@
 
 use crate::canonical::{canonical_cell, canonical_number};
 use crate::error::{EngineError, Result, Text, message_of};
-use crate::resample::PeriodLengths;
+use crate::resample::Periods;
 use crate::steps::{Method, conversion_method};
 use crate::tx;
 use crate::units::{get_unit, rate_parts};
@@ -294,8 +294,8 @@ impl ColumnPair {
 /// The quantities whose values are amounts, which a comparison totals; it takes the mean of any
 /// other.
 const AMOUNTS: [&str; 5] = ["volume", "std_volume", "mass", "energy", "time"];
-/// Lengths and areas add up too, when the request asks for totals.
-const ADDABLE: [&str; 7] = [
+/// Lengths and areas add up too, when the request asks for totals (ADDABLE).
+pub const ADDABLE: [&str; 7] = [
     "volume",
     "std_volume",
     "mass",
@@ -581,7 +581,12 @@ pub struct ReadingsAt {
     rows: usize,
     period: usize,
     covered: Option<usize>,
-    lengths: PeriodLengths,
+    periods: Periods,
+}
+
+/// Hours in milliseconds.
+pub fn hours_ms(hours: f64) -> i64 {
+    (hours * MS_PER_HOUR).round() as i64
 }
 
 impl ReadingsAt {
@@ -599,18 +604,16 @@ impl ReadingsAt {
             rows: at(format!("{time}{MARK}rows"))?,
             period: at(format!("{time}{MARK}period"))?,
             covered: at(format!("{source}{MARK}time_covered")),
-            lengths: PeriodLengths::of_step(step).ok()?,
+            periods: Periods::of_step(step).ok()?,
         })
     }
 
-    pub fn read(&self, cells: &[Value]) -> Readings {
+    /// The readings of a row, whose cells `cell` gives by their column's place.
+    pub fn read(&self, cell: impl Fn(usize) -> Value) -> Readings {
         Readings {
-            read: cells[self.rows].as_f64() != Some(0.0),
-            covered: self
-                .covered
-                .and_then(|c| cells[c].as_f64())
-                .map(|h| (h * MS_PER_HOUR).round() as i64),
-            length: self.lengths.of(&cells[self.period]),
+            read: cell(self.rows).as_f64() != Some(0.0),
+            covered: self.covered.and_then(|c| cell(c).as_f64()).map(hours_ms),
+            length: self.periods.length(&cell(self.period)),
         }
     }
 }
@@ -635,7 +638,7 @@ pub fn is_partial(r: Option<Readings>) -> bool {
 
 /// Milliseconds in hours, to the hundredth below, so that hours short of the whole never read as
 /// whole (hoursText).
-fn hours_text(ms: i64) -> String {
+pub fn hours_text(ms: i64) -> String {
     canonical_number(((ms as f64 / MS_PER_HOUR) * 100.0 + 1e-9).floor() / 100.0)
 }
 

@@ -7,6 +7,10 @@
 //! carry an autofilter over the data. The writer never writes formulas or merged cells (SAD
 //! section 12). Each sheet's rows are written to a file as they come, so a sheet of a million rows
 //! is never held in memory; the parts are joined only inside the ZIP.
+//!
+//! A sheet can also be laid out to be read and printed (SAD decision D-52): numbers shown with a
+//! column's decimals, header text over several lines, its first columns frozen and pages in
+//! landscape.
 
 use super::column_name;
 use crate::canonical::canonical_number;
@@ -16,6 +20,7 @@ use crate::error::{EngineError, Result};
 use crate::parse::Kind;
 use crate::time::MS_PER_DAY;
 use crate::zip::{Part, ZipWriter};
+use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -31,18 +36,57 @@ const NS_MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main
 const NS_REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const REL_TYPE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
-/// Cell style indexes into cellXfs of the styles part.
-const STYLE_HEADER: u32 = 1;
-const STYLE_INTEGER: u32 = 2;
-const STYLE_DATE: u32 = 3;
-const STYLE_DATETIME: u32 = 4;
+/// The cell styles of a sheet, as indexes into cellXfs of the styles part; 0 is no style.
+struct CellStyles {
+    header: u32,
+    /// The header of a column of numbers.
+    number_header: u32,
+    text: u32,
+    /// A number without a number format, and a boolean.
+    plain: u32,
+    integer: u32,
+    date: u32,
+    datetime: u32,
+}
+
+const SHEET_STYLES: CellStyles = CellStyles {
+    header: 1,
+    number_header: 1,
+    text: 0,
+    plain: 0,
+    integer: 2,
+    date: 3,
+    datetime: 4,
+};
+/// Of a sheet laid out for reading: text wraps, a header stands over its values, a row's cells
+/// start at its top, and text and dates are set in from the numbers beside them.
+const PAGE_STYLES: CellStyles = CellStyles {
+    header: 5,
+    number_header: 6,
+    text: 7,
+    plain: 8,
+    integer: 9,
+    date: 10,
+    datetime: 11,
+};
+/// The style of the first number format a book uses; the others follow it.
+const FIRST_FORMAT: u32 = 12;
+/// The ID of the first number format a book uses, after the two date formats.
+const FIRST_FORMAT_ID: usize = 166;
+
+/// The most decimals a number format has: the most a spreadsheet program shows of a double.
+const MAX_DECIMALS: u32 = 15;
 
 // Column widths in Excel character units.
-const MIN_WIDTH: f64 = 8.0;
-const MAX_WIDTH: f64 = 60.0;
-const WIDTH_PADDING: f64 = 2.0;
+const MIN_WIDTH: usize = 8;
+const MAX_WIDTH: usize = 60;
+const WIDTH_PADDING: usize = 2;
 /// Room for the autofilter drop-down button in the header cell.
 const FILTER_BUTTON: usize = 2;
+/// The most lines a header's text takes on a sheet laid out for reading, and the height of a line
+/// in points.
+const HEADER_LINES: usize = 4;
+const LINE_HEIGHT: usize = 15;
 
 fn invalid_argument(message: String) -> EngineError {
     EngineError::new(
@@ -52,12 +96,80 @@ fn invalid_argument(message: String) -> EngineError {
     )
 }
 
+/// How a cell shows its number (XlsxNumberFormat): with so many decimals, its thousands separated,
+/// and when `signed` a sign on a positive one too, for a change. The cell holds the full value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct NumberFormat {
+    pub decimals: u32,
+    pub signed: bool,
+}
+
+impl NumberFormat {
+    /// The format's code (numberFormatCode), such as '#,##0.00', or '+#,##0.0;-#,##0.0;0.0' for a
+    /// change.
+    pub fn code(self) -> String {
+        let decimals = if self.decimals > 0 {
+            format!(".{}", "0".repeat(self.decimals as usize))
+        } else {
+            String::new()
+        };
+        let code = format!("#,##0{decimals}");
+        if self.signed {
+            format!("+{code};-{code};{code}")
+        } else {
+            code
+        }
+    }
+
+    /// The characters a formatted number shows (shownChars): its whole digits, thousands
+    /// separated, its decimals and its sign.
+    fn shown_chars(self, v: f64) -> usize {
+        let digits = format!("{:.0}", v.abs().floor()).len();
+        let decimals = if self.decimals > 0 {
+            self.decimals as usize + 1
+        } else {
+            0
+        };
+        let sign = usize::from(v < 0.0 || (self.signed && v > 0.0));
+        digits + (digits - 1) / 3 + decimals + sign
+    }
+}
+
+/// The number formats a book uses, each once (formatsOf): by their decimals, a plain one before a
+/// signed one. A book with a sheet laid out for reading has them, if none.
+#[derive(Clone, Debug, Default)]
+pub struct Formats(Vec<NumberFormat>);
+
+impl Formats {
+    pub fn of(used: impl Iterator<Item = NumberFormat>) -> Formats {
+        Formats(used.collect::<BTreeSet<_>>().into_iter().collect())
+    }
+
+    fn style(&self, f: NumberFormat) -> Option<u32> {
+        let at = self.0.iter().position(|x| *x == f)?;
+        Some(FIRST_FORMAT + at as u32)
+    }
+}
+
 /// A column of a sheet; `width` is in Excel character units, else it follows the longest value.
 #[derive(Clone, Debug)]
 pub struct Column {
     pub header: String,
     pub kind: Kind,
     pub width: Option<f64>,
+    /// For a column of numbers; without it its cells show their full value.
+    pub format: Option<NumberFormat>,
+}
+
+impl Column {
+    pub fn new(header: impl Into<String>, kind: Kind) -> Column {
+        Column {
+            header: header.into(),
+            kind,
+            width: None,
+            format: None,
+        }
+    }
 }
 
 fn kind_name(kind: Kind) -> &'static str {
@@ -187,7 +299,16 @@ fn cell_ref(r: u64, c: usize) -> String {
     format!("{}{}", column_name(c as u32), r + 1)
 }
 
-fn inline_string(reference: &str, text: &str, style: &str) -> String {
+/// The start of a cell (cellStart); the style 0, which a cell has without one, is left out.
+fn cell_start(reference: &str, style: u32) -> String {
+    if style == 0 {
+        format!("<c r=\"{reference}\"")
+    } else {
+        format!("<c r=\"{reference}\" s=\"{style}\"")
+    }
+}
+
+fn inline_string(reference: &str, text: &str, style: u32) -> String {
     let trimmed = text.trim_matches(crate::units::is_js_space);
     let preserve = if trimmed.len() != text.len() || text.contains(['\t', '\n', '\r']) {
         " xml:space=\"preserve\""
@@ -195,14 +316,16 @@ fn inline_string(reference: &str, text: &str, style: &str) -> String {
         ""
     };
     format!(
-        "<c r=\"{reference}\"{style} t=\"inlineStr\"><is><t{preserve}>{}</t></is></c>",
+        "{} t=\"inlineStr\"><is><t{preserve}>{}</t></is></c>",
+        cell_start(reference, style),
         xml_text(text)
     )
 }
 
 fn serial_cell(reference: &str, serial: f64, style: u32) -> String {
     format!(
-        "<c r=\"{reference}\" s=\"{style}\" t=\"n\"><v>{}</v></c>",
+        "{} t=\"n\"><v>{}</v></c>",
+        cell_start(reference, style),
         number_text(serial)
     )
 }
@@ -229,36 +352,46 @@ fn describe(v: &Cell) -> String {
 }
 
 /// The XML of one cell and the characters it shows; None when the value does not fit the kind.
-fn cell_out(v: &Cell, kind: Kind, reference: &str) -> Result<Option<(String, usize)>> {
+/// `format` is the style and the number format of a number that has one.
+fn cell_out(
+    v: &Cell,
+    kind: Kind,
+    reference: &str,
+    styles: &CellStyles,
+    format: Option<(u32, NumberFormat)>,
+) -> Result<Option<(String, usize)>> {
     Ok(match (kind, v) {
         // A geometry is written as its JSON text, in a text cell.
         (Kind::String | Kind::Geometry, Cell::Text(t) | Cell::Geometry(t)) => {
-            Some((inline_string(reference, t, ""), utf16_len(t)))
+            Some((inline_string(reference, t, styles.text), utf16_len(t)))
         }
         (Kind::Number | Kind::Integer, Cell::Num(n)) if n.is_finite() => {
             let text = number_text(*n);
-            let style = if kind == Kind::Integer {
-                format!(" s=\"{STYLE_INTEGER}\"")
-            } else {
-                String::new()
+            let (style, chars) = match format {
+                Some((style, f)) if kind == Kind::Number => (style, f.shown_chars(*n)),
+                _ if kind == Kind::Integer => (styles.integer, text.len()),
+                _ => (styles.plain, text.len()),
             };
-            let chars = text.len();
             Some((
-                format!("<c r=\"{reference}\"{style} t=\"n\"><v>{text}</v></c>"),
+                format!("{} t=\"n\"><v>{text}</v></c>", cell_start(reference, style)),
                 chars,
             ))
         }
         (Kind::Boolean, Cell::Bool(b)) => Some((
-            format!("<c r=\"{reference}\" t=\"b\"><v>{}</v></c>", u8::from(*b)),
+            format!(
+                "{} t=\"b\"><v>{}</v></c>",
+                cell_start(reference, styles.plain),
+                u8::from(*b)
+            ),
             5,
         )),
         (Kind::Date, Cell::Date(d)) => {
             let s = serial(d * MS_PER_DAY, || crate::time::date_text(*d))?;
-            Some((serial_cell(reference, s, STYLE_DATE), 10))
+            Some((serial_cell(reference, s, styles.date), 10))
         }
         (Kind::DateTime, Cell::DateTime(ms)) => {
             let s = serial(*ms, || crate::time::iso_from_millis(*ms))?;
-            Some((serial_cell(reference, s, STYLE_DATETIME), 23))
+            Some((serial_cell(reference, s, styles.datetime), 23))
         }
         _ => None,
     })
@@ -280,17 +413,50 @@ fn check_text(text: &str, sheet: &str, row: u64, column: &str) -> Result<()> {
 // ---------------------------------------------------------------------------------------------
 // Sheets
 
+/// How a sheet is laid out (XlsxWriteSheet).
+#[derive(Clone, Copy, Debug)]
+pub struct Layout {
+    /// Freezes the header row (pane at A2).
+    pub freeze_header: bool,
+    /// Adds an autofilter over the header and all data rows.
+    pub auto_filter: bool,
+    /// Lays the sheet out to be read and printed (SAD decision D-52): text over several lines in
+    /// columns as wide as their values, a header over the values it names, this many of its first
+    /// columns frozen beside the header, and pages in landscape, one page wide, each with the
+    /// header and with the file, sheet and page number in its footer.
+    pub page: Option<usize>,
+}
+
+impl Layout {
+    /// A header kept in view over rows that are looked things up in.
+    pub const TABLE: Layout = Layout {
+        freeze_header: true,
+        auto_filter: true,
+        page: None,
+    };
+
+    fn styles(self) -> &'static CellStyles {
+        if self.page.is_some() {
+            &PAGE_STYLES
+        } else {
+            &SHEET_STYLES
+        }
+    }
+}
+
 /// A sheet being written: its rows go to a file as they come.
 pub struct SheetWriter {
     name: String,
     columns: Vec<Column>,
-    freeze_header: bool,
-    auto_filter: bool,
+    layout: Layout,
+    /// The number formats of the book it is part of.
+    formats: Formats,
     out: BufWriter<File>,
     body: PathBuf,
     /// Rows written, the header included.
     rows: u64,
-    /// The widest text in each column, in characters.
+    /// The widest text in each column, in characters; its header's too, unless that goes over
+    /// several lines.
     chars: Vec<usize>,
 }
 
@@ -298,22 +464,113 @@ pub struct SheetWriter {
 pub struct WrittenSheet {
     name: String,
     columns: Vec<Column>,
-    freeze_header: bool,
+    layout: Layout,
     body: PathBuf,
     rows: u64,
-    chars: Vec<usize>,
+    /// The header row, which goes before the others.
+    header: String,
+    /// The width of each column's text, in characters.
+    inner: Vec<usize>,
     /// The autofilter range, for the workbook's _xlnm._FilterDatabase name.
     filter_ref: Option<String>,
 }
 
+fn holds_numbers(kind: Kind) -> bool {
+    matches!(kind, Kind::Number | Kind::Integer)
+}
+
+/// The lines a header's text takes in a column of `inner` characters, broken at its spaces, and
+/// the length of the last (wrapped).
+fn wrapped(header: &str, inner: usize) -> (usize, usize) {
+    let (mut lines, mut last) = (1, 0);
+    for word in header.split(' ').map(utf16_len) {
+        if last > 0 && last + 1 + word <= inner {
+            last += 1 + word;
+            continue;
+        }
+        if last > 0 {
+            lines += 1;
+        }
+        // A word longer than the column goes over several lines of its own.
+        let more = word.div_ceil(inner).saturating_sub(1);
+        lines += more;
+        last = word - more * inner;
+    }
+    (lines, last)
+}
+
+/// The width in characters and the header's lines of a column on a sheet laid out for reading
+/// (pageColumn): as wide as its values and the longest word of its header, and wider when its
+/// header would take more than HEADER_LINES lines. The filter button covers the end of the lowest
+/// line, so a header that reaches it there gets one more.
+fn page_column(col: &Column, chars: usize, filtered: bool) -> (usize, usize) {
+    let numbers = holds_numbers(col.kind);
+    let indent = usize::from(!numbers && col.kind != Kind::Boolean);
+    let most = MAX_WIDTH - WIDTH_PADDING - indent;
+    let word = col.header.split(' ').map(utf16_len).max().unwrap_or(0);
+    // Capital letters are wider than the digits a column's width counts.
+    let values = if matches!(col.kind, Kind::String | Kind::Geometry) {
+        (chars * 6).div_ceil(5)
+    } else {
+        chars
+    };
+    let mut inner = (MIN_WIDTH - WIDTH_PADDING).max(values).max(word).min(most);
+    while inner < most && wrapped(&col.header, inner).0 > HEADER_LINES {
+        inner += 1;
+    }
+    let (lines, last) = wrapped(&col.header, inner);
+    let covered = filtered && (numbers || last + FILTER_BUTTON > inner);
+    (inner + indent, lines + usize::from(covered))
+}
+
+/// The header row, and on a sheet laid out for reading its columns' widths (headerXml).
+fn header_xml(columns: &[Column], layout: Layout, chars: Vec<usize>) -> (String, Vec<usize>) {
+    let styles = layout.styles();
+    let cells: String = columns
+        .iter()
+        .enumerate()
+        .map(|(c, col)| {
+            let style = if holds_numbers(col.kind) {
+                styles.number_header
+            } else {
+                styles.header
+            };
+            inline_string(&cell_ref(0, c), &col.header, style)
+        })
+        .collect();
+    if layout.page.is_none() {
+        return (format!("<row r=\"1\">{cells}</row>"), chars);
+    }
+    let laid: Vec<(usize, usize)> = columns
+        .iter()
+        .zip(chars)
+        .map(|(col, chars)| page_column(col, chars, layout.auto_filter))
+        .collect();
+    let height = laid.iter().map(|(_, lines)| *lines).max().unwrap_or(1) * LINE_HEIGHT;
+    (
+        format!("<row r=\"1\" ht=\"{height}\" customHeight=\"1\">{cells}</row>"),
+        laid.into_iter().map(|(inner, _)| inner).collect(),
+    )
+}
+
+fn check_format(f: NumberFormat, sheet: &str) -> Result<()> {
+    if f.decimals <= MAX_DECIMALS {
+        return Ok(());
+    }
+    Err(invalid_argument(format!(
+        "Sheet \"{sheet}\" shows a number with {} decimals; use 0 to {MAX_DECIMALS}.",
+        f.decimals
+    )))
+}
+
 impl SheetWriter {
-    /// Starts a sheet whose rows are written to `body`, with its header row.
+    /// Starts a sheet whose rows are written to `body`.
     pub fn create(
         body: &Path,
         name: &str,
         columns: Vec<Column>,
-        freeze_header: bool,
-        auto_filter: bool,
+        layout: Layout,
+        formats: &Formats,
     ) -> Result<SheetWriter> {
         if columns.len() > MAX_COLS {
             return Err(invalid_argument(format!(
@@ -333,29 +590,24 @@ impl SheetWriter {
                     canonical_number(w)
                 )));
             }
+            if let Some(f) = col.format {
+                check_format(f, name)?;
+            }
         }
-        let mut out = BufWriter::with_capacity(1 << 20, File::create(body)?);
-        let mut row = String::from("<row r=\"1\">");
-        for (c, col) in columns.iter().enumerate() {
-            row.push_str(&inline_string(
-                &cell_ref(0, c),
-                &col.header,
-                &format!(" s=\"{STYLE_HEADER}\""),
-            ));
-        }
-        row.push_str("</row>");
-        out.write_all(row.as_bytes())?;
-        let filter = if auto_filter { FILTER_BUTTON } else { 0 };
+        let filter = if layout.auto_filter { FILTER_BUTTON } else { 0 };
         let chars = columns
             .iter()
-            .map(|c| utf16_len(&c.header) + filter)
+            .map(|c| match layout.page {
+                Some(_) => 0,
+                None => utf16_len(&c.header) + filter,
+            })
             .collect();
         Ok(SheetWriter {
             name: name.to_string(),
             columns,
-            freeze_header,
-            auto_filter,
-            out,
+            layout,
+            formats: formats.clone(),
+            out: BufWriter::with_capacity(1 << 20, File::create(body)?),
             body: body.to_path_buf(),
             rows: 1,
             chars,
@@ -364,6 +616,15 @@ impl SheetWriter {
 
     /// Writes one row of values, one per column; Null leaves the cell empty.
     pub fn row(&mut self, values: &[Cell]) -> Result<()> {
+        self.formatted_row(values, None)
+    }
+
+    /// Writes one row; `formats` are of its number cells, in place of the columns'.
+    pub fn formatted_row(
+        &mut self,
+        values: &[Cell],
+        formats: Option<&[Option<NumberFormat>]>,
+    ) -> Result<()> {
         if self.rows > EXCEL_MAX_DATA_ROWS {
             return Err(invalid_argument(format!(
                 "Sheet \"{}\" has more than {} data rows, the most Excel holds under a header row.",
@@ -381,6 +642,7 @@ impl SheetWriter {
             )));
         }
         let r = self.rows;
+        let styles = self.layout.styles();
         let mut xml = format!("<row r=\"{}\">", r + 1);
         for (c, v) in values.iter().enumerate() {
             if matches!(v, Cell::Null) {
@@ -390,7 +652,26 @@ impl SheetWriter {
             if let Cell::Text(t) = v {
                 check_text(t, &self.name, r + 1, &col.header)?;
             }
-            let Some((cell, chars)) = cell_out(v, col.kind, &cell_ref(r, c))? else {
+            let format = match formats {
+                Some(own) => own.get(c).copied().flatten(),
+                None => col.format,
+            };
+            let format = match format {
+                Some(f) => {
+                    check_format(f, &self.name)?;
+                    let style = self.formats.style(f).ok_or_else(|| {
+                        invalid_argument(format!(
+                            "The number format {} of sheet \"{}\" is not one of its book's.",
+                            f.code(),
+                            self.name
+                        ))
+                    })?;
+                    Some((style, f))
+                }
+                None => None,
+            };
+            let Some((cell, chars)) = cell_out(v, col.kind, &cell_ref(r, c), styles, format)?
+            else {
                 return Err(invalid_argument(format!(
                     "Row {}, column \"{}\" of sheet \"{}\" is a {} column but holds {}.",
                     format_count(r + 1),
@@ -411,18 +692,20 @@ impl SheetWriter {
 
     pub fn finish(mut self) -> Result<WrittenSheet> {
         self.out.flush()?;
-        let filter_ref = if self.auto_filter {
+        let filter_ref = if self.layout.auto_filter {
             used_ref(self.columns.len(), self.rows)
         } else {
             None
         };
+        let (header, inner) = header_xml(&self.columns, self.layout, self.chars);
         Ok(WrittenSheet {
             name: self.name,
             columns: self.columns,
-            freeze_header: self.freeze_header,
+            layout: self.layout,
             body: self.body,
             rows: self.rows,
-            chars: self.chars,
+            header,
+            inner,
             filter_ref,
         })
     }
@@ -433,10 +716,10 @@ fn used_ref(columns: usize, rows: u64) -> Option<String> {
     (columns > 0).then(|| format!("A1:{}{rows}", column_name(columns as u32 - 1)))
 }
 
-fn width_text(col: &Column, chars: usize) -> String {
+fn width_text(col: &Column, inner: usize) -> String {
     let width = col
         .width
-        .unwrap_or_else(|| (chars as f64 + WIDTH_PADDING).clamp(MIN_WIDTH, MAX_WIDTH));
+        .unwrap_or_else(|| (inner + WIDTH_PADDING).clamp(MIN_WIDTH, MAX_WIDTH) as f64);
     canonical_number((width * 100.0).round() / 100.0)
 }
 
@@ -451,7 +734,7 @@ fn cols_xml(sheet: &WrittenSheet) -> String {
         .map(|(c, col)| {
             format!(
                 "<col min=\"{n}\" max=\"{n}\" width=\"{}\" customWidth=\"1\"/>",
-                width_text(col, sheet.chars.get(c).copied().unwrap_or(0)),
+                width_text(col, sheet.inner.get(c).copied().unwrap_or(0)),
                 n = c + 1
             )
         })
@@ -459,40 +742,116 @@ fn cols_xml(sheet: &WrittenSheet) -> String {
     format!("<cols>{cols}</cols>")
 }
 
-fn sheet_view_xml(freeze: bool, selected: bool) -> String {
+fn sheet_view_xml(sheet: &WrittenSheet, selected: bool) -> String {
     let tab = if selected { " tabSelected=\"1\"" } else { "" };
-    if !freeze {
+    if !sheet.layout.freeze_header {
         return format!("<sheetViews><sheetView{tab} workbookViewId=\"0\"/></sheetViews>");
+    }
+    let frozen = sheet
+        .layout
+        .page
+        .unwrap_or(0)
+        .min(sheet.columns.len().saturating_sub(1));
+    if frozen > 0 {
+        let column = column_name(frozen as u32);
+        return format!(
+            "<sheetViews><sheetView{tab} workbookViewId=\"0\"><pane xSplit=\"{frozen}\" ySplit=\"1\" topLeftCell=\"{column}2\" activePane=\"bottomRight\" state=\"frozen\"/><selection pane=\"topRight\" activeCell=\"{column}1\" sqref=\"{column}1\"/><selection pane=\"bottomLeft\" activeCell=\"A2\" sqref=\"A2\"/><selection pane=\"bottomRight\" activeCell=\"{column}2\" sqref=\"{column}2\"/></sheetView></sheetViews>"
+        );
     }
     format!(
         "<sheetViews><sheetView{tab} workbookViewId=\"0\"><pane ySplit=\"1\" topLeftCell=\"A2\" activePane=\"bottomLeft\" state=\"frozen\"/><selection pane=\"bottomLeft\" activeCell=\"A2\" sqref=\"A2\"/></sheetView></sheetViews>"
     )
 }
 
+/// The page a sheet laid out for reading prints on: its margins, landscape, one page wide, and its
+/// footer.
+const PAGE_XML: &str = "<pageMargins left=\"0.5\" right=\"0.5\" top=\"0.5\" bottom=\"0.75\" header=\"0.3\" footer=\"0.3\"/><pageSetup orientation=\"landscape\" fitToHeight=\"0\"/><headerFooter><oddFooter>&amp;L&amp;F, &amp;A&amp;RPage &amp;P of &amp;N</oddFooter></headerFooter>";
+const MARGINS_XML: &str = "<pageMargins left=\"0.7\" right=\"0.7\" top=\"0.75\" bottom=\"0.75\" header=\"0.3\" footer=\"0.3\"/>";
+
 // ---------------------------------------------------------------------------------------------
 // Package parts
 
-/// The styles part: General, a bold header, whole numbers, and dates ('yyyy-mm-dd') and times
-/// ('yyyy-mm-dd hh:mm:ss.000'), formats the reader recognises as dates.
-const STYLES_XML: &str = concat!(
-    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n",
-    "<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">",
-    "<numFmts count=\"2\"><numFmt numFmtId=\"164\" formatCode=\"yyyy-mm-dd\"/>",
-    "<numFmt numFmtId=\"165\" formatCode=\"yyyy-mm-dd hh:mm:ss.000\"/></numFmts>",
-    "<fonts count=\"2\"><font><sz val=\"11\"/><name val=\"Calibri\"/><family val=\"2\"/></font>",
-    "<font><b/><sz val=\"11\"/><name val=\"Calibri\"/><family val=\"2\"/></font></fonts>",
-    "<fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills>",
-    "<borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>",
-    "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>",
-    "<cellXfs count=\"5\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>",
-    "<xf numFmtId=\"0\" fontId=\"1\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyFont=\"1\"/>",
-    "<xf numFmtId=\"1\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/>",
-    "<xf numFmtId=\"164\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/>",
-    "<xf numFmtId=\"165\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/></cellXfs>",
-    "<cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>",
-    "<dxfs count=\"0\"/><tableStyles count=\"0\" defaultTableStyle=\"TableStyleMedium2\" defaultPivotStyle=\"PivotStyleLight16\"/>",
-    "</styleSheet>"
-);
+/// An extra cell style of a book with sheets laid out for reading: its number format, its
+/// alignment and whether its text is bold.
+fn page_style(format: usize, alignment: &str, bold: bool) -> String {
+    format!(
+        "<xf numFmtId=\"{format}\" fontId=\"{}\" fillId=\"0\" borderId=\"0\" xfId=\"0\"{}{} applyAlignment=\"1\"><alignment {alignment}/></xf>",
+        u8::from(bold),
+        if format == 0 {
+            ""
+        } else {
+            " applyNumberFormat=\"1\""
+        },
+        if bold { " applyFont=\"1\"" } else { "" }
+    )
+}
+
+/// The styles part (stylesXml): General, a bold header, whole numbers, and dates ('yyyy-mm-dd')
+/// and times ('yyyy-mm-dd hh:mm:ss.000'), formats the reader recognises as dates. A book without a
+/// page layout or number formats has these five styles alone, so its bytes do not depend on what
+/// other books use.
+fn styles_xml(formats: Option<&Formats>) -> String {
+    const SET_IN: &str = "horizontal=\"left\" vertical=\"top\" indent=\"1\"";
+    const WRAPPED: &str = "horizontal=\"left\" vertical=\"top\" wrapText=\"1\" indent=\"1\"";
+    const TOP: &str = "vertical=\"top\"";
+    let own = formats.map_or(&[][..], |f| &f.0);
+    // In the order of PAGE_STYLES.
+    let mut extra: Vec<String> = Vec::new();
+    if formats.is_some() {
+        extra = vec![
+            page_style(0, WRAPPED, true),
+            page_style(
+                0,
+                "horizontal=\"right\" vertical=\"top\" wrapText=\"1\"",
+                true,
+            ),
+            page_style(0, WRAPPED, false),
+            page_style(0, TOP, false),
+            page_style(1, TOP, false),
+            page_style(164, SET_IN, false),
+            page_style(165, SET_IN, false),
+        ];
+        extra.extend((0..own.len()).map(|i| page_style(FIRST_FORMAT_ID + i, TOP, false)));
+    }
+    let codes: String = own
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            format!(
+                "<numFmt numFmtId=\"{}\" formatCode=\"{}\"/>",
+                FIRST_FORMAT_ID + i,
+                f.code()
+            )
+        })
+        .collect();
+    let (count, styles, extra) = (2 + own.len(), 5 + extra.len(), extra.concat());
+    format!(
+        concat!(
+            "{decl}<styleSheet xmlns=\"{ns}\">",
+            "<numFmts count=\"{count}\"><numFmt numFmtId=\"164\" formatCode=\"yyyy-mm-dd\"/>",
+            "<numFmt numFmtId=\"165\" formatCode=\"yyyy-mm-dd hh:mm:ss.000\"/>{codes}</numFmts>",
+            "<fonts count=\"2\"><font><sz val=\"11\"/><name val=\"Calibri\"/><family val=\"2\"/></font>",
+            "<font><b/><sz val=\"11\"/><name val=\"Calibri\"/><family val=\"2\"/></font></fonts>",
+            "<fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills>",
+            "<borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>",
+            "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>",
+            "<cellXfs count=\"{styles}\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>",
+            "<xf numFmtId=\"0\" fontId=\"1\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyFont=\"1\"/>",
+            "<xf numFmtId=\"1\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/>",
+            "<xf numFmtId=\"164\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/>",
+            "<xf numFmtId=\"165\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/>{extra}</cellXfs>",
+            "<cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>",
+            "<dxfs count=\"0\"/><tableStyles count=\"0\" defaultTableStyle=\"TableStyleMedium2\" defaultPivotStyle=\"PivotStyleLight16\"/>",
+            "</styleSheet>"
+        ),
+        decl = XML_DECL,
+        ns = NS_MAIN,
+        count = count,
+        codes = codes,
+        styles = styles,
+        extra = extra
+    )
+}
 
 fn root_rels() -> String {
     format!(
@@ -536,6 +895,11 @@ fn app_xml(sheets: &[WrittenSheet]) -> String {
     )
 }
 
+/// A sheet's name as a reference holds it: in apostrophes, each one of its own doubled.
+fn sheet_ref(sheet: &str) -> String {
+    format!("'{}'", sheet.replace('\'', "''"))
+}
+
 /// "'Data'!$A$1:$C$10": the absolute reference an autofilter's hidden defined name holds.
 fn filter_database_ref(sheet: &str, reference: &str) -> String {
     let mut absolute = String::new();
@@ -556,7 +920,7 @@ fn filter_database_ref(sheet: &str, reference: &str) -> String {
         }
         absolute.push(c);
     }
-    format!("'{}'!{absolute}", sheet.replace('\'', "''"))
+    format!("{}!{absolute}", sheet_ref(sheet))
 }
 
 fn workbook_xml(sheets: &[WrittenSheet]) -> String {
@@ -571,7 +935,7 @@ fn workbook_xml(sheets: &[WrittenSheet]) -> String {
             )
         })
         .collect();
-    let names: String = sheets
+    let mut names: String = sheets
         .iter()
         .enumerate()
         .filter_map(|(i, s)| {
@@ -583,6 +947,15 @@ fn workbook_xml(sheets: &[WrittenSheet]) -> String {
             })
         })
         .collect();
+    // The header row is printed again on every page of a sheet laid out for reading.
+    for (i, s) in sheets.iter().enumerate() {
+        if s.layout.page.is_some() {
+            names.push_str(&format!(
+                "<definedName name=\"_xlnm.Print_Titles\" localSheetId=\"{i}\">{}!$1:$1</definedName>",
+                xml_attr(&sheet_ref(&s.name))
+            ));
+        }
+    }
     let names = if names.is_empty() {
         String::new()
     } else {
@@ -606,14 +979,18 @@ fn workbook_rels_xml(sheets: usize) -> String {
     )
 }
 
+/// What a workbook's properties say of it, and the number formats of a book with sheets laid out
+/// for reading.
+pub struct Book<'a> {
+    pub created: &'a str,
+    pub creator: &'a str,
+    pub title: Option<&'a str>,
+    pub formats: Option<&'a Formats>,
+}
+
 /// Writes a workbook of written sheets to `out`. The output is byte-identical for identical input.
-pub fn write_book(
-    out: &Path,
-    sheets: &[WrittenSheet],
-    created: &str,
-    creator: &str,
-    title: Option<&str>,
-) -> Result<()> {
+pub fn write_book(out: &Path, sheets: &[WrittenSheet], book: &Book) -> Result<()> {
+    let created = book.created;
     if sheets.is_empty() {
         return Err(invalid_argument(
             "A workbook needs at least one sheet.".into(),
@@ -633,28 +1010,36 @@ pub fn write_book(
     zip.add_bytes("docProps/app.xml", app_xml(sheets).as_bytes())?;
     zip.add_bytes(
         "docProps/core.xml",
-        core_xml(created, creator, title).as_bytes(),
+        core_xml(created, book.creator, book.title).as_bytes(),
     )?;
     zip.add_bytes("xl/workbook.xml", workbook_xml(sheets).as_bytes())?;
     zip.add_bytes(
         "xl/_rels/workbook.xml.rels",
         workbook_rels_xml(n).as_bytes(),
     )?;
-    zip.add_bytes("xl/styles.xml", STYLES_XML.as_bytes())?;
+    zip.add_bytes("xl/styles.xml", styles_xml(book.formats).as_bytes())?;
     for (i, s) in sheets.iter().enumerate() {
         let reference = used_ref(s.columns.len(), s.rows);
+        let page = s.layout.page.is_some();
         let prefix = format!(
-            "{XML_DECL}<worksheet xmlns=\"{NS_MAIN}\" xmlns:r=\"{NS_REL}\"><dimension ref=\"{}\"/>{}<sheetFormatPr defaultRowHeight=\"15\"/>{}<sheetData>",
+            "{XML_DECL}<worksheet xmlns=\"{NS_MAIN}\" xmlns:r=\"{NS_REL}\">{}<dimension ref=\"{}\"/>{}<sheetFormatPr defaultRowHeight=\"15\"/>{}<sheetData>{}",
+            if page {
+                "<sheetPr><pageSetUpPr fitToPage=\"1\"/></sheetPr>"
+            } else {
+                ""
+            },
             reference.as_deref().unwrap_or("A1"),
-            sheet_view_xml(s.freeze_header, i == 0),
-            cols_xml(s)
+            sheet_view_xml(s, i == 0),
+            cols_xml(s),
+            s.header
         );
         let filter = s
             .filter_ref
             .as_ref()
             .map_or_else(String::new, |r| format!("<autoFilter ref=\"{r}\"/>"));
         let suffix = format!(
-            "</sheetData>{filter}<pageMargins left=\"0.7\" right=\"0.7\" top=\"0.75\" bottom=\"0.75\" header=\"0.3\" footer=\"0.3\"/></worksheet>"
+            "</sheetData>{filter}{}</worksheet>",
+            if page { PAGE_XML } else { MARGINS_XML }
         );
         zip.add_parts(
             &format!("xl/worksheets/sheet{}.xml", i + 1),
@@ -691,11 +1076,7 @@ mod tests {
         use crate::parse::Raw;
         let dir = std::env::temp_dir().join(format!("tw-xlsx-write-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let column = |header: &str, kind| Column {
-            header: header.into(),
-            kind,
-            width: None,
-        };
+        let column = |header: &str, kind| Column::new(header, kind);
         let mut data = SheetWriter::create(
             &dir.join("data.xml"),
             "Data",
@@ -707,8 +1088,8 @@ mod tests {
                 column("Day", Kind::Date),
                 column("At", Kind::DateTime),
             ],
-            true,
-            true,
+            Layout::TABLE,
+            &Formats::default(),
         )
         .unwrap();
         let day = crate::time::days_from_civil(2026, 3, 1);
@@ -749,8 +1130,11 @@ mod tests {
             &dir.join("note.xml"),
             "Report",
             vec![column("Item", Kind::String)],
-            true,
-            false,
+            Layout {
+                auto_filter: false,
+                ..Layout::TABLE
+            },
+            &Formats::default(),
         )
         .unwrap()
         .finish()
@@ -759,9 +1143,12 @@ mod tests {
         write_book(
             &book,
             &[data, note],
-            "2026-03-01T09:00:00.000Z",
-            "Prasad",
-            Some("Wells"),
+            &Book {
+                created: "2026-03-01T09:00:00.000Z",
+                creator: "Prasad",
+                title: Some("Wells"),
+                formats: None,
+            },
         )
         .unwrap();
 

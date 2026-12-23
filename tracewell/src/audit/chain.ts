@@ -1,10 +1,11 @@
 /** Walks an audit chain from genesis and reports the first entry that does not link up. */
-import type { AuditEntry, AuditSeq, ChainReport, Sha256Hex } from '@tw/model';
+import { earlierJson, type AuditEntry, type AuditSeq, type ChainReport, type Sha256Hex } from '@tw/model';
 import { hashEntry } from './hash';
 
 /**
  * Checks, in order, that entry i has seq i + 1, that its `prev` is the previous entry's `hash`
- * (the genesis hash for the first) and that its `hash` matches its content. `brokenAt` is the
+ * (the genesis hash for the first) and that its `hash` matches its content, as every build or as a
+ * native build before protocol 0.50 writes the content's numbers. `brokenAt` is the
  * position (as a seq) where the chain first fails, so a deleted or reordered line is reported where
  * the gap appears. Removing trailing entries cannot be detected from the chain alone; callers that
  * know the expected head (the .twp manifest) compare it separately.
@@ -27,7 +28,7 @@ function linkProblem(entry: AuditEntry, expectedSeq: AuditSeq, expectedPrev: Sha
   if (entry.prev !== expectedPrev) {
     return `Entry ${expectedSeq} does not link to the entry before it (its prev hash differs).`;
   }
-  if (entry.hash !== hashEntry(entry)) {
+  if (entry.hash !== hashEntry(entry) && entry.hash !== hashEntry(entry, earlierJson)) {
     return `Entry ${expectedSeq} was changed after it was written (its content does not match its hash).`;
   }
   return null;

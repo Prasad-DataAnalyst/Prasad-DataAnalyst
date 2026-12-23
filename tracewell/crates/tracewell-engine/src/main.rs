@@ -64,12 +64,15 @@ mod parquet;
 mod parse;
 mod pause;
 mod pdf;
+mod production_report;
 mod project;
 mod quality;
 mod recipes;
 mod reconcile;
 mod recovery;
 mod report;
+mod report_rows;
+mod report_workbook;
 mod resample;
 mod roles;
 mod rulepacks;
@@ -83,6 +86,7 @@ mod steps;
 mod stream;
 mod time;
 mod units;
+mod workbook;
 mod xlsx;
 mod zip;
 mod zones;
@@ -346,6 +350,9 @@ fn call(shared: &Arc<Shared>, msg: &Incoming, method: &str, params: &[Value]) ->
     }
     if method == "compareDatasets" {
         return engine::compare_datasets(shared, param(params, 0));
+    }
+    if method == "productionReport" {
+        return engine::production_report(shared, param(params, 0));
     }
     if method == "reconcile" {
         return engine::reconcile(shared);

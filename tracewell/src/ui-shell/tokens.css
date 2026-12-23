@@ -3,6 +3,7 @@
    colours keep 4.5:1 against every surface they sit on, and --tw-control-border, which shows where a
    field or a splitter is, keeps 3:1 (WCAG 2.2 1.4.3 and 1.4.11; docs/tracewell-accessibility.md). */
 .tw-app {
+  color-scheme: light;
   --tw-font: 'Inter', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
   --tw-font-mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Consolas, monospace;
 
@@ -35,7 +36,9 @@
   --tw-radius: 3px;
 }
 
+/* What the browser draws itself, such as a date field's calendar button, follows the theme too. */
 .tw-app[data-theme='dark'] {
+  color-scheme: dark;
   --tw-bg: #14181e;
   --tw-surface: #1b2129;
   --tw-surface-2: #232a33;

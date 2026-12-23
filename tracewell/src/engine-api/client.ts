@@ -47,6 +47,7 @@ import {
   type QuantityKind,
   type RecipePlan,
   type RecoveryInfo,
+  type ReportRequest,
   type RowId,
   type RowWindow,
   type RowWindowRequest,
@@ -238,6 +239,10 @@ export class EngineClient implements EngineApi {
 
   compareDatasets(req: CompareRequest): Promise<JobHandle> {
     return this.invoke('compareDatasets', req);
+  }
+
+  productionReport(req: ReportRequest): Promise<JobHandle> {
+    return this.invoke('productionReport', req);
   }
 
   listExportProfiles(datasetId: DatasetId): Promise<ExportProfileStatus[]> {

@@ -1,7 +1,7 @@
 //! The audit log (SAD section 9): append-only and SHA-256 hash-chained, in exactly the format the
 //! TypeScript engine writes, so either engine can verify and replay the other's log.
 
-use crate::canonical::{canonical_json, in_order, round_tripped, sha256_hex};
+use crate::canonical::{Halves, canonical_json, in_order, json_with, round_tripped, sha256_hex};
 use serde_json::{Map, Value, json};
 
 pub const GENESIS_PREFIX: &str = "tracewell-audit-v1:";
@@ -119,7 +119,8 @@ impl AuditLog {
         &self.entries
     }
 
-    /// The ChainReport: every entry's hash recomputed and every link checked.
+    /// The ChainReport: every entry's hash recomputed, as every build or as one before protocol 0.50
+    /// writes its numbers, and every link checked.
     pub fn verify(&self) -> Value {
         let mut prev = self.genesis.clone();
         for (i, e) in self.entries.iter().enumerate() {
@@ -136,7 +137,9 @@ impl AuditLog {
             if e["prev"].as_str() != Some(prev.as_str()) {
                 return broken("the entry does not link to the one before it");
             }
-            if sha256_hex(canonical_json(&Value::Object(unsealed)).as_bytes()) != hash {
+            let unsealed = Value::Object(unsealed);
+            let sealed = |halves| sha256_hex(json_with(&unsealed, halves).as_bytes()) == hash;
+            if !sealed(Halves::Even) && !sealed(Halves::Up) {
                 return broken("the entry's content does not match its hash");
             }
             prev = hash;
@@ -214,5 +217,33 @@ mod tests {
             serde_json::to_string(log.entries()).unwrap()
         );
         assert_eq!(read.verify()["ok"], true);
+    }
+
+    /// An entry of a build before protocol 0.50 was hashed with the greater of two shortest numbers;
+    /// its hash is recognised, and a change to it still is too.
+    #[test]
+    fn a_log_of_an_earlier_build_verifies() {
+        let mut log = AuditLog::new("p_1");
+        let mut draft = Map::new();
+        draft.insert("action".into(), json!("cell.edit"));
+        draft.insert("old".into(), json!(2f64.powi(-25)));
+        log.append(draft, "2026-04-01T00:00:00.000Z".into(), json!({}));
+        let reseal = |entry: &Value, halves| {
+            let mut e = entry.as_object().cloned().unwrap();
+            e.remove("hash");
+            let hash = sha256_hex(json_with(&Value::Object(e.clone()), halves).as_bytes());
+            e.insert("hash".into(), json!(hash));
+            Value::Object(e)
+        };
+        let now = log.entries[0].clone();
+        assert_eq!(reseal(&now, Halves::Even)["hash"], now["hash"]);
+        log.entries[0] = reseal(&now, Halves::Up);
+        assert_ne!(log.entries[0]["hash"], now["hash"]);
+        assert_eq!(log.verify()["ok"], true);
+        let (read, bad) = AuditLog::from_jsonl("p_1", &log.to_jsonl());
+        assert!(bad.is_none());
+        assert_eq!(read.verify()["ok"], true);
+        log.entries[0]["old"] = json!(0.5);
+        assert_eq!(log.verify()["brokenAt"], 1);
     }
 }

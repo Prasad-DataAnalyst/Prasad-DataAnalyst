@@ -47,11 +47,11 @@ function isLowSurrogate(u: number): boolean {
   return u >= 0xdc00 && u <= 0xdfff;
 }
 
-export function columnDigest(values: Iterable<CellValue>): Sha256Hex {
+export function columnDigest(values: Iterable<CellValue>, encode = canonicalCell): Sha256Hex {
   const hash = sha256();
   let block = '';
   for (const v of values) {
-    const cell = canonicalCell(v);
+    const cell = encode(v);
     block += `${utf8Length(cell)}:${cell}`;
     if (block.length >= FLUSH_UNITS) {
       hash.update(utf8(block));
@@ -67,8 +67,11 @@ function* columnValues(v: View, c: ColumnId): IterableIterator<CellValue> {
   for (const r of v.rows()) yield v.value(r, c);
 }
 
-/** Digests of every visible column in display order, and of the view as a whole. */
-export function viewDigest(v: View): ViewDigest {
+/**
+ * Digests of every visible column in display order, and of the view as a whole. Another `encode` is
+ * for recognising a digest an earlier build saved.
+ */
+export function viewDigest(v: View, encode = canonicalCell): ViewDigest {
   const columns = v.columnIds().map((id) => {
     const schema = v.columnSchema(id);
     return {
@@ -76,7 +79,7 @@ export function viewDigest(v: View): ViewDigest {
       name: schema.name,
       unit: schema.unit.value,
       type: schema.type.value,
-      sha256: columnDigest(columnValues(v, id)),
+      sha256: columnDigest(columnValues(v, id), encode),
     };
   });
   const summary = {

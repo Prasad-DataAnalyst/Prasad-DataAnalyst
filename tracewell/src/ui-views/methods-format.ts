@@ -4,7 +4,14 @@
  * written as the register states them, in full and not as the language in use writes numbers,
  * because a reference value rounded for display would no longer be the one the tests check.
  */
-import type { CellValue, DatasetExpectation, MethodCase, MethodCategory, MethodTolerance } from '@tw/model';
+import type {
+  CellValue,
+  DatasetExpectation,
+  MethodCase,
+  MethodCategory,
+  MethodTolerance,
+  ReportExpectation,
+} from '@tw/model';
 import { msg, type Translate } from '@tw/ui-shell';
 
 /** The register's categories, as the dialog heads them. */
@@ -17,6 +24,7 @@ export const CATEGORY_TEXT: Readonly<Record<MethodCategory, string>> = {
   checks: msg('Checks'),
   quality: msg('Data quality'),
   comparison: msg('Comparison'),
+  reports: msg('Reports'),
   methane: msg('Methane'),
 };
 
@@ -41,25 +49,44 @@ export function toleranceText(tolerance: MethodTolerance, t: Translate): string 
     .join('; ');
 }
 
-function expectationText(e: DatasetExpectation, t: Translate): string {
-  if ('rule' in e) {
-    const rows = e.rows.length === 0 ? t('none') : e.rows.join(', ');
-    return e.column === undefined
-      ? t('Rows {rule} flags: {rows}', { rule: e.rule, rows })
-      : t('Rows {rule} flags in {column}: {rows}', { rule: e.rule, column: e.column, rows });
+const numberText = (v: number | null, t: Translate) => (v === null ? t('none') : String(v));
+
+/** The figures a case expects of one value of a report, such as "Oil, all series: day = 12, total = 30". */
+function reportedText(x: ReportExpectation, t: Translate): string {
+  const { value, series, amount, ...figures } = x;
+  const given = Object.entries(figures).map(([name, v]) => `${name} = ${numberText(v, t)}`);
+  if (amount === null) given.push(`amount = ${t('none')}`);
+  else if (amount !== undefined) {
+    given.push(...Object.entries(amount).map(([name, v]) => `amount.${name} = ${numberText(v, t)}`));
   }
-  const values = e.values.map((v) => cellText(v, t)).join(', ');
-  if (e.unit === undefined) return t('{column}: {values}', { column: e.column, values });
-  return e.unit === null
-    ? t('{column}, with no unit: {values}', { column: e.column, values })
-    : t('{column} in {unit}: {values}', { column: e.column, unit: e.unit, values });
+  const of = series === null ? t('all series') : series.map((v) => cellText(v, t)).join(', ');
+  return t('{value}, {series}: {figures}', { value, series: of, figures: given.join(', ') });
 }
 
-/** What a case expects: one line per output, or the refusal. */
+function expectationLines(e: DatasetExpectation, t: Translate): string[] {
+  if ('report' in e) return e.figures.map((x) => reportedText(x, t));
+  if ('rule' in e) {
+    const rows = e.rows.length === 0 ? t('none') : e.rows.join(', ');
+    return [
+      e.column === undefined
+        ? t('Rows {rule} flags: {rows}', { rule: e.rule, rows })
+        : t('Rows {rule} flags in {column}: {rows}', { rule: e.rule, column: e.column, rows }),
+    ];
+  }
+  const values = e.values.map((v) => cellText(v, t)).join(', ');
+  if (e.unit === undefined) return [t('{column}: {values}', { column: e.column, values })];
+  return [
+    e.unit === null
+      ? t('{column}, with no unit: {values}', { column: e.column, values })
+      : t('{column} in {unit}: {values}', { column: e.column, unit: e.unit, values }),
+  ];
+}
+
+/** What a case expects: one line per output or per value of a report, or the refusal. */
 export function expectedLines(c: MethodCase, t: Translate): string[] {
   if (c.kind === 'function') return Object.entries(c.expect).map(([name, v]) => `${name} = ${figures(v)}`);
   if ('refusal' in c) return [t('Refused with {code}', { code: c.refusal })];
-  return c.expect.map((e) => expectationText(e, t));
+  return c.expect.flatMap((e) => expectationLines(e, t));
 }
 
 /** How near the case's results must come; null for a refusal, which is a code, not a figure. */
@@ -68,9 +95,13 @@ export function caseTolerance(c: MethodCase, t: Translate): string | null {
   return toleranceText(c.tolerance, t);
 }
 
-/** What the case puts in: a function's input, or the file's lines and the steps, as the register states them. */
+/**
+ * What the case puts in, as the register states it: a function's input, or the file's lines, then
+ * the steps and the settings of each report.
+ */
 export function caseInput(c: MethodCase): string {
   if (c.kind === 'function') return JSON.stringify(c.input, null, 1);
-  const steps = c.steps.map((s) => JSON.stringify(s));
-  return [...c.csv, ...(steps.length === 0 ? [] : ['', ...steps])].join('\n');
+  const reports = 'refusal' in c ? [] : c.expect.flatMap((e) => ('report' in e ? [{ report: e.report }] : []));
+  const then = [...c.steps, ...reports].map((x) => JSON.stringify(x));
+  return [...c.csv, ...(then.length === 0 ? [] : ['', ...then])].join('\n');
 }

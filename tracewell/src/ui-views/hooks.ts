@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { EngineClient, EngineEvent } from '@tw/engine-api';
 import type { DatasetId, EngineErrorData, ProjectSummary } from '@tw/model';
 import { toErrorData, useWorkbench, type CentreTab } from '@tw/ui-shell';
-import { heldRedo } from './redo';
+import { heldRedo, unchangedSince } from './redo';
 import { views } from './store';
 
 type Change = Extract<EngineEvent, { type: 'project.changed' }>['what'][number];
@@ -116,4 +116,20 @@ export function useRedoWatch(engine: EngineClient): void {
       live = false;
     };
   }, [engine, head]);
+}
+
+/**
+ * Whether the project has changed since a head of its log, saves and exports aside, so that figures
+ * worked out then are out of date. False while the log is being looked at.
+ */
+export function useChangedSince(engine: EngineClient, at: ProjectSummary['auditHead'] | null): boolean {
+  const head = useWorkbench((s) => s.project?.auditHead.hash ?? null);
+  const moved = at !== null && head !== null && head !== at.hash;
+  const since = useEngineQuery(
+    engine,
+    moved ? `since:${at.hash}:${head}` : null,
+    () => engine.listAudit({ fromSeq: at?.seq ?? 0, order: 'asc', limit: 1000 }),
+    [],
+  ).data;
+  return moved && since !== null && !unchangedSince(at, since);
 }

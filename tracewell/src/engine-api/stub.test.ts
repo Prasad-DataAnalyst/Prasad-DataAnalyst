@@ -247,6 +247,11 @@ const SHAPES: Record<keyof EngineApi, (c: EngineClient) => Promise<void>> = {
       message: 'The stub engine does not compare datasets.',
     });
   },
+  productionReport: async (c) => {
+    await expect(c.productionReport({ datasetId: 'ds_1', settings: {} } as never)).rejects.toMatchObject({
+      message: 'The stub engine makes no daily or monthly reports.',
+    });
+  },
   setProfile: async (c) => {
     await c.setProfile({ id: 'u_jane', name: ' Jane ', role: 'Reviewer' });
     expect((await c.getProject()).user).toEqual({ id: 'u_jane', name: 'Jane', role: 'Reviewer' });

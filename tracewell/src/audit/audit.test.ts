@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { sha256Hex } from '@tw/io';
-import { AUDIT_GENESIS_PREFIX, type Actor, type AuditDraft, type AuditEntry } from '@tw/model';
+import { AUDIT_GENESIS_PREFIX, earlierJson, type Actor, type AuditDraft, type AuditEntry } from '@tw/model';
 import { AuditLog, genesisHash, hashEntry } from './index';
 
 const USER: Actor = { kind: 'user', profileId: 'u_prasad', name: 'Prasad', role: 'Analyst' };
@@ -209,6 +209,40 @@ describe('tamper evidence', () => {
     const { report } = AuditLog.fromJsonl('p_test', joinLines(ls));
     expect(report.ok).toBe(false);
     expect(report.brokenAt).toBe(3);
+  });
+});
+
+describe('the log of a native build before protocol 0.50', () => {
+  /** The log with every entry sealed as those builds sealed it. */
+  function resealed(log: AuditLog): AuditEntry[] {
+    let prev = genesisHash(log.projectId);
+    return log.entries().map((e) => {
+      const entry = { ...e, prev, hash: hashEntry({ ...e, prev }, earlierJson) };
+      prev = entry.hash;
+      return entry;
+    });
+  }
+  const log = new AuditLog('p_test');
+  log.append({ ...draftFor(1), old: 65537 / 131072, new: 1 }, at(1), USER);
+  log.append(draftFor(2), at(2), USER);
+  const earlier = resealed(log);
+
+  it('verifies, though its hashes are of another text of the numbers', () => {
+    expect(earlier[0]?.hash).not.toBe(log.get(1)?.hash);
+    const read = AuditLog.fromJsonl('p_test', earlier.map((e) => `${earlierJson(e as never)}\n`).join(''));
+    expect(read.report).toEqual({ ok: true, entries: 2 });
+    expect(read.log.get(1)?.old).toBe(65537 / 131072);
+    // Written again, with the numbers as they are written now, it still verifies.
+    expect(AuditLog.fromJsonl('p_test', read.log.toJsonl()).report).toEqual({ ok: true, entries: 2 });
+    // And it goes on.
+    read.log.append(draftFor(3), at(3), ENGINE);
+    expect(read.log.verify()).toEqual({ ok: true, entries: 3 });
+  });
+
+  it('still tells a changed entry', () => {
+    const changed = earlier.map((e) => (e.seq === 1 ? { ...e, old: 0.5000076293945314 } : e));
+    const { report } = AuditLog.fromJsonl('p_test', changed.map((e) => `${JSON.stringify(e)}\n`).join(''));
+    expect(report).toMatchObject({ ok: false, brokenAt: 1 });
   });
 });
 

@@ -299,6 +299,7 @@ function derivedFor(
   };
   return {
     schema,
+    reads: [step.columnId],
     compute: (get, r) => {
       const v = get(step.columnId, r);
       return typeof v === 'number' ? applyConversion(method, v) : null;
@@ -320,6 +321,7 @@ function crsDerived(step: CrsStep & { id: Step['id']; seq: Step['seq'] }, plan: 
     return [
       {
         schema: { ...g, id: transformedColumnId(g.id, step.toCrs), derivedFrom: { ...from, column: g.id } },
+        reads: [g.id],
         compute: (get, r) => transformGeometry(get(g.id, r), t),
       },
     ];
@@ -354,6 +356,7 @@ function crsDerived(step: CrsStep & { id: Step['id']; seq: Step['seq'] }, plan: 
         quantity: sameKind ? c.quantity : geographic ? null : 'length',
         derivedFrom: { ...from, column: c.id },
       },
+      reads: [x.id, y.id],
       compute: (get, r) => {
         const vx = get(x.id, r);
         const vy = get(y.id, r);
@@ -409,6 +412,7 @@ function buildWorking(ds: Dataset, st: StepState): Built {
       joinedSchemas(step, table, step.id).forEach((schema, i) => {
         derived.push({
           schema,
+          reads: keys,
           compute: (get, r) => {
             const key = joinKey(keys.map((c) => get(c, r)));
             return key === null ? null : (table.rows.get(key)?.[i] ?? null);
@@ -422,9 +426,10 @@ function buildWorking(ds: Dataset, st: StepState): Built {
     } else if (step.kind === 'calculate') {
       const schema = calculatedSchema(step, current.schema, step.id, step.seq);
       const expression = step.expression;
-      derived.push({ schema, compute: (get, r) => evaluateCalculation(expression, (c) => get(c, r)) });
+      const reads = calculationColumns(expression);
+      derived.push({ schema, reads, compute: (get, r) => evaluateCalculation(expression, (c) => get(c, r)) });
       // After the last column it reads, in the view's order.
-      const at = Math.max(...calculationColumns(expression).map((c) => order.indexOf(c)));
+      const at = Math.max(...reads.map((c) => order.indexOf(c)));
       order = [...order.slice(0, at + 1), schema.id, ...order.slice(at + 1)];
     } else if (step.kind === 'local_time') {
       // Its column of instants replaces the column of local times, in place.

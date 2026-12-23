@@ -7,6 +7,7 @@ import { activeDataset, msg, roleOf, t, type Command, type CommandContext, type 
 import { canRedo, heldRedo, newestSeq, redoAction } from './redo';
 import { startAttribute } from './AttributionView';
 import { startReconcile } from './ReconciliationView';
+import { openReport } from './report-job';
 import { addPendingImport, openDialog, views } from './store';
 
 const ACCEPT =
@@ -244,6 +245,18 @@ export function defaultCommands(): Command[] {
       run: async (ctx) => {
         ctx.store.openTab({ id: 'attribution', kind: 'attribution', title: t('Attribution') });
         if (ctx.store.project?.methane.attribution != null) await startAttribute(ctx.engine, t);
+      },
+    },
+
+    // Reports (FR-EXP-02, SAD decision D-52)
+    {
+      id: 'reports.production',
+      label: msg('Daily or monthly report…'),
+      menu: 'reports',
+      enabled: anyData,
+      run: async (ctx) => {
+        const id = activeDataset(ctx.store);
+        if (id !== null) await openReport(ctx.engine, id, t);
       },
     },
 

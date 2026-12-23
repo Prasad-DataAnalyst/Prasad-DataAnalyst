@@ -104,8 +104,8 @@ export interface RedoStack {
   validAt: number;
 }
 
-/** Entries that change nothing in the project, so a redo outlasts them. */
-const KEEPS_REDO: ReadonlySet<AuditAction> = new Set<AuditAction>(['project.save', 'export.create']);
+/** Entries that change nothing in the project, so a redo and a report outlast them. */
+const CHANGES_NOTHING: ReadonlySet<AuditAction> = new Set<AuditAction>(['project.save', 'export.create']);
 
 /**
  * The stack as it holds against the entries after its `validAt`: the same stack, moved on to the
@@ -118,7 +118,7 @@ export function redoStackAfter(
 ): RedoStack | null {
   if (stack === null || projectId === null || stack.projectId !== projectId) return null;
   const newer = after.filter((e) => e.seq > stack.validAt);
-  if (newer.some((e) => !KEEPS_REDO.has(e.action))) return null;
+  if (newer.some((e) => !CHANGES_NOTHING.has(e.action))) return null;
   const newest = newer.reduce((m, e) => Math.max(m, e.seq), stack.validAt);
   return newest === stack.validAt ? stack : { ...stack, validAt: newest };
 }
@@ -153,4 +153,16 @@ export async function heldRedo(
 export async function newestSeq(engine: AuditReader): Promise<number> {
   const page = await engine.listAudit({ limit: 1, order: 'desc' });
   return page.items[0]?.seq ?? 0;
+}
+
+/**
+ * Whether a project is still as it was at the head `at` of its log. `since` lists the log from that
+ * entry on: the entry itself, which another state of the project would have written differently, and
+ * then nothing but saves and exports.
+ */
+export function unchangedSince(at: { hash: string }, since: Page<AuditEntry>): boolean {
+  const [head, ...later] = since.items;
+  // More entries than one page holds is more than saving and exporting.
+  if (head?.hash !== at.hash || since.items.length < since.total) return false;
+  return later.every((e) => CHANGES_NOTHING.has(e.action));
 }

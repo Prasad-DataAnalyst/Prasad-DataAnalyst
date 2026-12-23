@@ -106,7 +106,7 @@ function invalid(message: string | Msg, fix: string | Msg): EngineError {
 }
 
 /** A cell as a refusal names it. */
-function cellText(v: CellValue): string {
+export function cellText(v: CellValue): string {
   if (v === null) return 'empty';
   if (typeof v === 'string') return v;
   if (typeof v === 'number') return canonicalNumber(v);
@@ -243,7 +243,8 @@ function keyText(key: readonly ColumnPair[]): string {
   return key.map((k) => (k.left === k.right ? k.left : `${k.left} = ${k.right}`)).join(', ');
 }
 
-function keyOf(values: CellValue[]): string {
+/** The text that tells one group of key values from another. */
+export function keyOf(values: CellValue[]): string {
   return canonicalJson(values.map(canonicalCell));
 }
 

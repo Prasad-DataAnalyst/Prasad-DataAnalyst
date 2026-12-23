@@ -13,6 +13,7 @@ import {
   type Detection,
   type ExportProfileId,
   type ExportProfileStatus,
+  type LogicalType,
   type Msg,
   type Substitution,
 } from '@tw/model';
@@ -38,7 +39,7 @@ import { textOf } from './values';
 export { geometrySource } from './source';
 
 export type DataKind =
-  'csv' | 'bi' | 'xlsx' | 'parquet' | 'geojson' | 'shapefile' | 'kml' | 'flatgeobuf' | 'geopackage' | 'pdf';
+  'csv' | 'bi' | 'xlsx' | 'report' | 'parquet' | 'geojson' | 'shapefile' | 'kml' | 'flatgeobuf' | 'geopackage' | 'pdf';
 
 /** Format limits; only tests lower them, to reach a substitution without gigabytes of data. */
 export interface ExportLimits {
@@ -120,6 +121,29 @@ function excelPlan(view: View): ExportPlan {
     substitutions: [],
     dataFiles: [{ path: 'data.xlsx', kind: 'xlsx', columns: all }],
   };
+}
+
+/** A daily or monthly report needs a date for each row and a number to report; its settings say the rest (D-52). */
+function reportPlan(view: View, file: string): ExportPlan {
+  const base = { profile: 'production-report' as const, substitutions: [], dataFiles: [] };
+  const has = (...types: LogicalType[]) => view.schema.columns.some((c) => types.includes(c.type.value));
+  if (!has('date', 'datetime')) {
+    return {
+      ...base,
+      available: false,
+      reason: tx`A daily or monthly report needs a date column, which says the day each row is of.`,
+      fix: tx`Set the type of the column that holds the days to date.`,
+    };
+  }
+  if (!has('number', 'integer')) {
+    return {
+      ...base,
+      available: false,
+      reason: tx`A daily or monthly report needs a number column to report.`,
+      fix: tx`Set the type of the columns that hold the values to number.`,
+    };
+  }
+  return { ...base, available: true, dataFiles: [{ path: file, kind: 'report', columns: [] }] };
 }
 
 function geojsonPlan(view: View, crs: Detection<CrsRef> | null): ExportPlan {
@@ -439,15 +463,19 @@ function kmlPlan(view: View, crs: Detection<CrsRef> | null): ExportPlan {
   };
 }
 
+/** What a profile makes of a view; `reportFile` names a daily or monthly report's workbook, once its day is known. */
 export function planExport(
   view: View,
   profile: ExportProfileId,
   crs: Detection<CrsRef> | null,
   limits: ExportLimits = DEFAULT_LIMITS,
+  reportFile = 'report.xlsx',
 ): ExportPlan {
   switch (profile) {
     case 'excel':
       return excelPlan(view);
+    case 'production-report':
+      return reportPlan(view, reportFile);
     case 'csv':
       return {
         profile,

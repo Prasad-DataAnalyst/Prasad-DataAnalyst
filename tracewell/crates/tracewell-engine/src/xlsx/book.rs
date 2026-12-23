@@ -207,6 +207,7 @@ pub fn date_format_kind(id: i64, code: Option<&str>) -> Option<DateKind> {
 /// A cell style's number format: its code (None for General) and whether it shows a date.
 #[derive(Clone, Debug, Default)]
 pub struct CellFormat {
+    pub code: Option<String>,
     pub date_kind: Option<DateKind>,
 }
 
@@ -218,6 +219,7 @@ pub fn cell_format(id: i64, custom: &HashMap<i64, String>) -> CellFormat {
         .or_else(|| built_in_format_code(id));
     let code = code.filter(|c| !c.eq_ignore_ascii_case("general"));
     CellFormat {
+        code: code.map(str::to_string),
         date_kind: date_format_kind(id, code),
     }
 }
@@ -599,6 +601,11 @@ impl Package {
             self.styles = Some(styles);
         }
         Ok(self.styles.as_deref().unwrap_or(&[]))
+    }
+
+    /// Each cell style's number format, once a sheet has been read.
+    pub fn formats(&self) -> &[CellFormat] {
+        self.styles.as_deref().unwrap_or(&[])
     }
 
     /// Parses one worksheet; a chart or dialog sheet holds no cells.
@@ -1005,6 +1012,7 @@ impl SheetParser<'_> {
         {
             cells.push(Cell {
                 c: pending.col,
+                style: u32::try_from(pending.style).unwrap_or(u32::MAX),
                 is_date: matches!(v, Raw::Date(_) | Raw::DateTime(_)),
                 v,
                 formula: pending.formula,

@@ -5,6 +5,16 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
 
+/// How a number as near to two shortest numbers is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Halves {
+    /// With the even last digit, as ECMAScript and Python write it: the canonical text.
+    Even,
+    /// As the greater of the two, as builds before protocol 0.50 wrote it. Nothing is written so any
+    /// more; the digests and the hashes that those builds saved are still recognised by it.
+    Up,
+}
+
 /// ECMAScript Number.prototype.toString for a finite double, with -0 written as 0.
 pub fn canonical_number(x: f64) -> String {
     let mut out = String::new();
@@ -12,22 +22,66 @@ pub fn canonical_number(x: f64) -> String {
     out
 }
 
-/// Appends canonical_number(x) to `out`. Between 1e-6 and 1e21 ECMAScript writes fixed notation
-/// with the shortest digits that round-trip, which is exactly what Rust's Display writes, so the
-/// common case needs no exponent handling and no allocation.
+/// Appends canonical_number(x) to `out`.
 pub fn write_canonical_number(x: f64, out: &mut String) {
+    write_number(x, Halves::Even, out);
+}
+
+/// Appends the text of `x` to `out`. Between 1e-6 and 1e21 ECMAScript writes fixed notation
+/// with the shortest digits that round-trip, as Rust's Display does, so the common case needs no
+/// exponent handling and no allocation.
+pub fn write_number(x: f64, halves: Halves, out: &mut String) {
     use std::fmt::Write;
     let a = x.abs();
     if x == 0.0 {
         out.push('0');
     } else if (1e-6..1e21).contains(&a) {
+        let from = out.len();
         let _ = write!(out, "{x}");
+        // A double halfway between two numbers has at least 17 digits, and is written with 16.
+        if halves == Halves::Even
+            && out.len() - from > 16
+            && let Some(point) = out[from..].find('.')
+        {
+            let last = out.len() - 1;
+            take_even(x, (last - from - point) as i32, out, from, last);
+        }
     } else {
-        out.push_str(&scientific(x));
+        out.push_str(&scientific(x, halves));
     }
 }
 
-fn scientific(x: f64) -> String {
+/// Settles a tie as ECMAScript and Python do: where a double is as near to two numbers as short,
+/// Rust writes the greater, and they the one with the even last digit when it reads back as the
+/// same double too. `text` holds `x` from `from` to its end, with its last digit, `decimals` places
+/// after the point, at `last`.
+fn take_even(x: f64, decimals: i32, text: &mut String, from: usize, last: usize) {
+    let digit = text.as_bytes()[last];
+    if digit % 2 == 0 || !halfway(x, decimals) {
+        return;
+    }
+    let mut put = |digit: u8| {
+        text.replace_range(last..=last, char::from(digit).encode_utf8(&mut [0; 1]));
+        text[from..].parse() == Ok(x)
+    };
+    if !put(digit - 1) {
+        put(digit);
+    }
+}
+
+/// Whether `x` lies halfway between two numbers with `decimals` digits after the point: whether it
+/// is an odd number over two to the power `decimals` + 1.
+fn halfway(x: f64, decimals: i32) -> bool {
+    let bits = x.to_bits();
+    let fraction = bits & ((1 << 52) - 1);
+    let (whole, power) = match ((bits >> 52) & 0x7ff) as i32 {
+        0 => (fraction, -1074),
+        biased => (fraction | (1 << 52), biased - 1075),
+    };
+    whole.trailing_zeros() as i32 + power == -(decimals + 1)
+}
+
+fn scientific(x: f64, halves: Halves) -> String {
     assert!(
         x.is_finite(),
         "a number without a canonical form reached the encoder"
@@ -37,10 +91,14 @@ fn scientific(x: f64) -> String {
     }
     let sign = if x < 0.0 { "-" } else { "" };
     // `{:e}` gives the shortest digits that round-trip, as ECMAScript requires.
-    let sci = format!("{:e}", x.abs());
-    let (mantissa, exp) = sci.split_once('e').expect("scientific notation");
-    let exp: i32 = exp.parse().expect("exponent");
-    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    let mut sci = format!("{:e}", x.abs());
+    let end = sci.find('e').expect("scientific notation");
+    let exp: i32 = sci[end + 1..].parse().expect("exponent");
+    if halves == Halves::Even {
+        let decimals = sci[..end].find('.').map_or(0, |point| end - point - 1);
+        take_even(x.abs(), decimals as i32 - exp, &mut sci, 0, end - 1);
+    }
+    let digits: String = sci[..end].chars().filter(|c| *c != '.').collect();
     let digits = digits.trim_end_matches('0');
     let digits = if digits.is_empty() { "0" } else { digits };
     let k = digits.len() as i32;
@@ -160,11 +218,11 @@ fn number_of(n: &serde_json::Number) -> f64 {
     n.as_f64().expect("a JSON number")
 }
 
-fn encode(v: &Value, out: &mut String) {
+fn encode(v: &Value, halves: Halves, out: &mut String) {
     match v {
         Value::Null => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        Value::Number(n) => out.push_str(&canonical_number(number_of(n))),
+        Value::Number(n) => write_number(number_of(n), halves, out),
         Value::String(s) => json_string(s, out),
         Value::Array(items) => {
             out.push('[');
@@ -172,7 +230,7 @@ fn encode(v: &Value, out: &mut String) {
                 if i > 0 {
                     out.push(',');
                 }
-                encode(x, out);
+                encode(x, halves, out);
             }
             out.push(']');
         }
@@ -187,7 +245,7 @@ fn encode(v: &Value, out: &mut String) {
                 }
                 json_string(k, out);
                 out.push(':');
-                encode(&o[k], out);
+                encode(&o[k], halves, out);
             }
             out.push('}');
         }
@@ -196,8 +254,13 @@ fn encode(v: &Value, out: &mut String) {
 
 /// Keys sorted by UTF-16 code unit, no whitespace, canonical numbers.
 pub fn canonical_json(v: &Value) -> String {
+    json_with(v, Halves::Even)
+}
+
+/// canonical_json with its numbers written as `halves` says.
+pub fn json_with(v: &Value, halves: Halves) -> String {
     let mut out = String::new();
-    encode(v, &mut out);
+    encode(v, halves, &mut out);
     out
 }
 
@@ -372,6 +435,74 @@ mod tests {
     }
 
     #[test]
+    fn a_number_as_near_to_two_others_is_written_with_the_even_digit() {
+        // As JavaScript and Python write them.
+        let cases = [
+            (189_393_224_039_563.125, "189393224039563.12"),
+            (1_125_899_906_842_623.75, "1125899906842623.8"),
+            (562_949_953_421_312.25, "562949953421312.2"),
+            (-562_949_953_421_312.25, "-562949953421312.2"),
+            (65_537.0 / 131_072.0, "0.5000076293945312"),
+            (2f64.powi(-25), "2.9802322387695312e-8"),
+            (-(2f64.powi(-25)), "-2.9802322387695312e-8"),
+            (2f64.powi(-24), "5.960464477539063e-8"),
+            (5e-324, "5e-324"),
+            (f64::MAX, "1.7976931348623157e+308"),
+        ];
+        for (x, text) in cases {
+            assert_eq!(canonical_number(x), text);
+        }
+        // As builds before protocol 0.50 wrote them, which is Rust's own choice.
+        let earlier = [
+            (189_393_224_039_563.125, "189393224039563.13"),
+            (1_125_899_906_842_623.75, "1125899906842623.8"),
+            (-562_949_953_421_312.25, "-562949953421312.3"),
+            (2f64.powi(-25), "2.9802322387695313e-8"),
+            (2f64.powi(-24), "5.960464477539063e-8"),
+            (2f64.powi(-44), "5.684341886080802e-14"),
+            (0.1, "0.1"),
+            (-0.0, "0"),
+            (1e21, "1e+21"),
+        ];
+        for (x, text) in earlier {
+            assert_eq!(
+                json_with(&json!({ "x": [x] }), Halves::Up),
+                format!(r#"{{"x":[{text}]}}"#)
+            );
+        }
+        // Values kept in 32 bits are often halfway: against their exact digits, which Rust gives.
+        let mut seed: u32 = 0x9e37_79b9;
+        let (mut ties, mut odd) = (0, 0);
+        for _ in 0..100_000 {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            let x = f64::from(seed) / 2f64.powi(32) * 100.0;
+            let x = f64::from(x as f32);
+            let written = canonical_number(x);
+            assert_eq!(written.parse::<f64>().unwrap(), x);
+            let exact = format!("{x:.60}");
+            let exact = exact.trim_end_matches('0');
+            if x < 1e-6 || exact.len() != written.len() + 1 {
+                continue;
+            }
+            ties += 1;
+            odd += u32::from(format!("{x}") != written);
+            assert!(
+                exact.ends_with('5')
+                    && matches!(
+                        written.as_bytes().last(),
+                        Some(b'0' | b'2' | b'4' | b'6' | b'8')
+                    )
+            );
+        }
+        assert!(
+            ties > 1_000 && odd > 500,
+            "{ties} ties, {odd} of them settled"
+        );
+    }
+
+    #[test]
     fn the_fixed_notation_fast_path_agrees_with_the_general_form() {
         let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
         let mut checked = 0;
@@ -383,7 +514,7 @@ mod tests {
             if !x.is_finite() || !(1e-6..1e21).contains(&x.abs()) {
                 continue;
             }
-            assert_eq!(canonical_number(x), scientific(x), "{x:e}");
+            assert_eq!(canonical_number(x), scientific(x, Halves::Even), "{x:e}");
             checked += 1;
         }
         for x in [
@@ -393,7 +524,7 @@ mod tests {
             123456789012345680.0,
             -42.5,
         ] {
-            assert_eq!(canonical_number(x), scientific(x), "{x:e}");
+            assert_eq!(canonical_number(x), scientific(x, Halves::Even), "{x:e}");
         }
     }
 

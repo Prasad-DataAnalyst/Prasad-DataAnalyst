@@ -81,12 +81,38 @@ export type XlsxColumnKind = 'string' | 'number' | 'integer' | 'boolean' | 'date
 
 export type XlsxWriteValue = string | number | boolean | DateCell | DateTimeCell | null;
 
+/**
+ * How a cell shows its number: with so many decimals, its thousands separated, and when `signed` a
+ * sign on a positive one too, for a change. The cell holds the full value.
+ */
+export interface XlsxNumberFormat {
+  decimals: number;
+  signed?: boolean;
+}
+
+export interface XlsxWriteColumn {
+  header: string;
+  kind: XlsxColumnKind;
+  /** In Excel character units; without it the width follows the longest text in the column. */
+  width?: number;
+  /** For a column of the kind 'number'; without it, or null, its cells show their full value. */
+  format?: XlsxNumberFormat | null;
+}
+
 export interface XlsxWriteSheet {
   name: string;
-  /** `width` is in Excel character units; without it the width follows the longest text in the column. */
-  columns: { header: string; kind: XlsxColumnKind; width?: number }[];
+  columns: XlsxWriteColumn[];
   /** One array per row with one value per column; null leaves the cell empty. */
   rows: Iterable<XlsxWriteValue[]>;
+  /** The formats of each row's number cells, in place of the columns', for a sheet whose rows are of different units. */
+  rowFormats?: readonly (readonly (XlsxNumberFormat | null)[])[];
+  /**
+   * Lays the sheet out to be read and printed (SAD decision D-52): text over several lines in columns
+   * as wide as their values, a header over the values it names, the first `frozenColumns` columns
+   * frozen beside the header, and pages in landscape, one page wide, each with the header and with
+   * the file, sheet and page number in its footer.
+   */
+  page?: { frozenColumns: number };
   /** Freezes the header row (pane at A2). */
   freezeHeader: boolean;
   /** Adds an autofilter over the header and all data rows. */

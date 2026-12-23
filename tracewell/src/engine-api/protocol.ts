@@ -42,6 +42,7 @@ import type {
   ProjectSummary,
   RecipePlan,
   RecoveryInfo,
+  ReportRequest,
   QuantityKind,
   RowId,
   RowWindow,
@@ -68,7 +69,7 @@ import type {
 } from '@tw/model';
 
 /** Semantic version of this protocol; a major mismatch between UI and engine is refused (SAD section 4.2). */
-export const PROTOCOL_VERSION = '0.49.0';
+export const PROTOCOL_VERSION = '0.50.0';
 
 /** What an engine is and can do; the UI adapts to the capabilities rather than assuming them. */
 export interface EngineInfo {
@@ -213,6 +214,11 @@ export interface EngineApi {
    * Result: Comparison. Protocol 0.13.
    */
   compareDatasets(req: CompareRequest): Promise<JobHandle>;
+  /**
+   * The figures of a daily or monthly report of a dataset's output (SAD decision D-52); nothing is
+   * recorded. exportData writes the same report as a workbook. Result: ProductionReport. Protocol 0.50.
+   */
+  productionReport(req: ReportRequest): Promise<JobHandle>;
   listExportProfiles(datasetId: DatasetId): Promise<ExportProfileStatus[]>;
   /** Result: ExportResult. */
   exportData(req: ExportRequest): Promise<JobHandle>;
@@ -352,6 +358,7 @@ export const ENGINE_METHODS = [
   'listMethods',
   'listTimeZones',
   'compareDatasets',
+  'productionReport',
   'listExportProfiles',
   'exportData',
   'exportMethane',
@@ -394,6 +401,7 @@ export const HELD_WHILE_PAUSED = [
   'applyStep',
   'removeStep',
   'compareDatasets',
+  'productionReport',
   'reconcile',
   'attribute',
   'exportData',

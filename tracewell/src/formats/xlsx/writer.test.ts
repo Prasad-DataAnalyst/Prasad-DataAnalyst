@@ -8,6 +8,7 @@ import {
   type XlsxColumnKind,
   type XlsxSheet,
   type XlsxWriteBook,
+  type XlsxWriteColumn,
   type XlsxWriteSheet,
   type XlsxWriteValue,
 } from './index';
@@ -20,7 +21,7 @@ function book(sheets: XlsxWriteSheet[], extra: Partial<XlsxWriteBook> = {}): Xls
 }
 
 function sheet(
-  columns: { header: string; kind: XlsxColumnKind; width?: number }[],
+  columns: XlsxWriteColumn[],
   rows: XlsxWriteValue[][],
   extra: Partial<XlsxWriteSheet> = {},
 ): XlsxWriteSheet {
@@ -135,6 +136,113 @@ describe('writeXlsx then openWorkbook', () => {
     expect(widths[5]).toBe(24);
     const long = writeXlsx(book([sheet([{ header: 'Text', kind: 'string' }], [['x'.repeat(500)]])]));
     expect(partText(long, 'xl/worksheets/sheet1.xml')).toContain('width="60"');
+  });
+});
+
+describe('a sheet laid out for reading (decision D-52)', () => {
+  const report = (extra: Partial<XlsxWriteSheet> = {}) =>
+    sheet(
+      [
+        { header: 'Date', kind: 'date' },
+        { header: 'Well', kind: 'string' },
+        { header: 'Oil, change from the day before [bbl]', kind: 'number', format: { decimals: 1, signed: true } },
+        { header: 'THP [barg]', kind: 'number', format: { decimals: 2 } },
+        { header: 'Ratio', kind: 'number' },
+        { header: 'Days', kind: 'integer' },
+        { header: 'Note', kind: 'string', width: 50 },
+      ],
+      [
+        [{ date: '2026-12-05' }, 'A-01', -5, 42.5, 0.1 + 0.2, 3, 'Held.'],
+        [{ date: '2026-12-05' }, "O'Neil 7", 12345.67, null, null, 0, null],
+      ],
+      { name: "Day's", page: { frozenColumns: 2 }, ...extra },
+    );
+  const cellsOf = (bytes: Uint8Array, r: number) =>
+    (
+      openWorkbook(bytes)
+        .readSheet("Day's")
+        .rows.find((x) => x.r === r)?.cells ?? []
+    ).map((c) => [c.v, c.numFmt]);
+
+  it('shows numbers with the decimals given and holds them as they are', () => {
+    const bytes = writeXlsx(book([report()]));
+    expect(cellsOf(bytes, 1)).toEqual([
+      [{ date: '2026-12-05' }, 'yyyy-mm-dd'],
+      ['A-01', null],
+      [-5, '+#,##0.0;-#,##0.0;#,##0.0'],
+      [42.5, '#,##0.00'],
+      [0.30000000000000004, null],
+      [3, '0'],
+      ['Held.', null],
+    ]);
+    // A row's own formats stand in place of its columns'.
+    const plain = { decimals: 0 };
+    const rows = writeXlsx(
+      book([
+        report({ rowFormats: [Array.from({ length: 7 }, () => null), [null, null, plain, null, null, null, null]] }),
+      ]),
+    );
+    expect(cellsOf(rows, 1).map(([, format]) => format)).toEqual(['yyyy-mm-dd', null, null, null, null, '0', null]);
+    expect(cellsOf(rows, 2)[2]).toEqual([12345.67, '#,##0']);
+  });
+
+  it('freezes its first columns and prints in landscape, one page wide, under its header', () => {
+    const bytes = writeXlsx(book([report(), sheet([{ header: 'Item', kind: 'string' }], [])]));
+    expect(openWorkbook(bytes).readSheet("Day's").frozen).toEqual({ r: 1, c: 2 });
+    const xml = partText(bytes, 'xl/worksheets/sheet1.xml');
+    expect(xml).toContain('<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>');
+    expect(xml).toContain('<pageSetup orientation="landscape" fitToHeight="0"/>');
+    expect(xml).toContain('<oddFooter>&amp;L&amp;F, &amp;A&amp;RPage &amp;P of &amp;N</oddFooter>');
+    expect(xml).toContain('<pane xSplit="2" ySplit="1" topLeftCell="C2" activePane="bottomRight" state="frozen"/>');
+    // The other sheet of the book stays as it is anywhere else.
+    expect(partText(bytes, 'xl/worksheets/sheet2.xml')).not.toContain('<pageSetup');
+    // Excel wants the names of a kind together, the filters' first.
+    expect(partText(bytes, 'xl/workbook.xml')).toContain(
+      `<definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">'Day''s'!$A$1:$G$3</definedName>` +
+        `<definedName name="_xlnm._FilterDatabase" localSheetId="1" hidden="1">'Data'!$A$1:$A$1</definedName>` +
+        `<definedName name="_xlnm.Print_Titles" localSheetId="0">'Day''s'!$1:$1</definedName></definedNames>`,
+    );
+    const all = writeXlsx(book([report({ page: { frozenColumns: 9 } })]));
+    expect(openWorkbook(all).readSheet("Day's").frozen).toEqual({ r: 1, c: 6 });
+    const none = writeXlsx(book([report({ page: { frozenColumns: 0 } })]));
+    expect(openWorkbook(none).readSheet("Day's").frozen).toEqual({ r: 1, c: 0 });
+  });
+
+  it('makes columns as wide as their values and breaks long headers, with a line for the filter button', () => {
+    const widths = (bytes: Uint8Array) =>
+      [...partText(bytes, 'xl/worksheets/sheet1.xml').matchAll(/<col [^>]*width="([^"]+)"/g)].map((m) => Number(m[1]));
+    const height = (bytes: Uint8Array) =>
+      /<row r="1" ht="(\d+)" customHeight="1">/.exec(partText(bytes, 'xl/worksheets/sheet1.xml'))?.[1];
+    const bytes = writeXlsx(book([report()]));
+    // Dates and text are set in by one; +12,345.7 has 9 characters, and the header four lines of 11
+    // ('Oil, change', 'from the', 'day before', '[bbl]') and one for the button.
+    expect(widths(bytes)).toEqual([13, 13, 13, 8, 21, 8, 50]);
+    expect(height(bytes)).toBe('75');
+    expect(height(writeXlsx(book([report({ autoFilter: false })])))).toBe('60');
+    const long = writeXlsx(
+      book([sheet([{ header: 'x'.repeat(130), kind: 'string' }], [['y'.repeat(200)]], { page: { frozenColumns: 0 } })]),
+    );
+    expect([widths(long), height(long)]).toEqual([[60], '45']);
+  });
+
+  it('gives every other book the bytes it always had', () => {
+    const styles = partText(writeXlsx(book([SAMPLE])), 'xl/styles.xml');
+    expect(styles).toContain('<cellXfs count="5">');
+    expect(styles).toContain('<numFmts count="2">');
+    expect(partText(writeXlsx(book([report()])), 'xl/styles.xml')).toContain('<cellXfs count="14">');
+  });
+
+  it('refuses a number format a spreadsheet program does not have', () => {
+    for (const decimals of [-1, 16, 1.5, NaN]) {
+      const e = engineError(() =>
+        writeXlsx(book([sheet([{ header: 'x', kind: 'number', format: { decimals } }], [[1]])])),
+      );
+      expect([e.code, e.message]).toEqual([
+        'INVALID_INPUT',
+        `Sheet "Data" shows a number with ${String(decimals)} decimals; use 0 to 15.`,
+      ]);
+    }
+    expect(() => writeXlsx(book([report({ rowFormats: [[{ decimals: 99 }]] })]))).toThrow(EngineError);
   });
 });
 

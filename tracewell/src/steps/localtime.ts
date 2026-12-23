@@ -325,6 +325,7 @@ export function localTimeDerived(
   };
   return {
     schema,
+    reads: [plan.source.id, ...plan.by.map((c) => c.id)],
     compute: (_get, r) => {
       utc ??= readLocalTimesOf(before, step, plan).utc;
       const u = utc[r];

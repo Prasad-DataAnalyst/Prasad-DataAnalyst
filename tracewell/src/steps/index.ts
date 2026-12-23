@@ -6,7 +6,15 @@ export type { CompiledPredicate } from './predicate';
 export { compilePredicate, describePredicate } from './predicate';
 export type { Placing } from './places';
 export { densityOf, placesOf, pointOf, walkPlaces } from './places';
-export { addDays, periodLengths, requireNothingAfterResample, timeMs } from './resample';
+export {
+  addDays,
+  intervalWord,
+  periodCells,
+  periodLengths,
+  requireNothingAfterResample,
+  timeMs,
+  timeWeighted,
+} from './resample';
 export { calculatedColumnId, calculationColumns, mapCalculation } from './calculate';
 export type { JoinSource, JoinTable } from './join';
 export { joinedColumnId, readJoin } from './join';
