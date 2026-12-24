@@ -4,8 +4,9 @@
  * literal in a call to t() or msg() in the interface's code, every message the engines write with
  * tx (the TypeScript engine's tx`…` and the native engine's tx!(…)), the texts of the built-in
  * rule packs' rules, which the engines give with every issue, the quantities' names, which the
- * engines' unit messages hold as parts, and the names and notes of the built-in methane
- * technology library, which the interface shows until a project changes them.
+ * engines' unit messages hold as parts, the names and notes of the built-in methane technology
+ * library, which the interface shows until a project changes them, and the names of the gas
+ * components with what their data are.
  * `node scripts/i18n-messages.mjs --write`
  * (npm run i18n:template) writes them, sorted, to src/ui-shell/locales/template.json, from which a
  * translation starts; a unit test fails when the template is not current.
@@ -26,6 +27,8 @@ export const PACK_ROOT = 'src/rules/packs';
 export const UNITS_ROOT = 'src/units';
 /** The methane module's folder, whose technology library (technologies-<version>.json) both engines read. */
 export const METHANE_ROOT = 'src/methane';
+/** The gas module's folder, whose component data (components-<version>.json) both engines read. */
+export const GAS_ROOT = 'src/gas';
 /** The TypeScript engine's folder, whose register of calculation methods (methods-<version>.json) both engines read. */
 export const METHODS_ROOT = 'src/engine';
 export const TEMPLATE = 'src/ui-shell/locales/template.json';
@@ -170,6 +173,18 @@ function technologyTexts(file) {
 }
 
 /**
+ * The names of the components a gas may have, and what the data are and how far they were checked.
+ * Sources are citations, shown as written.
+ * @param {string} file
+ * @returns {string[]}
+ */
+function componentTexts(file) {
+  /** @type {{ basis: string; components: { name: string }[] }} */
+  const data = JSON.parse(readFileSync(file, 'utf8'));
+  return [data.basis, ...data.components.map((c) => c.name)];
+}
+
+/**
  * The texts of the register of calculation methods the interface shows translated: its basis, each
  * method's name, description, formula, range and uses, and its cases' titles. Sources are
  * citations, shown as written.
@@ -209,7 +224,8 @@ function packTexts(file) {
 
 /**
  * The engines' messages, written with tx or held in a built-in rule pack, the quantity table, the
- * methane technology library or the register of calculation methods, and the files that hold them.
+ * methane technology library, the gas component data or the register of calculation methods, and the
+ * files that hold them.
  * @param {string} root
  * @returns {Map<string, string[]>}
  */
@@ -249,6 +265,14 @@ export function extractEngineMessages(root) {
     for (const entry of readdirSync(methane).sort()) {
       if (/^technologies-.*\.json$/.test(entry)) {
         for (const m of technologyTexts(join(methane, entry))) add(m, join(methane, entry));
+      }
+    }
+  }
+  const gas = join(root, GAS_ROOT);
+  if (existsSync(gas)) {
+    for (const entry of readdirSync(gas).sort()) {
+      if (/^components-.*\.json$/.test(entry)) {
+        for (const m of componentTexts(join(gas, entry))) add(m, join(gas, entry));
       }
     }
   }

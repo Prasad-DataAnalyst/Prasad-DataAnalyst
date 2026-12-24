@@ -11,7 +11,7 @@
  * absolute?), that the header's words contradict ('Gauge pressure (kPa)', 'Delta T (°C)'), or that
  * conflicts with another bracket is never high confidence.
  */
-import { detection, type Confidence, type Detection, type UnitDef } from '@tw/model';
+import { detection, type Confidence, type Detection, type UnitDef, type UnitNames } from '@tw/model';
 import { normalizeUnitText } from './names';
 import { referenceNote } from './reference';
 import { findUnit } from './registry';
@@ -134,8 +134,8 @@ function found(f: Finding): HeaderUnit {
 }
 
 /** A unit-sized text that names a registry unit, or undefined. */
-function unitText(raw: string): UnitDef | undefined {
-  return raw.length > MAX_UNIT_TEXT ? undefined : findUnit(raw);
+function unitText(raw: string, names: UnitNames | undefined): UnitDef | undefined {
+  return raw.length > MAX_UNIT_TEXT ? undefined : findUnit(raw, names);
 }
 
 interface BracketUnit {
@@ -144,11 +144,11 @@ interface BracketUnit {
   unit: UnitDef;
 }
 
-function bracketUnits(text: string): BracketUnit[] {
+function bracketUnits(text: string, names: UnitNames | undefined): BracketUnit[] {
   const units: BracketUnit[] = [];
   for (const group of bracketGroups(text)) {
     const raw = group.content.trim();
-    const unit = unitText(raw);
+    const unit = unitText(raw, names);
     if (unit !== undefined) units.push({ group, raw, unit });
   }
   return units;
@@ -162,8 +162,8 @@ function withoutGroup(text: string, group: Group): string {
 }
 
 /** The last bracketed unit wins; another bracket naming a different unit makes it a guess. */
-function fromBrackets(text: string): HeaderUnit | null {
-  const units = bracketUnits(text);
+function fromBrackets(text: string, names: UnitNames | undefined): HeaderUnit | null {
+  const units = bracketUnits(text, names);
   const last = units.at(-1);
   if (last === undefined) return null;
   const { group, raw, unit } = last;
@@ -177,9 +177,9 @@ function fromBrackets(text: string): HeaderUnit | null {
 }
 
 /** The unit a header suffix names; 'kg_h' is also tried as 'kg/h'. */
-function suffixUnit(raw: string): UnitDef | undefined {
+function suffixUnit(raw: string, names: UnitNames | undefined): UnitDef | undefined {
   if (isWordNotUnit(raw)) return undefined;
-  return findUnit(raw) ?? (raw.includes('_') ? findUnit(raw.replace(/_/gu, '/')) : undefined);
+  return findUnit(raw, names) ?? (raw.includes('_') ? findUnit(raw.replace(/_/gu, '/'), names) : undefined);
 }
 
 function suffixDetection(text: string, name: string, raw: string, unit: UnitDef, unitRow: boolean): HeaderUnit {
@@ -198,13 +198,13 @@ function suffixDetection(text: string, name: string, raw: string, unit: UnitDef,
 }
 
 /** The longest suffix that is a unit wins, so 'rate_kg_h' gives kg/h rather than h. */
-function fromSuffix(text: string): HeaderUnit | null {
+function fromSuffix(text: string, names: UnitNames | undefined): HeaderUnit | null {
   const tokens = [...text.matchAll(SUFFIX_TOKEN)];
   for (let i = 1; i < tokens.length; i++) {
     const start = tokens[i]?.index ?? 0;
     if (text.length - start > MAX_UNIT_TEXT) continue;
     const raw = text.slice(start).trim();
-    const unit = suffixUnit(raw);
+    const unit = suffixUnit(raw, names);
     if (unit === undefined) continue;
     const name = cleanName(text.slice(0, start), true);
     if (name === '') continue;
@@ -213,11 +213,11 @@ function fromSuffix(text: string): HeaderUnit | null {
   return null;
 }
 
-function fromWord(text: string): HeaderUnit | null {
+function fromWord(text: string, names: UnitNames | undefined): HeaderUnit | null {
   const words = [...text.matchAll(WORD)].map((m) => m[0]).reverse();
   for (const word of words) {
     if (word.length > MAX_UNIT_TEXT || isSingleLetter(word) || isWordNotUnit(word)) continue;
-    const unit = findUnit(word);
+    const unit = findUnit(word, names);
     if (unit === undefined) continue;
     const evidence = `The header "${text}" contains the word ${quoted(word, unit)}, which may be its unit.`;
     return found({ header: text, raw: word, name: text, unit, confidence: 'low', method: 'header-word', evidence });
@@ -227,11 +227,12 @@ function fromWord(text: string): HeaderUnit | null {
 
 /**
  * Splits a header into the column name and the unit it names, if any. The detection's value is a
- * registry unit code. A header that is only a unit keeps its text as the name.
+ * registry unit code. A header that is only a unit keeps its text as the name. With `names`, the
+ * header is read by the unit names of that release of the registry.
  */
-export function parseHeaderUnit(header: string): HeaderUnit {
+export function parseHeaderUnit(header: string, names?: UnitNames): HeaderUnit {
   const text = header.trim();
-  return fromBrackets(text) ?? fromSuffix(text) ?? fromWord(text) ?? { name: text, unit: null };
+  return fromBrackets(text, names) ?? fromSuffix(text, names) ?? fromWord(text, names) ?? { name: text, unit: null };
 }
 
 /**
@@ -241,10 +242,13 @@ export function parseHeaderUnit(header: string): HeaderUnit {
  */
 const VALUE_THEN_UNIT = /^([-+\u2212]?(?:\d|[.,]\d)(?:[\d.,'\u00a0\u202f ]*\d)?(?:[eE][+-]?\d+)?)\s*(\D.*)$/su;
 
-/** Splits '12.5 psi' into '12.5' and the psi unit; null unless the text is a number then a known unit. */
-export function splitValueUnit(text: string): { value: string; unit: UnitDef } | null {
+/**
+ * Splits '12.5 psi' into '12.5' and the psi unit; null unless the text is a number then a unit known
+ * by `names`, the current release's names when left out.
+ */
+export function splitValueUnit(text: string, names?: UnitNames): { value: string; unit: UnitDef } | null {
   const match = VALUE_THEN_UNIT.exec(text.trim());
   const value = match?.[1];
-  const unit = match?.[2] === undefined ? undefined : findUnit(match[2]);
+  const unit = match?.[2] === undefined ? undefined : findUnit(match[2], names);
   return value === undefined || unit === undefined ? null : { value, unit };
 }

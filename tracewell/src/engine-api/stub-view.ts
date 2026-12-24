@@ -335,6 +335,12 @@ export function validateStep(ds: StubDataset, s: StepInput): void {
         tx`The stub engine does not read local times.`,
         tx`Use the Lite or the desktop engine to read times in a time zone.`,
       );
+    case 'gas_properties':
+      throw new EngineError(
+        'INVALID_INPUT',
+        tx`The stub engine does not calculate the properties of a gas.`,
+        tx`Use the Lite or the desktop engine to calculate them.`,
+      );
     case 'convert_unit': {
       conversionMethod(findColumn(view, s.columnId).schema, s.toUnit);
       const target = derivedId(s.columnId, s.toUnit);
@@ -402,6 +408,8 @@ export function stepColumns(s: StepInput): ColumnId[] {
       return s.keys.map((k) => k.left);
     case 'local_time':
       return [s.columnId, ...s.by];
+    case 'gas_properties':
+      return s.components.map((c) => c.column);
     case 'filter':
       return predicateColumns(s.predicate);
     case 'select_columns':

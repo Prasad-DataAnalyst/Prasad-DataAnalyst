@@ -5,17 +5,18 @@ use crate::canonical::{canonical_number, stringify};
 use crate::units::is_js_space;
 use serde_json::{Map, Value, json};
 
-const STANDARD_CONDITIONS: [&str; 3] = [
+const STANDARD_CONDITIONS: [&str; 4] = [
     "std-60F-14.696psia",
     "std-15C-101.325kPa",
     "std-0C-101.325kPa",
+    "std-20C-101.325kPa",
 ];
 const ENERGY_UNITS: [&str; 3] = ["MMBtu", "GJ", "kWh"];
 const TONNE_ENERGY_UNITS: [&str; 3] = ["MMBtu/t", "GJ/t", "kWh/t"];
 /// The combustion reference temperatures of ISO 6976:2016, °C.
-const COMBUSTION_TEMPERATURES: [f64; 5] = [25.0, 20.0, 15.55, 15.0, 0.0];
+pub const COMBUSTION_TEMPERATURES: [f64; 5] = [25.0, 20.0, 15.55, 15.0, 0.0];
 /// The metering reference temperatures of ISO 6976:2016, °C.
-const METERING_TEMPERATURES: [f64; 4] = [20.0, 15.55, 15.0, 0.0];
+pub const METERING_TEMPERATURES: [f64; 4] = [20.0, 15.55, 15.0, 0.0];
 const KEYS: [&str; 5] = [
     "standardConditions",
     "energyUnit",
@@ -215,7 +216,9 @@ pub fn recorded(c: &Value) -> Value {
     })
 }
 
-fn temperature_text(t: f64) -> String {
+/// How a form, a message and the status bar name a reference temperature
+/// (referenceTemperatureText).
+pub fn reference_temperature_text(t: f64) -> String {
     if t == 15.55 {
         "15.55 °C (60 °F)".into()
     } else {
@@ -229,6 +232,7 @@ pub fn conditions_text(s: &str) -> &'static str {
     match s {
         "std-60F-14.696psia" => "60 °F and 14.696 psia",
         "std-15C-101.325kPa" => "15 °C and 101.325 kPa",
+        "std-20C-101.325kPa" => "20 °C and 101.325 kPa",
         _ => "0 °C and 101.325 kPa",
     }
 }
@@ -243,10 +247,10 @@ pub fn text(c: &Value) -> Option<String> {
         parts.push(format!("energy in {u}"));
     }
     if let Some(t) = c["combustionTemperature"].as_f64() {
-        parts.push(format!("combustion at {}", temperature_text(t)));
+        parts.push(format!("combustion at {}", reference_temperature_text(t)));
     }
     if let Some(t) = c["meteringTemperature"].as_f64() {
-        parts.push(format!("metering at {}", temperature_text(t)));
+        parts.push(format!("metering at {}", reference_temperature_text(t)));
     }
     let t = &c["tonneToEnergy"];
     if !t.is_null() {
@@ -285,8 +289,8 @@ mod tests {
             problem(&c).unwrap()
         };
         assert_eq!(
-            with("standardConditions", json!("std-20C-101.325kPa")),
-            r#"the standard conditions "std-20C-101.325kPa" is not one of "std-60F-14.696psia", "std-15C-101.325kPa", "std-0C-101.325kPa""#
+            with("standardConditions", json!("std-25C-101.325kPa")),
+            r#"the standard conditions "std-25C-101.325kPa" is not one of "std-60F-14.696psia", "std-15C-101.325kPa", "std-0C-101.325kPa", "std-20C-101.325kPa""#
         );
         assert_eq!(
             with("meteringTemperature", json!(25)),

@@ -12,6 +12,7 @@ import {
   schemas,
   textOf,
   type ColumnId,
+  type Conventions,
   type DatasetId,
   type ExportProfileId,
   type Issue,
@@ -34,6 +35,7 @@ import {
   buildWorkingView,
   calculationColumns,
   describeStep,
+  gasOf,
   isWorkingStep,
   localTimeOf,
   mapCalculation,
@@ -81,6 +83,8 @@ function stepColumns(s: StepInput): ColumnId[] {
       return s.keys.map((k) => k.left);
     case 'local_time':
       return [s.columnId, ...s.by];
+    case 'gas_properties':
+      return s.components.map((c) => c.column);
     case 'filter':
       return predicateColumns(s.predicate);
     case 'select_columns':
@@ -112,6 +116,8 @@ export function mapStepColumns(s: StepInput, f: (c: ColumnId) => ColumnId): Step
       return { ...s, keys: s.keys.map((k) => ({ left: f(k.left), right: k.right })) };
     case 'local_time':
       return { ...s, columnId: f(s.columnId), by: s.by.map(f) };
+    case 'gas_properties':
+      return { ...s, components: s.components.map((c) => ({ component: c.component, column: f(c.column) })) };
     case 'filter':
       return { ...s, predicate: mapPredicate(s.predicate, f) };
     case 'select_columns':
@@ -236,11 +242,13 @@ export function parseRecipe(bytes: Uint8Array, fileName: string): Recipe {
 /**
  * How the recipe maps onto a dataset, and the steps as they would be applied there. `available`
  * are the rule packs this engine checks with; a recipe checked with others cannot be repeated.
+ * `conventions` are those the dataset works to, which its steps must follow.
  */
 export function planRecipe(
   recipe: Recipe,
   ds: DatasetState,
   available: readonly RulePackRef[],
+  conventions: Conventions,
   other?: (id: DatasetId) => JoinSource | undefined,
 ): { plan: RecipePlan; steps: StepInput[] } {
   const schema = ds.dataset.schema;
@@ -286,6 +294,7 @@ export function planRecipe(
         excluded: ds.excluded,
         steps: applied,
         joins: ds.joins,
+        conventions,
         ...(other ? { other } : {}),
       };
       try {
@@ -305,8 +314,10 @@ export function planRecipe(
       try {
         requireNextStepBuilds(ds.dataset, st, input);
         // Times the zone's clocks skipped, or outside the years it can read, would refuse the
-        // reading when it is applied, so the plan names them first.
+        // reading when it is applied, so the plan names them first; as it does a composition that
+        // adds up to 100 % in no row.
         if (input.kind === 'local_time') localTimeOf(ds.dataset, st, input);
+        if (input.kind === 'gas_properties') gasOf(ds.dataset, st, input);
       } catch (e) {
         problems.push(tx`Step ${i + 1} cannot be applied: ${messageOf(EngineError.from(e))}`);
         break;

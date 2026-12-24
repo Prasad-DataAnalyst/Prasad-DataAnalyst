@@ -15,6 +15,8 @@ import {
   signOffsOf,
   canonicalJson,
   conventionsProblem,
+  effectiveConventions,
+  referenceTemperatureText,
   METHANE_ROLE_COLUMNS,
   methaneRoleProblem,
   reconciliationProblem,
@@ -39,7 +41,9 @@ import {
   type CellValue,
   type ColumnId,
   type ColumnSchema,
+  type Contract,
   type Conventions,
+  type DatasetId,
   type DatasetPlace,
   type Decision,
   type Investigation,
@@ -55,7 +59,7 @@ import {
   typeWord,
 } from '@tw/model';
 import { LATEST_RELEASES } from '@tw/rules';
-import { buildOutputView, buildWorkingView } from '@tw/steps';
+import { buildOutputView, buildWorkingView, gasConventionClash } from '@tw/steps';
 import { locator } from '@tw/table';
 import { getUnit } from '@tw/units';
 import { COLUMN_PROPERTIES, changesRows, withOption } from './reducer';
@@ -588,6 +592,40 @@ function signOffDraft(state: ProjectState, d: Extract<Decision, { kind: 'sign_of
   return { action: 'dataset.signoff', target: { datasetId: ds.id }, old: previous, new: { status: d.status }, reason };
 }
 
+/** A change of what the project's datasets work to: its conventions, its contracts, or one dataset's contract. */
+interface ConventionsChange {
+  conventions?: Conventions;
+  /** Set, added or put back in place of the one of its name. */
+  contract?: Contract;
+  under?: { id: DatasetId; contract: string | null };
+}
+
+/**
+ * Refuses a change after which a gas-properties step would have other reference temperatures than
+ * its dataset works to (FR-CNV-03, SAD decision D-53).
+ */
+function requireGasTemperatures(state: ProjectState, change: ConventionsChange): void {
+  const { contract: set, under } = change;
+  const contracts = set === undefined ? state.contracts : [...state.contracts.filter((c) => c.name !== set.name), set];
+  for (const ds of state.datasets.values()) {
+    const contract = under?.id === ds.id ? under.contract : ds.contract;
+    const conventions = effectiveConventions(change.conventions ?? state.conventions, contracts, contract);
+    for (const step of ds.steps) {
+      const clash = step.kind === 'gas_properties' ? gasConventionClash(step, conventions) : null;
+      if (clash === null) continue;
+      const [has, would] = [referenceTemperatureText(clash.step), referenceTemperatureText(clash.convention)];
+      throw new EngineError(
+        'INVALID_INPUT',
+        clash.what === 'combustion'
+          ? tx`Step ${step.id} of dataset ${ds.id} calculates gas properties with combustion at ${has}, and the dataset would then work to ${would}.`
+          : tx`Step ${step.id} of dataset ${ds.id} calculates gas properties with metering at ${has}, and the dataset would then work to ${would}.`,
+        tx`Remove step ${step.id} first, then calculate the properties again at the new reference temperatures.`,
+        { datasetId: ds.id, stepId: step.id },
+      );
+    }
+  }
+}
+
 function conventionsDraft(state: ProjectState, d: Extract<Decision, { kind: 'set_conventions' }>): AuditDraft {
   const reason = requireReason(d.reason);
   const problem = conventionsProblem(d.conventions);
@@ -602,6 +640,7 @@ function conventionsDraft(state: ProjectState, d: Extract<Decision, { kind: 'set
       tx`Change at least one convention, or close the dialog.`,
     );
   }
+  requireGasTemperatures(state, { conventions: next });
   return {
     action: 'project.conventions',
     target: {},
@@ -655,6 +694,7 @@ function contractDraft(state: ProjectState, d: Extract<Decision, { kind: 'set_co
       tx`Change at least one convention, or close the dialog.`,
     );
   }
+  requireGasTemperatures(state, { contract: next });
   return {
     action: 'contract.set',
     target: {},
@@ -682,6 +722,7 @@ function assignContractDraft(state: ProjectState, d: Extract<Decision, { kind: '
       tx`Choose another contract, or close the dialog.`,
     );
   }
+  requireGasTemperatures(state, { under: { id: ds.id, contract } });
   return { action: 'dataset.contract', target: { datasetId: ds.id }, old: ds.contract, new: contract, reason };
 }
 
@@ -765,7 +806,11 @@ function revertDraft(state: ProjectState, d: Extract<Decision, { kind: 'revert' 
 /** Refuses a revert that would undo more than its own entry, or that no longer has anything to undo. */
 function requireRevertible(state: ProjectState, target: AuditEntry): void {
   const ds = target.target.datasetId === undefined ? undefined : state.datasets.get(target.target.datasetId);
-  if (target.action === 'project.area' || target.action === 'project.conventions') return;
+  if (target.action === 'project.area') return;
+  if (target.action === 'project.conventions') {
+    requireGasTemperatures(state, { conventions: target.old as unknown as Conventions });
+    return;
+  }
   if (target.action === 'project.technology') {
     // A revert puts back what the entry replaced, so a later change of the same technology would be lost.
     const id = technologyIdOf(target);
@@ -829,6 +874,7 @@ function requireRevertible(state: ProjectState, target: AuditEntry): void {
         tx`Place the dataset under another contract or the project's conventions first.`,
       );
     }
+    if (target.old !== null) requireGasTemperatures(state, { contract: target.old as unknown as Contract });
     return;
   }
   if (ds === undefined)
@@ -907,6 +953,7 @@ function requireRevertible(state: ProjectState, target: AuditEntry): void {
           tx`Choose another entry.`,
         );
       }
+      requireGasTemperatures(state, { under: { id: ds.id, contract: old } });
       return;
     }
     default:

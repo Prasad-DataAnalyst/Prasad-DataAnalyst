@@ -17,8 +17,14 @@ const QUANTITIES: QuantityKind[] = [
   'pressure_gauge',
   'pressure_diff',
   'energy',
+  'calorific_mass',
+  'calorific_volume',
+  'calorific_std_volume',
+  'calorific_molar',
   'power',
   'density',
+  'std_density',
+  'molar_mass',
   'mass_rate',
   'volume_rate',
   'std_volume_rate',
@@ -54,6 +60,12 @@ describe('physicalBounds', () => {
       ['mass', 't'],
       ['energy', 'MMBtu'],
       ['density', 'kg/m3'],
+      ['std_density', 'kg/Sm3'],
+      ['molar_mass', 'kg/kmol'],
+      ['calorific_mass', 'MMBtu/t'],
+      ['calorific_volume', 'Btu/ft3'],
+      ['calorific_std_volume', 'MJ/m3_20C'],
+      ['calorific_molar', 'kJ/mol'],
       ['area', 'acre'],
       ['volume_rate', 'bbl/d'],
       ['std_volume_rate', 'Sm3/d'],
@@ -137,7 +149,15 @@ describe('defaultTargetUnit', () => {
 });
 
 describe('loadQuantities', () => {
-  const text = readFileSync(new URL('./quantities-2026.1.json', import.meta.url), 'utf8');
+  const text = readFileSync(new URL('./quantities-2026.2.json', import.meta.url), 'utf8');
+
+  it('changes no quantity of release 2026.1: a later release only adds (D-53)', () => {
+    type Table = { version: string; source: string; quantities: Record<string, unknown> };
+    const first = JSON.parse(readFileSync(new URL('./quantities-2026.1.json', import.meta.url), 'utf8')) as Table;
+    const current = JSON.parse(text) as Table;
+    expect([first.version, current.version]).toEqual(['2026.1', '2026.2']);
+    for (const [q, spec] of Object.entries(first.quantities)) expect(current.quantities[q], q).toEqual(spec);
+  });
 
   it('reads the shipped table, which the native engine reads too', () => {
     const table = loadQuantities(text);

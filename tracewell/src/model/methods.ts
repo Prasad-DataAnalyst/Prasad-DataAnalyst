@@ -19,6 +19,7 @@ export const METHOD_CATEGORIES = [
   'coordinates',
   'time',
   'calculation',
+  'gas',
   'resampling',
   'checks',
   'quality',
@@ -51,7 +52,10 @@ export const METHOD_FUNCTIONS = [
 ] as const;
 export type MethodFunction = (typeof METHOD_FUNCTIONS)[number];
 
-/** The most a result may differ from the reference: one figure for every output, or one per output. */
+/**
+ * The most a result may differ from the reference: one figure for every output, or one for each: an
+ * output of a function, a column of a dataset or a value of a report.
+ */
 export type MethodTolerance = number | Record<string, number>;
 
 /** A reference case run through one of the engine's functions. */
@@ -94,7 +98,8 @@ interface DatasetCaseBase {
 }
 
 /** A reference case run through the engine protocol: what it reads back, or the code that refuses its last step. */
-export type DatasetCase = DatasetCaseBase & ({ expect: DatasetExpectation[]; tolerance: number } | { refusal: string });
+export type DatasetCase = DatasetCaseBase &
+  ({ expect: DatasetExpectation[]; tolerance: MethodTolerance } | { refusal: string });
 
 export type MethodCase = FunctionCase | DatasetCase;
 

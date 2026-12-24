@@ -30,6 +30,7 @@ export const ALL_FIXTURES = Object.freeze([
   'csv_run_status_on_change.csv',
   'csv_historian_gas_meters.csv',
   'csv_accounting_gas_days.csv',
+  'csv_gas_chromatograph_hours.csv',
   'xlsx_merged_two_row_header_units.xlsx',
   'xlsx_text_and_serial_dates.xlsx',
   'xlsx_two_tables_one_sheet.xlsx',

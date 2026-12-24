@@ -1,4 +1,4 @@
-import type { ColumnRole, LogicalType } from '@tw/model';
+import type { ColumnRole, LogicalType, UnitNames } from '@tw/model';
 
 /** Settings detection needs from the file's dialect, found earlier by the format reader. */
 export interface DetectOptions {
@@ -17,6 +17,8 @@ export interface DetectOptions {
    * role detected as usual.
    */
   declaredRoles?: readonly (ColumnRole | null)[];
+  /** The release of the unit registry whose names a header is read by; the current one's when left out. */
+  unitNames?: UnitNames;
 }
 
 /** Type inference and role detection look at no more rows than this (SAD section 7.2). */

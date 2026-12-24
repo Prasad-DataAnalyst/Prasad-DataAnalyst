@@ -9,8 +9,10 @@ import {
   type ColumnId,
   type ColumnSchema,
   type ConversionMethod,
+  type Conventions,
   type DatasetId,
   type EngineErrorData,
+  type GasSummary,
   type LocalTimeSummary,
   type Step,
   type StepId,
@@ -35,6 +37,16 @@ import {
   validateCalculation,
   type CalculateStep,
 } from './calculate';
+import {
+  describeGas,
+  gasColumnId,
+  gasDerived,
+  gasPlanFor,
+  gasSummary,
+  requireCalculated,
+  requireGasConventions,
+  type GasStep,
+} from './gas';
 import {
   describeJoin,
   joinKey,
@@ -76,6 +88,8 @@ export interface StepState {
   joins?: ReadonlyMap<StepId, JoinTable>;
   /** The project's other datasets, for a join not recorded yet. */
   other?: (id: DatasetId) => JoinSource | undefined;
+  /** The conventions the dataset works to, which a step not recorded yet must follow (FR-CNV-03). */
+  conventions?: Conventions;
 }
 
 /** The table of a join: kept when it was recorded, read from the other dataset otherwise. */
@@ -97,13 +111,16 @@ type ConvertStep = Extract<StepInput, { kind: 'convert_unit' }>;
 type CrsStep = Extract<StepInput, { kind: 'transform_crs' }>;
 
 /** Steps that read and change the working view: every column, before any filter or selection. */
-export function isWorkingStep(s: StepInput): s is ConvertStep | CrsStep | CalculateStep | JoinStep | LocalTimeStep {
+export function isWorkingStep(
+  s: StepInput,
+): s is ConvertStep | CrsStep | CalculateStep | JoinStep | LocalTimeStep | GasStep {
   return (
     s.kind === 'convert_unit' ||
     s.kind === 'transform_crs' ||
     s.kind === 'calculate' ||
     s.kind === 'join' ||
-    s.kind === 'local_time'
+    s.kind === 'local_time' ||
+    s.kind === 'gas_properties'
   );
 }
 
@@ -221,7 +238,7 @@ export function crsPlanFor(s: CrsStep, schema: TableSchema): CrsPlan {
 export function validateStep(
   s: StepInput,
   schema: TableSchema,
-  st?: Pick<StepState, 'other'>,
+  st?: Pick<StepState, 'other' | 'conventions'>,
 ): { ok: true } | { ok: false; error: EngineErrorData } {
   try {
     switch (s.kind) {
@@ -236,6 +253,10 @@ export function validateStep(
         break;
       case 'local_time':
         localTimePlanFor(s, schema);
+        break;
+      case 'gas_properties':
+        gasPlanFor(s, schema);
+        if (st?.conventions !== undefined) requireGasConventions(s, st.conventions);
         break;
       case 'convert_unit': {
         conversionFor(s, schema);
@@ -431,6 +452,12 @@ function buildWorking(ds: Dataset, st: StepState): Built {
       // After the last column it reads, in the view's order.
       const at = Math.max(...reads.map((c) => order.indexOf(c)));
       order = [...order.slice(0, at + 1), schema.id, ...order.slice(at + 1)];
+    } else if (step.kind === 'gas_properties') {
+      const added = gasDerived(step, gasPlanFor(step, current.schema));
+      derived.push(...added);
+      // After the last component column, in the order the step lists them.
+      const at = Math.max(...step.components.map((c) => order.indexOf(c.column)));
+      order = [...order.slice(0, at + 1), ...added.map((d) => d.schema.id), ...order.slice(at + 1)];
     } else if (step.kind === 'local_time') {
       // Its column of instants replaces the column of local times, in place.
       const d = localTimeDerived(step, localTimePlanFor(step, current.schema), current);
@@ -578,6 +605,8 @@ export function describeStep(s: StepInput, schema: TableSchema, st?: Pick<StepSt
       return describeCalculation(s, schema);
     case 'local_time':
       return describeLocalTime(s, schema);
+    case 'gas_properties':
+      return describeGas(s, schema);
     case 'filter':
       return s.label === undefined ? tx`Keep rows where ${describePredicate(s.predicate, schema)}` : verbatim(s.label);
     case 'select_columns':
@@ -598,9 +627,9 @@ function nextStepOf(st: StepState, s: StepInput): Step {
  * leave that step without its column.
  */
 export function requireNextStepBuilds(ds: Dataset, st: StepState, s: StepInput): void {
-  // A resample is last and reads the output so far, and a join only adds columns, so neither breaks
-  // an earlier step: what fails is its own.
-  if (s.kind === 'resample' || s.kind === 'join') {
+  // A resample is last and reads the output so far, and a join or a gas's properties only add
+  // columns, so none breaks an earlier step: what fails is its own.
+  if (s.kind === 'resample' || s.kind === 'join' || s.kind === 'gas_properties') {
     // Times a resample's zone cannot place in a day are refused before its size (D-44).
     if (s.kind === 'resample') requireResampleTimes(buildOutputView(ds, st), s);
     buildOutputView(ds, { ...st, steps: [...st.steps, nextStepOf(st, s)] });
@@ -634,6 +663,17 @@ export function localTimeOf(ds: Dataset, st: StepState, s: LocalTimeStep): Local
   const reading = readLocalTimesOf(before, s, plan);
   requireReadable(reading, plan);
   return localTimeSummary(reading, plan);
+}
+
+/**
+ * What a gas-properties step would make of the rows of the working view so far. Throws when the
+ * step does not fit that view, or when it would give no row a property.
+ */
+export function gasOf(ds: Dataset, st: StepState, s: GasStep): GasSummary {
+  const before = buildWorkingView(ds, st);
+  const gas = gasSummary(before, gasPlanFor(s, before.schema));
+  requireCalculated(gas, s);
+  return gas;
 }
 
 export function previewStep(ds: Dataset, st: StepState, s: StepInput, sampleSize = 20): StepPreview {
@@ -711,6 +751,23 @@ export function previewStep(ds: Dataset, st: StepState, s: StepInput, sampleSize
       sample.push({ rowId: r, before: before.value(r, s.columnId), after: working.value(r, id) });
     }
     return { ok: true, ...description, sample, resultingRows: after.rowCount, localTime };
+  }
+  if (s.kind === 'gas_properties') {
+    // The first component's column, and the first property.
+    let gas: GasSummary;
+    try {
+      gas = gasOf(ds, st, s);
+    } catch (e) {
+      return { ok: false, error: toErrorData(e), ...description, sample: [] };
+    }
+    const working = buildWorkingView(ds, next);
+    const first = s.components[0]?.column as ColumnId;
+    const id = gasColumnId(first, (s.columns[0]?.name ?? '').trim());
+    for (let i = 0; i < Math.min(sampleSize, working.rowCount); i++) {
+      const r = working.rowIdAt(i);
+      sample.push({ rowId: r, before: working.value(r, first), after: working.value(r, id) });
+    }
+    return { ok: true, ...description, sample, resultingRows: after.rowCount, gas };
   }
   if (s.kind === 'transform_crs') {
     // The first coordinate a transformation changes: the geometry, or the longitude or easting.

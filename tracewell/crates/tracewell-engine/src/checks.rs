@@ -15,7 +15,7 @@ use crate::rules::{Draft, Pack, PackSet, RowSet, Rule, Var, rule_text};
 use crate::stream::each_batch;
 use crate::time::{date_text, iso_from_millis};
 use crate::tx;
-use crate::units::{is_js_space, js_trim, physical_bounds, split_value_unit};
+use crate::units::{UnitNames, is_js_space, js_trim, physical_bounds, split_value_unit};
 use duckdb::Connection;
 use duckdb::arrow::array::{Array, AsArray};
 use duckdb::arrow::datatypes::Int64Type;
@@ -941,6 +941,9 @@ impl CheckCtx<'_> {
             .collect()
     }
 
+    /// Cells are read by the unit names of the registry's first release (SAD decision D-53): every
+    /// release of a rule-pack so far was made with those, and a project's checks give the issues
+    /// they gave.
     fn unit_consistent(&self, rule: &Rule, pack: &Pack, cols: &[&Col]) -> Result<Vec<Draft>> {
         let mut out = Vec::new();
         for c in cols.iter().filter(|c| c.kind == Kind::String) {
@@ -963,7 +966,7 @@ impl CheckCtx<'_> {
             // (with the first row it appears on), then flag the rows not in the main one.
             let mut counts: HashMap<String, (usize, i64)> = HashMap::new();
             self.each_text(&candidates, |rid, text| {
-                if let Some((_, u)) = split_value_unit(text) {
+                if let Some((_, u)) = split_value_unit(text, UnitNames::First) {
                     let e = counts.entry(u.code.clone()).or_insert((0, rid));
                     e.0 += 1;
                     e.1 = e.1.min(rid);
@@ -989,7 +992,7 @@ impl CheckCtx<'_> {
             let main = order[main].0.clone();
             let mut rows = RowSet::new(self.row_count);
             self.each_text(&candidates, |rid, text| {
-                if let Some((_, u)) = split_value_unit(text)
+                if let Some((_, u)) = split_value_unit(text, UnitNames::First)
                     && u.code != main
                 {
                     rows.insert(rid as u64);

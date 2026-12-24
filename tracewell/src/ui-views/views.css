@@ -1334,6 +1334,24 @@ fieldset.tw-field {
   margin-top: 8px;
   background: var(--tw-surface);
 }
+.tw-preview-box > ul {
+  margin: 0;
+  padding-inline-start: 18px;
+}
+.tw-gas-data > summary {
+  cursor: pointer;
+  min-height: 24px;
+}
+/* A property's check box, unit and name in one line, though a name's field is taller. */
+.tw-gas-properties td {
+  vertical-align: middle;
+}
+.tw-gas-properties td > label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+}
 .tw-orderable {
   list-style: none;
   margin: 0;

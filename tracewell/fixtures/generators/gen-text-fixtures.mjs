@@ -1258,6 +1258,98 @@ function accountingGasDaysCsv() {
   return { name: 'csv_accounting_gas_days.csv', bytes: utf8(delimited(rows)) };
 }
 
+/**
+ * What the chromatograph of gasChromatographHoursCsv works out its calorific value from: each peak's
+ * usual share of the gas in mol%, how it swings over the day, its noise, and the summation factor and
+ * the gross calorific value in kJ/mol that ISO 6976:2016 gives its component at 15 °C, C6+ as n-hexane.
+ * @type {[peak: string, share: number, swing: number, noise: number, s: number, gross: number][]}
+ */
+const GAS_PEAKS = [
+  ['Methane', 91.18, 0.42, 0.05, 0.04452, 891.51],
+  ['Ethane', 5.41, -0.3, 0.02, 0.0919, 1562.14],
+  ['Propane', 1.32, -0.08, 0.006, 0.1344, 2221.1],
+  ['i-Butane', 0.214, -0.012, 0.001, 0.1722, 2870.58],
+  ['n-Butane', 0.262, -0.015, 0.0012, 0.184, 2879.76],
+  ['i-Pentane', 0.0412, -0.002, 0.0002, 0.2251, 3531.68],
+  ['n-Pentane', 0.0318, -0.0016, 0.0002, 0.2361, 3538.6],
+  ['C6+', 0.0214, -0.0009, 0.0001, 0.3001, 4198.24],
+  ['Nitrogen', 0.812, 0.03, 0.004, 0.017, 0],
+  ['CO2', 0.705, -0.04, 0.003, 0.0752, 0],
+];
+
+/**
+ * A day of hourly analyses of a sales gas as the gas chromatograph's report gives them, under three
+ * title rows: its peaks in mol% before they are scaled to 100 %, `H2S (ppmv)` and its own
+ * `GCV (MJ/Sm3)` by ISO 6976:2016 at 15/15 °C, for which it scales whatever peaks it found and counts
+ * C6+ as n-hexane. The totals are within 0.5 % of 100 %, but for: the calibration at 06:00, with no
+ * values; 11:00, where the ethane peak was lost, so that its calorific value is 1.4 MJ/Sm3 too low; a
+ * nitrogen peak below the baseline at 15:00, whose calorific value is 0.3 MJ/Sm3 too high; and 19:00,
+ * when the sample pressure had fallen and every peak with it. H2S below 0.1 ppmv is written `<0.1`.
+ * The only spikes are the calorific value at 11:00, nitrogen at 15:00 and methane at 19:00.
+ */
+function gasChromatographHoursCsv() {
+  const rand = mulberry32(8);
+  const hours = range(24);
+  const [CALIBRATION, LOST, DRIFT, LOW] = [6, 11, 15, 19];
+  /** What the injections of the hour hold of a whole one. */
+  const injected = hours.map((h) => (h === LOW ? 0.972 : 1 + 0.0042 * Math.sin((2 * Math.PI * h) / 9)));
+  const peaks = GAS_PEAKS.map(([peak, share, swing, amplitude]) => {
+    const values = quietSeries({
+      base: hours.map((h) => share + swing * Math.sin((2 * Math.PI * (h - 4)) / 24)),
+      amplitude,
+      digits: 6,
+      rand,
+    });
+    return hours.map((h) => {
+      if (h === CALIBRATION || (h === LOST && peak === 'Ethane')) return '';
+      if (h === DRIFT && peak === 'Nitrogen') return '-0.0120';
+      return fixed(Number(values[h]) * (injected[h] ?? 1), 4);
+    });
+  });
+  const sulfide = hours.map((h) =>
+    h === CALIBRATION ? '' : [2, 13, 20].includes(h) ? '<0.1' : fixed(0.6 + noise(rand, 0.35), 1),
+  );
+  /** @param {number} h */
+  const gross = (h) => {
+    const shares = peaks.map((p) => Math.max(Number(p[h]), 0));
+    const total = shares.reduce((a, b) => a + b, 0);
+    /** @param {number} of the place of the factor in GAS_PEAKS */
+    const mean = (of) => shares.reduce((a, x, i) => a + x * Number(GAS_PEAKS[i]?.[of]), 0) / total;
+    return (mean(5) * 101.325) / ((1 - mean(4) ** 2) * 8.3144621 * 288.15);
+  };
+  const rows = hours.map((h) => [
+    addHours('2026-03-03T00:00:00Z', h),
+    h === CALIBRATION ? 'Calibration' : h === LOW ? 'Low sample pressure' : 'Analysis',
+    ...peaks.map((p) => p[h] ?? ''),
+    sulfide[h] ?? '',
+    h === CALIBRATION ? '' : fixed(gross(h), 3),
+  ]);
+  const totals = hours.map((h) => peaks.reduce((a, p) => a + Number(p[h]), 0));
+  const far = hours.filter((h) => Math.abs((totals[h] ?? 0) - 100) > 0.5);
+  if (far.join() !== [CALIBRATION, LOST, DRIFT, LOW].join()) {
+    throw new Error(`Totals of the analyses: ${totals.map((x) => x.toFixed(2)).join(', ')}`);
+  }
+  const header = ['Time', 'Sample', ...GAS_PEAKS.map(([peak]) => `${peak} (mol%)`), 'H2S (ppmv)', 'GCV (MJ/Sm3)'];
+  /** @type {Record<string, number | undefined>} the hour of each column's only spike */
+  const spikes = { 'Methane (mol%)': LOW, 'Nitrogen (mol%)': DRIFT, 'GCV (MJ/Sm3)': LOST };
+  header.slice(2).forEach((column, j) => {
+    const read = rows.filter((r) => /^-?\d/.test(r[j + 2] ?? '')).map((r) => ['GC', r[0] ?? '', r[j + 2] ?? '']);
+    const spike = spikes[column];
+    assertSeries(column, read, {
+      id: 0,
+      time: 1,
+      measures: [2],
+      spikes: spike === undefined ? [] : [`GC|${rows[spike]?.[0]}|2`],
+    });
+  });
+  const preamble = [
+    'Analyser: GC-401 sales gas',
+    'Peaks as found, not scaled to 100 %',
+    'GCV: ISO 6976:2016, 15/15 °C, real gas, C6+ as n-hexane',
+  ];
+  return { name: 'csv_gas_chromatograph_hours.csv', bytes: utf8(delimited([header, ...rows], { preamble })) };
+}
+
 /** Units written inside the cells, mixed within a column, and a numeric column with no unit at all. */
 function mixedUnitsCsv() {
   const rows = [
@@ -2736,6 +2828,7 @@ export function buildTextFixtures() {
     runStatusOnChangeCsv(),
     historianGasMetersCsv(),
     accountingGasDaysCsv(),
+    gasChromatographHoursCsv(),
     wellsWgs84(),
     legacyCrs27700(),
     invalidGeometries(),

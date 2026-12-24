@@ -12,6 +12,7 @@ import {
   type SeriesRequest,
   type SeriesWindow,
   type CrsInfo,
+  type GasComponentList,
   type MethodRegister,
   type TimeZoneList,
   type ChainReport,
@@ -235,6 +236,10 @@ export class EngineClient implements EngineApi {
 
   listTimeZones(): Promise<TimeZoneList> {
     return this.invoke('listTimeZones');
+  }
+
+  listGasComponents(): Promise<GasComponentList> {
+    return this.invoke('listGasComponents');
   }
 
   compareDatasets(req: CompareRequest): Promise<JobHandle> {

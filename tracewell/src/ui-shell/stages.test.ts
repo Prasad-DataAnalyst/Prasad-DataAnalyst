@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NO_CONVENTIONS, type DatasetSummary, type ProjectSummary } from '@tw/model';
+import { NO_CONVENTIONS, type DatasetSummary, type ProjectSummary, type StepInput } from '@tw/model';
 import { stageStates } from './stages';
 
 function dataset(over: Partial<DatasetSummary> = {}): DatasetSummary {
@@ -116,5 +116,38 @@ describe('stageStates', () => {
       extract: 'done',
       export: 'done',
     });
+  });
+
+  it('counts every kind of step to Process or to Extract', () => {
+    const steps: Record<StepInput['kind'], StepInput> = {
+      convert_unit: { kind: 'convert_unit', columnId: 'c2', toUnit: 'kPa', mode: 'replace' },
+      transform_crs: { kind: 'transform_crs', toCrs: 'EPSG:4326' },
+      calculate: {
+        kind: 'calculate',
+        name: 'twice',
+        expression: { op: 'add', left: { value: 1 }, right: { value: 1 } },
+      },
+      join: { kind: 'join', datasetId: 'd2', keys: [], columns: [] },
+      local_time: { kind: 'local_time', columnId: 'c0', zone: 'Europe/London', by: [] },
+      gas_properties: {
+        kind: 'gas_properties',
+        components: [{ component: 'methane', column: 'c1' }],
+        combustionTemperature: 15,
+        meteringTemperature: 15,
+        tolerance: 1,
+        columns: [{ property: 'gross_mass', name: 'GCV' }],
+      },
+      filter: { kind: 'filter', predicate: { column: 'c0', op: 'not_null' } },
+      select_columns: { kind: 'select_columns', columnIds: ['c0'] },
+      resample: { kind: 'resample', time: 'c0', interval: 'day', by: [], aggregations: [], gaps: 'mark' },
+    };
+    for (const [kind, step] of Object.entries(steps)) {
+      const extracts = ['filter', 'select_columns', 'resample'].includes(kind);
+      const datasets = [dataset({ steps: [{ ...step, id: 's1', seq: 5 }] })];
+      expect(stageStates(project({ datasets }), { open: 0 }), kind).toMatchObject({
+        process: extracts ? 'active' : 'done',
+        extract: extracts ? 'done' : 'active',
+      });
+    }
   });
 });

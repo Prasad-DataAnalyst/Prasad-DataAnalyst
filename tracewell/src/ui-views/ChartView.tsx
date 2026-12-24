@@ -55,8 +55,7 @@ import {
   type Range,
 } from './chart-scale';
 import { ErrorNote, useReasonPrompt } from './common';
-import { applyStep } from './dialogs';
-import { datasetFor, useEngineQuery, useProject } from './hooks';
+import { applyStep, datasetFor, useEngineQuery, useProject } from './hooks';
 import { gotoRow } from './store';
 import { TID } from './testids';
 

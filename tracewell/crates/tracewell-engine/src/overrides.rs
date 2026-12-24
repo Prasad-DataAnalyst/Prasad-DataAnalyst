@@ -16,6 +16,7 @@ use crate::project::OriginalSource;
 use crate::sniff::{Source, apply_overrides, plan_spec};
 use crate::steps::StageColumn;
 use crate::tx;
+use crate::units::UnitNames;
 use duckdb::Connection;
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
@@ -413,7 +414,9 @@ pub fn override_of(e: &Value, reverted: Option<&Value>) -> Option<(String, Optio
 }
 
 /// Plans and, where values change, reads the dataset again as entry `seq` says (overrideSpec and
-/// overrideOutcome).
+/// overrideOutcome). `recorded` is the plan the entry holds when it is replayed: a change of
+/// reading setting keeps the columns it planned (SAD decision D-53), so a replay reads them as they
+/// were; without one, they are planned by the unit names of the registry's release `names`.
 #[allow(clippy::too_many_arguments)]
 pub fn outcome(
     conn: &Connection,
@@ -426,9 +429,13 @@ pub fn outcome(
     column: Option<&str>,
     value: &Value,
     seq: u64,
+    recorded: Option<&Value>,
+    names: UnitNames,
 ) -> Result<Outcome> {
     let mut spec = d.spec.clone();
-    if property == "crs" {
+    if let Some(recorded) = recorded {
+        spec = recorded.clone();
+    } else if property == "crs" {
         spec["crs"] = user_detection(value.clone(), seq);
     } else if is_column_property(property) {
         let mut o = Map::new();
@@ -451,7 +458,7 @@ pub fn outcome(
             name: original_name,
             size: std::fs::metadata(original)?.len(),
         };
-        let mut planned = plan_spec(conn, &src, &options)?;
+        let mut planned = plan_spec(conn, &src, &options, names)?;
         planned["fileId"] = spec["fileId"].clone();
         planned["datasetName"] = spec["datasetName"].clone();
         spec = planned;

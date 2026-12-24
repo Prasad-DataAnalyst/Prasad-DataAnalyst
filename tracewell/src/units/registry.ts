@@ -3,9 +3,10 @@
  * unit, factor and alias. Its exact text is stored in each project and hashed into every manifest,
  * so the registry a result was computed with can always be identified and re-checked.
  */
-import { EngineError, schemas, type UnitDef, type UnitInfo, tx } from '@tw/model';
+import { EngineError, schemas, type UnitDef, type UnitInfo, type UnitNames, tx } from '@tw/model';
 import { lookupKey } from './names';
-import registryText from './registry-2026.1.json?raw';
+import firstRegistryText from './registry-2026.1.json?raw';
+import registryText from './registry-2026.2.json?raw';
 
 export interface Registry {
   version: string;
@@ -68,11 +69,16 @@ export function loadRegistry(text: string): Registry {
 
 const REGISTRY = loadRegistry(registryText);
 
-/** Exact text of registry-2026.1.json, as stored in `.twp` files and hashed into manifests. */
+/** Exact text of registry-2026.2.json, as stored in `.twp` files and hashed into manifests. */
 export const REGISTRY_JSON: string = registryText;
 
-/** '2026.1'. */
+/** '2026.2'. */
 export const REGISTRY_VERSION: string = REGISTRY.version;
+
+/** The names of the first release, for what was recorded, or released, before there was a second (D-53). */
+export const FIRST_UNIT_NAMES: UnitNames = '2026.1';
+
+let firstKeys: ReadonlyMap<string, UnitDef> | undefined;
 
 /** Every unit, in registry order (grouped by quantity). The array and its units are frozen. */
 export function allUnits(): readonly UnitDef[] {
@@ -88,10 +94,15 @@ export function getUnit(code: string): UnitDef | undefined {
  * The unit a code or alias names, tolerant of case, spacing and common spellings: 'psia' and
  * 'PSIA', 'm³/d', 'm3/d' and 'm3 per day', 'degF', '°F' and 'deg F'. Short names whose case carries
  * meaning are matched exactly (see names.ts), so 'MM' or 'M' never resolve to millimetre or metre.
+ * With `names`, only the names that release had are known; the unit is the current registry's.
  */
-export function findUnit(text: string): UnitDef | undefined {
+export function findUnit(text: string, names?: UnitNames): UnitDef | undefined {
   const key = lookupKey(text);
-  return key === '' ? undefined : REGISTRY.byKey.get(key);
+  if (key === '') return undefined;
+  if (names !== FIRST_UNIT_NAMES) return REGISTRY.byKey.get(key);
+  firstKeys ??= loadRegistry(firstRegistryText).byKey;
+  const unit = firstKeys.get(key);
+  return unit === undefined ? undefined : getUnit(unit.code);
 }
 
 /** What a rate unit is made of: the unit of its amount, and the milliseconds in its unit of time. */

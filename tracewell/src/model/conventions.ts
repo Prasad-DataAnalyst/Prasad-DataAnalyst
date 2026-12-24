@@ -56,6 +56,7 @@ export const STANDARD_CONDITIONS: readonly StandardConditions[] = Object.freeze(
   'std-60F-14.696psia',
   'std-15C-101.325kPa',
   'std-0C-101.325kPa',
+  'std-20C-101.325kPa',
 ]);
 export const ENERGY_UNITS: readonly EnergyUnit[] = Object.freeze(['MMBtu', 'GJ', 'kWh']);
 export const TONNE_ENERGY_UNITS: readonly TonneEnergyUnit[] = Object.freeze(['MMBtu/t', 'GJ/t', 'kWh/t']);
@@ -68,6 +69,7 @@ const CONDITIONS_TEXT: Readonly<Record<StandardConditions, string>> = {
   'std-60F-14.696psia': '60 °F and 14.696 psia',
   'std-15C-101.325kPa': '15 °C and 101.325 kPa',
   'std-0C-101.325kPa': '0 °C and 101.325 kPa',
+  'std-20C-101.325kPa': '20 °C and 101.325 kPa',
 };
 
 /** How a form and the status bar name a set of standard conditions. */

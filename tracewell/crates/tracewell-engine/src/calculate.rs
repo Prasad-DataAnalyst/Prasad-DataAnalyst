@@ -481,14 +481,14 @@ pub fn validate(s: &Value, cols: &[StageColumn]) -> Result<()> {
             tx!("Use a column in the calculation."),
         ));
     };
-    // One calculation never mixes standard volumes at two reference conditions (FR-CNV-03).
+    // One calculation never mixes standard conditions (FR-CNV-03): neither standard volumes at two,
+    // nor a volume at one with a calorific value by a volume at another (SAD decision D-53).
     let mut conditions: Vec<(String, String)> = Vec::new();
     for id in columns(&s["expression"]) {
         let c = find(cols, &id)?;
         let at = c.schema["unit"]["value"]
             .as_str()
             .and_then(get_unit)
-            .filter(|u| u.quantity == "std_volume" || u.quantity == "std_volume_rate")
             .and_then(|u| u.convention.clone())
             .filter(|a| a != "gauge");
         if let Some(at) = at
@@ -506,7 +506,7 @@ pub fn validate(s: &Value, cols: &[StageColumn]) -> Result<()> {
                 nb,
                 crate::conventions::conditions_text(b)
             ),
-            tx!("Calculate with standard volumes at one set of conditions."),
+            tx!("Calculate with values at one set of conditions."),
         ));
     }
     unit(&s["expression"], cols)?;

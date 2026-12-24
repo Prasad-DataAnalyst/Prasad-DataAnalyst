@@ -337,6 +337,12 @@ pub fn stringify(v: &Value) -> String {
     s
 }
 
+/// JavaScript's Math.round for a number that is not negative: a half rounds up.
+pub fn js_round(x: f64) -> f64 {
+    let whole = x.floor();
+    if x - whole >= 0.5 { whole + 1.0 } else { whole }
+}
+
 /// A key that is an array index (a canonical integer below 2^32 - 1), which JavaScript lists first.
 pub fn array_index(key: &str) -> Option<u32> {
     let b = key.as_bytes();

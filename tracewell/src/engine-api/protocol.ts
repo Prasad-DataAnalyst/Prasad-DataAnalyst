@@ -10,6 +10,7 @@ import type {
   AuditQuery,
   CellLineage,
   CrsInfo,
+  GasComponentList,
   MethodRegister,
   TimeZoneList,
   ChainReport,
@@ -69,7 +70,7 @@ import type {
 } from '@tw/model';
 
 /** Semantic version of this protocol; a major mismatch between UI and engine is refused (SAD section 4.2). */
-export const PROTOCOL_VERSION = '0.50.0';
+export const PROTOCOL_VERSION = '0.51.0';
 
 /** What an engine is and can do; the UI adapts to the capabilities rather than assuming them. */
 export interface EngineInfo {
@@ -183,12 +184,14 @@ export interface EngineApi {
   verifyAudit(): Promise<ChainReport>;
   /**
    * The `resample` step kind is protocol 0.14, `calculate` 0.15, `join` with the preview's
-   * `unmatched` 0.16, and `local_time` with the preview's `localTime` 0.41.
+   * `unmatched` 0.16, `local_time` with the preview's `localTime` 0.41, and `gas_properties` with
+   * the preview's `gas` 0.51.
    */
   previewStep(datasetId: DatasetId, s: StepInput): Promise<StepPreview>;
   /**
    * Result: StepResult. The `resample` step kind is protocol 0.14, `calculate` 0.15, `join` 0.16,
-   * and `local_time` with the result's `localTime` 0.41.
+   * `local_time` with the result's `localTime` 0.41, and `gas_properties` with the result's `gas`
+   * 0.51.
    */
   applyStep(datasetId: DatasetId, s: StepInput, reason: string): Promise<JobHandle>;
   removeStep(datasetId: DatasetId, stepId: StepId, reason: string): Promise<AuditEntry>;
@@ -209,6 +212,12 @@ export interface EngineApi {
    * name, with the release and the SHA-256 of the registry's file. Protocol 0.41.
    */
   listTimeZones(): Promise<TimeZoneList>;
+  /**
+   * The components a gas-properties step may name (SAD decision D-53): each with its formula and
+   * the other names a header may use, with the standard whose data the step calculates from, and
+   * the release and SHA-256 of the data's file. Protocol 0.51.
+   */
+  listGasComponents(): Promise<GasComponentList>;
   /**
    * Compares two datasets, two stages of one or two periods (FR-AUD-05); nothing is recorded.
    * Result: Comparison. Protocol 0.13.
@@ -357,6 +366,7 @@ export const ENGINE_METHODS = [
   'listCrs',
   'listMethods',
   'listTimeZones',
+  'listGasComponents',
   'compareDatasets',
   'productionReport',
   'listExportProfiles',

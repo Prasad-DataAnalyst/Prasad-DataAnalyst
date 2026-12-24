@@ -12,6 +12,7 @@ import {
   type QuantityKind,
   type RawField,
   type RawRow,
+  type UnitNames,
 } from '@tw/model';
 import { getUnit, parseHeaderUnit } from '@tw/units';
 import { EXCEL_MAX_SERIAL, isoFromMillis, unixNumber, type UnixFormat } from './dates';
@@ -43,8 +44,8 @@ interface NamedColumn {
   unit: Detection<string | null>;
 }
 
-function headerColumn(header: string[][], flat: string, index: number): NamedColumn {
-  const parsed = parseHeaderUnit(flat);
+function headerColumn(header: string[][], flat: string, index: number, names: UnitNames | undefined): NamedColumn {
+  const parsed = parseHeaderUnit(flat, names);
   const unit: Detection<string | null> =
     parsed.unit ?? detection<string | null>(null, 'high', 'header', 'The header names no unit.');
   return {
@@ -305,7 +306,9 @@ export function detectColumns(header: string[][], sample: RawRow[], o: DetectOpt
   const rows = sample.slice(0, SAMPLE_LIMIT);
   const width = columnWidth(header, rows);
   const flat = flattenHeader(header);
-  const named = Array.from({ length: width }, (_, i) => headerColumn(header, flat[i] ?? placeholderName(i), i));
+  const named = Array.from({ length: width }, (_, i) =>
+    headerColumn(header, flat[i] ?? placeholderName(i), i, o.unitNames),
+  );
   const names = uniqueNames([...named.map((c) => c.name), ...(o.geometryColumn === true ? ['geometry'] : [])]);
   const plans = withSeriesKey(
     named.map((column, i) =>

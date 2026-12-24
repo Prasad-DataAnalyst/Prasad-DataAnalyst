@@ -105,6 +105,8 @@ export function describeStep(ds: StubDataset, s: StepInput): string {
       return `Join ${s.datasetId}`;
     case 'local_time':
       return `Read ${columnName(view, s.columnId)} as local times in ${s.zone}`;
+    case 'gas_properties':
+      return `Calculate ${s.columns.map((c) => c.name).join(', ')}`;
     case 'filter':
       return s.label ?? `Keep rows where ${describePredicate(s.predicate, view)}`;
     case 'select_columns':

@@ -1,9 +1,9 @@
 /**
  * The interface's messages (UI-09, SAD decision D-29): every message the code passes to t() or
  * msg(), every message the engines write with tx, every text of a built-in rule pack, every
- * quantity's name and every name and note of the methane technology library, is in the message
- * format and in the translators' template, every menu and command name is marked for
- * translation, and every translation keeps the placeholders of its English.
+ * quantity's name, every name and note of the methane technology library and every name of a gas
+ * component, is in the message format and in the translators' template, every menu and command name
+ * is marked for translation, and every translation keeps the placeholders of its English.
  */
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -61,13 +61,16 @@ describe('the interface messages', () => {
 
   it('include the quantities’ names, which the engines’ unit messages hold as parts', () => {
     const tables = readdirSync(`${ROOT}src/units`).filter((f) => /^quantities-.*\.json$/.test(f));
-    expect(tables).toHaveLength(1);
-    const table = JSON.parse(readFileSync(`${ROOT}src/units/${tables[0] ?? ''}`, 'utf8')) as {
-      quantities: Record<string, { label: string }>;
-    };
-    const labels = Object.values(table.quantities).map((q) => q.label);
-    expect(labels.filter((l) => !messages.has(l))).toEqual([]);
-    expect(messages.get('standard volume flow rate')).toEqual([`src/units/${tables[0] ?? ''}`]);
+    expect(tables).toEqual(['quantities-2026.1.json', 'quantities-2026.2.json']);
+    for (const file of tables) {
+      const table = JSON.parse(readFileSync(`${ROOT}src/units/${file}`, 'utf8')) as {
+        quantities: Record<string, { label: string }>;
+      };
+      const labels = Object.values(table.quantities).map((q) => q.label);
+      expect(labels.filter((l) => !messages.has(l))).toEqual([]);
+    }
+    expect(messages.get('standard volume flow rate')).toEqual(tables.map((f) => `src/units/${f}`));
+    expect(messages.get('calorific value by mass')).toEqual(['src/units/quantities-2026.2.json']);
   });
 
   it('include the names and notes of the built-in methane technology library, which the dialog shows', () => {
@@ -81,6 +84,21 @@ describe('the interface messages', () => {
     expect(messages.get('Aerial gas-mapping LiDAR')).toEqual([`src/methane/${files[0] ?? ''}`]);
     // References are citations, kept as published.
     expect(library.technologies.flatMap((t) => t.references).filter((r) => messages.has(r))).toEqual([]);
+  });
+
+  it('include the names of the gas components and what their data are, which the dialog shows', () => {
+    const files = readdirSync(`${ROOT}src/gas`).filter((f) => /^components-.*\.json$/.test(f));
+    expect(files).toEqual(['components-2026.1.json']);
+    const data = JSON.parse(readFileSync(`${ROOT}src/gas/components-2026.1.json`, 'utf8')) as {
+      basis: string;
+      sources: string[];
+      components: { name: string; formula: string; aliases: string[] }[];
+    };
+    const texts = [data.basis, ...data.components.map((c) => c.name)];
+    expect(texts.filter((m) => !messages.has(m))).toEqual([]);
+    expect(messages.get('Hydrogen sulfide')).toEqual(['src/gas/components-2026.1.json']);
+    // Sources are citations, kept as published; formulas and the names headers use are not shown as text.
+    expect(data.sources.filter((s) => messages.has(s))).toEqual([]);
   });
 
   it('include every menu and command name, translated where the menus and the palette show them', () => {

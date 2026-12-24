@@ -4,7 +4,16 @@
 // readings (decision D-49).
 
 export type { RateParts } from './registry';
-export { REGISTRY_JSON, REGISTRY_VERSION, allUnits, findUnit, getUnit, rateParts, unitInfo } from './registry';
+export {
+  FIRST_UNIT_NAMES,
+  REGISTRY_JSON,
+  REGISTRY_VERSION,
+  allUnits,
+  findUnit,
+  getUnit,
+  rateParts,
+  unitInfo,
+} from './registry';
 export type { ConvertCheck } from './convert';
 export { applyConversion, checkConvertible, compatibleUnits, conversionMethod } from './convert';
 export { parseHeaderUnit, splitValueUnit } from './header';

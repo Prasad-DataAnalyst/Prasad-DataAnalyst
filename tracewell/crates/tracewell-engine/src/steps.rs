@@ -60,7 +60,8 @@ pub struct Method {
     pub source: String,
 }
 
-fn double(x: f64) -> String {
+/// A number as a DOUBLE of SQL.
+pub(crate) fn double(x: f64) -> String {
     format!("CAST('{x:?}' AS DOUBLE)")
 }
 
@@ -118,6 +119,7 @@ fn convention_text(c: &str) -> Text {
         "std-60F-14.696psia" => tx!("{} and {}", "60 °F", "14.696 psia"),
         "std-15C-101.325kPa" => tx!("{} and {}", "15 °C", "101.325 kPa"),
         "std-0C-101.325kPa" => tx!("{} and {}", "0 °C", "101.325 kPa"),
+        "std-20C-101.325kPa" => tx!("{} and {}", "20 °C", "101.325 kPa"),
         _ => tx!("unstated conditions"),
     }
 }
@@ -242,6 +244,49 @@ fn refusal_for(from: &Unit, to: &Unit) -> Option<EngineError> {
                 actual.code,
                 standard.code,
                 conditions_of(standard)
+            ),
+            fix,
+        ));
+    }
+    // Two calorific values by volume, or two densities, one of which states no reference conditions
+    // of its volume (unstatedConditions).
+    if is_pair(from, to, "calorific_volume", "calorific_std_volume")
+        || is_pair(from, to, "density", "std_density")
+    {
+        let others = alternatives(from);
+        let from_unstated = from.convention.is_none();
+        let (unstated, stated) = if from_unstated {
+            (from, to)
+        } else {
+            (to, from)
+        };
+        let conditions = conditions_of(stated);
+        let fix = match (from_unstated, others.is_empty()) {
+            (true, true) => tx!(
+                "If the values are at {}, change the column's unit to {} instead of converting.",
+                conditions,
+                to.code
+            ),
+            (true, false) => tx!(
+                "If the values are at {}, change the column's unit to {} instead of converting. Otherwise choose a unit that states none either: {}.",
+                conditions,
+                to.code,
+                others
+            ),
+            (false, true) => tx!(
+                "No other unit at {} is in the registry, so keep {}.",
+                conditions,
+                from.code
+            ),
+            (false, false) => tx!("Choose a unit at {}: {}.", conditions, others),
+        };
+        return Some(EngineError::new(
+            "UNIT_CONVENTION",
+            tx!(
+                "{} does not state the reference conditions of its volume and {} is at {}, so one cannot be converted to the other.",
+                unstated.code,
+                stated.code,
+                conditions
             ),
             fix,
         ));
@@ -874,6 +919,7 @@ fn crs_columns(step: &Value, plan: &CrsPlan) -> Vec<(StageColumn, Derived)> {
         reads,
         sql,
         local_time: None,
+        together: None,
     };
     let from_step = |c: &StageColumn| json!({ "column": c.id(), "step": step["id"] });
     if let Some(g) = &plan.geometry {
@@ -969,6 +1015,10 @@ pub struct Derived {
     /// For a reading of local times, which reads the rows of each series in order rather than
     /// each row alone: what it reads, for localtime.rs to work it out in layers of its own.
     pub local_time: Option<crate::localtime::Read>,
+    /// For the first of several columns worked out at once, such as a gas's properties: a hidden
+    /// column that holds them all and the SQL that works it out, in a layer of its own below the
+    /// columns, which read their places in it.
+    pub together: Option<(String, String)>,
 }
 
 impl Derived {
@@ -976,13 +1026,13 @@ impl Derived {
     /// relation of the row IDs (`rid`) the view leaves out, when `below` still has them: a reading
     /// of local times does not read them.
     pub fn layer(&self, below: &str, excluded: Option<&str>) -> String {
-        match &self.local_time {
-            Some(read) => crate::localtime::layer(below, read, &self.id, excluded),
-            None => format!(
-                "SELECT *, {} AS {} FROM ({below}) __b",
-                self.sql,
-                quote_ident(&self.id)
-            ),
+        let add = |sql: &str, id: &str, below: &str| {
+            format!("SELECT *, {sql} AS {} FROM ({below}) __b", quote_ident(id))
+        };
+        match (&self.local_time, &self.together) {
+            (Some(read), _) => crate::localtime::layer(below, read, &self.id, excluded),
+            (None, Some((all, sql))) => add(&self.sql, &self.id, &add(sql, all, below)),
+            (None, None) => add(&self.sql, &self.id, below),
         }
     }
 }
@@ -1059,7 +1109,14 @@ impl Stages {
 pub fn is_working_step(step: &Value) -> bool {
     matches!(
         step["kind"].as_str(),
-        Some("convert_unit" | "transform_crs" | "calculate" | "join" | "local_time")
+        Some(
+            "convert_unit"
+                | "transform_crs"
+                | "calculate"
+                | "join"
+                | "local_time"
+                | "gas_properties"
+        )
     )
 }
 
@@ -1140,6 +1197,7 @@ pub fn build(
                     reads: lefts.clone(),
                     sql,
                     local_time: None,
+                    together: None,
                 });
                 every.push(column);
                 order.insert(at + i, id);
@@ -1162,9 +1220,29 @@ pub fn build(
                 reads,
                 sql: crate::calculate::sql(&step["expression"]),
                 local_time: None,
+                together: None,
             });
             every.push(column);
             order.insert(at.map_or(0, |a| a + 1), id);
+            working = visible(&order, &hidden, &every);
+            continue;
+        }
+        if step["kind"] == "gas_properties" {
+            let plan = crate::gas_step::plan(step, &working)?;
+            // After the last component column, in the order the step lists them.
+            let at = crate::gas_step::columns(step)
+                .iter()
+                .filter_map(|c| order.iter().position(|o| o == c))
+                .max()
+                .map_or(0, |a| a + 1);
+            for (i, (column, d)) in crate::gas_step::derived(step, &plan)
+                .into_iter()
+                .enumerate()
+            {
+                order.insert(at + i, d.id.clone());
+                every.push(column);
+                derived.push(d);
+            }
             working = visible(&order, &hidden, &every);
             continue;
         }
@@ -1240,6 +1318,7 @@ pub fn build(
             reads: vec![column.clone()],
             sql: method.sql(&quote_ident(&column)),
             local_time: None,
+            together: None,
         });
         let at = order
             .iter()
@@ -1320,9 +1399,9 @@ pub fn require_next_step_builds(
     joins: &crate::join::Joins,
     s: &Value,
 ) -> Result<()> {
-    // A resample is last and reads the output so far, and a join only adds columns, so neither
-    // breaks an earlier step: what fails is its own.
-    if s["kind"] == "resample" || s["kind"] == "join" {
+    // A resample is last and reads the output so far, and a join or a gas's properties only add
+    // columns, so none breaks an earlier step: what fails is its own.
+    if s["kind"] == "resample" || s["kind"] == "join" || s["kind"] == "gas_properties" {
         let mut all = steps.to_vec();
         all.push(next_step_of(steps, s));
         return build(base, &all, places, joins).map(|_| ());
@@ -1357,8 +1436,9 @@ pub fn require_next_step_builds(
 }
 
 /// Checks a new step against the columns it would see (validateStep): the working view's for a
-/// conversion, the output so far for a filter or a selection.
-pub fn validate(step: &Value, stages: &Stages) -> Result<()> {
+/// conversion, the output so far for a filter or a selection; and against the conventions the
+/// dataset works to, which it must follow (FR-CNV-03).
+pub fn validate(step: &Value, stages: &Stages, conventions: &Value) -> Result<()> {
     match step["kind"].as_str() {
         Some("transform_crs") => {
             crs_plan(step, &stages.working, &stages.places)?;
@@ -1382,6 +1462,10 @@ pub fn validate(step: &Value, stages: &Stages) -> Result<()> {
         Some("calculate") => crate::calculate::validate(step, &stages.working)?,
         Some("local_time") => {
             crate::localtime::plan(step, &stages.working)?;
+        }
+        Some("gas_properties") => {
+            crate::gas_step::plan(step, &stages.working)?;
+            crate::gas_step::require_conventions(step, conventions)?;
         }
         // A join is checked against its other dataset, which the engine holds (join.rs).
         Some("join") => {
@@ -1419,7 +1503,7 @@ pub fn validate(step: &Value, stages: &Stages) -> Result<()> {
                     other.unwrap_or("undefined")
                 ),
                 tx!(
-                    "Choose a unit conversion, a coordinate transformation, a calculated column, a join, a reading of local times, a filter, a column selection or a resample."
+                    "Choose a unit conversion, a coordinate transformation, a calculated column, a join, a reading of local times, a gas's properties, a filter, a column selection or a resample."
                 ),
             ));
         }
@@ -1519,6 +1603,7 @@ pub fn describe(step: &Value, stages: &Stages) -> Text {
         Some("calculate") => crate::calculate::describe(step, cols),
         Some("join") => crate::join::describe(step, cols, None),
         Some("local_time") => crate::localtime::describe(step, cols),
+        Some("gas_properties") => crate::gas_step::describe(step, cols),
         _ => {
             let names: Vec<String> = step["columnIds"]
                 .as_array()

@@ -147,6 +147,7 @@ const DIALOGS: [string, string][] = [
   ['Data', 'Transform coordinates…'],
   ['Data', 'Local time…'],
   ['Data', 'Calculate column…'],
+  ['Data', 'Gas properties…'],
   ['Data', 'Filter…'],
   ['Data', 'Columns…'],
   ['Data', 'Resample…'],
@@ -435,6 +436,50 @@ test('WCAG 2.2 AA: daily and monthly reports, in both themes and in a narrow win
   expect(await view.evaluate((el) => el.scrollWidth - el.clientWidth), 'the view scrolls sideways').toBeLessThanOrEqual(
     0,
   );
+});
+
+test('WCAG 2.2 AA: gas properties, with what its rows come to, in both themes and in a narrow window', async ({
+  app,
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await app.open();
+  await app.importFixture('csv_gas_chromatograph_hours.csv');
+  await menu(page, 'Data', 'Gas properties…');
+  const dialog = page.getByTestId('tw-gas-dialog');
+  const notes = dialog.getByTestId('tw-gas-notes');
+  await expect(notes).toHaveText('Choose the reference temperatures of combustion and metering.');
+  await expectConformant(page, 'gas properties: the temperatures still to choose');
+  await dialog.getByTestId('tw-gas-temperature-combustion').selectOption('15');
+  await dialog.getByTestId('tw-gas-temperature-metering').selectOption('15');
+  await expect(notes).toContainText('Properties for 20 of 24 rows.');
+  await dialog.locator('summary').click();
+  await expectConformant(page, 'gas properties: the preview, the component data open');
+  await dialog.getByTestId('tw-gas-tolerance').fill('9');
+  await expect(notes.getByRole('alert')).toBeVisible();
+  await expectConformant(page, 'gas properties: a tolerance refused');
+  await dialog.getByTestId('tw-gas-tolerance').fill('1');
+  await expect(notes).toContainText('Properties for 20 of 24 rows.');
+  await dialog.locator('select').first().focus();
+  await expectFocusVisible(page, 'gas properties', 'dialog');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+
+  // In a narrow window nothing of the dialog is lost to the side.
+  await menu(page, 'View', 'Light/Dark theme');
+  await expect(page.locator('.tw-app')).toHaveAttribute('data-theme', 'dark');
+  await page.setViewportSize({ width: 640, height: 700 });
+  await menu(page, 'Data', 'Gas properties…');
+  await dialog.getByTestId('tw-gas-temperature-combustion').selectOption('25');
+  await dialog.getByTestId('tw-gas-temperature-metering').selectOption('0');
+  await expect(notes).toContainText('Properties for 20 of 24 rows.');
+  await expectConformant(page, 'dark, narrow: gas properties');
+  const sideways = await dialog.evaluate((el) =>
+    [el, ...Array.from(el.querySelectorAll('*'))]
+      .filter((x) => x.scrollWidth > x.clientWidth + 1 && getComputedStyle(x).overflowX !== 'visible')
+      .map((x) => `${x.tagName.toLowerCase()}.${x.className}`),
+  );
+  expect(sideways, 'parts of the dialog that scroll sideways').toEqual([]);
 });
 
 test('WCAG 2.2 AA: a right-to-left language, the frame mirrored', async ({ app, page }) => {

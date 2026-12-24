@@ -335,6 +335,12 @@ const SHAPES: Record<keyof EngineApi, (c: EngineClient) => Promise<void>> = {
       expect(zones.has(zone)).toBe(true);
     }
   },
+  listGasComponents: async (c) => {
+    const list = await c.listGasComponents();
+    expect(list.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(new Set(list.components.map((x) => x.id)).size).toBe(list.components.length);
+    for (const x of list.components) expect(Object.keys(x).sort()).toEqual(['aliases', 'formula', 'id', 'name']);
+  },
   listCrs: async (c) => {
     const list = await c.listCrs();
     expect(list.map((x) => x.code)).toContain('EPSG:4326');
@@ -954,7 +960,7 @@ describe('createStubEngine: steps', () => {
       method: { from: 'psia', to: 'kPa' },
       outputRows: 10,
     });
-    expect(result.audit.method).toMatchObject({ from: 'psia', to: 'kPa', registryVersion: '2026.1' });
+    expect(result.audit.method).toMatchObject({ from: 'psia', to: 'kPa', registryVersion: '2026.2' });
     expect((await c.getSchema('d1')).columns.map((col) => col.id)).toEqual(['c0', 'c1', 'c2', 'c3~kPa', 'c4']);
     expect((await issueOf(c, 'TW-DQ-001')).counts.open).toBe(2);
     const l = await c.explainCell('d1', 0, 'c3~kPa');

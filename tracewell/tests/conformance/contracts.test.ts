@@ -170,19 +170,36 @@ describe('conventions per contract and per rule-pack', () => {
         value: 'Sm3/d',
         reason: 'Metered at standard conditions',
       });
-      const ratio = {
+      const calculated = (name: string, op: 'divide' | 'multiply'): StepInput => ({
         kind: 'calculate',
-        name: 'Ratio',
-        expression: { op: 'divide', left: { column: gas }, right: { column: oil } },
-      } as StepInput;
+        name,
+        expression: { op, left: { column: gas }, right: { column: oil } },
+      });
+      const ratio = calculated('Ratio', 'divide');
       const message =
         'Gas is at 60 °F and 14.696 psia and Oil at 15 °C and 101.325 kPa: one calculation cannot mix standard conditions.';
       expect(await engine.previewStep(ds.id, ratio)).toMatchObject({
         ok: false,
-        error: { message, fix: 'Calculate with standard volumes at one set of conditions.' },
+        error: { message, fix: 'Calculate with values at one set of conditions.' },
       });
       expect(await refusal(async () => engine.awaitJob(await engine.applyStep(ds.id, ratio, 'Ratio')))).toMatchObject({
         message,
+      });
+      // Nor a volume at one set of conditions with a calorific value by a volume at another (D-53).
+      await engine.decide({
+        kind: 'override_detection',
+        datasetId: ds.id,
+        columnId: oil,
+        property: 'unit',
+        value: 'MJ/Nm3',
+        reason: 'Read as a calorific value for this test',
+      });
+      expect(await engine.previewStep(ds.id, calculated('Energy', 'multiply'))).toMatchObject({
+        ok: false,
+        error: {
+          message:
+            'Gas is at 60 °F and 14.696 psia and Oil at 0 °C and 101.325 kPa: one calculation cannot mix standard conditions.',
+        },
       });
     } finally {
       engine.close();

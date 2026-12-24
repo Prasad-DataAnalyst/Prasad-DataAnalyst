@@ -1,12 +1,22 @@
 import { readFileSync } from 'node:fs';
 import { EngineError, schemas, type QuantityKind, type UnitDef } from '@tw/model';
 import { describe, expect, it } from 'vitest';
-import { allUnits, findUnit, getUnit, rateParts, REGISTRY_JSON, REGISTRY_VERSION, unitInfo } from './index';
+import {
+  allUnits,
+  findUnit,
+  FIRST_UNIT_NAMES,
+  getUnit,
+  rateParts,
+  REGISTRY_JSON,
+  REGISTRY_VERSION,
+  unitInfo,
+} from './index';
 import { lookupKey, normalizeUnitText } from './names';
 import { loadRegistry } from './registry';
 
-const FILE_NAME = 'registry-2026.1.json';
-const FILE_URL = new URL('./registry-2026.1.json', import.meta.url);
+const FILE_NAME = 'registry-2026.2.json';
+const FILE_URL = new URL('./registry-2026.2.json', import.meta.url);
+const FIRST_URL = new URL('./registry-2026.1.json', import.meta.url);
 
 // Defining constants, typed in independently of the registry so a mistyped factor is caught.
 const FT = 0.3048;
@@ -40,6 +50,7 @@ const DEFINITIONS: Record<string, number | [number, number]> = {
   Mscf: 1e3 * FT3,
   MMscf: 1e6 * FT3,
   stb: BBL,
+  m3_20C: 1,
   kg: 1,
   t: 1e3,
   lb: LB,
@@ -71,6 +82,26 @@ const DEFINITIONS: Record<string, number | [number, number]> = {
   kWh: 3.6e6,
   Btu: BTU,
   MMBtu: 1e6 * BTU,
+  'MJ/kg': 1e6,
+  'kJ/kg': 1e3,
+  'GJ/t': 1e9 / 1e3,
+  'kWh/kg': 1e3 * HOUR,
+  'kWh/t': HOUR,
+  'MMBtu/t': (1e6 * BTU) / 1e3,
+  // 2326 J/kg exactly: the definition of the International Table Btu.
+  'Btu/lb': 2326,
+  'MJ/m3': 1e6,
+  'kJ/m3': 1e3,
+  'kWh/m3': 1e3 * HOUR,
+  'Btu/ft3': BTU / FT3,
+  'MJ/Sm3': 1e6,
+  'kWh/Sm3': 1e3 * HOUR,
+  'MJ/Nm3': 1e6,
+  'kWh/Nm3': 1e3 * HOUR,
+  'MJ/m3_20C': 1e6,
+  'kWh/m3_20C': 1e3 * HOUR,
+  'Btu/scf': BTU / FT3,
+  'kJ/mol': 1e3,
   W: 1,
   kW: 1e3,
   MW: 1e6,
@@ -78,6 +109,11 @@ const DEFINITIONS: Record<string, number | [number, number]> = {
   'kg/m3': 1,
   'g/cm3': 1e3,
   'lb/ft3': LB / FT3,
+  'kg/Sm3': 1,
+  'kg/Nm3': 1,
+  'kg/m3_20C': 1,
+  'lb/scf': LB / FT3,
+  'kg/kmol': 1e-3,
   'kg/s': 1,
   'kg/h': 1 / HOUR,
   't/d': 1e3 / DAY,
@@ -92,6 +128,8 @@ const DEFINITIONS: Record<string, number | [number, number]> = {
   'Mscf/d': (1e3 * FT3) / DAY,
   'MMscf/d': (1e6 * FT3) / DAY,
   'stb/d': BBL / DAY,
+  'm3_20C/d': 1 / DAY,
+  'm3_20C/h': 1 / HOUR,
   'GJ/d': 1e9 / DAY,
   'MMBtu/d': (1e6 * BTU) / DAY,
   fraction: 1,
@@ -135,15 +173,28 @@ describe('registry file', () => {
     expect(REGISTRY_JSON).not.toContain('\r');
   });
 
-  it('has version 2026.1, matching its file name', () => {
-    expect(REGISTRY_VERSION).toBe('2026.1');
+  it('has version 2026.2, matching its file name', () => {
+    expect(REGISTRY_VERSION).toBe('2026.2');
     expect(FILE_NAME).toBe(`registry-${REGISTRY_VERSION}.json`);
     expect((JSON.parse(REGISTRY_JSON) as { version: string }).version).toBe(REGISTRY_VERSION);
   });
 
-  it('holds about 60 units (between 60 and 80)', () => {
-    expect(allUnits().length).toBeGreaterThanOrEqual(60);
-    expect(allUnits().length).toBeLessThanOrEqual(80);
+  it('holds about 100 units (between 95 and 120)', () => {
+    expect(allUnits().length).toBeGreaterThanOrEqual(95);
+    expect(allUnits().length).toBeLessThanOrEqual(120);
+  });
+
+  it('changes no unit of release 2026.1: a later release adds units and names only (D-53)', () => {
+    const first = loadRegistry(readFileSync(FIRST_URL, 'utf8'));
+    expect(first.version).toBe('2026.1');
+    for (const { aliases, ...unit } of first.units) {
+      const { aliases: names, ...current } = getUnit(unit.code) as UnitDef;
+      expect(current, unit.code).toEqual(unit);
+      expect(names.slice(0, aliases.length), unit.code).toEqual(aliases);
+    }
+    // The units both have come in the order they had, so lists of them read alike.
+    const shared = allUnits().filter((u) => first.byCode.has(u.code));
+    expect(shared.map((u) => u.code)).toEqual(first.units.map((u) => u.code));
   });
 });
 
@@ -206,8 +257,13 @@ describe('definitions', () => {
     expect(unit('ft3').exact).toBe(true);
   });
 
-  it('tags standard volumes with their reference conditions and gauge pressures as gauge', () => {
-    const tagged: Partial<Record<QuantityKind, true>> = { std_volume: true, std_volume_rate: true };
+  it('tags what holds a standard volume with its reference conditions, and gauge pressures as gauge', () => {
+    const tagged: Partial<Record<QuantityKind, true>> = {
+      std_volume: true,
+      std_volume_rate: true,
+      std_density: true,
+      calorific_std_volume: true,
+    };
     for (const u of allUnits()) {
       if (u.quantity === 'pressure_gauge') expect(u.convention, u.code).toBe('gauge');
       else if (tagged[u.quantity]) expect(u.convention, u.code).toMatch(/^std-/);
@@ -329,6 +385,50 @@ describe('findUnit', () => {
     ['\u2206psi', 'delta_psi'],
   ])('%j → %s', (text, code) => {
     expect(findUnit(text)?.code).toBe(code);
+  });
+
+  it.each([
+    ['MJ/kg', 'MJ/kg'],
+    ['MJ/m³', 'MJ/m3'],
+    ['MJ/Sm³', 'MJ/Sm3'],
+    ['MJ/m3(s)', 'MJ/Sm3'],
+    ['MJ/Nm³', 'MJ/Nm3'],
+    ['MJ/m³(n)', 'MJ/Nm3'],
+    ['kWh/Nm3', 'kWh/Nm3'],
+    ['MJ/m3 (20 °C)', 'MJ/m3_20C'],
+    ['BTU/SCF', 'Btu/scf'],
+    ['Btu/ft³', 'Btu/ft3'],
+    ['BTU/lb', 'Btu/lb'],
+    ['MMBTU/t', 'MMBtu/t'],
+    ['MMBtu/tonne', 'MMBtu/t'],
+    ['kJ/mol', 'kJ/mol'],
+    ['MJ/kmol', 'kJ/mol'],
+    ['g/mol', 'kg/kmol'],
+    ['lb/lbmol', 'kg/kmol'],
+    ['kg/Sm3', 'kg/Sm3'],
+    ['m³(n)', 'Nm3'],
+    ['m³(s)', 'Sm3'],
+    ['mol/mol', 'fraction'],
+    ['Mole fraction', 'fraction'],
+    ['% mol', '%'],
+    ['mol-%', '%'],
+    ['Vol.-%', '%'],
+    // Milli is not mega.
+    ['mJ/kg', undefined],
+  ])('knows %j only since release 2026.2: %s', (text, code) => {
+    expect(findUnit(text)?.code).toBe(code);
+    expect(findUnit(text, REGISTRY_VERSION as '2026.2')?.code).toBe(code);
+    expect(findUnit(text, FIRST_UNIT_NAMES)).toBeUndefined();
+  });
+
+  it('finds every name of release 2026.1 by that release, as a unit of the current registry', () => {
+    for (const u of loadRegistry(readFileSync(FIRST_URL, 'utf8')).units) {
+      for (const name of [u.code, ...u.aliases]) {
+        expect(findUnit(name, FIRST_UNIT_NAMES), name).toBe(getUnit(u.code));
+        expect(findUnit(name), name).toBe(getUnit(u.code));
+      }
+    }
+    expect(findUnit('', FIRST_UNIT_NAMES)).toBeUndefined();
   });
 
   it('finds every code and alias', () => {

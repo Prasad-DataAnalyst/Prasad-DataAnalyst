@@ -8,7 +8,7 @@
 //! analysis acts on (delimiters, quotes, CR and LF) is ASCII, so byte offsets and code-unit
 //! offsets find the same splits. Lengths the TypeScript measures in code units are measured so.
 
-use crate::canonical::stringify;
+use crate::canonical::{js_round, stringify};
 use crate::csv::{TableLayout, TableReader, format_count, plural};
 use crate::detect::{
     DetectOptions, collect_assumptions, det, detect_columns, detect_lat_lon_crs, is_geometry_plan,
@@ -18,7 +18,7 @@ use crate::error::{EngineError, Result};
 use crate::import::column_parser;
 use crate::parse::{Parsed, Raw};
 use crate::tx;
-use crate::units::{get_unit, js_trim};
+use crate::units::{UnitNames, get_unit, js_trim};
 use duckdb::Connection;
 use regex::Regex;
 use serde_json::{Map, Value, json};
@@ -58,11 +58,6 @@ fn quoted(s: &str) -> String {
 
 fn utf16_len(s: &str) -> usize {
     s.encode_utf16().count()
-}
-
-/// JavaScript's Math.round for the non-negative numbers it is used on here.
-fn js_round(x: f64) -> f64 {
-    (x + 0.5).floor()
 }
 
 /// A property set in the import settings: the user's, never assumed.
@@ -2588,8 +2583,15 @@ fn declared(s: &Sniffed, key: &str) -> Vec<Option<String>> {
         .unwrap_or_default()
 }
 
-/// The import preview of a sniffed file with these column overrides (previewSource).
-pub fn preview(src: &Source, s: &Sniffed, overrides: &[Value], budget: u64) -> Result<Value> {
+/// The import preview of a sniffed file with these column overrides (previewSource), its headers
+/// read by the unit names of the registry's release `names`.
+pub fn preview(
+    src: &Source,
+    s: &Sniffed,
+    overrides: &[Value],
+    budget: u64,
+    names: UnitNames,
+) -> Result<Value> {
     let o = DetectOptions {
         decimal: s.decimal,
         thousands: s.thousands.clone(),
@@ -2600,6 +2602,7 @@ pub fn preview(src: &Source, s: &Sniffed, overrides: &[Value], budget: u64) -> R
             && !s.options["geopackage"]["geometry"].is_null()),
         declared_types: declared(s, "columnTypes"),
         declared_roles: declared(s, "columnRoles"),
+        unit_names: names,
     };
     let fields: Vec<Vec<Raw>> = s.rows.iter().map(|(_, f)| f.clone()).collect();
     let planned = detect_columns(&s.header, &fields, &o);
@@ -2669,9 +2672,14 @@ pub fn preview(src: &Source, s: &Sniffed, overrides: &[Value], budget: u64) -> R
 
 /// The import spec of a file read with these options (previewSource's spec), for an override
 /// that changes how the whole file is read.
-pub fn plan_spec(conn: &Connection, src: &Source, options: &Value) -> Result<Value> {
+pub fn plan_spec(
+    conn: &Connection,
+    src: &Source,
+    options: &Value,
+    names: UnitNames,
+) -> Result<Value> {
     let s = sniff_source(conn, src, options)?;
-    let p = preview(src, &s, &[], u64::MAX)?;
+    let p = preview(src, &s, &[], u64::MAX, names)?;
     let name = src.name.rsplit(['/', '\\']).next().unwrap_or(src.name);
     let stem = match name.rfind('.') {
         Some(i) if i > 0 => &name[..i],

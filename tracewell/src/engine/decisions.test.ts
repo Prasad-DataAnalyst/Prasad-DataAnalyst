@@ -205,9 +205,10 @@ describe('import settings', () => {
     );
     expect(ds.columnCount).toBe(repreview.columns.length);
     const overrides = (await engine.listAudit({ action: ['detection.override'] })).items;
-    expect(overrides).toEqual([
-      expect.objectContaining({ old: ';', new: ',', reason: 'Testing the comma', payload: { property: 'delimiter' } }),
-    ]);
+    const { columns } = await engine.getSchema(ds.id);
+    // The entry of a change of reading keeps the columns as they were planned (D-53).
+    const payload = { property: 'delimiter', spec: expect.objectContaining({ options: chosen, columns }) as unknown };
+    expect(overrides).toEqual([expect.objectContaining({ old: ';', new: ',', reason: 'Testing the comma', payload })]);
   });
 });
 
@@ -236,9 +237,10 @@ describe('daily reports (D-48)', () => {
     );
     expect(ds.rowCount).toBe(7);
     const overrides = (await engine.listAudit({ action: ['detection.override'] })).items;
-    expect(overrides.map((e) => [e.payload, e.old, e.new])).toEqual([
-      [{ property: 'sheets' }, ['01', '02', '03', '04', '05'], null],
-      [{ property: 'totals' }, 'leave-out', 'keep'],
+    const chose = overrides.map((e) => [(e.payload as { property: string }).property, e.old, e.new]);
+    expect(chose).toEqual([
+      ['sheets', ['01', '02', '03', '04', '05'], null],
+      ['totals', 'leave-out', 'keep'],
     ]);
     const schema = await engine.getSchema(ds.id);
     expect(schema.source).toMatchObject({ sheet: '01' });

@@ -6,6 +6,7 @@ import type { AuditAction, AuditEntry } from './audit';
 import type { Assumption, Detection } from './detection';
 import type { EngineErrorData, EngineText } from './errors';
 import type { FormatOptions, SniffResult } from './formats';
+import type { GasSummary } from './gas';
 import type { AuditSeq, ColumnId, DatasetId, FileId, IsoUtc, JobId, JsonValue, RowId } from './ids';
 import type { RulePackRef, Severity } from './rules';
 import type { ColumnPlan, ColumnRole, CrsRef, DateFormat, TimezoneMode } from './schema';
@@ -338,6 +339,8 @@ export interface StepPreview {
   unmatched?: number;
   /** For a local-time step (protocol 0.41). */
   localTime?: LocalTimeSummary;
+  /** For a gas-properties step (protocol 0.51). */
+  gas?: GasSummary;
 }
 
 export interface StepResult {
@@ -351,6 +354,8 @@ export interface StepResult {
   nullsSkipped?: number;
   /** For a local-time step (protocol 0.41). */
   localTime?: LocalTimeSummary;
+  /** For a gas-properties step (protocol 0.51). */
+  gas?: GasSummary;
   outputRows: number;
 }
 

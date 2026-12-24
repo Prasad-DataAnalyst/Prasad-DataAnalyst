@@ -1,0 +1,4330 @@
+{
+  "format": "tracewell-methods",
+  "version": "2026.10",
+  "basis": "Each method is computed by both engines in the same operations and order, so both give the same bits. Its reference cases run in both engines' tests: a function case through the function itself, a dataset case through the engine protocol, from an import to the values read back. A tolerance is the most a result may differ from the reference: the method's accuracy, or the rounding of the reference's printed figures.",
+  "methods": [
+    {
+      "id": "unit-conversion",
+      "name": "Unit conversion through SI",
+      "category": "units",
+      "requirements": ["FR-PRC-01"],
+      "description": "Converts a column's values from one unit to another unit of the same quantity, through the SI unit, with the factor and offset the unit registry gives each unit.",
+      "formula": "y = ((x × a₁ + b₁) − b₂) ÷ a₂, where a₁ and b₁ are the factor and offset that take the unit converted from to SI, and a₂ and b₂ those of the unit converted to, computed in double precision in that order. A unit converted to itself is left as it is.",
+      "sources": [
+        "Tracewell unit registry 2026.2: each unit's factor and offset to SI with its own citation, from NIST SP 811 (2008) Appendix B.8, the SI Brochure, 9th edition (2019), API MPMS Chapter 1, ISO 13443, DIN 1343 and GOST 2939."
+      ],
+      "applicability": "Between two units of one quantity in the registry and, for standard volumes and for calorific values and densities by standard volume, at the same reference conditions. A conversion between a gauge and an absolute pressure, or between two reference conditions, is refused with the reason, because its result would depend on something the data does not give: the local atmospheric pressure, or the conditions the gas was measured at. Any finite value converts, with only the rounding of double precision: the reference cases agree to 10⁻⁹.",
+      "usedBy": ["Data › Convert units…", "Methane › Reconcile, which reads rates in kg/h and amounts in kg"],
+      "cases": [
+        {
+          "title": "Pressure: 1 psia and 14.696 psia in kPa",
+          "source": "NIST SP 811 (2008), Appendix B.8: 1 lbf/in² = 0.453 592 37 kg × 9.806 65 m/s² ÷ (0.0254 m)² = 6 894.757 293 168 361 3 Pa, from exact definitions (listed as 6.894 757 × 10³ Pa); 14.696 psia is 101.325 353 180 402 kPa.",
+          "kind": "dataset",
+          "csv": ["p (psia)", "1", "14.696"],
+          "steps": [
+            {
+              "kind": "convert_unit",
+              "column": "p",
+              "toUnit": "kPa",
+              "mode": "replace"
+            }
+          ],
+          "expect": [
+            {
+              "column": "p",
+              "unit": "kPa",
+              "values": [6.894757293168361, 101.32535318040223]
+            }
+          ],
+          "tolerance": 1e-9
+        },
+        {
+          "title": "Temperature: 212 °F, 32 °F and −40 °F in °C",
+          "source": "NIST SP 811 (2008), Appendix B.8: t/°C = (t/°F − 32) ÷ 1.8.",
+          "kind": "dataset",
+          "csv": ["t (degF)", "212", "32", "-40"],
+          "steps": [
+            {
+              "kind": "convert_unit",
+              "column": "t",
+              "toUnit": "degC",
+              "mode": "replace"
+            }
+          ],
+          "expect": [
+            {
+              "column": "t",
+              "unit": "degC",
+              "values": [100, 0, -40]
+            }
+          ],
+          "tolerance": 1e-9
+        },
+        {
+          "title": "Liquid rate: 1 and 1 000 bbl/d in m³/d",
+          "source": "API MPMS Chapter 1 and NIST SP 811 (2008), Appendix B.8: a barrel for petroleum is 42 U.S. gallons of 231 in³, 0.158 987 294 928 m³ exactly.",
+          "kind": "dataset",
+          "csv": ["q (bbl/d)", "1", "1000"],
+          "steps": [
+            {
+              "kind": "convert_unit",
+              "column": "q",
+              "toUnit": "m3/d",
+              "mode": "replace"
+            }
+          ],
+          "expect": [
+            {
+              "column": "q",
+              "unit": "m3/d",
+              "values": [0.158987294928, 158.987294928]
+            }
+          ],
+          "tolerance": 1e-9
+        },
+        {
+          "title": "A gauge pressure is not converted to an absolute one",
+          "source": "The method's rule: a gauge pressure is measured from the local atmospheric pressure, which the data does not give.",
+          "kind": "dataset",
+          "csv": ["p (psig)", "100"],
+          "steps": [
+            {
+              "kind": "convert_unit",
+              "column": "p",
+              "toUnit": "psia",
+              "mode": "replace"
+            }
+          ],
+          "refusal": "UNIT_GAUGE_ABSOLUTE"
+        },
+        {
+          "title": "Calorific value by mass: 54.171526 MJ/kg in MMBtu/t",
+          "source": "GIIGNL, LNG Custody Transfer Handbook, 6th edition (2021), Table A-29: a gross calorific value of 54.171 526 MJ/kg is 0.051 345 MMBtu/kg.",
+          "kind": "dataset",
+          "csv": ["GCV (MJ/kg)", "54.171526"],
+          "steps": [
+            {
+              "kind": "convert_unit",
+              "column": "GCV",
+              "toUnit": "MMBtu/t",
+              "mode": "replace"
+            }
+          ],
+          "expect": [
+            {
+              "column": "GCV",
+              "unit": "MMBtu/t",
+              "values": [51.345]
+            }
+          ],
+          "tolerance": 0.0005
+        },
+        {
+          "title": "A calorific value by volume at 0 °C is not converted to one at 15 °C",
+          "source": "The method's rule: how much gas a volume holds changes with its reference conditions by an amount that depends on the gas. Gas properties are calculated at either from its composition.",
+          "kind": "dataset",
+          "csv": ["GCV (MJ/Nm3)", "41.8936"],
+          "steps": [
+            {
+              "kind": "convert_unit",
+              "column": "GCV",
+              "toUnit": "MJ/Sm3",
+              "mode": "replace"
+            }
+          ],
+          "refusal": "UNIT_CONVENTION"
+        }
+      ]
+    },
+    {
+      "id": "epsg-9602",
+      "name": "Geographic and geocentric coordinates (EPSG method 9602)",
+      "category": "coordinates",
+      "requirements": ["FR-PRC-02"],
+      "description": "Converts latitude and longitude on an ellipsoid to Earth-centred X, Y and Z, and back: the first and last steps of every change of datum. Points are taken on the ellipsoid; heights are not carried.",
+      "formula": "X = ν cos φ cos λ, Y = ν cos φ sin λ and Z = (1 − e²) ν sin φ, with ν = a ÷ √(1 − e² sin² φ). Back: λ = atan2(Y, X) and φ = atan2(Z + ε b sin³ q, p − e² a cos³ q), with p = √(X² + Y²), q = atan2(Z a, p b) and ε = e² ÷ (1 − e²), Bowring's formula.",
+      "sources": [
+        "IOGP Publication 373-7-2, Geomatics Guidance Note 7, part 2 (September 2019): method 9602 and its worked example.",
+        "EPSG Geodetic Parameter Dataset: the ellipsoids' parameters, as the Tracewell CRS registry 2026.2 records them."
+      ],
+      "applicability": "Every latitude and longitude, on the five ellipsoids of the CRS registry. Points are on the ellipsoid, at height 0, as the two-dimensional changes of datum that use the method need.",
+      "usedBy": [
+        "Data › Transform coordinates…, for every change of datum",
+        "The map, which shows positions held in another datum on WGS 84"
+      ],
+      "cases": [
+        {
+          "title": "Earth-centred to geographic: a North Sea point on WGS 84",
+          "source": "IOGP GN 7-2 (2019), worked example of method 9602: X 3 771 793.968 m, Y 140 253.342 m, Z 5 124 304.349 m is 53°48′33.820″ N, 2°07′46.380″ E, printed to 0.001″.",
+          "kind": "function",
+          "function": "geocentric_to_geographic",
+          "input": {
+            "ellipsoid": {
+              "a": 6378137,
+              "invF": 298.257223563
+            },
+            "x": 3771793.968,
+            "y": 140253.342,
+            "z": 5124304.349
+          },
+          "expect": {
+            "latitude": 53.80939444444444,
+            "longitude": 2.12955
+          },
+          "tolerance": 2e-7
+        },
+        {
+          "title": "Geographic to Earth-centred: the same point on the ellipsoid",
+          "source": "IOGP GN 7-2 (2019), worked example of method 9602, with its height of 73.0 m taken off along the normal: X − h cos φ cos λ, Y − h cos φ sin λ and Z − h sin φ, printed to the millimetre.",
+          "kind": "function",
+          "function": "geographic_to_geocentric",
+          "input": {
+            "ellipsoid": {
+              "a": 6378137,
+              "invF": 298.257223563
+            },
+            "latitude": 53.80939444444444,
+            "longitude": 2.12955
+          },
+          "expect": {
+            "x": 3771750.893,
+            "y": 140251.74,
+            "z": 5124245.434
+          },
+          "tolerance": 0.001
+        }
+      ]
+    },
+    {
+      "id": "epsg-9603",
+      "name": "Geocentric translations (EPSG method 9603)",
+      "category": "coordinates",
+      "requirements": ["FR-PRC-02"],
+      "description": "Changes the datum of latitudes and longitudes by shifting their Earth-centred coordinates: to X, Y and Z (method 9602), three translations, and back on the other ellipsoid. The CRS registry uses it between WGS 84 and ED50, NAD27, NAD83, ETRS89, RGF93 v1 and GDA94.",
+      "formula": "X′ = X + tx, Y′ = Y + ty and Z′ = Z + tz (EPSG method 1031), between two conversions of method 9602; the reverse subtracts the translations. A change between two datums goes through WGS 84.",
+      "sources": [
+        "IOGP Publication 373-7-2, Geomatics Guidance Note 7, part 2 (September 2019): methods 9603 and 1031, and the worked example of method 1031.",
+        "EPSG Geodetic Parameter Dataset: each transformation's parameters, accuracy and area of use, as the CRS registry 2026.2 records them; for example EPSG:1133, ED50 to WGS 84 (1): tx −87 m, ty −98 m, tz −121 m, accurate to 10 m."
+      ],
+      "applicability": "Within each transformation's area of use, to the accuracy the EPSG Dataset states: 1 m for ETRS89 and RGF93 v1, 3 m for GDA94, 4 m for NAD83 and 10 m for ED50 and NAD27. The step records the transformations it used and their summed accuracy in the log; it does not check that the points lie within the areas of use.",
+      "usedBy": ["Data › Transform coordinates…", "The map, which shows positions held in another datum on WGS 84"],
+      "cases": [
+        {
+          "title": "Translations: WGS 84 to ED50 in the North Sea",
+          "source": "IOGP GN 7-2 (2019), worked example of method 1031: tx +84.87 m, ty +96.49 m and tz +116.95 m take X 3 771 793.97 m, Y 140 253.34 m, Z 5 124 304.35 m to 3 771 878.84 m, 140 349.83 m, 5 124 421.30 m.",
+          "kind": "function",
+          "function": "helmert",
+          "input": {
+            "tx": 84.87,
+            "ty": 96.49,
+            "tz": 116.95,
+            "rx": 0,
+            "ry": 0,
+            "rz": 0,
+            "ds": 0,
+            "positionVector": true,
+            "reverse": false,
+            "x": 3771793.97,
+            "y": 140253.34,
+            "z": 5124304.35
+          },
+          "expect": {
+            "x": 3771878.84,
+            "y": 140349.83,
+            "z": 5124421.3
+          },
+          "tolerance": 0.001
+        },
+        {
+          "title": "The reverse subtracts the translations",
+          "source": "IOGP GN 7-2 (2019), the same worked example, reversed.",
+          "kind": "function",
+          "function": "helmert",
+          "input": {
+            "tx": 84.87,
+            "ty": 96.49,
+            "tz": 116.95,
+            "rx": 0,
+            "ry": 0,
+            "rz": 0,
+            "ds": 0,
+            "positionVector": true,
+            "reverse": true,
+            "x": 3771878.84,
+            "y": 140349.83,
+            "z": 5124421.3
+          },
+          "expect": {
+            "x": 3771793.97,
+            "y": 140253.34,
+            "z": 5124304.35
+          },
+          "tolerance": 0.001
+        }
+      ]
+    },
+    {
+      "id": "epsg-9606",
+      "name": "Position vector transformation (EPSG method 9606)",
+      "category": "coordinates",
+      "requirements": ["FR-PRC-02"],
+      "description": "Changes the datum of latitudes and longitudes with seven parameters: three translations, three small rotations and a change of scale of their Earth-centred coordinates, between two conversions of method 9602. The CRS registry uses it between OSGB36 and WGS 84.",
+      "formula": "X′ = M (X − rz Y + ry Z) + tx, Y′ = M (rz X + Y − rx Z) + ty and Z′ = M (−ry X + rx Y + Z) + tz, with M = 1 + ds × 10⁻⁶ and the rotations in radians, as the position vector convention (EPSG method 1033) states them. The reverse uses the same formula with every parameter's sign changed.",
+      "sources": [
+        "IOGP Publication 373-7-2, Geomatics Guidance Note 7, part 2 (September 2019): methods 9606 and 1033, and the worked example of method 1033 (WGS 72 to WGS 84).",
+        "EPSG Geodetic Parameter Dataset: EPSG:1314, OSGB36 to WGS 84 (6), accurate to 2 m, as the CRS registry 2026.2 records it."
+      ],
+      "applicability": "Within the transformation's area of use, Great Britain, to its stated accuracy of 2 m. Changing the signs reverses it to within a millimetre for rotations of a few arc-seconds, as the reference cases check. The step records the transformation and its accuracy in the log; it does not check that the points lie within the area of use.",
+      "usedBy": ["Data › Transform coordinates…", "The map, which shows positions held in another datum on WGS 84"],
+      "cases": [
+        {
+          "title": "WGS 72 to WGS 84",
+          "source": "IOGP GN 7-2 (2019), worked example of method 1033: tz +4.5 m, rz +0.554″ and ds +0.219 ppm take X 3 657 660.66 m, Y 255 768.55 m, Z 5 201 382.11 m to 3 657 660.78 m, 255 778.43 m, 5 201 387.75 m, printed to the centimetre; some of its final figures are a few millimetres off its own intermediate values.",
+          "kind": "function",
+          "function": "helmert",
+          "input": {
+            "tx": 0,
+            "ty": 0,
+            "tz": 4.5,
+            "rx": 0,
+            "ry": 0,
+            "rz": 0.554,
+            "ds": 0.219,
+            "positionVector": true,
+            "reverse": false,
+            "x": 3657660.66,
+            "y": 255768.55,
+            "z": 5201382.11
+          },
+          "expect": {
+            "x": 3657660.78,
+            "y": 255778.43,
+            "z": 5201387.75
+          },
+          "tolerance": 0.01
+        },
+        {
+          "title": "The reverse, with every sign changed, returns the point within a millimetre",
+          "source": "IOGP GN 7-2 (2019), the same worked example: its exact forward result, reversed, gives back its starting point.",
+          "kind": "function",
+          "function": "helmert",
+          "input": {
+            "tx": 0,
+            "ty": 0,
+            "tz": 4.5,
+            "rx": 0,
+            "ry": 0,
+            "rz": 0.554,
+            "ds": 0.219,
+            "positionVector": true,
+            "reverse": true,
+            "x": 3657660.774067023,
+            "y": 255778.43000842957,
+            "z": 5201387.749102682
+          },
+          "expect": {
+            "x": 3657660.66,
+            "y": 255768.55,
+            "z": 5201382.11
+          },
+          "tolerance": 0.001
+        }
+      ]
+    },
+    {
+      "id": "epsg-9807",
+      "name": "Transverse Mercator (EPSG method 9807)",
+      "category": "coordinates",
+      "requirements": ["FR-PRC-02"],
+      "description": "Projects latitude and longitude to easting and northing, and back, for the British National Grid and the UTM zones, with the JHS formulas.",
+      "formula": "With n = f ÷ (2 − f): the conformal latitude, then ξ and η by series in n to n⁴; E = FE + k₀ B η and N = FN + k₀ (B ξ − M₀), where B is the rectifying radius and M₀ the meridian distance of the latitude of origin. Back: the reverse series, then the latitude by iteration until it changes by less than 10⁻¹⁵ radians, in at most 15 steps.",
+      "sources": [
+        "IOGP Publication 373-7-2, Geomatics Guidance Note 7, part 2 (September 2019): method 9807 with the JHS formulas, and its worked example for the British National Grid.",
+        "EPSG Geodetic Parameter Dataset: EPSG:27700 and the UTM zones' parameters, as the CRS registry 2026.2 records them."
+      ],
+      "applicability": "Checked from 80° S to 80° N and up to 39° from the central meridian: projecting there and back returns the point within 0.1 mm. The British National Grid and each UTM zone are meant for points within a few degrees of their central meridian.",
+      "usedBy": [
+        "Data › Transform coordinates…, to or from the British National Grid or a UTM zone",
+        "The map, which shows those coordinates on WGS 84"
+      ],
+      "cases": [
+        {
+          "title": "British National Grid: 50°30′ N, 0°30′ E",
+          "source": "IOGP GN 7-2 (2019), worked example of method 9807: Airy 1830, latitude of origin 49° N, central meridian 2° W, scale 0.9996012717, false easting 400 000 m and false northing −100 000 m give E 577 274.99 m, N 69 740.50 m.",
+          "kind": "function",
+          "function": "tm_forward",
+          "input": {
+            "ellipsoid": {
+              "a": 6377563.396,
+              "invF": 299.3249646
+            },
+            "latitudeOrigin": 49,
+            "longitudeOrigin": -2,
+            "scale": 0.9996012717,
+            "falseEasting": 400000,
+            "falseNorthing": -100000,
+            "latitude": 50.5,
+            "longitude": 0.5
+          },
+          "expect": {
+            "easting": 577274.99,
+            "northing": 69740.5
+          },
+          "tolerance": 0.01
+        },
+        {
+          "title": "British National Grid, back to latitude and longitude",
+          "source": "IOGP GN 7-2 (2019), the same worked example reversed: 50°30′00.000″ N, 0°30′00.000″ E.",
+          "kind": "function",
+          "function": "tm_reverse",
+          "input": {
+            "ellipsoid": {
+              "a": 6377563.396,
+              "invF": 299.3249646
+            },
+            "latitudeOrigin": 49,
+            "longitudeOrigin": -2,
+            "scale": 0.9996012717,
+            "falseEasting": 400000,
+            "falseNorthing": -100000,
+            "easting": 577274.99,
+            "northing": 69740.5
+          },
+          "expect": {
+            "latitude": 50.5,
+            "longitude": 0.5
+          },
+          "tolerance": 1e-7
+        },
+        {
+          "title": "UTM zone 31N, 39° east of its central meridian at 80° N, there and back",
+          "source": "The method's closure: projecting a point and unprojecting the result gives the point back, here to 9 × 10⁻¹⁰ degrees, 0.1 mm.",
+          "kind": "function",
+          "function": "tm_round_trip",
+          "input": {
+            "ellipsoid": {
+              "a": 6378137,
+              "invF": 298.257223563
+            },
+            "latitudeOrigin": 0,
+            "longitudeOrigin": 3,
+            "scale": 0.9996,
+            "falseEasting": 500000,
+            "falseNorthing": 0,
+            "latitude": 80,
+            "longitude": 42
+          },
+          "expect": {
+            "latitude": 80,
+            "longitude": 42
+          },
+          "tolerance": 9e-10
+        },
+        {
+          "title": "UTM zone 31N, 39° west of its central meridian at 60° S, there and back",
+          "source": "The method's closure, as above.",
+          "kind": "function",
+          "function": "tm_round_trip",
+          "input": {
+            "ellipsoid": {
+              "a": 6378137,
+              "invF": 298.257223563
+            },
+            "latitudeOrigin": 0,
+            "longitudeOrigin": 3,
+            "scale": 0.9996,
+            "falseEasting": 500000,
+            "falseNorthing": 0,
+            "latitude": -60,
+            "longitude": -36
+          },
+          "expect": {
+            "latitude": -60,
+            "longitude": -36
+          },
+          "tolerance": 9e-10
+        }
+      ]
+    },
+    {
+      "id": "epsg-9802",
+      "name": "Lambert Conic Conformal, two standard parallels (EPSG method 9802)",
+      "category": "coordinates",
+      "requirements": ["FR-PRC-02"],
+      "description": "Projects latitude and longitude to easting and northing, and back, for Lambert-93 (RGF93 v1).",
+      "formula": "m = cos φ ÷ √(1 − e² sin² φ) and t = tan(π/4 − φ/2) ÷ ((1 − e sin φ) ÷ (1 + e sin φ))^(e/2); n = (ln m₁ − ln m₂) ÷ (ln t₁ − ln t₂), F = m₁ ÷ (n t₁ⁿ), r = a F tⁿ, r_F the same at the false origin's latitude, and θ = n (λ − λ_F); E = E_F + r sin θ and N = N_F + r_F − r cos θ. Back: the latitude by iteration until it changes by less than 10⁻¹⁵ radians, in at most 15 steps.",
+      "sources": [
+        "IOGP Publication 373-7-2, Geomatics Guidance Note 7, part 2 (September 2019): method 9802 and its worked example (NAD27 / Texas South Central).",
+        "EPSG Geodetic Parameter Dataset: EPSG:2154, RGF93 v1 / Lambert-93, as the CRS registry 2026.2 records it."
+      ],
+      "applicability": "Checked against the guidance note's worked example, there and back, to its printed precision. Lambert-93's area of use is mainland France and Corsica.",
+      "usedBy": [
+        "Data › Transform coordinates…, to or from Lambert-93",
+        "The map, which shows those coordinates on WGS 84"
+      ],
+      "cases": [
+        {
+          "title": "NAD27 / Texas South Central: 28°30′ N, 96°00′ W",
+          "source": "IOGP GN 7-2 (2019), worked example of method 9802: Clarke 1866, false origin 27°50′ N 99°00′ W, standard parallels 28°23′ N and 30°17′ N and a false easting of 2 000 000 US survey feet give E 2 963 503.91 ftUS, N 254 759.80 ftUS. A US survey foot is 1200/3937 m.",
+          "kind": "function",
+          "function": "lcc2_forward",
+          "input": {
+            "ellipsoid": {
+              "a": 6378206.4,
+              "b": 6356583.8
+            },
+            "latitudeOrigin": 27.833333333333332,
+            "longitudeOrigin": -99,
+            "parallel1": 28.383333333333333,
+            "parallel2": 30.283333333333335,
+            "falseEasting": 2000000,
+            "falseNorthing": 0,
+            "unit": 0.3048006096012192,
+            "latitude": 28.5,
+            "longitude": -96
+          },
+          "expect": {
+            "easting": 2963503.91,
+            "northing": 254759.8
+          },
+          "tolerance": 0.01
+        },
+        {
+          "title": "Texas South Central, back to latitude and longitude",
+          "source": "IOGP GN 7-2 (2019), the same worked example reversed: 28°30′00.000″ N, 96°00′00.000″ W.",
+          "kind": "function",
+          "function": "lcc2_reverse",
+          "input": {
+            "ellipsoid": {
+              "a": 6378206.4,
+              "b": 6356583.8
+            },
+            "latitudeOrigin": 27.833333333333332,
+            "longitudeOrigin": -99,
+            "parallel1": 28.383333333333333,
+            "parallel2": 30.283333333333335,
+            "falseEasting": 2000000,
+            "falseNorthing": 0,
+            "unit": 0.3048006096012192,
+            "easting": 2963503.91,
+            "northing": 254759.8
+          },
+          "expect": {
+            "latitude": 28.5,
+            "longitude": -96
+          },
+          "tolerance": 1e-7
+        }
+      ]
+    },
+    {
+      "id": "local-time",
+      "name": "Local times read as instants",
+      "category": "time",
+      "requirements": ["FR-IMP-07"],
+      "description": "Reads a column of times kept without their offset from UTC as the local times of a time zone, or of a fixed offset from UTC, and replaces it with the instants they were. A time the zone's clocks showed twice, in the hour they went back, is told apart by the order of its series.",
+      "formula": "In a zone, a local time less an offset its clocks kept is an instant when they kept that offset at that instant. One such offset gives the instant; two, in the hour the clocks went back, give the earlier and the later; none, in the hour they jumped forward, give no instant. A series is the rows with the same values in the series columns, read in row order, or in reverse when its last time is before its first. Among its times that one change of the clocks repeated, a time before one already read starts the second pass, after which every time is the later instant; a time equal to the latest already read is the later; any other is the earlier. At a fixed offset the instant is the local time less the offset.",
+      "sources": [
+        "IANA Time Zone Database, release 2026e: the zones of zone1970.tab, their offsets from UTC and the changes between them from 1970 to 2037, as the compiled files give them (Tracewell time-zone registry 2026e).",
+        "Tracewell architecture decision D-43: repeated times told apart by the order of each series; times the clocks skipped, and times outside the registry's years, refused."
+      ],
+      "applicability": "Times that name no zone. In a zone of the registry, times whose instants fall from 1970 to 2037 in UTC; at a fixed offset from UTC−12:00 to UTC+14:00 in quarter hours, times from the year 1 to the year 9999. Times the clocks skipped and times outside those years are refused, as are times that carry their offset. The instants are exact to the millisecond.",
+      "usedBy": ["Data › Local time…"],
+      "cases": [
+        {
+          "title": "The night London's clocks went back, each well read in its rows' order",
+          "source": "Python's zoneinfo over release 2026e: in Europe/London on 25 October 2026, 00:30 is 23:30 UTC the day before, and 01:00 and 01:30 are 00:00 and 00:30 UTC at fold 0 (BST) and 01:00 and 01:30 UTC at fold 1 (GMT). W-1's 01:00 after its 01:30 starts its second pass; W-2's second 01:00 is the second of a pair.",
+          "kind": "dataset",
+          "csv": [
+            "Well,Time",
+            "W-1,2026-10-25 00:30:00",
+            "W-2,2026-10-25 01:00:00",
+            "W-1,2026-10-25 01:30:00",
+            "W-1,2026-10-25 01:00:00",
+            "W-2,2026-10-25 01:00:00",
+            "W-1,2026-10-25 01:30:00"
+          ],
+          "steps": [
+            {
+              "kind": "local_time",
+              "column": "Time",
+              "zone": "Europe/London",
+              "by": ["Well"]
+            }
+          ],
+          "expect": [
+            {
+              "column": "Time",
+              "values": [
+                {
+                  "datetime": "2026-10-24T23:30:00.000Z"
+                },
+                {
+                  "datetime": "2026-10-25T00:00:00.000Z"
+                },
+                {
+                  "datetime": "2026-10-25T00:30:00.000Z"
+                },
+                {
+                  "datetime": "2026-10-25T01:00:00.000Z"
+                },
+                {
+                  "datetime": "2026-10-25T01:00:00.000Z"
+                },
+                {
+                  "datetime": "2026-10-25T01:30:00.000Z"
+                }
+              ]
+            }
+          ],
+          "tolerance": 0
+        },
+        {
+          "title": "A log kept newest first, read from its last row",
+          "source": "Python's zoneinfo over release 2026e: in Europe/London on 25 October 2026, 01:15 and 01:45 are 00:15 and 00:45 UTC at fold 0 and 01:15 and 01:45 UTC at fold 1, and 02:15 is 02:15 UTC. The log's last time is before its first, so it is read from its last row.",
+          "kind": "dataset",
+          "csv": [
+            "Time,Rate",
+            "2026-10-25 02:15:00,5",
+            "2026-10-25 01:45:00,4",
+            "2026-10-25 01:15:00,3",
+            "2026-10-25 01:45:00,2",
+            "2026-10-25 01:15:00,1"
+          ],
+          "steps": [
+            {
+              "kind": "local_time",
+              "column": "Time",
+              "zone": "Europe/London",
+              "by": []
+            }
+          ],
+          "expect": [
+            {
+              "column": "Time",
+              "values": [
+                {
+                  "datetime": "2026-10-25T02:15:00.000Z"
+                },
+                {
+                  "datetime": "2026-10-25T01:45:00.000Z"
+                },
+                {
+                  "datetime": "2026-10-25T01:15:00.000Z"
+                },
+                {
+                  "datetime": "2026-10-25T00:45:00.000Z"
+                },
+                {
+                  "datetime": "2026-10-25T00:15:00.000Z"
+                }
+              ]
+            }
+          ],
+          "tolerance": 0
+        },
+        {
+          "title": "Sydney's clocks going back an hour in April",
+          "source": "Python's zoneinfo over release 2026e: in Australia/Sydney the clocks went back from 03:00 AEDT (UTC+11:00) to 02:00 AEST (UTC+10:00) on 5 April 2026, so 01:30 is 14:30 UTC the day before, 02:15 is 15:15 UTC at fold 0 and 16:15 UTC at fold 1, and 03:15 is 17:15 UTC.",
+          "kind": "dataset",
+          "csv": [
+            "Time,Rate",
+            "2026-04-05 01:30:00,1",
+            "2026-04-05 02:15:00,2",
+            "2026-04-05 02:15:00,3",
+            "2026-04-05 03:15:00,4"
+          ],
+          "steps": [
+            {
+              "kind": "local_time",
+              "column": "Time",
+              "zone": "Australia/Sydney",
+              "by": []
+            }
+          ],
+          "expect": [
+            {
+              "column": "Time",
+              "values": [
+                {
+                  "datetime": "2026-04-04T14:30:00.000Z"
+                },
+                {
+                  "datetime": "2026-04-04T15:15:00.000Z"
+                },
+                {
+                  "datetime": "2026-04-04T16:15:00.000Z"
+                },
+                {
+                  "datetime": "2026-04-04T17:15:00.000Z"
+                }
+              ]
+            }
+          ],
+          "tolerance": 0
+        },
+        {
+          "title": "Lord Howe Island, whose clocks go back half an hour",
+          "source": "Python's zoneinfo over release 2026e: in Australia/Lord_Howe the clocks went back from 02:00 (UTC+11:00) to 01:30 (UTC+10:30) on 5 April 2026, so 01:15 is 14:15 UTC the day before, 01:45 is 14:45 UTC at fold 0 and 15:15 UTC at fold 1, and 02:15 is 15:45 UTC.",
+          "kind": "dataset",
+          "csv": [
+            "Time,Rate",
+            "2026-04-05 01:15:00,1",
+            "2026-04-05 01:45:00,2",
+            "2026-04-05 01:45:00,3",
+            "2026-04-05 02:15:00,4"
+          ],
+          "steps": [
+            {
+              "kind": "local_time",
+              "column": "Time",
+              "zone": "Australia/Lord_Howe",
+              "by": []
+            }
+          ],
+          "expect": [
+            {
+              "column": "Time",
+              "values": [
+                {
+                  "datetime": "2026-04-04T14:15:00.000Z"
+                },
+                {
+                  "datetime": "2026-04-04T14:45:00.000Z"
+                },
+                {
+                  "datetime": "2026-04-04T15:15:00.000Z"
+                },
+                {
+                  "datetime": "2026-04-04T15:45:00.000Z"
+                }
+              ]
+            }
+          ],
+          "tolerance": 0
+        },
+        {
+          "title": "A fixed offset holds for any year",
+          "source": "The method's rule: at a fixed offset the instant is the local time less the offset, whatever the year; at UTC−03:30, midnight is 03:30 UTC and 01:30 is 05:00 UTC.",
+          "kind": "dataset",
+          "csv": ["Time,Rate", "1900-01-01 00:00:00,1", "2026-10-25 01:30:00,2"],
+          "steps": [
+            {
+              "kind": "local_time",
+              "column": "Time",
+              "zone": "UTC-03:30",
+              "by": []
+            }
+          ],
+          "expect": [
+            {
+              "column": "Time",
+              "values": [
+                {
+                  "datetime": "1900-01-01T03:30:00.000Z"
+                },
+                {
+                  "datetime": "2026-10-25T05:00:00.000Z"
+                }
+              ]
+            }
+          ],
+          "tolerance": 0
+        },
+        {
+          "title": "A time the clocks jumped over is refused",
+          "source": "Python's zoneinfo over release 2026e: in Europe/London the clocks jumped from 01:00 GMT to 02:00 BST on 29 March 2026, so 01:30 that night is no instant: neither fold reads back as 01:30.",
+          "kind": "dataset",
+          "csv": ["Time,Rate", "2026-03-29 00:30:00,1", "2026-03-29 01:30:00,2", "2026-03-29 02:30:00,3"],
+          "steps": [
+            {
+              "kind": "local_time",
+              "column": "Time",
+              "zone": "Europe/London",
+              "by": []
+            }
+          ],
+          "refusal": "INVALID_INPUT"
+        },
+        {
+          "title": "A time outside the registry's years is refused",
+          "source": "The registry holds 1970 to 2037 in UTC: 18:59:59 on 31 December 1969 in America/Chicago would be 23:59:59 UTC that day at UTC−05:00, Chicago's summer offset, before the registry's first instant.",
+          "kind": "dataset",
+          "csv": ["Time,Rate", "1969-12-31 18:59:59,1"],
+          "steps": [
+            {
+              "kind": "local_time",
+              "column": "Time",
+              "zone": "America/Chicago",
+              "by": []
+            }
+          ],
+          "refusal": "INVALID_INPUT"
+        }
+      ]
+    },
+    {
+      "id": "unix-time",
+      "name": "Unix times read as instants",
+      "category": "time",
+      "requirements": ["FR-IMP-07"],
+      "description": "Reads a column of whole numbers whose name says time, as SCADA systems and historians export their time stamps, as the instants they count: seconds or milliseconds since the start of 1970 in UTC. The column's time zone is UTC, since the count is.",
+      "formula": "A count of n seconds is the instant 1970-01-01T00:00:00Z plus n seconds, and a count of n milliseconds that instant plus n milliseconds; every day counts 86 400 seconds, as POSIX counts them, with no leap seconds. The import reads a column so when its name holds a word for time, such as time, date, stamp or epoch, and no unit, and every value is a whole number: seconds when every value is from 631 152 000 to 4 102 444 799, milliseconds when every value is from 631 152 000 000 to 4 102 444 799 999, both the years 1990 to 2099.",
+      "sources": [
+        "IEEE Std 1003.1-2017 (POSIX.1-2017), Base Definitions, Seconds Since the Epoch: the seconds since 1970-01-01T00:00:00Z, every day counting 86 400 seconds.",
+        "Tracewell architecture decision D-49: whole numbers in a time-named column, from the years 1990 to 2099, so that counts of seconds, counts of milliseconds and Excel's serial dates cannot be taken for one another."
+      ],
+      "applicability": "Whole numbers of seconds or of milliseconds that give a time from 1990 to 2099 are read so on import. Set by hand, the date format unix-s or unix-ms reads any whole number that gives a time from the year 1 to the year 9999. Counts with a fraction of a second, and counts of microseconds or nanoseconds, are not read as times. The instants are exact to the millisecond.",
+      "usedBy": [
+        "File › Import file…, when it reads a column's type, date format and time zone",
+        "Override detection…, with the date format unix-s or unix-ms"
+      ],
+      "cases": [
+        {
+          "title": "Seconds since 1970, as a SCADA system writes its time stamps",
+          "source": "POSIX's formula for 1 July 2026, day 181 of its year counted from 0, in year 126 counted from 1900: 181 × 86 400 + 56 × 31 536 000 + 14 × 86 400 − 1 × 86 400 + 1 × 86 400 = 1 782 864 000 seconds at midnight UTC; 10 and 60 seconds later are 1 782 864 010 and 1 782 864 060.",
+          "kind": "dataset",
+          "csv": ["t_stamp,Pressure", "1782864000,101.3", "1782864010,101.4", "1782864060,101.2"],
+          "steps": [],
+          "expect": [
+            {
+              "column": "t_stamp",
+              "values": [
+                {
+                  "datetime": "2026-07-01T00:00:00.000Z"
+                },
+                {
+                  "datetime": "2026-07-01T00:00:10.000Z"
+                },
+                {
+                  "datetime": "2026-07-01T00:01:00.000Z"
+                }
+              ]
+            }
+          ],
+          "tolerance": 0
+        },
+        {
+          "title": "Milliseconds since 1970, as historians write them",
+          "source": "The first case's midnight, 1 782 864 000 seconds, is 1 782 864 000 000 milliseconds; 250 and 1 500 milliseconds later are a quarter of a second and a second and a half after it.",
+          "kind": "dataset",
+          "csv": ["Time,FT-101", "1782864000000,12.5", "1782864000250,12.6", "1782864001500,12.4"],
+          "steps": [],
+          "expect": [
+            {
+              "column": "Time",
+              "values": [
+                {
+                  "datetime": "2026-07-01T00:00:00.000Z"
+                },
+                {
+                  "datetime": "2026-07-01T00:00:00.250Z"
+                },
+                {
+                  "datetime": "2026-07-01T00:00:01.500Z"
+                }
+              ]
+            }
+          ],
+          "tolerance": 0
+        },
+        {
+          "title": "Whole numbers before 1990 stay numbers",
+          "source": "The method's rule: 315 532 800 and 315 619 200 seconds are the starts of 1 and 2 January 1980, before 1990, so the column is read as the whole numbers it holds, which an elapsed time or a count as likely gives.",
+          "kind": "dataset",
+          "csv": ["timestamp,Value", "315532800,1", "315619200,2"],
+          "steps": [],
+          "expect": [
+            {
+              "column": "timestamp",
+              "values": [315532800, 315619200]
+            }
+          ],
+          "tolerance": 0
+        }
+      ]
+    },
+    {
+      "id": "calculated-column",
+      "name": "Calculated columns",
+      "category": "calculation",
+      "requirements": ["FR-PRC-04"],
+      "description": "Computes a new column from number columns and numbers with +, −, × and ÷, nested as the calculation is written, in the unit that follows from the units it reads.",
+      "formula": "Each operation in IEEE 754 double precision, rounded to nearest, in the order the calculation nests them; no value when a value it reads is missing, when it divides by zero or when a result is not a finite number, and −0 is written 0. The unit: values are added or subtracted only in one unit, and the difference of two temperatures or two pressures is in the difference unit, so °C − °C is in Δ°C; multiplying or dividing by a number or a fraction keeps the unit; a number divided by a value, and any other product or ratio of two units, has none.",
+      "sources": [
+        "IEEE Std 754-2019, IEEE Standard for Floating-Point Arithmetic: the binary64 format, rounding to nearest with ties to even.",
+        "SI Brochure, 9th edition (2019), section 2.3.1: a difference or interval of temperature may be expressed in kelvins or in degrees Celsius, with the same numerical value."
+      ],
+      "applicability": "Number columns and numbers, at most 20 operations in one calculation. Adding or subtracting values in two units or of two quantities, and mixing standard volumes at two reference conditions, are refused with the reason. Results carry only the rounding of double precision: the reference cases agree to the last bit.",
+      "usedBy": ["Data › Calculate column…"],
+      "cases": [
+        {
+          "title": "Sums, differences, products and ratios, with no value where there is none",
+          "source": "IEEE Std 754-2019, binary64: 0.1 + 0.2 rounds to 0.30000000000000004 and 0.1 × 0.2 to 0.020000000000000004; 1 ÷ 0 has no value, and 10³⁰⁸ + 10³⁰⁸ and 10³⁰⁸ × 10³⁰⁸ are not finite.",
+          "kind": "dataset",
+          "csv": ["a,b", "0.1,0.2", "1,0", "1e308,1e308"],
+          "steps": [
+            {
+              "kind": "calculate",
+              "name": "s",
+              "expression": {
+                "op": "add",
+                "left": {
+                  "column": "a"
+                },
+                "right": {
+                  "column": "b"
+                }
+              }
+            },
+            {
+              "kind": "calculate",
+              "name": "d",
+              "expression": {
+                "op": "subtract",
+                "left": {
+                  "column": "a"
+                },
+                "right": {
+                  "column": "b"
+                }
+              }
+            },
+            {
+              "kind": "calculate",
+              "name": "m",
+              "expression": {
+                "op": "multiply",
+                "left": {
+                  "column": "a"
+                },
+                "right": {
+                  "column": "b"
+                }
+              }
+            },
+            {
+              "kind": "calculate",
+              "name": "q",
+              "expression": {
+                "op": "divide",
+                "left": {
+                  "column": "a"
+                },
+                "right": {
+                  "column": "b"
+                }
+              }
+            }
+          ],
+          "expect": [
+            {
+              "column": "s",
+              "unit": null,
+              "values": [0.30000000000000004, 1, null]
+            },
+            {
+              "column": "d",
+              "unit": null,
+              "values": [-0.1, 1, 0]
+            },
+            {
+              "column": "m",
+              "unit": null,
+              "values": [0.020000000000000004, 0, null]
+            },
+            {
+              "column": "q",
+              "unit": null,
+              "values": [0.5, null, 1]
+            }
+          ],
+          "tolerance": 0
+        },
+        {
+          "title": "A difference of two temperatures is a temperature difference",
+          "source": "SI Brochure, 9th edition (2019), section 2.3.1.",
+          "kind": "dataset",
+          "csv": ["t1 (degC),t2 (degC)", "20,15", "-5,10"],
+          "steps": [
+            {
+              "kind": "calculate",
+              "name": "dt",
+              "expression": {
+                "op": "subtract",
+                "left": {
+                  "column": "t1"
+                },
+                "right": {
+                  "column": "t2"
+                }
+              }
+            }
+          ],
+          "expect": [
+            {
+              "column": "dt",
+              "unit": "delta_degC",
+              "values": [5, -15]
+            }
+          ],
+          "tolerance": 0
+        },
+        {
+          "title": "A temperature and a pressure are not added",
+          "source": "The method's rule: values are added only in one unit.",
+          "kind": "dataset",
+          "csv": ["t (degC),p (kPa)", "20,101.325"],
+          "steps": [
+            {
+              "kind": "calculate",
+              "name": "x",
+              "expression": {
+                "op": "add",
+                "left": {
+                  "column": "t"
+                },
+                "right": {
+                  "column": "p"
+                }
+              }
+            }
+          ],
+          "refusal": "INVALID_INPUT"
+        }
+      ]
+    },
+    {
+      "id": "iso-6976",
+      "name": "Calorific value, density and Wobbe index of a gas from its composition",
+      "category": "gas",
+      "requirements": ["FR-CNV-01", "FR-CNV-03", "FR-PRC-05"],
+      "description": "Calculates for each row of a table of gas analyses the calorific value by volume, by mass and by mole, gross and net, the density, the relative density, the Wobbe index, the molar mass and the compression factor of the gas from the mole fractions of its components, at the reference temperatures of combustion and metering chosen.",
+      "formula": "With the mole fractions x of the components divided by their total: molar mass M = Σ x·M; compression factor Z = 1 − (Σ x·s)², with the summation factors s at the metering temperature t₂; gross calorific value by mole Hg = Σ x·H, with the components' values H at the combustion temperature t₁; net Hn = Hg − (Σ x·b) ÷ 2 × L, with the hydrogen atoms b of each component and the enthalpy of vaporisation L of water at t₁. The molar volume V = Z × R × (t₂ + 273.15 K) ÷ 101.325 kPa, with R = 8.314 462 1 J/(mol·K). By mass H ÷ M; by volume H ÷ V; density M ÷ V; relative density G = M ÷ M(air) × Z(air) ÷ Z; Wobbe index H ÷ V ÷ √G. In double precision in that order, each sum in the order of the component data. 60 °F is exactly 15 5/9 °C, and 14.696 psia is taken as 101.325 kPa, as the standard says.",
+      "sources": [
+        "ISO 6976:2016, Natural gas: calculation of calorific values, density, relative density and Wobbe indices from composition.",
+        "Tracewell gas component data 2026.1: 28 components of ISO 6976:2016 with their molar masses, summation factors and calorific values, read from published transcriptions of the standard's tables and compared with ISO/TR 29922:2017 and with the GIIGNL handbook. Read from one transcription only: the summation factors of benzene and toluene, those of water at 0 °C and 20 °C, and those of hydrogen and helium at 60 °F and 20 °C.",
+        "ISO/TR 29922:2017, Natural gas: supporting information on the calculation of physical properties according to ISO 6976.",
+        "GIIGNL, LNG Custody Transfer Handbook, 6th edition (2021): the calorific value of LNG from its composition, a total before scaling of 99 to 101 mol%, and Table A-29.",
+        "Tracewell architecture decision D-53: reference temperatures chosen or taken from the conventions, never assumed; compositions by mass refused; a row whose total is out of range given no properties."
+      ],
+      "applicability": "Compositions in mole fractions of 28 of the standard's 60 components, one analysis to a row, at the standard's combustion temperatures of 0, 15, 20 and 25 °C and 60 °F and its metering temperatures of 0, 15 and 20 °C and 60 °F, at 101.325 kPa. Volume fractions are read as mole fractions; fractions by mass are refused. An empty cell counts as none of its component. A row gets no properties when a share is negative or when its total differs from 100 % by more than the tolerance chosen, 1 mol% unless changed and 5 at most, and no properties by volume when its compression factor is 0.9 or less, where the standard gives none. A peak of several components, such as C6+, counts as the one component the user gives it. The gas is dry unless water is one of its components. The standard's uncertainties are not calculated, and only its 2016 edition is offered: a contract that names an earlier one expects other figures. The cases agree with the published figures to every digit printed. An LNG metering expert has not yet reviewed the method: it is an independent check, not a custody-transfer system.",
+      "usedBy": ["Data › Gas properties…"],
+      "cases": [
+        {
+          "title": "ISO 6976:2016, example 1: a gas of five components at 15/15 °C",
+          "source": "ISO 6976:2016, Annex D, example 1, as published transcriptions of the standard print it: each figure to its last printed digit.",
+          "kind": "dataset",
+          "csv": [
+            "Methane (mol%),Ethane (mol%),Propane (mol%),Nitrogen (mol%),Carbon dioxide (mol%)",
+            "93.3212,2.5656,1.5368,1.035,1.5414"
+          ],
+          "steps": [
+            {
+              "kind": "gas_properties",
+              "components": [
+                {
+                  "component": "methane",
+                  "column": "Methane"
+                },
+                {
+                  "component": "ethane",
+                  "column": "Ethane"
+                },
+                {
+                  "component": "propane",
+                  "column": "Propane"
+                },
+                {
+                  "component": "nitrogen",
+                  "column": "Nitrogen"
+                },
+                {
+                  "component": "carbon-dioxide",
+                  "column": "Carbon dioxide"
+                }
+              ],
+              "combustionTemperature": 15,
+              "meteringTemperature": 15,
+              "tolerance": 1,
+              "columns": [
+                {
+                  "property": "molar_mass",
+                  "name": "Molar mass"
+                },
+                {
+                  "property": "compression_factor",
+                  "name": "Compression factor"
+                },
+                {
+                  "property": "gross_molar",
+                  "name": "GCV by mole"
+                },
+                {
+                  "property": "gross_mass",
+                  "name": "GCV by mass"
+                },
+                {
+                  "property": "gross_volume",
+                  "name": "GCV"
+                }
+              ]
+            }
+          ],
+          "expect": [
+            {
+              "column": "Molar mass",
+              "unit": "kg/kmol",
+              "values": [17.3884301]
+            },
+            {
+              "column": "Compression factor",
+              "unit": null,
+              "values": [0.99776224]
+            },
+            {
+              "column": "GCV by mole",
+              "unit": "kJ/mol",
+              "values": [906.1799588]
+            },
+            {
+              "column": "GCV by mass",
+              "unit": "MJ/kg",
+              "values": [52.113961]
+            },
+            {
+              "column": "GCV",
+              "unit": "MJ/Sm3",
+              "values": [38.410611]
+            }
+          ],
+          "tolerance": {
+            "Molar mass": 5e-8,
+            "Compression factor": 5e-9,
+            "GCV by mole": 5e-8,
+            "GCV by mass": 5e-7,
+            "GCV": 5e-7
+          }
+        },
+        {
+          "title": "ISO 6976:2016, example 2: a gas with water at 60/60 °F, by the standard cubic foot",
+          "source": "ISO 6976:2016, Annex D, example 2, as published transcriptions of the standard print it: each figure to its last printed digit. Its 36.874 304 MJ/m³ is 989.676 525 Btu/scf, with 0.028 316 846 592 m³ to the cubic foot and 0.001 055 055 852 62 MJ to the Btu, both exact.",
+          "kind": "dataset",
+          "csv": [
+            "Methane (mol%),Ethane (mol%),Water (mol%),Nitrogen (mol%),Carbon dioxide (mol%)",
+            "93.1819,2.5618,1.6837,1.0335,1.5391"
+          ],
+          "steps": [
+            {
+              "kind": "gas_properties",
+              "components": [
+                {
+                  "component": "methane",
+                  "column": "Methane"
+                },
+                {
+                  "component": "ethane",
+                  "column": "Ethane"
+                },
+                {
+                  "component": "water",
+                  "column": "Water"
+                },
+                {
+                  "component": "nitrogen",
+                  "column": "Nitrogen"
+                },
+                {
+                  "component": "carbon-dioxide",
+                  "column": "Carbon dioxide"
+                }
+              ],
+              "combustionTemperature": 15.55,
+              "meteringTemperature": 15.55,
+              "tolerance": 1,
+              "columns": [
+                {
+                  "property": "molar_mass",
+                  "name": "Molar mass"
+                },
+                {
+                  "property": "compression_factor",
+                  "name": "Compression factor"
+                },
+                {
+                  "property": "gross_molar",
+                  "name": "GCV by mole"
+                },
+                {
+                  "property": "gross_mass",
+                  "name": "GCV by mass"
+                },
+                {
+                  "property": "gross_volume",
+                  "name": "GCV"
+                }
+              ]
+            }
+          ],
+          "expect": [
+            {
+              "column": "Molar mass",
+              "unit": "kg/kmol",
+              "values": [16.9891697]
+            },
+            {
+              "column": "Compression factor",
+              "unit": null,
+              "values": [0.997569]
+            },
+            {
+              "column": "GCV by mole",
+              "unit": "kJ/mol",
+              "values": [871.443916]
+            },
+            {
+              "column": "GCV by mass",
+              "unit": "MJ/kg",
+              "values": [51.294085]
+            },
+            {
+              "column": "GCV",
+              "unit": "Btu/scf",
+              "values": [989.676525]
+            }
+          ],
+          "tolerance": {
+            "Molar mass": 5e-8,
+            "Compression factor": 5e-8,
+            "GCV by mole": 5e-7,
+            "GCV by mass": 5e-7,
+            "GCV": 1.4e-5
+          }
+        },
+        {
+          "title": "ISO 6976:2016, example 3: a gas of eleven components at 15/15 °C",
+          "source": "ISO 6976:2016, Annex D, example 3, as published transcriptions of the standard print it: each figure to its last printed digit.",
+          "kind": "dataset",
+          "csv": [
+            "Methane (mol%),Ethane (mol%),Propane (mol%),n-Butane (mol%),Isobutane (mol%),n-Pentane (mol%),Isopentane (mol%),Neopentane (mol%),n-Hexane (mol%),Nitrogen (mol%),Carbon dioxide (mol%)",
+            "92.2393,2.5358,1.519,0.0523,0.1512,0.2846,0.2832,0.1015,0.2865,1.023,1.5236"
+          ],
+          "steps": [
+            {
+              "kind": "gas_properties",
+              "components": [
+                {
+                  "component": "methane",
+                  "column": "Methane"
+                },
+                {
+                  "component": "ethane",
+                  "column": "Ethane"
+                },
+                {
+                  "component": "propane",
+                  "column": "Propane"
+                },
+                {
+                  "component": "n-butane",
+                  "column": "n-Butane"
+                },
+                {
+                  "component": "isobutane",
+                  "column": "Isobutane"
+                },
+                {
+                  "component": "n-pentane",
+                  "column": "n-Pentane"
+                },
+                {
+                  "component": "isopentane",
+                  "column": "Isopentane"
+                },
+                {
+                  "component": "neopentane",
+                  "column": "Neopentane"
+                },
+                {
+                  "component": "n-hexane",
+                  "column": "n-Hexane"
+                },
+                {
+                  "component": "nitrogen",
+                  "column": "Nitrogen"
+                },
+                {
+                  "component": "carbon-dioxide",
+                  "column": "Carbon dioxide"
+                }
+              ],
+              "combustionTemperature": 15,
+              "meteringTemperature": 15,
+              "tolerance": 1,
+              "columns": [
+                {
+                  "property": "gross_volume",
+                  "name": "GCV"
+                },
+                {
+                  "property": "net_volume",
+                  "name": "NCV"
+                },
+                {
+                  "property": "density",
+                  "name": "Density"
+                },
+                {
+                  "property": "relative_density",
+                  "name": "Relative density"
+                },
+                {
+                  "property": "gross_wobbe",
+                  "name": "Wobbe index"
+                },
+                {
+                  "property": "net_wobbe",
+                  "name": "Net Wobbe index"
+                }
+              ]
+            }
+          ],
+          "expect": [
+            {
+              "column": "GCV",
+              "unit": "MJ/Sm3",
+              "values": [39.73351]
+            },
+            {
+              "column": "NCV",
+              "unit": "MJ/Sm3",
+              "values": [35.86811]
+            },
+            {
+              "column": "Density",
+              "unit": "kg/Sm3",
+              "values": [0.76462]
+            },
+            {
+              "column": "Relative density",
+              "unit": null,
+              "values": [0.62391]
+            },
+            {
+              "column": "Wobbe index",
+              "unit": "MJ/Sm3",
+              "values": [50.30318]
+            },
+            {
+              "column": "Net Wobbe index",
+              "unit": "MJ/Sm3",
+              "values": [45.40954]
+            }
+          ],
+          "tolerance": {
+            "GCV": 5e-6,
+            "NCV": 5e-6,
+            "Density": 5e-6,
+            "Relative density": 5e-6,
+            "Wobbe index": 5e-6,
+            "Net Wobbe index": 5e-6
+          }
+        },
+        {
+          "title": "ISO 6976:2016, example 3 at 25/0 °C",
+          "source": "ISO 6976:2016, Annex D, example 3, as published transcriptions of the standard print it: each figure to its last printed digit.",
+          "kind": "dataset",
+          "csv": [
+            "Methane (mol%),Ethane (mol%),Propane (mol%),n-Butane (mol%),Isobutane (mol%),n-Pentane (mol%),Isopentane (mol%),Neopentane (mol%),n-Hexane (mol%),Nitrogen (mol%),Carbon dioxide (mol%)",
+            "92.2393,2.5358,1.519,0.0523,0.1512,0.2846,0.2832,0.1015,0.2865,1.023,1.5236"
+          ],
+          "steps": [
+            {
+              "kind": "gas_properties",
+              "components": [
+                {
+                  "component": "methane",
+                  "column": "Methane"
+                },
+                {
+                  "component": "ethane",
+                  "column": "Ethane"
+                },
+                {
+                  "component": "propane",
+                  "column": "Propane"
+                },
+                {
+                  "component": "n-butane",
+                  "column": "n-Butane"
+                },
+                {
+                  "component": "isobutane",
+                  "column": "Isobutane"
+                },
+                {
+                  "component": "n-pentane",
+                  "column": "n-Pentane"
+                },
+                {
+                  "component": "isopentane",
+                  "column": "Isopentane"
+                },
+                {
+                  "component": "neopentane",
+                  "column": "Neopentane"
+                },
+                {
+                  "component": "n-hexane",
+                  "column": "n-Hexane"
+                },
+                {
+                  "component": "nitrogen",
+                  "column": "Nitrogen"
+                },
+                {
+                  "component": "carbon-dioxide",
+                  "column": "Carbon dioxide"
+                }
+              ],
+              "combustionTemperature": 25,
+              "meteringTemperature": 0,
+              "tolerance": 1,
+              "columns": [
+                {
+                  "property": "gross_volume",
+                  "name": "GCV"
+                },
+                {
+                  "property": "net_volume",
+                  "name": "NCV"
+                },
+                {
+                  "property": "density",
+                  "name": "Density"
+                },
+                {
+                  "property": "relative_density",
+                  "name": "Relative density"
+                },
+                {
+                  "property": "gross_wobbe",
+                  "name": "Wobbe index"
+                },
+                {
+                  "property": "net_wobbe",
+                  "name": "Net Wobbe index"
+                }
+              ]
+            }
+          ],
+          "expect": [
+            {
+              "column": "GCV",
+              "unit": "MJ/Nm3",
+              "values": [41.8936]
+            },
+            {
+              "column": "NCV",
+              "unit": "MJ/Nm3",
+              "values": [37.85228]
+            },
+            {
+              "column": "Density",
+              "unit": "kg/Nm3",
+              "values": [0.80701]
+            },
+            {
+              "column": "Relative density",
+              "unit": null,
+              "values": [0.62411]
+            },
+            {
+              "column": "Wobbe index",
+              "unit": "MJ/Nm3",
+              "values": [53.0293]
+            },
+            {
+              "column": "Net Wobbe index",
+              "unit": "MJ/Nm3",
+              "values": [47.91376]
+            }
+          ],
+          "tolerance": {
+            "GCV": 5e-6,
+            "NCV": 5e-6,
+            "Density": 5e-6,
+            "Relative density": 5e-6,
+            "Wobbe index": 5e-6,
+            "Net Wobbe index": 5e-6
+          }
+        },
+        {
+          "title": "The LNG of the GIIGNL handbook, by mole and by mass at 15 °C",
+          "source": "GIIGNL, LNG Custody Transfer Handbook, 6th edition (2021), Table A-29: each figure to its last printed digit.",
+          "kind": "dataset",
+          "csv": [
+            "Methane (mol%),Ethane (mol%),Propane (mol%),Isobutane (mol%),n-Butane (mol%),Isopentane (mol%),n-Pentane (mol%),Nitrogen (mol%)",
+            "89.235,8.267,1.313,0.167,0.277,0.011,0,0.73"
+          ],
+          "steps": [
+            {
+              "kind": "gas_properties",
+              "components": [
+                {
+                  "component": "methane",
+                  "column": "Methane"
+                },
+                {
+                  "component": "ethane",
+                  "column": "Ethane"
+                },
+                {
+                  "component": "propane",
+                  "column": "Propane"
+                },
+                {
+                  "component": "isobutane",
+                  "column": "Isobutane"
+                },
+                {
+                  "component": "n-butane",
+                  "column": "n-Butane"
+                },
+                {
+                  "component": "isopentane",
+                  "column": "Isopentane"
+                },
+                {
+                  "component": "n-pentane",
+                  "column": "n-Pentane"
+                },
+                {
+                  "component": "nitrogen",
+                  "column": "Nitrogen"
+                }
+              ],
+              "combustionTemperature": 15,
+              "meteringTemperature": 15,
+              "tolerance": 1,
+              "columns": [
+                {
+                  "property": "molar_mass",
+                  "name": "Molar mass"
+                },
+                {
+                  "property": "gross_molar",
+                  "name": "GCV by mole"
+                },
+                {
+                  "property": "gross_mass",
+                  "name": "GCV by mass"
+                }
+              ]
+            }
+          ],
+          "expect": [
+            {
+              "column": "Molar mass",
+              "unit": "kg/kmol",
+              "values": [17.850769]
+            },
+            {
+              "column": "GCV by mole",
+              "unit": "kJ/mol",
+              "values": [967.00339]
+            },
+            {
+              "column": "GCV by mass",
+              "unit": "MJ/kg",
+              "values": [54.171526]
+            }
+          ],
+          "tolerance": {
+            "Molar mass": 5e-7,
+            "GCV by mole": 5e-6,
+            "GCV by mass": 5e-7
+          }
+        },
+        {
+          "title": "Which rows get properties: totals within 1 mol% of 100 % scaled, others none",
+          "source": "The method's rule, and pure methane by ISO 6976:2016 at 15 °C, 891.51 kJ/mol and 16.042 46 kg/kmol. Nine tenths of methane and one of nitrogen by mole are 0.9 × 891.51 = 802.359 kJ/mol, whether they add up to 100 % or to 99.5 %. An empty cell is none of its component; a row without a share, one with a negative share, and one that adds up to 98.9 % get no properties.",
+          "kind": "dataset",
+          "csv": [
+            "Sample,Methane (mol%),Nitrogen (mol%)",
+            "a,90,10",
+            "b,89.55,9.95",
+            "c,100,",
+            "d,,",
+            "e,100.1,-0.1",
+            "f,89,9.9"
+          ],
+          "steps": [
+            {
+              "kind": "gas_properties",
+              "components": [
+                {
+                  "component": "methane",
+                  "column": "Methane"
+                },
+                {
+                  "component": "nitrogen",
+                  "column": "Nitrogen"
+                }
+              ],
+              "combustionTemperature": 15,
+              "meteringTemperature": 15,
+              "tolerance": 1,
+              "columns": [
+                {
+                  "property": "gross_molar",
+                  "name": "GCV by mole"
+                },
+                {
+                  "property": "molar_mass",
+                  "name": "Molar mass"
+                },
+                {
+                  "property": "total",
+                  "name": "Component total"
+                }
+              ]
+            }
+          ],
+          "expect": [
+            {
+              "column": "GCV by mole",
+              "unit": "kJ/mol",
+              "values": [802.359, 802.359, 891.51, null, null, null]
+            },
+            {
+              "column": "Molar mass",
+              "unit": "kg/kmol",
+              "values": [17.239554, 17.239554, 16.04246, null, null, null]
+            },
+            {
+              "column": "Component total",
+              "unit": "%",
+              "values": [100, 99.5, 100, null, 100, 98.9]
+            }
+          ],
+          "tolerance": 1e-9
+        },
+        {
+          "title": "Fractions, percentages and parts per million in one composition",
+          "source": "The method's rule: 0.9 of methane without a unit, 9 % of nitrogen and 10 000 ppm of carbon dioxide are 90, 9 and 1 mol%, so by mole the gas has 0.9 × 891.51 = 802.359 kJ/mol.",
+          "kind": "dataset",
+          "csv": ["Methane,Nitrogen (%),Carbon dioxide (ppm)", "0.9,9,10000"],
+          "steps": [
+            {
+              "kind": "gas_properties",
+              "components": [
+                {
+                  "component": "methane",
+                  "column": "Methane"
+                },
+                {
+                  "component": "nitrogen",
+                  "column": "Nitrogen"
+                },
+                {
+                  "component": "carbon-dioxide",
+                  "column": "Carbon dioxide"
+                }
+              ],
+              "unit": "fraction",
+              "combustionTemperature": 15,
+              "meteringTemperature": 15,
+              "tolerance": 1,
+              "columns": [
+                {
+                  "property": "gross_molar",
+                  "name": "GCV by mole"
+                },
+                {
+                  "property": "total",
+                  "name": "Component total"
+                }
+              ]
+            }
+          ],
+          "expect": [
+            {
+              "column": "GCV by mole",
+              "unit": "kJ/mol",
+              "values": [802.359]
+            },
+            {
+              "column": "Component total",
+              "unit": "%",
+              "values": [100]
+            }
+          ],
+          "tolerance": 1e-9
+        },
+        {
+          "title": "A composition by mass is refused",
+          "source": "The method's rule: the standard's sums are over mole fractions, and nitrogen of 5 % by mass is not 5 % by mole.",
+          "kind": "dataset",
+          "csv": ["Methane (wt%),Nitrogen (wt%)", "95,5"],
+          "steps": [
+            {
+              "kind": "gas_properties",
+              "components": [
+                {
+                  "component": "methane",
+                  "column": "Methane"
+                },
+                {
+                  "component": "nitrogen",
+                  "column": "Nitrogen"
+                }
+              ],
+              "combustionTemperature": 15,
+              "meteringTemperature": 15,
+              "tolerance": 1,
+              "columns": [
+                {
+                  "property": "gross_volume",
+                  "name": "GCV"
+                }
+              ]
+            }
+          ],
+          "refusal": "INVALID_INPUT"
+        }
+      ]
+    },
+    {
+      "id": "resample",
+      "name": "Resampling to periods",
+      "category": "resampling",
+      "requirements": ["FR-PRC-03"],
+      "description": "Gives one row per period of each series, the hour, day, week, month, quarter or year its rows' times fall in, with each column's aggregate and the number of rows. Empty periods between a series' first and last are listed with no values and marked, or left out; none is filled in.",
+      "formula": "A row's period starts at the UTC hour, day, Monday, month, quarter or year at or before its time, unless its days are production days, which start at another hour or on the clocks of a time zone. Over the values of a period that are not missing: their sum; their mean, the sum divided by their count; the least and the greatest; the first and the last by time, the earlier row first among equal times; and their count. A period with no value has no aggregate, and a count of 0.",
+      "sources": [
+        "ISO 8601-1:2019, Date and time, part 1: a calendar week starts on Monday.",
+        "Tracewell architecture decision D-20: periods in UTC, and empty periods marked, never filled."
+      ],
+      "applicability": "Rows with a date or a date-time; rows with neither are left out. Unless its days are production days, periods are in UTC and every day has 24 hours. A sum of a rate is refused, because a rate added over time is not an amount; its total over time, a time-weighted aggregate, is one. At most 1 000 000 rows result.",
+      "usedBy": ["Data › Resample…"],
+      "cases": [
+        {
+          "title": "Hourly readings to one day, with every aggregate",
+          "source": "Worked out by hand: of 10, 11, 9, 50, 10, 12 and 11 the mean is 113 ÷ 7, the least 9, the greatest 50, the first 10, the last 11 and the count 7.",
+          "kind": "dataset",
+          "csv": [
+            "time,rate (bbl/d)",
+            "2026-01-01T00:00:00Z,10",
+            "2026-01-01T01:00:00Z,11",
+            "2026-01-01T02:00:00Z,9",
+            "2026-01-01T03:00:00Z,50",
+            "2026-01-01T04:00:00Z,10",
+            "2026-01-01T05:00:00Z,12",
+            "2026-01-01T06:00:00Z,11"
+          ],
+          "steps": [
+            {
+              "kind": "resample",
+              "time": "time",
+              "interval": "day",
+              "by": [],
+              "aggregations": [
+                {
+                  "column": "rate",
+                  "method": "mean"
+                },
+                {
+                  "column": "rate",
+                  "method": "min"
+                },
+                {
+                  "column": "rate",
+                  "method": "max"
+                },
+                {
+                  "column": "rate",
+                  "method": "first"
+                },
+                {
+                  "column": "rate",
+                  "method": "last"
+                },
+                {
+                  "column": "rate",
+                  "method": "count"
+                }
+              ],
+              "gaps": "mark"
+            }
+          ],
+          "expect": [
+            {
+              "column": "Period",
+              "values": [
+                {
+                  "date": "2026-01-01"
+                }
+              ]
+            },
+            {
+              "column": "rate (mean)",
+              "unit": "bbl/d",
+              "values": [16.142857142857142]
+            },
+            {
+              "column": "rate (min)",
+              "values": [9]
+            },
+            {
+              "column": "rate (max)",
+              "values": [50]
+            },
+            {
+              "column": "rate (first)",
+              "values": [10]
+            },
+            {
+              "column": "rate (last)",
+              "values": [11]
+            },
+            {
+              "column": "rate (count)",
+              "values": [7]
+            },
+            {
+              "column": "Rows",
+              "values": [7]
+            },
+            {
+              "column": "Gap",
+              "values": [false]
+            }
+          ],
+          "tolerance": 0
+        },
+        {
+          "title": "Daily volumes to weeks starting on Monday, with an empty week marked",
+          "source": "ISO 8601-1:2019: weeks start on Monday; 28 December 2025 is a Sunday, 29 December 2025 a Monday and 20 January 2026 a Tuesday.",
+          "kind": "dataset",
+          "csv": ["day,vol (m3)", "2025-12-28,1", "2025-12-29,2", "2026-01-04,4", "2026-01-05,8", "2026-01-20,16"],
+          "steps": [
+            {
+              "kind": "resample",
+              "time": "day",
+              "interval": "week",
+              "by": [],
+              "aggregations": [
+                {
+                  "column": "vol",
+                  "method": "sum"
+                }
+              ],
+              "gaps": "mark"
+            }
+          ],
+          "expect": [
+            {
+              "column": "Period",
+              "values": [
+                {
+                  "date": "2025-12-22"
+                },
+                {
+                  "date": "2025-12-29"
+                },
+                {
+                  "date": "2026-01-05"
+                },
+                {
+                  "date": "2026-01-12"
+                },
+                {
+                  "date": "2026-01-19"
+                }
+              ]
+            },
+            {
+              "column": "vol (sum)",
+              "unit": "m3",
+              "values": [1, 6, 8, null, 16]
+            },
+            {
+              "column": "Rows",
+              "values": [1, 2, 1, 0, 1]
+            },
+            {
+              "column": "Gap",
+              "values": [false, false, false, true, false]
+            }
+          ],
+          "tolerance": 0
+        },
+        {
+          "title": "A sum of a rate is refused",
+          "source": "The method's rule: a rate added over time is not an amount.",
+          "kind": "dataset",
+          "csv": ["day,rate (bbl/d)", "2026-01-01,10", "2026-01-02,12"],
+          "steps": [
+            {
+              "kind": "resample",
+              "time": "day",
+              "interval": "month",
+              "by": [],
+              "aggregations": [
+                {
+                  "column": "rate",
+                  "method": "sum"
+                }
+              ],
+              "gaps": "mark"
+            }
+          ],
+          "refusal": "INVALID_INPUT"
+        }
+      ]
+    },
+    {
+      "id": "production-day",
+      "name": "Production days",
+      "category": "resampling",
+      "requirements": ["FR-PRC-03"],
+      "description": "Resamples by days that start at a set hour on the clocks of a time zone or of a fixed offset from UTC, as production days and gas days do, and by the weeks, months, quarters and years those days make. A day in which the clocks change has 23 or 25 hours.",
+      "formula": "A day starts at the first instant whose local time, the time plus the offset the zone's clocks keep at that instant, reaches the start hour on its date: where the clocks jump over that hour, at the jump; where they go back over it, at the first of the two instants that show it. A row's day is the last to start at or before its time, and is named by the local date it starts on. A week is the seven days from a Monday; a month, quarter or year is the days whose dates it holds. The aggregates are those of resampling to periods.",
+      "sources": [
+        "IANA Time Zone Database, release 2026e: the zones of zone1970.tab, their offsets from UTC and the changes between them from 1970 to 2037, as the compiled files give them (Tracewell time-zone registry 2026e).",
+        "Commission Regulation (EU) 2017/459, Article 3(16): the gas day is the period from 5:00 to 5:00 UTC the following day in winter and from 4:00 to 4:00 UTC the following day when daylight saving applies.",
+        "NAESB WGQ Standard 1.3.1: the gas day runs from 9:00 a.m. to 9:00 a.m. Central Clock Time, the time kept in the Central Time Zone, standard or daylight.",
+        "Tracewell architecture decision D-44: days that start at a whole hour on the clocks of a zone, named by the date they start on; hours stay in UTC."
+      ],
+      "applicability": "Date-time rows resampled by day, week, month, quarter or year, with days that start at a whole hour from 00:00 to 23:00. In a zone of the registry, times from 1970 to 2037 in UTC, and times outside those years are refused; at a fixed offset from UTC, times of any year. Hours are counted in UTC, so an hourly resample takes neither a zone nor a start hour; nor do dates, which have no time of day.",
+      "usedBy": ["Data › Resample…"],
+      "cases": [
+        {
+          "title": "The EU gas day in Berlin, 25 hours long the night the clocks go back",
+          "source": "Regulation (EU) 2017/459: the gas day starts at 5:00 UTC in winter and 4:00 UTC in summer, which is 06:00 in Europe/Berlin all year. Python's zoneinfo over release 2026e: Berlin's clocks went back from 03:00 CEST to 02:00 CET at 01:00 UTC on 25 October 2026, so the gas day of 24 October runs from 04:00 UTC that day to 05:00 UTC the next.",
+          "kind": "dataset",
+          "csv": [
+            "Time,vol (m3)",
+            "2026-10-24T03:59:59Z,1",
+            "2026-10-24T04:00:00Z,2",
+            "2026-10-25T04:30:00Z,4",
+            "2026-10-25T05:00:00Z,8"
+          ],
+          "steps": [
+            {
+              "kind": "resample",
+              "time": "Time",
+              "interval": "day",
+              "zone": "Europe/Berlin",
+              "dayStart": 6,
+              "by": [],
+              "aggregations": [
+                {
+                  "column": "vol",
+                  "method": "sum"
+                }
+              ],
+              "gaps": "mark"
+            }
+          ],
+          "expect": [
+            {
+              "column": "Period",
+              "values": [
+                {
+                  "date": "2026-10-23"
+                },
+                {
+                  "date": "2026-10-24"
+                },
+                {
+                  "date": "2026-10-25"
+                }
+              ]
+            },
+            {
+              "column": "vol (sum)",
+              "unit": "m3",
+              "values": [1, 6, 8]
+            },
+            {
+              "column": "Rows",
+              "values": [1, 2, 1]
+            },
+            {
+              "column": "Gap",
+              "values": [false, false, false]
+            }
+          ],
+          "tolerance": 0
+        },
+        {
+          "title": "Days from 05:00 in London, 23 hours long the night the clocks jump forward",
+          "source": "Python's zoneinfo over release 2026e: London's clocks jumped from 01:00 GMT to 02:00 BST at 01:00 UTC on 29 March 2026, so 05:00 is 05:00 UTC on 28 March and 04:00 UTC on 29 March, and the day of 28 March has 23 hours. 05:00 in London is when the EU gas day starts, at 5:00 UTC in winter and 4:00 UTC in summer.",
+          "kind": "dataset",
+          "csv": [
+            "Time,vol (m3)",
+            "2026-03-28T04:59:59Z,1",
+            "2026-03-28T05:00:00Z,2",
+            "2026-03-29T03:59:59Z,4",
+            "2026-03-29T04:00:00Z,8"
+          ],
+          "steps": [
+            {
+              "kind": "resample",
+              "time": "Time",
+              "interval": "day",
+              "zone": "Europe/London",
+              "dayStart": 5,
+              "by": [],
+              "aggregations": [
+                {
+                  "column": "vol",
+                  "method": "sum"
+                }
+              ],
+              "gaps": "mark"
+            }
+          ],
+          "expect": [
+            {
+              "column": "Period",
+              "values": [
+                {
+                  "date": "2026-03-27"
+                },
+                {
+                  "date": "2026-03-28"
+                },
+                {
+                  "date": "2026-03-29"
+                }
+              ]
+            },
+            {
+              "column": "vol (sum)",
+              "unit": "m3",
+              "values": [1, 6, 8]
+            },
+            {
+              "column": "Rows",
+              "values": [1, 2, 1]
+            },
+            {
+              "column": "Gap",
+              "values": [false, false, false]
+            }
+          ],
+          "tolerance": 0
+        },
+        {
+          "title": "Gas days at 09:00 Central Clock Time, to months",
+          "source": "NAESB WGQ Standard 1.3.1: the gas day starts at 9:00 a.m. Central Clock Time. Python's zoneinfo over release 2026e: in America/Chicago 09:00 is 14:00 UTC on 1 October 2026 (CDT) and 15:00 UTC on 1 November 2026 (CST), the clocks having gone back at 07:00 UTC that day, so the gas month of October runs from 14:00 UTC on 1 October to 15:00 UTC on 1 November.",
+          "kind": "dataset",
+          "csv": [
+            "Time,vol (m3)",
+            "2026-10-01T13:59:59Z,1",
+            "2026-10-01T14:00:00Z,2",
+            "2026-11-01T14:59:59Z,4",
+            "2026-11-01T15:00:00Z,8"
+          ],
+          "steps": [
+            {
+              "kind": "resample",
+              "time": "Time",
+              "interval": "month",
+              "zone": "America/Chicago",
+              "dayStart": 9,
+              "by": [],
+              "aggregations": [
+                {
+                  "column": "vol",
+                  "method": "sum"
+                }
+              ],
+              "gaps": "mark"
+            }
+          ],
+          "expect": [
+            {
+              "column": "Period",
+              "values": [
+                {
+                  "date": "2026-09-01"
+                },
+                {
+                  "date": "2026-10-01"
+                },
+                {
+                  "date": "2026-11-01"
+                }
+              ]
+            },
+            {
+              "column": "vol (sum)",
+              "unit": "m3",
+              "values": [1, 6, 8]
+            },
+            {
+              "column": "Rows",
+              "values": [1, 2, 1]
+            },
+            {
+              "column": "Gap",
+              "values": [false, false, false]
+            }
+          ],
+          "tolerance": 0
+        },
+        {
+          "title": "A start the clocks jump over: the day starts at the jump",
+          "source": "Python's zoneinfo over release 2026e: London's clocks jumped from 01:00 GMT to 02:00 BST at 01:00 UTC on 29 March 2026, so no instant that day shows 01:00, and the day of 29 March starts at the jump; a second before it is 00:59:59 GMT, in the day of 28 March.",
+          "kind": "dataset",
+          "csv": ["Time,vol (m3)", "2026-03-29T00:59:59Z,1", "2026-03-29T01:00:00Z,2"],
+          "steps": [
+            {
+              "kind": "resample",
+              "time": "Time",
+              "interval": "day",
+              "zone": "Europe/London",
+              "dayStart": 1,
+              "by": [],
+              "aggregations": [
+                {
+                  "column": "vol",
+                  "method": "sum"
+                }
+              ],
+              "gaps": "mark"
+            }
+          ],
+          "expect": [
+            {
+              "column": "Period",
+              "values": [
+                {
+                  "date": "2026-03-28"
+                },
+                {
+                  "date": "2026-03-29"
+                }
+              ]
+            },
+            {
+              "column": "vol (sum)",
+              "unit": "m3",
+              "values": [1, 2]
+            },
+            {
+              "column": "Rows",
+              "values": [1, 1]
+            },
+            {
+              "column": "Gap",
+              "values": [false, false]
+            }
+          ],
+          "tolerance": 0
+        },
+        {
+          "title": "A start the clocks go back over: the day starts at the first of the two",
+          "source": "Python's zoneinfo over release 2026e: in Antarctica/Troll the clocks went back two hours, from 03:00 +02 to 01:00 +00, at 01:00 UTC on 25 October 2026, so 02:00 there was 00:00 UTC and again 02:00 UTC. The day of 25 October starts at the first, and 01:30 +00, between the two, is in it.",
+          "kind": "dataset",
+          "csv": [
+            "Time,vol (m3)",
+            "2026-10-24T23:59:59Z,1",
+            "2026-10-25T00:00:00Z,2",
+            "2026-10-25T01:30:00Z,4",
+            "2026-10-25T02:00:00Z,8"
+          ],
+          "steps": [
+            {
+              "kind": "resample",
+              "time": "Time",
+              "interval": "day",
+              "zone": "Antarctica/Troll",
+              "dayStart": 2,
+              "by": [],
+              "aggregations": [
+                {
+                  "column": "vol",
+                  "method": "sum"
+                }
+              ],
+              "gaps": "mark"
+            }
+          ],
+          "expect": [
+            {
+              "column": "Period",
+              "values": [
+                {
+                  "date": "2026-10-24"
+                },
+                {
+                  "date": "2026-10-25"
+                }
+              ]
+            },
+            {
+              "column": "vol (sum)",
+              "unit": "m3",
+              "values": [1, 14]
+            },
+            {
+              "column": "Rows",
+              "values": [1, 3]
+            },
+            {
+              "column": "Gap",
+              "values": [false, false]
+            }
+          ],
+          "tolerance": 0
+        },
+        {
+          "title": "A fixed offset holds for any year",
+          "source": "The method's rule: at a fixed offset the local time is the time plus the offset, whatever the year; at UTC+05:30, 06:00 on 1 January 1900 is 00:30 UTC.",
+          "kind": "dataset",
+          "csv": ["Time,vol (m3)", "1900-01-01T00:29:59Z,1", "1900-01-01T00:30:00Z,2"],
+          "steps": [
+            {
+              "kind": "resample",
+              "time": "Time",
+              "interval": "day",
+              "zone": "UTC+05:30",
+              "dayStart": 6,
+              "by": [],
+              "aggregations": [
+                {
+                  "column": "vol",
+                  "method": "sum"
+                }
+              ],
+              "gaps": "mark"
+            }
+          ],
+          "expect": [
+            {
+              "column": "Period",
+              "values": [
+                {
+                  "date": "1899-12-31"
+                },
+                {
+                  "date": "1900-01-01"
+                }
+              ]
+            },
+            {
+              "column": "vol (sum)",
+              "unit": "m3",
+              "values": [1, 2]
+            },
+            {
+              "column": "Rows",
+              "values": [1, 1]
+            },
+            {
+              "column": "Gap",
+              "values": [false, false]
+            }
+          ],
+          "tolerance": 0
+        },
+        {
+          "title": "A time outside the registry's years is refused",
+          "source": "The registry holds 1970 to 2037 in UTC, and 23:59:59 UTC on 31 December 1969 is before its first instant, so America/Chicago's clocks for it are not known.",
+          "kind": "dataset",
+          "csv": ["Time,vol (m3)", "1969-12-31T23:59:59Z,1", "1970-01-02T00:00:00Z,2"],
+          "steps": [
+            {
+              "kind": "resample",
+              "time": "Time",
+              "interval": "day",
+              "zone": "America/Chicago",
+              "dayStart": 9,
+              "by": [],
+              "aggregations": [
+                {
+                  "column": "vol",
+                  "method": "sum"
+                }
+              ],
+              "gaps": "mark"
+            }
+          ],
+          "refusal": "INVALID_INPUT"
+        },
+        {
+          "title": "An hourly resample in a time zone is refused",
+          "source": "The method's rule: hours are counted in UTC, so an hourly resample takes neither a zone nor a start hour.",
+          "kind": "dataset",
+          "csv": ["Time,vol (m3)", "2026-10-25T00:30:00Z,1", "2026-10-25T01:30:00Z,2"],
+          "steps": [
+            {
+              "kind": "resample",
+              "time": "Time",
+              "interval": "hour",
+              "zone": "Europe/London",
+              "by": [],
+              "aggregations": [
+                {
+                  "column": "vol",
+                  "method": "sum"
+                }
+              ],
+              "gaps": "mark"
+            }
+          ],
+          "refusal": "INVALID_INPUT"
+        }
+      ]
+    },
+    {
+      "id": "time-weighted",
+      "name": "Time-weighted aggregates",
+      "category": "resampling",
+      "requirements": ["FR-PRC-03"],
+      "description": "Resamples readings taken at irregular times, as historians and meters keep them, by the time each value holds for: the time-weighted mean; the total over time of a rate, the amount it makes, such as barrels from barrels a day; and the hours with a value, which show how much of each period the readings cover.",
+      "formula": "Each reading of a date-time holds from its time to the next reading's: at its own value (step), or along the straight line to the next value (linear), where both have one; the area under a straight line is a trapezoid's, the mean of its two ends times the time between them, exactly. The last reading of a series holds for no time, a reading with no value leaves its time without one, and among readings at one time the last row's holds. A date's reading holds for its day. The time a reading holds for is split where periods meet. Over a period, the area is the sum of each value times the milliseconds it holds for; the time-weighted mean is the area divided by the time with a value; the total over time is the area divided by the milliseconds of the rate's unit of time, such as 86 400 000 for bbl/d; the hours with a value are that time divided by 3 600 000.",
+      "sources": [
+        "Tracewell unit registry 2026.2: each rate unit is a unit of its amount over a unit of time, s, h or d, whose factor to SI is the amount's divided by the time's, so a rate times a time is an amount of the same unit.",
+        "IEEE Std 754-2019, IEEE Standard for Floating-Point Arithmetic: the binary64 format, rounding to nearest with ties to even.",
+        "Tracewell architecture decision D-45: values weighed by the time they hold for, held or in a straight line between readings, split where periods meet; never extended past the last reading."
+      ],
+      "applicability": "Number columns of rows with a date or a date-time, resampled by any period, also by production days. The total over time is of a rate in a unit of the registry, and is in the unit of its amount. Date-times say how values go between readings, step or linear; dates do not, as each date's value holds for its day. A period with no time with a value has no time-weighted mean and no total, and 0 hours with a value.",
+      "usedBy": ["Data › Resample…"],
+      "cases": [
+        {
+          "title": "Held from each reading to the next, where a reading with no value leaves its time without one",
+          "source": "The method's rule. On 1 March, 1 200 bbl/d for 6 hours and 1 000 bbl/d for 12, then no rate for 6: 19 200 bbl/d·h over 18 hours, a mean of 3 200/3 bbl/d and a total of 800 bbl. On 2 March, 1 100 bbl/d for 12 hours and 1 300 bbl/d for 12. The reading at midnight on 3 March is the last, and holds for no time.",
+          "kind": "dataset",
+          "csv": [
+            "Time,Oil (bbl/d)",
+            "2026-03-01T00:00:00Z,1200",
+            "2026-03-01T06:00:00Z,1000",
+            "2026-03-01T18:00:00Z,",
+            "2026-03-02T00:00:00Z,1100",
+            "2026-03-02T12:00:00Z,1300",
+            "2026-03-03T00:00:00Z,900"
+          ],
+          "steps": [
+            {
+              "kind": "resample",
+              "time": "Time",
+              "interval": "day",
+              "by": [],
+              "aggregations": [
+                {
+                  "column": "Oil",
+                  "method": "time_mean"
+                },
+                {
+                  "column": "Oil",
+                  "method": "time_total"
+                },
+                {
+                  "column": "Oil",
+                  "method": "time_covered"
+                }
+              ],
+              "interpolation": "step",
+              "gaps": "mark"
+            }
+          ],
+          "expect": [
+            {
+              "column": "Period",
+              "values": [
+                {
+                  "date": "2026-03-01"
+                },
+                {
+                  "date": "2026-03-02"
+                },
+                {
+                  "date": "2026-03-03"
+                }
+              ]
+            },
+            {
+              "column": "Oil (time-weighted mean)",
+              "unit": "bbl/d",
+              "values": [1066.6666666666667, 1200, null]
+            },
+            {
+              "column": "Oil (total over time)",
+              "unit": "bbl",
+              "values": [800, 1200, null]
+            },
+            {
+              "column": "Oil (hours with a value)",
+              "unit": "h",
+              "values": [18, 24, 0]
+            },
+            {
+              "column": "Rows",
+              "values": [3, 2, 1]
+            },
+            {
+              "column": "Gap",
+              "values": [false, false, false]
+            }
+          ],
+          "tolerance": 0
+        },
+        {
+          "title": "In a straight line from each reading to the next, split where the days meet",
+          "source": "The method's rule: from 1 300 bbl/d at noon on 2 March to 900 bbl/d at noon on 4 March, the line is at 1 200 bbl/d and 1 000 bbl/d at the midnights between, so the days' trapezoids are (1 300 + 1 200)/2 for 12 hours, (1 200 + 1 000)/2 for 24 and (1 000 + 900)/2 for 12.",
+          "kind": "dataset",
+          "csv": ["Time,Oil (bbl/d)", "2026-03-02T12:00:00Z,1300", "2026-03-04T12:00:00Z,900"],
+          "steps": [
+            {
+              "kind": "resample",
+              "time": "Time",
+              "interval": "day",
+              "by": [],
+              "aggregations": [
+                {
+                  "column": "Oil",
+                  "method": "time_mean"
+                },
+                {
+                  "column": "Oil",
+                  "method": "time_total"
+                },
+                {
+                  "column": "Oil",
+                  "method": "time_covered"
+                }
+              ],
+              "interpolation": "linear",
+              "gaps": "mark"
+            }
+          ],
+          "expect": [
+            {
+              "column": "Period",
+              "values": [
+                {
+                  "date": "2026-03-02"
+                },
+                {
+                  "date": "2026-03-03"
+                },
+                {
+                  "date": "2026-03-04"
+                }
+              ]
+            },
+            {
+              "column": "Oil (time-weighted mean)",
+              "unit": "bbl/d",
+              "values": [1250, 1100, 950]
+            },
+            {
+              "column": "Oil (total over time)",
+              "unit": "bbl",
+              "values": [625, 1100, 475]
+            },
+            {
+              "column": "Oil (hours with a value)",
+              "unit": "h",
+              "values": [12, 24, 12]
+            },
+            {
+              "column": "Rows",
+              "values": [1, 0, 1]
+            },
+            {
+              "column": "Gap",
+              "values": [false, true, false]
+            }
+          ],
+          "tolerance": 0
+        },
+        {
+          "title": "A production day of 25 hours holds 25 hours of a rate",
+          "source": "Python's zoneinfo over release 2026e: London's clocks went back from 02:00 BST to 01:00 GMT at 01:00 UTC on 25 October 2026, so the day from 06:00 on 24 October runs from 05:00 UTC that day to 06:00 UTC the next, 25 hours: 100 Nm3/h for 25 hours is 2 500 Nm3. The hour before 05:00 UTC is in the day of 23 October.",
+          "kind": "dataset",
+          "csv": [
+            "Time,Gas (Nm3/h)",
+            "2026-10-24T04:00:00Z,50",
+            "2026-10-24T05:00:00Z,100",
+            "2026-10-25T06:00:00Z,200",
+            "2026-10-26T06:00:00Z,300"
+          ],
+          "steps": [
+            {
+              "kind": "resample",
+              "time": "Time",
+              "interval": "day",
+              "zone": "Europe/London",
+              "dayStart": 6,
+              "by": [],
+              "aggregations": [
+                {
+                  "column": "Gas",
+                  "method": "time_total"
+                },
+                {
+                  "column": "Gas",
+                  "method": "time_covered"
+                }
+              ],
+              "interpolation": "step",
+              "gaps": "mark"
+            }
+          ],
+          "expect": [
+            {
+              "column": "Period",
+              "values": [
+                {
+                  "date": "2026-10-23"
+                },
+                {
+                  "date": "2026-10-24"
+                },
+                {
+                  "date": "2026-10-25"
+                },
+                {
+                  "date": "2026-10-26"
+                }
+              ]
+            },
+            {
+              "column": "Gas (total over time)",
+              "unit": "Nm3",
+              "values": [50, 2500, 4800, null]
+            },
+            {
+              "column": "Gas (hours with a value)",
+              "unit": "h",
+              "values": [1, 25, 24, 0]
+            },
+            {
+              "column": "Rows",
+              "values": [1, 1, 1, 1]
+            },
+            {
+              "column": "Gap",
+              "values": [false, false, false, false]
+            }
+          ],
+          "tolerance": 0
+        },
+        {
+          "title": "A daily report's rates to a month's total, each date's rate held for its day",
+          "source": "The method's rule: January has 1 000 bbl/d on the 30th and 1 100 bbl/d on the 31st, 2 100 bbl; February 1 200 bbl/d on the 1st and, of the two rows of the 3rd, the last's 1 400 bbl/d, 2 600 bbl, with no rate on the 2nd.",
+          "kind": "dataset",
+          "csv": [
+            "Day,Oil (bbl/d)",
+            "2026-01-30,1000",
+            "2026-01-31,1100",
+            "2026-02-01,1200",
+            "2026-02-03,1300",
+            "2026-02-03,1400"
+          ],
+          "steps": [
+            {
+              "kind": "resample",
+              "time": "Day",
+              "interval": "month",
+              "by": [],
+              "aggregations": [
+                {
+                  "column": "Oil",
+                  "method": "time_total"
+                },
+                {
+                  "column": "Oil",
+                  "method": "time_covered"
+                }
+              ],
+              "gaps": "mark"
+            }
+          ],
+          "expect": [
+            {
+              "column": "Period",
+              "values": [
+                {
+                  "date": "2026-01-01"
+                },
+                {
+                  "date": "2026-02-01"
+                }
+              ]
+            },
+            {
+              "column": "Oil (total over time)",
+              "unit": "bbl",
+              "values": [2100, 2600]
+            },
+            {
+              "column": "Oil (hours with a value)",
+              "unit": "h",
+              "values": [48, 48]
+            },
+            {
+              "column": "Rows",
+              "values": [2, 3]
+            },
+            {
+              "column": "Gap",
+              "values": [false, false]
+            }
+          ],
+          "tolerance": 0
+        },
+        {
+          "title": "A total over time of a quantity that is not a rate is refused",
+          "source": "The method's rule: only a rate, an amount per unit of time, makes an amount over time; a pressure does not.",
+          "kind": "dataset",
+          "csv": ["Time,WHP (psia)", "2026-03-01T00:00:00Z,850", "2026-03-01T06:00:00Z,860"],
+          "steps": [
+            {
+              "kind": "resample",
+              "time": "Time",
+              "interval": "day",
+              "by": [],
+              "aggregations": [
+                {
+                  "column": "WHP",
+                  "method": "time_total"
+                }
+              ],
+              "interpolation": "step",
+              "gaps": "mark"
+            }
+          ],
+          "refusal": "INVALID_INPUT"
+        },
+        {
+          "title": "Date-times weighed without saying how values go between readings are refused",
+          "source": "The method's rule: between two readings a value is held or follows a straight line, and the step must say which.",
+          "kind": "dataset",
+          "csv": ["Time,Oil (bbl/d)", "2026-03-01T00:00:00Z,1200", "2026-03-01T06:00:00Z,1000"],
+          "steps": [
+            {
+              "kind": "resample",
+              "time": "Time",
+              "interval": "day",
+              "by": [],
+              "aggregations": [
+                {
+                  "column": "Oil",
+                  "method": "time_mean"
+                },
+                {
+                  "column": "Oil",
+                  "method": "time_total"
+                },
+                {
+                  "column": "Oil",
+                  "method": "time_covered"
+                }
+              ],
+              "gaps": "mark"
+            }
+          ],
+          "refusal": "INVALID_INPUT"
+        }
+      ]
+    },
+    {
+      "id": "ts-gap",
+      "name": "Gaps in a time series",
+      "category": "checks",
+      "requirements": ["FR-VAL-02"],
+      "description": "Flags a reading that comes a much longer time after the one before than the series' usual step, as the generic pack's rule TW-TIME-003 does.",
+      "formula": "In each series sorted by time, the steps between consecutive times; a step greater than k times the median of the steps longer than zero flags the later row. The generic pack sets k = 3.",
+      "sources": [
+        "Tracewell generic data-quality pack 0.1.0, rule TW-TIME-003: gap detection against the median sampling interval, robust to outliers.",
+        "U.S. Integrated Ocean Observing System, QARTOD manuals for the real-time quality control of in-situ data: the timing and gap test, a test of the same kind."
+      ],
+      "applicability": "Series of readings at two or more times, one series for each value of the dataset's ID column when it has one. The median step stands for the expected interval, so a series read at irregular times flags only steps much longer than its usual one. Steps of zero are not counted.",
+      "usedBy": ["Data › Run checks: rule TW-TIME-003 of the generic pack"],
+      "cases": [
+        {
+          "title": "Hourly readings with a step of 3 hours, then one of 4 hours",
+          "source": "Worked out by hand: the steps are 1, 1, 1, 3 and 4 hours and their median is 1 hour; only 4 is greater than 3 × 1, so only the sixth row is flagged.",
+          "kind": "dataset",
+          "csv": [
+            "time,value",
+            "2026-01-01T00:00:00Z,1",
+            "2026-01-01T01:00:00Z,2",
+            "2026-01-01T02:00:00Z,3",
+            "2026-01-01T03:00:00Z,4",
+            "2026-01-01T06:00:00Z,5",
+            "2026-01-01T10:00:00Z,6"
+          ],
+          "steps": [],
+          "expect": [
+            {
+              "rule": "TW-TIME-003",
+              "rows": [6]
+            }
+          ],
+          "tolerance": 0
+        }
+      ]
+    },
+    {
+      "id": "flatline",
+      "name": "Flatlines",
+      "category": "checks",
+      "requirements": ["FR-VAL-02"],
+      "description": "Flags runs of identical consecutive readings, which suggest a stuck sensor or a value copied forward, as the generic pack's rule TW-TIME-006 does.",
+      "formula": "In each series sorted by time, each column's runs of identical consecutive values; every value of a run at least the minimum long is flagged. A missing value ends a run. The generic pack sets the minimum at 6.",
+      "sources": [
+        "Tracewell generic data-quality pack 0.1.0, rule TW-TIME-006: a common stuck-sensor test in process data quality.",
+        "U.S. Integrated Ocean Observing System, QARTOD manuals for the real-time quality control of in-situ data: the flat line test, a test of the same kind."
+      ],
+      "applicability": "Measure columns of series sorted by time. Values must be identical, not merely close: a reading that varies in its last digit is not a flatline.",
+      "usedBy": ["Data › Run checks: rule TW-TIME-006 of the generic pack"],
+      "cases": [
+        {
+          "title": "Six equal readings are a flatline; five are not, nor two runs split by a missing value",
+          "source": "Worked out by hand with the generic pack's minimum of 6.",
+          "kind": "dataset",
+          "csv": [
+            "time,a,b,c",
+            "2026-01-01T00:00:00Z,5,4,5",
+            "2026-01-01T01:00:00Z,5,4,5",
+            "2026-01-01T02:00:00Z,5,4,5",
+            "2026-01-01T03:00:00Z,5,4,",
+            "2026-01-01T04:00:00Z,5,4,5",
+            "2026-01-01T05:00:00Z,5,6,5",
+            "2026-01-01T06:00:00Z,7,7,5",
+            "2026-01-01T07:00:00Z,8,8,5"
+          ],
+          "steps": [],
+          "expect": [
+            {
+              "rule": "TW-TIME-006",
+              "column": "a",
+              "rows": [1, 2, 3, 4, 5, 6]
+            },
+            {
+              "rule": "TW-TIME-006",
+              "column": "b",
+              "rows": []
+            },
+            {
+              "rule": "TW-TIME-006",
+              "column": "c",
+              "rows": []
+            }
+          ],
+          "tolerance": 0
+        }
+      ]
+    },
+    {
+      "id": "hampel",
+      "name": "Spikes: the Hampel identifier",
+      "category": "checks",
+      "requirements": ["FR-VAL-02"],
+      "description": "Flags a reading far from the median of the readings around it, measured in robust standard deviations, as the generic pack's rule TW-TIME-007 does.",
+      "formula": "In each series sorted by time, with missing values left out: for a value with w readings on each side, the median m and the median absolute deviation MAD of the 2w + 1 values centred on it; the value is flagged when |x − m| > k × 1.4826 × MAD. The generic pack sets a window of 7 values (w = 3) and k = 3. The factor 1.4826 ≈ 1 ÷ Φ⁻¹(0.75) makes the MAD estimate the standard deviation of normally distributed values.",
+      "sources": [
+        "Hampel, F. R. (1974). The influence curve and its role in robust estimation. Journal of the American Statistical Association 69(346), 383–393.",
+        "Pearson, R. K. (2002). Outliers in process modeling and identification. IEEE Transactions on Control Systems Technology 10(1), 55–63."
+      ],
+      "applicability": "Measure columns of series sorted by time, at least a window long. The first and last w values of a series are not tested, nor a value whose window has a MAD of 0, such as a window mostly of one value.",
+      "usedBy": ["Data › Run checks: rule TW-TIME-007 of the generic pack"],
+      "cases": [
+        {
+          "title": "A spike of 50 among readings near 10, and a reading of 15 within the limit",
+          "source": "Worked out by hand: the window 10, 11, 9, 50, 10, 12, 11 has median 11 and MAD 1, so the limit is 3 × 1.4826 × 1 = 4.4478 and |50 − 11| = 39 is beyond it; in 10, 11, 9, 15, 10, 12, 11 the same median and MAD leave |15 − 11| = 4 within it.",
+          "kind": "dataset",
+          "csv": [
+            "time,a,b",
+            "2026-01-01T00:00:00Z,10,10",
+            "2026-01-01T01:00:00Z,11,11",
+            "2026-01-01T02:00:00Z,9,9",
+            "2026-01-01T03:00:00Z,50,15",
+            "2026-01-01T04:00:00Z,10,10",
+            "2026-01-01T05:00:00Z,12,12",
+            "2026-01-01T06:00:00Z,11,11"
+          ],
+          "steps": [],
+          "expect": [
+            {
+              "rule": "TW-TIME-007",
+              "column": "a",
+              "rows": [4]
+            },
+            {
+              "rule": "TW-TIME-007",
+              "column": "b",
+              "rows": []
+            }
+          ],
+          "tolerance": 0
+        }
+      ]
+    },
+    {
+      "id": "clock-change",
+      "name": "Clock changes in times without a zone",
+      "category": "checks",
+      "requirements": ["FR-VAL-02"],
+      "description": "Flags a reading whose time, written without a zone, skips or repeats a stretch as long as a change of the clocks that some zone made at that local time, as the generic pack's rule TW-TIME-008 does. Such a series was most likely logged in local clock time, which the import took for UTC.",
+      "formula": "In each series in row order, the regular step d is the median of the steps longer than zero, when there are at least two of them, at least half of them equal it and, for an even count, the two middle ones are equal. A step δ other than d moves the clock by δ − d. The later row is flagged when some zone of the time-zone registry changed its offset from UTC by that amount at a local time after the earlier reading's and no later than the later reading's less the amount. The issue names the two offsets of the change found on the most steps, then in the most zones, the lower first.",
+      "sources": [
+        "IANA Time Zone Database, release 2026e: the zones of zone1970.tab, their offsets from UTC and the changes between them from 1970 to 2037, as the compiled files give them (Tracewell time-zone registry 2026e).",
+        "Tracewell generic data-quality pack 0.2.0, rule TW-TIME-008, and architecture decision D-47: times written without a zone are read as UTC, so a log kept in local clock time skips an hour when its clocks go forward and repeats one when they go back."
+      ],
+      "applicability": "Date-time columns whose time zone the import assumed, in series with a regular step. A series read at irregular times has none and is not checked, nor are times that carry their offset. The changes are those of the registry's zones from 1970 to 2037. A skip or repeat at the local time of some zone's change is flagged whatever zone the log was kept in, so an issue asks for the log's zone to be confirmed; it does not prove it.",
+      "usedBy": ["Data › Run checks: rule TW-TIME-008 of the generic pack"],
+      "cases": [
+        {
+          "title": "London's clocks going forward: no reading at 01:00",
+          "source": "Worked out by hand from the registry: Europe/London went from UTC+00:00 to UTC+01:00 at 01:00 local time on 29 March 2026. The steps are 1, 1, 2 and 1 hours, so the regular step is 1 hour and the step of 2 hours moves the clock by 1 hour; 01:00 is after 00:00 and no later than 02:00 less 1 hour, so the fourth row is flagged.",
+          "kind": "dataset",
+          "csv": [
+            "time,value",
+            "2026-03-28 22:00,1",
+            "2026-03-28 23:00,2",
+            "2026-03-29 00:00,3",
+            "2026-03-29 02:00,4",
+            "2026-03-29 03:00,5"
+          ],
+          "steps": [],
+          "expect": [
+            {
+              "rule": "TW-TIME-008",
+              "rows": [4]
+            }
+          ],
+          "tolerance": 0
+        },
+        {
+          "title": "London's clocks going back: two readings at 01:00",
+          "source": "Worked out by hand from the registry: Europe/London went from UTC+01:00 to UTC+00:00 at 02:00 local time on 25 October 2026, so its clocks showed the hour from 01:00 twice. The step of 0 moves the clock by −1 hour; 02:00 is after 01:00 and no later than 01:00 plus 1 hour, so the fourth row is flagged.",
+          "kind": "dataset",
+          "csv": [
+            "time,value",
+            "2026-10-24 23:00,1",
+            "2026-10-25 00:00,2",
+            "2026-10-25 01:00,3",
+            "2026-10-25 01:00,4",
+            "2026-10-25 02:00,5"
+          ],
+          "steps": [],
+          "expect": [
+            {
+              "rule": "TW-TIME-008",
+              "rows": [4]
+            }
+          ],
+          "tolerance": 0
+        },
+        {
+          "title": "Sydney's clocks going back an hour at 03:00 in April",
+          "source": "Worked out by hand from the registry: Australia/Sydney, with Melbourne, Hobart and Macquarie, went from UTC+11:00 to UTC+10:00 at 03:00 local time on 5 April 2026. The second 02:00 moves the clock by −1 hour; 03:00 is after 02:00 and no later than 02:00 plus 1 hour, so the fourth row is flagged.",
+          "kind": "dataset",
+          "csv": [
+            "time,value",
+            "2026-04-05 00:00,1",
+            "2026-04-05 01:00,2",
+            "2026-04-05 02:00,3",
+            "2026-04-05 02:00,4",
+            "2026-04-05 03:00,5"
+          ],
+          "steps": [],
+          "expect": [
+            {
+              "rule": "TW-TIME-008",
+              "rows": [4]
+            }
+          ],
+          "tolerance": 0
+        },
+        {
+          "title": "Lord Howe Island's clocks going forward half an hour",
+          "source": "Worked out by hand from the registry: Australia/Lord_Howe went from UTC+10:30 to UTC+11:00 at 02:00 local time on 4 October 2026. Readings every 30 minutes step 1 hour from 01:30 to 02:30, which moves the clock by 30 minutes; 02:00 is after 01:30 and no later than 02:30 less 30 minutes, so the fourth row is flagged. Sydney's change of an hour that night does not match a move of 30 minutes.",
+          "kind": "dataset",
+          "csv": [
+            "time,value",
+            "2026-10-04 00:30,1",
+            "2026-10-04 01:00,2",
+            "2026-10-04 01:30,3",
+            "2026-10-04 02:30,4",
+            "2026-10-04 03:00,5",
+            "2026-10-04 03:30,6"
+          ],
+          "steps": [],
+          "expect": [
+            {
+              "rule": "TW-TIME-008",
+              "rows": [4]
+            }
+          ],
+          "tolerance": 0
+        },
+        {
+          "title": "A reading missed on a night when no clocks changed",
+          "source": "Worked out by hand from the registry: no zone changed its offset from 14 to 16 March 2026, so the step of 2 hours from 01:00 to 03:00 is a missed reading, not a change of the clocks, and nothing is flagged.",
+          "kind": "dataset",
+          "csv": [
+            "time,value",
+            "2026-03-15 00:00,1",
+            "2026-03-15 01:00,2",
+            "2026-03-15 03:00,3",
+            "2026-03-15 04:00,4",
+            "2026-03-15 05:00,5"
+          ],
+          "steps": [],
+          "expect": [
+            {
+              "rule": "TW-TIME-008",
+              "rows": []
+            }
+          ],
+          "tolerance": 0
+        },
+        {
+          "title": "Times written in UTC are not checked",
+          "source": "The first case's times with a Z: their zone is written, not assumed, so the step of 2 hours on the night London's clocks went forward is a missed reading and nothing is flagged.",
+          "kind": "dataset",
+          "csv": [
+            "time,value",
+            "2026-03-28T22:00:00Z,1",
+            "2026-03-28T23:00:00Z,2",
+            "2026-03-29T00:00:00Z,3",
+            "2026-03-29T02:00:00Z,4",
+            "2026-03-29T03:00:00Z,5"
+          ],
+          "steps": [],
+          "expect": [
+            {
+              "rule": "TW-TIME-008",
+              "rows": []
+            }
+          ],
+          "tolerance": 0
+        },
+        {
+          "title": "A series read at irregular times is not checked",
+          "source": "Worked out by hand: sorted, the steps are 1, 2, 3 and 4 hours, and the two middle ones differ, so the series has no regular step and nothing is flagged, though its step of 2 hours spans London's change at 01:00 on 29 March 2026.",
+          "kind": "dataset",
+          "csv": [
+            "time,value",
+            "2026-03-29 00:00,1",
+            "2026-03-29 02:00,2",
+            "2026-03-29 03:00,3",
+            "2026-03-29 06:00,4",
+            "2026-03-29 10:00,5"
+          ],
+          "steps": [],
+          "expect": [
+            {
+              "rule": "TW-TIME-008",
+              "rows": []
+            }
+          ],
+          "tolerance": 0
+        }
+      ]
+    },
+    {
+      "id": "source-quality",
+      "name": "Readings their source marked bad or uncertain",
+      "category": "checks",
+      "requirements": ["FR-VAL-02"],
+      "description": "Flags a row whose quality, the code the system that recorded the reading wrote beside it, marks the reading bad, as the generic pack's rule TW-DQ-008 does, or uncertain, as TW-DQ-009 does. SCADA systems and OPC servers export such a code with every reading.",
+      "formula": "An OPC DA quality is a whole number q from 0 to 255. Its level is good when q ÷ 64, rounded down, is 3, uncertain when it is 1 and bad when it is 0; 2 gives none. Its substatus is named by q rounded down to a multiple of 4, such as 24, Bad: Comm Failure. A quality word is text that starts with Good, Uncertain or Bad in any case, followed by nothing or by a character other than a lower-case letter, as OPC UA names its status codes; its level is the word it starts with. The import reads a column as qualities when its name says quality and every value is an OPC DA quality, at least one of them good, or when its name says quality or status and every value is a quality word. In a quality column, a value that is neither has no level and counts as bad; an empty value, or one that does not fit the column's type, is left to the rules for those.",
+      "sources": [
+        "OPC Foundation, OPC Data Access Custom Interface Standard 3.00: the quality of a value, whose two highest bits give its quality, the next four its substatus and the two lowest its limit.",
+        "OPC Foundation, OPC Unified Architecture Part 4: Services (IEC 62541-4): a status code's severity, Good, Uncertain or Bad, which starts its name.",
+        "Tracewell generic data-quality pack 0.3.0, rules TW-DQ-008 and TW-DQ-009, and architecture decision D-49."
+      ],
+      "applicability": "Columns whose role is quality, read so on import or set by hand. OPC DA qualities and quality words only: OPC UA status codes written as numbers are not read, since 0 is good there and bad in OPC DA, nor are a vendor's own codes. A column that holds any such value is not read as qualities on import; set to the quality role by hand, it counts them as bad. The limit bits of an OPC DA quality are not checked.",
+      "usedBy": [
+        "Data › Run checks: rules TW-DQ-008 and TW-DQ-009 of the generic pack",
+        "File › Import file…, when it reads a column's role"
+      ],
+      "cases": [
+        {
+          "title": "OPC DA qualities beside a flow's readings",
+          "source": "Worked out by hand from the quality's bits: 192 is 11 0000 00, good; 24 is 00 0110 00, bad with substatus 6, Comm Failure; 68 is 01 0001 00, uncertain with substatus 1, Last Usable Value; 216 is 11 0110 00, good with substatus 6, Local Override.",
+          "kind": "dataset",
+          "csv": ["Tag,Value,Quality", "FT-101,12.5,192", "FT-101,0,24", "FT-101,12.6,68", "FT-101,12.7,216"],
+          "steps": [],
+          "expect": [
+            {
+              "rule": "TW-DQ-008",
+              "rows": [2]
+            },
+            {
+              "rule": "TW-DQ-009",
+              "rows": [3]
+            }
+          ],
+          "tolerance": 0
+        },
+        {
+          "title": "Quality words as OPC UA names its status codes",
+          "source": "OPC UA's names of status codes start with their severity: BadCommunicationError is bad and GoodLocalOverride good; Uncertain_LastUsableValue is the name of an uncertain code written with an underscore, as some SCADA exports write it.",
+          "kind": "dataset",
+          "csv": [
+            "Time,Level,Status",
+            "2026-07-01 00:00,3.2,Good",
+            "2026-07-01 01:00,3.1,BadCommunicationError",
+            "2026-07-01 02:00,3.1,Uncertain_LastUsableValue",
+            "2026-07-01 03:00,3.0,GoodLocalOverride"
+          ],
+          "steps": [],
+          "expect": [
+            {
+              "rule": "TW-DQ-008",
+              "rows": [2]
+            },
+            {
+              "rule": "TW-DQ-009",
+              "rows": [3]
+            }
+          ],
+          "tolerance": 0
+        },
+        {
+          "title": "Scores out of 100 are not qualities",
+          "source": "The method's rule: 85, 92 and 97 would be OPC DA qualities, all uncertain, but none is good, so the column is not read as qualities and nothing is flagged; scores are as likely.",
+          "kind": "dataset",
+          "csv": ["Sample,Quality", "S-1,85", "S-2,92", "S-3,97"],
+          "steps": [],
+          "expect": [
+            {
+              "rule": "TW-DQ-008",
+              "rows": []
+            },
+            {
+              "rule": "TW-DQ-009",
+              "rows": []
+            }
+          ],
+          "tolerance": 0
+        }
+      ]
+    },
+    {
+      "id": "health-score",
+      "name": "Data health score",
+      "category": "quality",
+      "requirements": ["FR-VAL-05"],
+      "description": "The share of a dataset's rows that no open issue affects, in percent, for the dataset and for each category of rules.",
+      "formula": "score = ⌊1000 × (rows − affected rows) ÷ rows⌋ ÷ 10: cut to one decimal, never rounded up, so only a dataset with no affected row scores 100; a dataset with no rows scores 100. Rows excluded from the dataset are not counted, nor rows whose issue was accepted, nor issues of severity note; a row with several issues counts once.",
+      "sources": [
+        "Tracewell product specification, FR-VAL-05: a data health score per dataset, with a breakdown by rule category."
+      ],
+      "applicability": "A dataset whose checks have run. The score counts rows, not issues or values: one value flagged makes its row affected.",
+      "usedBy": ["The data health in the Issues view"],
+      "cases": [
+        {
+          "title": "5 of 7 rows unaffected",
+          "source": "Worked out by hand: 1000 × 5 ÷ 7 = 714.28…, cut to 714, gives 71.4.",
+          "kind": "function",
+          "function": "health_score",
+          "input": {
+            "rows": 7,
+            "affected": 2
+          },
+          "expect": {
+            "score": 71.4
+          },
+          "tolerance": 0
+        },
+        {
+          "title": "2 of 3 rows unaffected: cut, not rounded",
+          "source": "Worked out by hand: 1000 × 2 ÷ 3 = 666.66…, cut to 666, gives 66.6, not 66.7.",
+          "kind": "function",
+          "function": "health_score",
+          "input": {
+            "rows": 3,
+            "affected": 1
+          },
+          "expect": {
+            "score": 66.6
+          },
+          "tolerance": 0
+        },
+        {
+          "title": "One affected row in a million",
+          "source": "Worked out by hand: 999.999 is cut to 999, so the score is 99.9 and only no affected row scores 100.",
+          "kind": "function",
+          "function": "health_score",
+          "input": {
+            "rows": 1000000,
+            "affected": 1
+          },
+          "expect": {
+            "score": 99.9
+          },
+          "tolerance": 0
+        },
+        {
+          "title": "No rows",
+          "source": "The method's rule.",
+          "kind": "function",
+          "function": "health_score",
+          "input": {
+            "rows": 0,
+            "affected": 0
+          },
+          "expect": {
+            "score": 100
+          },
+          "tolerance": 0
+        }
+      ]
+    },
+    {
+      "id": "value-comparison",
+      "name": "Values compared within a tolerance",
+      "category": "comparison",
+      "requirements": ["FR-AUD-05"],
+      "description": "Compares a number column of one side with a number column of the other, such as the volumes a historian's readings make per gas day with the volumes accounting reported: row by row within a tolerance, and taken together for each value of a key, such as each meter and each day.",
+      "formula": "The left's value is converted to the right's unit. The difference d is the left's value less the right's, and its percentage is 100 × d ÷ |right|, with none when the right's value is 0. The two agree when |d| is no more than the amount allowed, or when 100 × |d| is no more than the percentage allowed × |right|; where both limits are given one is enough, so values differ only beyond both. Each limit is widened by 10⁻¹² of the larger of the two values, for what double precision may be out by. The rows with a value on both sides are also taken together: amounts, which are volumes, masses, energies and times, are added up and any other quantity is averaged, and their percentage is 100 × (Σ left − Σ right) ÷ |Σ right|, not the mean of the rows' percentages. Values on one side only are counted, and amounts among them added up, apart. Where one key column holds a day on both sides, the rows are matched again with the left's days moved by one, earlier and later; a move is pointed out when more rows agree, a larger share of those compared agree, and their mean |d| is less than half as large.",
+      "sources": [
+        "Alberta Energy Regulator, Directive 017: Measurement Requirements for Oil and Gas Operations (28 September 2026): section 11.2.1.1, the percentage by which one determination of a volume differs from another; section 4.3.3.3, a gas volume worked out from a substitute gas analysis amended when it is in error by more than 20 10³ m³ and by more than 2.0 per cent of the originally reported volume; section 3.2.2, monthly metering differences of up to ±5.0 per cent of the total inlet or receipt volume deemed acceptable.",
+        "IEEE Std 754-2019, IEEE Standard for Floating-Point Arithmetic: the binary64 format, rounding to nearest with ties to even.",
+        "Tracewell architecture decision D-51: the percentage is of the right's value, a difference counts only beyond every limit given, and no tolerance is assumed."
+      ],
+      "applicability": "Number columns of two datasets, or of two stages or periods of one, in one unit or in two that convert to one another. A rate against an amount, and two units the registry does not convert, are refused with the reason. What is allowed is for the analyst to give, from a contract, a regulation or the uncertainty of the meters; and since the percentage is of the right's value, the figures compared with, such as the reported volumes, belong on the right. Taken together, differences over and under cancel, so the rows are listed too.",
+      "usedBy": ["Review › Compare…, for chosen values within a tolerance"],
+      "cases": [
+        {
+          "title": "The regulator's worked percentages of an acid gas flow and of its sulphur",
+          "source": "AER Directive 017 (September 2026), section 11.2.1.1: one stream metered on a dry and on a wet basis, 33.126 against 32.002 10³ m³/d and 29.20 against 28.21 t/d, 3.51 % each; by the 1985 method 33.096 against 31.984 and 29.17 against 28.19, 3.48 % each, as printed. Within 3.5 % the first two differ and the last two agree.",
+          "kind": "function",
+          "function": "compare_values",
+          "input": {
+            "values": [
+              [33.126, 32.002],
+              [29.2, 28.21],
+              [33.096, 31.984],
+              [29.17, 28.19]
+            ],
+            "amount": null,
+            "percent": 3.5,
+            "basis": "mean"
+          },
+          "expect": {
+            "percentages": [3.51, 3.51, 3.48, 3.48],
+            "agree": [0, 0, 1, 1]
+          },
+          "tolerance": {
+            "percentages": 0.005,
+            "agree": 0
+          }
+        },
+        {
+          "title": "Volumes that differ only when beyond both 20 10³ m³ and 2.0 %",
+          "source": "AER Directive 017 (September 2026), section 4.3.3.3, for the two limits. Worked out by hand: 820 against 800 is 20 over, no more than the amount, though 2.5 %; 2030 against 2000 is 30 over, though 1.5 %; 1536 against 1500 is 36 over and 2.4 %, beyond both; 1020 against 1000 is at both limits. Together 5406 against 5300, 106 over, is 2 %.",
+          "kind": "function",
+          "function": "compare_values",
+          "input": {
+            "values": [
+              [820, 800],
+              [2030, 2000],
+              [1536, 1500],
+              [1020, 1000]
+            ],
+            "amount": 20,
+            "percent": 2,
+            "basis": "total"
+          },
+          "expect": {
+            "percentages": [2.5, 1.5, 2.4, 2],
+            "agree": [1, 1, 0, 1],
+            "left": 5406,
+            "right": 5300,
+            "difference": 106,
+            "percent": 2
+          },
+          "tolerance": 0
+        },
+        {
+          "title": "Metering differences at ±5.0 % and beyond, which cancel when added up",
+          "source": "AER Directive 017 (September 2026), section 3.2.2, for the limit. Worked out by hand on receipts of 1000 in each of four months: dispositions of 950 and 1050 are 5 % under and over, at the limit; 949 and 1051 are 5.1 % under and over, beyond it. The four together are 4000 against 4000, no difference at all.",
+          "kind": "function",
+          "function": "compare_values",
+          "input": {
+            "values": [
+              [950, 1000],
+              [1050, 1000],
+              [949, 1000],
+              [1051, 1000]
+            ],
+            "amount": null,
+            "percent": 5,
+            "basis": "total"
+          },
+          "expect": {
+            "percentages": [-5, 5, -5.1, 5.1],
+            "agree": [1, 1, 0, 0],
+            "left": 4000,
+            "right": 4000,
+            "difference": 0,
+            "percent": 0
+          },
+          "tolerance": 0
+        },
+        {
+          "title": "At the limit in double precision, and against zero",
+          "source": "IEEE Std 754-2019, binary64: 1.1 − 1 is 0.10000000000000009, which agrees within 0.1, and 1.1001 − 1 is further. A percentage of zero allows nothing, so against 0 only the amount does.",
+          "kind": "function",
+          "function": "compare_values",
+          "input": {
+            "values": [
+              [1.1, 1],
+              [1.1001, 1],
+              [0.05, 0],
+              [0.2, 0]
+            ],
+            "amount": 0.1,
+            "percent": 5,
+            "basis": "mean"
+          },
+          "expect": {
+            "agree": [1, 0, 1, 0],
+            "compared": 4
+          },
+          "tolerance": 0
+        },
+        {
+          "title": "Pressures: means of the rows with both values, the others counted apart",
+          "source": "Worked out by hand: of 62.1 against 62 and 61.8 against 62.2 bar, the first agrees within 0.2 bar; the means are 61.95 and 62.1, and the percentage 100 × (123.9 − 124.2) ÷ 124.2 = −0.2415458937198…",
+          "kind": "function",
+          "function": "compare_values",
+          "input": {
+            "values": [
+              [62.1, 62],
+              [61.8, 62.2],
+              [null, 60],
+              [63, null]
+            ],
+            "amount": 0.2,
+            "percent": null,
+            "basis": "mean"
+          },
+          "expect": {
+            "agree": [1, 0],
+            "compared": 2,
+            "onlyLeft": 1,
+            "onlyRight": 1,
+            "left": 61.95,
+            "right": 62.1,
+            "difference": -0.15,
+            "percent": -0.24154589371980675
+          },
+          "tolerance": 1e-12
+        },
+        {
+          "title": "Days that one side names by the date they end on",
+          "source": "The method's rule. The right's volumes of four days are 610, 640, 580 and 655; the left gives each a day later. As named, 610 meets 640, 640 meets 580 and 580 meets 655, and none agrees within 1 %; with the left's days moved one day earlier all four agree, and the move is pointed out.",
+          "kind": "function",
+          "function": "compare_values",
+          "input": {
+            "values": [
+              [610, 640],
+              [640, 580],
+              [580, 655]
+            ],
+            "moved": [
+              [610, 610],
+              [640, 640],
+              [580, 580],
+              [655, 655]
+            ],
+            "amount": null,
+            "percent": 1,
+            "basis": "total"
+          },
+          "expect": {
+            "agree": [0, 0, 0],
+            "moved": 1
+          },
+          "tolerance": 0
+        },
+        {
+          "title": "Steady values that agree either way point to no move",
+          "source": "The method's rule. Pressures of 62.0, 62.1 and 62.0 bar against 62.1, 62.0 and 62.0 agree within 1 bar on all three days; moved by a day they agree on two, no more than before.",
+          "kind": "function",
+          "function": "compare_values",
+          "input": {
+            "values": [
+              [62.0, 62.1],
+              [62.1, 62.0],
+              [62.0, 62.0]
+            ],
+            "moved": [
+              [62.1, 62.1],
+              [62.0, 62.0]
+            ],
+            "amount": 1,
+            "percent": null,
+            "basis": "mean"
+          },
+          "expect": {
+            "agree": [1, 1, 1],
+            "moved": 0
+          },
+          "tolerance": 0
+        }
+      ]
+    },
+    {
+      "id": "daily-monthly-report",
+      "name": "Daily and monthly totals and means",
+      "category": "reports",
+      "requirements": ["FR-EXP-02"],
+      "description": "Gives what each series of a dataset, such as each well or meter, came to on a day with its month to date, or over a month, and what all the series came to together. Each value is totalled, averaged or taken as it stood on the last day, as suits a volume or a rate, a pressure, and a stock.",
+      "formula": "Each series has one figure of a value on a day: that of the one row the output has for them. A total adds up over the series on a day, and over the days and the series; its mean is the total divided by the days on which any series has a value. A rate adds up over the series on a day, and over the days as the amount it makes: the rate times the milliseconds it holds for, divided by those of its unit of time, such as 86 400 000 for MMscf/d. It holds for the whole day, or where a step made the day's row of readings, for the time of the day with a value where that is known. A mean is the sum of the figures there are divided by their number, over the series, the days or both, with none weighing more than another. A last value is the figure on the report's day or on the month's last day, added up over the series when it is an amount or has no unit, and averaged when it is anything else. A change is the day's figure less that of the day before. A day without a row or a value adds nothing and counts in no mean. Figures are added up in full, by day and then by series, and only what is shown is rounded.",
+      "sources": [
+        "Alberta Energy Regulator, Directive 017: Measurement Requirements for Oil and Gas Operations (28 September 2026): section 4.3.6, what the daily and the monthly report of a meter include, among them the daily accumulated flow, the monthly cumulative flow, the hours, the average daily pressures and temperature, and flags on flows estimated or changed; section 6.3.2, volumes determined to two decimal places totalled before the total is rounded to one.",
+        "Tracewell unit registry 2026.2: each rate unit is a unit of its amount over a unit of time, s, h or d, whose factor to SI is the amount's divided by the time's, so a rate times a time is an amount of the same unit.",
+        "Tracewell architecture decision D-52: one row for each series and day, nothing filled in, means that are not weighted, and a note on every day that is missing, has a value for only part of it or was changed by hand."
+      ],
+      "applicability": "An output with one row for each series and day, of a date or of a date-time at midnight, as a daily report's rows and readings resampled by the day are. Two rows of one series on a day the report reads are refused, and so is a total of values that do not add up, such as pressures and temperatures. A column with no unit, or with one the registry does not know, adds up as the analyst says it does. A mean is not weighted by volume or by time, so that of a pressure is one to watch a well or a meter by, not one to work a volume out with. A month still in progress is given with the days it has.",
+      "usedBy": ["Reports › Daily or monthly report…, on the screen and in its Excel workbook"],
+      "cases": [
+        {
+          "title": "A battery's gas for a month, added up from its three parts",
+          "source": "AER Directive 017 (September 2026), section 4.3.5.4, sample calculation of the total gas production at an oil proration battery (figure 4.12): 67.4 + 30.0 + 2.97 = 100.4 10³ m³ as printed, at 15 °C and 101.325 kPa; here in cubic metres.",
+          "kind": "dataset",
+          "csv": [
+            "Part,Day,Gas (Sm3)",
+            "Group gas,2026-09-30,67400",
+            "Test gas,2026-09-30,30000",
+            "Gas in solution,2026-09-30,2970"
+          ],
+          "steps": [],
+          "expect": [
+            {
+              "report": {
+                "period": "month",
+                "of": "2026-09",
+                "date": "Day",
+                "series": ["Part"],
+                "values": [
+                  {
+                    "column": "Gas",
+                    "as": "total"
+                  }
+                ]
+              },
+              "figures": [
+                {
+                  "value": "Gas",
+                  "series": null,
+                  "total": 100400
+                }
+              ]
+            }
+          ],
+          "tolerance": 50
+        },
+        {
+          "title": "Volumes to two decimals, totalled before the total is rounded",
+          "source": "AER Directive 017 (September 2026), section 6.3.2, for the rule. Worked out by hand: 12.34, 8.24 and 10.04 m³ are 30.62 m³, reported as 30.6; rounded one by one, 12.3, 8.2 and 10.0, they would come to 30.5. A month has no day before to compare with.",
+          "kind": "dataset",
+          "csv": ["Day,Oil (m3)", "2026-09-01,12.34", "2026-09-14,8.24", "2026-09-27,10.04"],
+          "steps": [],
+          "expect": [
+            {
+              "report": {
+                "period": "month",
+                "of": null,
+                "date": "Day",
+                "series": [],
+                "values": [
+                  {
+                    "column": "Oil",
+                    "as": "total"
+                  }
+                ]
+              },
+              "figures": [
+                {
+                  "value": "Oil",
+                  "series": null,
+                  "day": null,
+                  "before": null,
+                  "change": null,
+                  "total": 30.62,
+                  "mean": 10.206666666666667
+                }
+              ]
+            }
+          ],
+          "tolerance": 1e-12
+        },
+        {
+          "title": "A day with its month to date, where a well has no row on the day and no pressure the day before",
+          "source": "Worked out by hand. On the three days the wells make 1 030, 810 and 500 bbl, 2 340 bbl in all and 780 bbl a day; A-02's 610 bbl are of its two days, 305 bbl a day, and it has nothing to compare on the day. The pressure's mean is that of the four readings there are, 223 ÷ 4.",
+          "kind": "dataset",
+          "csv": [
+            "Well,Day,On (h),Oil (bbl),THP (barg)",
+            "A-01,2026-03-01,24,620,62",
+            "A-02,2026-03-01,24,410,40",
+            "A-01,2026-03-02,24,610,61",
+            "A-02,2026-03-02,12,200,",
+            "A-01,2026-03-03,20,500,60"
+          ],
+          "steps": [],
+          "expect": [
+            {
+              "report": {
+                "period": "day",
+                "of": "2026-03-03",
+                "date": "Day",
+                "series": ["Well"],
+                "values": [
+                  {
+                    "column": "On",
+                    "as": "total"
+                  },
+                  {
+                    "column": "Oil",
+                    "as": "total"
+                  },
+                  {
+                    "column": "THP",
+                    "as": "mean"
+                  }
+                ]
+              },
+              "figures": [
+                {
+                  "value": "On",
+                  "series": null,
+                  "day": 20,
+                  "before": 36,
+                  "change": -16,
+                  "total": 104,
+                  "mean": 34.666666666666664
+                },
+                {
+                  "value": "Oil",
+                  "series": null,
+                  "day": 500,
+                  "before": 810,
+                  "change": -310,
+                  "total": 2340,
+                  "mean": 780
+                },
+                {
+                  "value": "THP",
+                  "series": null,
+                  "day": 60,
+                  "before": 61,
+                  "change": -1,
+                  "total": null,
+                  "mean": 55.75
+                },
+                {
+                  "value": "Oil",
+                  "series": ["A-01"],
+                  "day": 500,
+                  "before": 610,
+                  "change": -110,
+                  "total": 1730,
+                  "mean": 576.6666666666666
+                },
+                {
+                  "value": "Oil",
+                  "series": ["A-02"],
+                  "day": null,
+                  "before": 200,
+                  "change": null,
+                  "total": 610,
+                  "mean": 305
+                },
+                {
+                  "value": "THP",
+                  "series": ["A-02"],
+                  "day": null,
+                  "before": null,
+                  "change": null,
+                  "total": null,
+                  "mean": 40
+                }
+              ]
+            }
+          ],
+          "tolerance": 1e-12
+        },
+        {
+          "title": "Rates per day and per hour: added up over the meters, and over the days as the amounts they make",
+          "source": "Worked out by hand. 98.5 and 100.75 MMscf/d for a day each make 199.25 MMscf; 10.5 and 20 kg/h for 24 hours each make 252 and 480 kg, 732 kg in all. The means are of the days' rates, 99.625 MMscf/d and 15.25 kg/h.",
+          "kind": "dataset",
+          "csv": [
+            "Meter,Day,Flow (MMscf/d),Vent (kg/h)",
+            "FT-101,2026-04-01,50.5,10",
+            "FT-102,2026-04-01,48,0.5",
+            "FT-101,2026-04-02,51.25,20",
+            "FT-102,2026-04-02,49.5,"
+          ],
+          "steps": [],
+          "expect": [
+            {
+              "report": {
+                "period": "day",
+                "of": null,
+                "date": "Day",
+                "series": ["Meter"],
+                "values": [
+                  {
+                    "column": "Flow",
+                    "as": "total"
+                  },
+                  {
+                    "column": "Vent",
+                    "as": "total"
+                  }
+                ]
+              },
+              "figures": [
+                {
+                  "value": "Flow",
+                  "series": null,
+                  "day": 100.75,
+                  "before": 98.5,
+                  "change": 2.25,
+                  "amount": {
+                    "day": 100.75,
+                    "before": 98.5,
+                    "change": 2.25
+                  },
+                  "total": 199.25,
+                  "mean": 99.625
+                },
+                {
+                  "value": "Vent",
+                  "series": null,
+                  "day": 20,
+                  "before": 10.5,
+                  "change": 9.5,
+                  "amount": {
+                    "day": 480,
+                    "before": 252,
+                    "change": 228
+                  },
+                  "total": 732,
+                  "mean": 15.25
+                },
+                {
+                  "value": "Vent",
+                  "series": ["FT-102"],
+                  "day": null,
+                  "before": 0.5,
+                  "change": null,
+                  "amount": {
+                    "day": null,
+                    "before": 12,
+                    "change": null
+                  },
+                  "total": 12,
+                  "mean": 0.5
+                }
+              ]
+            }
+          ],
+          "tolerance": 1e-12
+        },
+        {
+          "title": "Readings resampled by the day: a rate makes its amount only in the hours with a value",
+          "source": "Worked out by hand. On 1 March 24 MMscf/d holds for 12 hours, 12 MMscf, and then there is no value; on 2 March 12 MMscf/d for 6 hours and 20 for 18 are 18 MMscf/d, 18 MMscf. That is 30 MMscf over the two days, and the mean of the days' rates is 21 MMscf/d. The last reading holds for no time.",
+          "kind": "dataset",
+          "csv": [
+            "Time,Flow (MMscf/d)",
+            "2026-03-01T00:00:00Z,24",
+            "2026-03-01T12:00:00Z,",
+            "2026-03-02T00:00:00Z,12",
+            "2026-03-02T06:00:00Z,20",
+            "2026-03-03T00:00:00Z,16"
+          ],
+          "steps": [
+            {
+              "kind": "resample",
+              "time": "Time",
+              "interval": "day",
+              "by": [],
+              "aggregations": [
+                {
+                  "column": "Flow",
+                  "method": "time_mean"
+                }
+              ],
+              "interpolation": "step",
+              "gaps": "mark"
+            }
+          ],
+          "expect": [
+            {
+              "report": {
+                "period": "month",
+                "of": "2026-03",
+                "date": "Period",
+                "series": [],
+                "values": [
+                  {
+                    "column": "Flow (time-weighted mean)",
+                    "as": "total"
+                  }
+                ]
+              },
+              "figures": [
+                {
+                  "value": "Flow (time-weighted mean)",
+                  "series": null,
+                  "total": 30,
+                  "mean": 21
+                }
+              ]
+            }
+          ],
+          "tolerance": 1e-12
+        },
+        {
+          "title": "The first day of a month: tank stocks against the day before, and sales that start again",
+          "source": "Worked out by hand. The tanks hold 1 600 bbl on 1 April and held 2 000 on 31 March, and stocks of several days are neither added up nor averaged. Of the 950 bbl sold on the two days, the 500 of 1 April are the month's.",
+          "kind": "dataset",
+          "csv": [
+            "Tank,Day,Closing (bbl),Sold (bbl)",
+            "T-1,2026-03-31,1350,300",
+            "T-2,2026-03-31,650,150",
+            "T-1,2026-04-01,900,500",
+            "T-2,2026-04-01,700,0"
+          ],
+          "steps": [],
+          "expect": [
+            {
+              "report": {
+                "period": "day",
+                "of": "2026-04-01",
+                "date": "Day",
+                "series": ["Tank"],
+                "values": [
+                  {
+                    "column": "Closing",
+                    "as": "last"
+                  },
+                  {
+                    "column": "Sold",
+                    "as": "total"
+                  }
+                ]
+              },
+              "figures": [
+                {
+                  "value": "Closing",
+                  "series": null,
+                  "day": 1600,
+                  "before": 2000,
+                  "change": -400,
+                  "total": null,
+                  "mean": null
+                },
+                {
+                  "value": "Closing",
+                  "series": ["T-1"],
+                  "day": 900,
+                  "before": 1350,
+                  "change": -450,
+                  "total": null,
+                  "mean": null
+                },
+                {
+                  "value": "Sold",
+                  "series": null,
+                  "day": 500,
+                  "before": 450,
+                  "change": 50,
+                  "total": 500,
+                  "mean": 500
+                }
+              ]
+            }
+          ],
+          "tolerance": 0
+        }
+      ]
+    },
+    {
+      "id": "xoshiro128",
+      "name": "Random numbers: xoshiro128**",
+      "category": "methane",
+      "requirements": ["FR-MET-07"],
+      "description": "The random number generator of every Monte Carlo draw. The same seed gives the same numbers in both engines on any machine, so a reported range can be reproduced.",
+      "formula": "128 bits of state s₀ to s₃. Each output is rotl(5 s₁, 7) × 9 modulo 2³², then t = s₁ << 9, s₂ ^= s₀, s₃ ^= s₁, s₁ ^= s₂, s₀ ^= s₃, s₂ ^= t and s₃ = rotl(s₃, 11). A uniform draw is (x + ½) ÷ 2³², strictly between 0 and 1. A stream's state comes from the settings' seed and a key, such as a site's name, through FNV-1a and Murmur3's finaliser, and its first 8 outputs are discarded.",
+      "sources": [
+        "Blackman, D. and Vigna, S. (2021). Scrambled linear pseudorandom number generators. ACM Transactions on Mathematical Software 47(4), article 36; and their reference code, xoshiro128starstar.c (2018)."
+      ],
+      "applicability": "A period of 2¹²⁸ − 1 with 32-bit outputs. A generator for simulation, not for cryptography.",
+      "usedBy": ["Methane › Reconcile: every draw of a rate and every choice of a visit"],
+      "cases": [
+        {
+          "title": "The first ten outputs from the state 1, 2, 3, 4",
+          "source": "An independent implementation of the authors' published algorithm.",
+          "kind": "function",
+          "function": "xoshiro128ss",
+          "input": {
+            "state": [1, 2, 3, 4],
+            "count": 10
+          },
+          "expect": {
+            "outputs": [
+              11520, 0, 5927040, 70819200, 2031721883, 1637235492, 1287239034, 3734860849, 3729100597, 4258142804
+            ]
+          },
+          "tolerance": 0
+        }
+      ]
+    },
+    {
+      "id": "polar-normal",
+      "name": "Normal draws: Marsaglia's polar method",
+      "category": "methane",
+      "requirements": ["FR-MET-07"],
+      "description": "Turns uniform draws into standard normal draws, for the lognormal draws of rates, with a logarithm and a square root but no sine or cosine.",
+      "formula": "Draw u and v uniformly from −1 to 1 until 0 < s = u² + v² < 1; then u √(−2 ln s ÷ s) and v √(−2 ln s ÷ s) are two independent standard normal draws, the second kept for the next call.",
+      "sources": [
+        "Marsaglia, G. and Bray, T. A. (1964). A convenient method for generating normal variables. SIAM Review 6(3), 260–264."
+      ],
+      "applicability": "Exact in distribution. The logarithm is computed from double-precision arithmetic alone, so both engines give the same bits.",
+      "usedBy": ["Methane › Reconcile: the lognormal draws of rates and adjustments"],
+      "cases": [
+        {
+          "title": "The first four draws from the state 1, 2, 3, 4",
+          "source": "An independent implementation of the method over the generator's outputs.",
+          "kind": "function",
+          "function": "normal_draws",
+          "input": {
+            "state": [1, 2, 3, 4],
+            "count": 4
+          },
+          "expect": {
+            "draws": [-0.5258252345845509, -2.3177027166178163, -0.3968846231643216, 0.7323563467299327]
+          },
+          "tolerance": 1e-12
+        }
+      ]
+    },
+    {
+      "id": "lognormal",
+      "name": "Uncertainty as a lognormal spread",
+      "category": "methane",
+      "requirements": ["FR-MET-07"],
+      "description": "Draws a rate whose uncertainty is stated as plus or minus u percent at 95 % confidence, keeping its mean and never drawing below zero.",
+      "formula": "The standard deviation is u ÷ 196 of the mean m: u percent over the normal 95 % coverage factor, 1.96. As a lognormal, σ² = ln(1 + (u ÷ 196)²), and a draw is m × exp(σ z − σ² ÷ 2) for a standard normal draw z, whose mean is m. No uncertainty is no spread: the draw is m.",
+      "sources": [
+        "JCGM 100:2008 (GUM), Evaluation of measurement data, Annex G, Table G.1: a coverage factor of 1.960 gives 95 % for a normal distribution.",
+        "Aitchison, J. and Brown, J. A. C. (1957). The Lognormal Distribution. Cambridge University Press: a lognormal of parameters μ and σ has the mean exp(μ + σ² ÷ 2) and the variance (exp(σ²) − 1) times the mean squared."
+      ],
+      "applicability": "Uncertainties of zero or more, up to the 1 000 % the settings allow. A lognormal's 95 % range is uneven about its mean, wider above; for small uncertainties it tends to the normal one.",
+      "usedBy": ["Methane › Reconcile: every draw of an inventory row, a detection and an adjustment"],
+      "cases": [
+        {
+          "title": "The spread of ±50 %",
+          "source": "σ² = ln(1 + (50 ÷ 196)²), computed independently.",
+          "kind": "function",
+          "function": "lognormal_spread",
+          "input": {
+            "uncertainty": 50
+          },
+          "expect": {
+            "sigma": 0.25109190571554385,
+            "half": 0.03152357255793178
+          },
+          "tolerance": 1e-15
+        },
+        {
+          "title": "The spread of ±196 %: σ² = ln 2",
+          "source": "Worked out by hand: (196 ÷ 196)² = 1, so σ² = ln 2 and σ = √(ln 2).",
+          "kind": "function",
+          "function": "lognormal_spread",
+          "input": {
+            "uncertainty": 196
+          },
+          "expect": {
+            "sigma": 0.8325546111576977,
+            "half": 0.34657359027997264
+          },
+          "tolerance": 1e-15
+        },
+        {
+          "title": "No uncertainty, no spread",
+          "source": "The method's rule.",
+          "kind": "function",
+          "function": "lognormal_spread",
+          "input": {
+            "uncertainty": 0
+          },
+          "expect": {
+            "sigma": 0,
+            "half": 0
+          },
+          "tolerance": 0
+        },
+        {
+          "title": "The first three draws of 10 kg/h ± 50 % from the state 1, 2, 3, 4",
+          "source": "An independent implementation of the method over the generator's outputs.",
+          "kind": "function",
+          "function": "lognormal_draws",
+          "input": {
+            "state": [1, 2, 3, 4],
+            "mean": 10,
+            "uncertainty": 50,
+            "count": 3
+          },
+          "expect": {
+            "draws": [8.491206174119025, 5.414633135269532, 8.770615655196329]
+          },
+          "tolerance": 1e-12
+        },
+        {
+          "title": "The 95 % range of 10 000 draws of an inventory row of 10 kg/h ± 50 %",
+          "source": "The lognormal's own 2.5 and 97.5 percentiles, exp(μ ∓ 1.959964 σ) with μ = ln 10 − σ² ÷ 2: 5.924 and 15.850 kg/h. 10 000 draws come within 0.5 kg/h of them.",
+          "kind": "function",
+          "function": "reconcile_site",
+          "input": {
+            "site": "A",
+            "seed": 1,
+            "iterations": 10000,
+            "periodHours": 24,
+            "inventory": [
+              {
+                "rate": 10,
+                "uncertainty": 50
+              }
+            ],
+            "visits": [],
+            "operatingHours": null
+          },
+          "expect": {
+            "inventory": 10,
+            "inventoryLow": 5.9235174033363585,
+            "inventoryHigh": 15.850366331411688
+          },
+          "tolerance": 0.5
+        }
+      ]
+    },
+    {
+      "id": "percentile",
+      "name": "Percentiles and the 95 % range",
+      "category": "methane",
+      "requirements": ["FR-MET-07"],
+      "description": "The 95 % range of a result's draws: their 2.5th and 97.5th percentiles.",
+      "formula": "Of n draws sorted in ascending order, x₀ to xₙ₋₁, the p-quantile is x_⌊h⌋ + (h − ⌊h⌋) (x_⌊h⌋₊₁ − x_⌊h⌋) with h = (n − 1) p: type 7, the default of R and NumPy.",
+      "sources": [
+        "Hyndman, R. J. and Fan, Y. (1996). Sample quantiles in statistical packages. The American Statistician 50(4), 361–365: definition 7.",
+        "JCGM 101:2008 (GUM Supplement 1), Propagation of distributions using a Monte Carlo method: a 95 % coverage interval from the 2.5 and 97.5 percentiles of the draws."
+      ],
+      "applicability": "Any number of draws; of one draw, every percentile is that draw. The range's precision grows with the number of draws the settings ask for, from 100 to 100 000.",
+      "usedBy": ["Methane › Reconcile: the 95 % range of every result"],
+      "cases": [
+        {
+          "title": "The first quartile of 1, 2, 3 and 4",
+          "source": "Hyndman and Fan (1996), definition 7: h = 3 × 0.25 = 0.75, so 1 + 0.75 × (2 − 1) = 1.75, as R's quantile(type = 7) gives.",
+          "kind": "function",
+          "function": "percentile",
+          "input": {
+            "values": [1, 2, 3, 4],
+            "p": 0.25
+          },
+          "expect": {
+            "value": 1.75
+          },
+          "tolerance": 1e-12
+        },
+        {
+          "title": "The 2.5th percentile of 1 to 10",
+          "source": "Worked out by hand: h = 9 × 0.025 = 0.225, so 1.225.",
+          "kind": "function",
+          "function": "percentile",
+          "input": {
+            "values": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+            "p": 0.025
+          },
+          "expect": {
+            "value": 1.225
+          },
+          "tolerance": 1e-12
+        },
+        {
+          "title": "The 97.5th percentile of 1 to 10",
+          "source": "Worked out by hand: h = 9 × 0.975 = 8.775, so 9.775.",
+          "kind": "function",
+          "function": "percentile",
+          "input": {
+            "values": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+            "p": 0.975
+          },
+          "expect": {
+            "value": 9.775
+          },
+          "tolerance": 1e-12
+        },
+        {
+          "title": "Of one draw",
+          "source": "The method's rule.",
+          "kind": "function",
+          "function": "percentile",
+          "input": {
+            "values": [7],
+            "p": 0.975
+          },
+          "expect": {
+            "value": 7
+          },
+          "tolerance": 0
+        }
+      ]
+    },
+    {
+      "id": "run-signal",
+      "name": "Operating hours from run signals",
+      "category": "methane",
+      "requirements": ["FR-MET-05"],
+      "description": "Works out how long each site operated in the reconciliation's period from readings that say whether its equipment ran: the run status of a compressor or a pump, or a number such as its speed or its power.",
+      "formula": "A reading says that its equipment runs, that it is stopped, or neither: a status by the states the dataset's role names for each, a number by whether it is above, at least, below or at most the role's threshold; one with no value, or with a state the role does not name, says neither. The readings of one piece of equipment at a site, from every dataset that names it, are one series in the order of their times. A reading holds from its time to the series' next one, whatever it says, and only within the period; the last holds for no time, a date's holds for its day at most, and of readings at one time the last holds. Readings that name no equipment are of the site itself: one series when each dataset's end by the time the next one's start, and otherwise one for each dataset. A site runs while any of its equipment runs, and is stopped while all of it is known to be stopped, leaving out equipment none of whose readings is in the period or holds into it; the rest of the period is not known, and does not count as operating. Times are whole milliseconds, so the sums are exact.",
+      "sources": [
+        "US EPA, 40 CFR 98.236(o)(1) and (p)(1): for each centrifugal and reciprocating compressor, the hours of the year in operating-mode, apart from those in standby-pressurized-mode and in not-operating-depressurized-mode.",
+        "Tracewell product specification, FR-MET-05: snapshot measurements combined with operating data.",
+        "Tracewell architecture decision D-50: a site's operating hours are the time any of its equipment ran, a reading is never extended past the next one or past the last, and time the readings say nothing about is shown and never counted as operating."
+      ],
+      "applicability": "Datasets with the operating data role whose rows give a site, a date or a date-time, and a run status or a number. The record must cover the period: the reading before it says what the equipment did when it began, and one at its end or later says what it did until then. The hours are added to those of the site's rows of operating hours, and a site whose readings never say anything gets none, so it counts as operating all the period.",
+      "usedBy": [
+        "Methane › Reconcile",
+        "The reconciliation report, the OGMP 2.0 workbook and the verifier evidence package"
+      ],
+      "cases": [
+        {
+          "title": "A status kept on change, one state of which the role does not name",
+          "source": "Worked out by hand over the 240 hours of 1 to 10 March 2026. The run status of 27 February holds into the period, to noon on 3 March: 60 hours. Stopped to midnight, 12; running to 18:00 on 8 March, 114. The lost link holds to 06:00 on 9 March and says nothing, 12; running to 18:00, 12. The last reading holds for no time, so nothing is known of the 30 hours after it. Running 60 + 114 + 12 = 186, stopped 12, not known 12 + 30 = 42.",
+          "kind": "function",
+          "function": "site_run_time",
+          "input": {
+            "from": "2026-03-01",
+            "to": "2026-03-10",
+            "condition": {
+              "test": "states",
+              "running": ["RUN"],
+              "stopped": ["STOP"]
+            },
+            "readings": [
+              {
+                "dataset": 0,
+                "equipment": "K-101",
+                "time": {
+                  "datetime": "2026-02-27T06:00:00.000Z"
+                },
+                "value": "RUN"
+              },
+              {
+                "dataset": 0,
+                "equipment": "K-101",
+                "time": {
+                  "datetime": "2026-03-03T12:00:00.000Z"
+                },
+                "value": "STOP"
+              },
+              {
+                "dataset": 0,
+                "equipment": "K-101",
+                "time": {
+                  "datetime": "2026-03-04T00:00:00.000Z"
+                },
+                "value": "RUN"
+              },
+              {
+                "dataset": 0,
+                "equipment": "K-101",
+                "time": {
+                  "datetime": "2026-03-08T18:00:00.000Z"
+                },
+                "value": "COMM FAIL"
+              },
+              {
+                "dataset": 0,
+                "equipment": "K-101",
+                "time": {
+                  "datetime": "2026-03-09T06:00:00.000Z"
+                },
+                "value": "RUN"
+              },
+              {
+                "dataset": 0,
+                "equipment": "K-101",
+                "time": {
+                  "datetime": "2026-03-09T18:00:00.000Z"
+                },
+                "value": "STOP"
+              }
+            ]
+          },
+          "expect": {
+            "running": 186,
+            "stopped": 12,
+            "unknown": 42,
+            "held": [60, 12, 114, 12, 12, 0]
+          },
+          "tolerance": 0
+        },
+        {
+          "title": "The speeds of two compressors: the site runs while either does",
+          "source": "Worked out by hand over the 96 hours of 1 to 4 March 2026, each compressor running above 200 turns a minute. K-101 runs for the first 24 hours and from hour 60 to the end, 60 in all; K-102 from hour 18 to 42, 24. The site runs from hour 0 to 42 and from 60 to 96, so 78 hours, not the 84 of the two added up, and is stopped for the 18 between.",
+          "kind": "function",
+          "function": "site_run_time",
+          "input": {
+            "from": "2026-03-01",
+            "to": "2026-03-04",
+            "condition": {
+              "test": "above",
+              "value": 200,
+              "unit": null
+            },
+            "readings": [
+              {
+                "dataset": 0,
+                "equipment": "K-101",
+                "time": {
+                  "datetime": "2026-03-01T00:00:00.000Z"
+                },
+                "value": 950
+              },
+              {
+                "dataset": 0,
+                "equipment": "K-102",
+                "time": {
+                  "datetime": "2026-03-01T00:00:00.000Z"
+                },
+                "value": 0
+              },
+              {
+                "dataset": 0,
+                "equipment": "K-102",
+                "time": {
+                  "datetime": "2026-03-01T18:00:00.000Z"
+                },
+                "value": 960.5
+              },
+              {
+                "dataset": 0,
+                "equipment": "K-101",
+                "time": {
+                  "datetime": "2026-03-02T00:00:00.000Z"
+                },
+                "value": 200
+              },
+              {
+                "dataset": 0,
+                "equipment": "K-102",
+                "time": {
+                  "datetime": "2026-03-02T18:00:00.000Z"
+                },
+                "value": 0
+              },
+              {
+                "dataset": 0,
+                "equipment": "K-101",
+                "time": {
+                  "datetime": "2026-03-03T12:00:00.000Z"
+                },
+                "value": 940
+              },
+              {
+                "dataset": 0,
+                "equipment": "K-101",
+                "time": {
+                  "datetime": "2026-03-05T00:00:00.000Z"
+                },
+                "value": 0
+              },
+              {
+                "dataset": 0,
+                "equipment": "K-102",
+                "time": {
+                  "datetime": "2026-03-05T00:00:00.000Z"
+                },
+                "value": 0
+              }
+            ]
+          },
+          "expect": {
+            "running": 78,
+            "stopped": 18,
+            "unknown": 0,
+            "held": [24, 18, 24, 36, 54, 36, 0, 0]
+          },
+          "tolerance": 0
+        },
+        {
+          "title": "Two files of one site's daily status, the second starting on the last day of the first",
+          "source": "Worked out by hand over the 144 hours of 1 to 6 March 2026. The second file starts on the day the first ends, so the two are one record, and its reading of 3 March holds in place of the first file's. Each date holds for its day: running on 1, 2 and 3 March, 72 hours, and stopped on 5 March, 24. No reading is of 4 or 6 March: 48 hours are not known.",
+          "kind": "function",
+          "function": "site_run_time",
+          "input": {
+            "from": "2026-03-01",
+            "to": "2026-03-06",
+            "condition": {
+              "test": "states",
+              "running": ["1"],
+              "stopped": ["0"]
+            },
+            "readings": [
+              {
+                "dataset": 0,
+                "equipment": null,
+                "time": {
+                  "date": "2026-03-01"
+                },
+                "value": 1
+              },
+              {
+                "dataset": 0,
+                "equipment": null,
+                "time": {
+                  "date": "2026-03-02"
+                },
+                "value": 1
+              },
+              {
+                "dataset": 0,
+                "equipment": null,
+                "time": {
+                  "date": "2026-03-03"
+                },
+                "value": 0
+              },
+              {
+                "dataset": 1,
+                "equipment": null,
+                "time": {
+                  "date": "2026-03-03"
+                },
+                "value": 1
+              },
+              {
+                "dataset": 1,
+                "equipment": null,
+                "time": {
+                  "date": "2026-03-05"
+                },
+                "value": 0
+              }
+            ]
+          },
+          "expect": {
+            "running": 72,
+            "stopped": 24,
+            "unknown": 48,
+            "held": [24, 24, 0, 24, 24]
+          },
+          "tolerance": 0
+        }
+      ]
+    },
+    {
+      "id": "reconciliation",
+      "name": "Same-basis reconciliation of a site",
+      "category": "methane",
+      "requirements": ["FR-MET-04", "FR-MET-05", "FR-MET-06", "FR-MET-07"],
+      "description": "Compares a site's inventory with what was measured there over one period, both in kg/h, each with a 95 % range from Monte Carlo draws.",
+      "formula": "Inventory: the sum of the site's rows' rates. Measured: the mean of its visits' rates, times the share of the period the site operated: its operating hours, those of its rows added to the time its run signals say it ran, divided by the period's, at most 1; a visit's rate is the sum of its groups' means, one group per source for a source-level technology, or one of all its rows. A non-detect counts as half its technology's detection threshold in the value, and as a uniform draw between zero and the threshold in the draws; each draw takes as many visits as the site has, chosen at random with replacement. The gap is measured minus inventory and the ratio measured divided by inventory, draw by draw; they agree when the gap's 95 % range includes zero. The sensitivity gives the measured rate with non-detects at zero and at their threshold, and as if the site had operated all the period.",
+      "sources": [
+        "Tracewell product specification, FR-MET-04 to FR-MET-07: matching on the same basis, annualisation with operating data, non-detects never zero, and uncertainty propagated by Monte Carlo.",
+        "JCGM 101:2008 (GUM Supplement 1), Propagation of distributions using a Monte Carlo method.",
+        "US EPA (2000), Guidance for Data Quality Assessment: Practical Methods for Data Analysis, EPA QA/G-9: half the detection limit in place of a value below it.",
+        "Efron, B. and Tibshirani, R. J. (1993). An Introduction to the Bootstrap. Chapman & Hall: resampling with replacement."
+      ],
+      "applicability": "Sites with inventory rows and site-level measurements in the period. The values are exact; the ranges depend on the draws, from 100 to 100 000, and come out the same in both engines for the same seed.",
+      "usedBy": [
+        "Methane › Reconcile",
+        "The reconciliation report, the OGMP 2.0 workbook and the verifier evidence package"
+      ],
+      "cases": [
+        {
+          "title": "Two inventory rows, a detection and a non-detect, operating half the period",
+          "source": "Worked out by hand: inventory 2 + 3 = 5 kg/h; visits of 4 kg/h and of a non-detect whose threshold is 1 kg/h, so (4 + 0.5) ÷ 2 = 2.25 kg/h, times 360 ÷ 720 hours operated, 1.125 kg/h; gap 1.125 − 5 = −3.875 kg/h and ratio 0.225; with the non-detect at zero 1 kg/h, at its threshold 1.25 kg/h, and 2.25 kg/h had the site operated all the period.",
+          "kind": "function",
+          "function": "reconcile_site",
+          "input": {
+            "site": "A",
+            "seed": 1,
+            "iterations": 1000,
+            "periodHours": 720,
+            "inventory": [
+              {
+                "rate": 2,
+                "uncertainty": 30
+              },
+              {
+                "rate": 3,
+                "uncertainty": 30
+              }
+            ],
+            "visits": [
+              [
+                [
+                  {
+                    "detected": true,
+                    "rate": 4,
+                    "uncertainty": 20
+                  }
+                ]
+              ],
+              [
+                [
+                  {
+                    "detected": false,
+                    "rate": 1,
+                    "uncertainty": 20
+                  }
+                ]
+              ]
+            ],
+            "operatingHours": 360
+          },
+          "expect": {
+            "inventory": 5,
+            "measured": 1.125,
+            "gap": -3.875,
+            "ratio": 0.225,
+            "operatingFraction": 0.5,
+            "nonDetectsAtZero": 1,
+            "nonDetectsAtThreshold": 1.25,
+            "operatingAllPeriod": 2.25
+          },
+          "tolerance": 1e-12
+        }
+      ]
+    },
+    {
+      "id": "tangent-plane",
+      "name": "Distances and bearings on the tangent plane",
+      "category": "methane",
+      "requirements": ["FR-MET-03"],
+      "description": "Measures how far, and in which direction, a place lies from a measurement that names no site, on the plane tangent to the WGS 84 ellipsoid at the measurement. A place's distance is to its nearest point: a point itself, the nearest point of a line's segments, or 0 m inside an area.",
+      "formula": "At the measurement's latitude φ₀, the radii of curvature N = a ÷ √(1 − e² sin² φ₀) and M = a (1 − e²) ÷ (1 − e² sin² φ₀)^(3/2); a point whose longitude and latitude differ by Δλ and Δφ degrees, Δλ brought within ±180°, lies x = Δλ × (π ÷ 180) N cos φ₀ east and y = Δφ × (π ÷ 180) M north. The distance is √(x² + y²) and the bearing atan2(x, y), in degrees clockwise from true north, from 0 to 360.",
+      "sources": [
+        "Vincenty, T. (1975). Direct and inverse solutions of geodesics on the ellipsoid with application of nested equations. Survey Review 23(176), 88–93: the reference distances and azimuths of the cases.",
+        "EPSG Geodetic Parameter Dataset: the WGS 84 ellipsoid (EPSG:7030), a = 6 378 137 m and 1/f = 298.257223563."
+      ],
+      "applicability": "Distances up to the largest radius the settings allow, 50 km. Against the distance and azimuth on the ellipsoid in the worst direction: within 1 cm at 200 m, 1.2 m at 5 km and 0.24 % at 50 km at 57° N, and within 2.1 m at 5 km and 0.42 % at 50 km at 70° N; bearings within 0.002° at 200 m, 0.04° at 5 km and 0.38° at 50 km at 57° N, and within 0.07° at 5 km and 0.68° at 50 km at 70° N. The error grows with the square of the distance and with the tangent of the latitude, so it is least near the equator.",
+      "usedBy": ["Methane › Attribute", "Methane › Reconcile, for measurements that name no site"],
+      "cases": [
+        {
+          "title": "200 m north-east of a point at 57° N",
+          "source": "Vincenty (1975), direct formula on WGS 84: the point 200 m from 0°, 57° N at an azimuth of 55°; the plane must give that distance and bearing within the stated tolerances.",
+          "kind": "function",
+          "function": "tangent_plane",
+          "input": {
+            "longitude0": 0,
+            "latitude0": 57,
+            "longitude": 0.0026958868578599885,
+            "latitude": 57.00103010213417
+          },
+          "expect": {
+            "distance": 200,
+            "bearing": 55
+          },
+          "tolerance": {
+            "distance": 0.01,
+            "bearing": 0.002
+          }
+        },
+        {
+          "title": "5 km north-east of a point at 57° N",
+          "source": "Vincenty (1975), direct formula on WGS 84: the point 5000 m from 0°, 57° N at an azimuth of 55°; the plane must give that distance and bearing within the stated tolerances.",
+          "kind": "function",
+          "function": "tangent_plane",
+          "input": {
+            "longitude0": 0,
+            "latitude0": 57,
+            "longitude": 0.06744187784663544,
+            "latitude": 57.02573507206391
+          },
+          "expect": {
+            "distance": 5000,
+            "bearing": 55
+          },
+          "tolerance": {
+            "distance": 1.2,
+            "bearing": 0.04
+          }
+        },
+        {
+          "title": "50 km north-east of a point at 57° N",
+          "source": "Vincenty (1975), direct formula on WGS 84: the point 50000 m from 0°, 57° N at an azimuth of 55°; the plane must give that distance and bearing within the stated tolerances.",
+          "kind": "function",
+          "function": "tangent_plane",
+          "input": {
+            "longitude0": 0,
+            "latitude0": 57,
+            "longitude": 0.6786230576413572,
+            "latitude": 57.25569904867168
+          },
+          "expect": {
+            "distance": 50000,
+            "bearing": 55
+          },
+          "tolerance": {
+            "distance": 120,
+            "bearing": 0.38
+          }
+        },
+        {
+          "title": "5 km north-east of a point at 70° N",
+          "source": "Vincenty (1975), direct formula on WGS 84: the point 5000 m from 0°, 70° N at an azimuth of 55°; the plane must give that distance and bearing within the stated tolerances.",
+          "kind": "function",
+          "function": "tangent_plane",
+          "input": {
+            "longitude0": 0,
+            "latitude0": 70,
+            "longitude": 0.10738881279558249,
+            "latitude": 70.02567424692838
+          },
+          "expect": {
+            "distance": 5000,
+            "bearing": 55
+          },
+          "tolerance": {
+            "distance": 2.1,
+            "bearing": 0.07
+          }
+        },
+        {
+          "title": "50 km north-east of a point at 70° N",
+          "source": "Vincenty (1975), direct formula on WGS 84: the point 50000 m from 0°, 70° N at an azimuth of 55°; the plane must give that distance and bearing within the stated tolerances.",
+          "kind": "function",
+          "function": "tangent_plane",
+          "input": {
+            "longitude0": 0,
+            "latitude0": 70,
+            "longitude": 1.0858346466781403,
+            "latitude": 70.25379167157178
+          },
+          "expect": {
+            "distance": 50000,
+            "bearing": 55
+          },
+          "tolerance": {
+            "distance": 210,
+            "bearing": 0.68
+          }
+        }
+      ]
+    }
+  ]
+}

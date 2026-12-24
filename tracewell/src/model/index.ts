@@ -7,6 +7,7 @@ export type * from './schema';
 export type * from './formats';
 export type * from './units';
 export type * from './conventions';
+export type * from './gas';
 export type * from './rules';
 export type * from './issues';
 export type * from './audit';
@@ -25,6 +26,7 @@ export type * from './attribution';
 export { MAX_COMPARED_GROUPS, MAX_COMPARE_ROWS, MAX_DIFFERENCES, ROW_COUNT_COLUMN } from './compare';
 export { MAX_REPORT_LISTED, MAX_REPORT_NOTES, MAX_REPORT_SERIES, MAX_REPORT_VALUES } from './report';
 export { COVERAGE_KINDS, isCoverageKind } from './rules';
+export { GAS_PROPERTIES, GAS_SHARE_UNITS, MAX_GAS_TOLERANCE, gasPropertyUnit, statedBasis } from './gas';
 export { MAX_CALCULATION_OPS, MAX_JOIN_ROWS, MAX_RESAMPLE_ROWS } from './steps';
 export type { Operation, SignOff, SignOffStatus } from './review';
 export {

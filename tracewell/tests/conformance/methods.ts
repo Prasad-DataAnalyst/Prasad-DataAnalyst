@@ -14,6 +14,7 @@ import {
   type DatasetCase,
   type DatasetSummary,
   type JsonValue,
+  type MethodTolerance,
   type ProductionReport,
   type ReportExpectation,
   type ReportFigures,
@@ -82,6 +83,14 @@ function withIds(step: Step, id: (name: JsonValue | undefined) => string): StepI
         by: asList(step['by'], 'by').map(id),
         aggregations: asList(step['aggregations'], 'aggregations').map((a) => {
           const o = asStep(a, 'An aggregation');
+          return { ...o, column: id(o['column']) };
+        }),
+      } as unknown as StepInput;
+    case 'gas_properties':
+      return {
+        ...step,
+        components: asList(step['components'], 'components').map((c) => {
+          const o = asStep(c, 'A component');
           return { ...o, column: id(o['column']) };
         }),
       } as unknown as StepInput;
@@ -179,6 +188,13 @@ function same(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+/** The most that the values of a column, or the figures of a report's value, may differ from the case's. */
+function toleranceOf(title: string, tolerance: MethodTolerance, name: string): number {
+  const most = typeof tolerance === 'number' ? tolerance : tolerance[name];
+  if (most === undefined) throw new Error(`${title}: no tolerance for ${name}.`);
+  return most;
+}
+
 function close(got: CellValue, want: CellValue, tolerance: number): boolean {
   if (typeof got === 'number' && typeof want === 'number') return Math.abs(got - want) <= tolerance;
   return same(got, want);
@@ -215,7 +231,7 @@ export function checkDatasetCase(c: DatasetCase, result: DatasetCaseResult): voi
     if ('report' in e) {
       if (reading === undefined || !('figures' in reading)) throw new Error(`${c.title}: the report was not read.`);
       e.figures.forEach((x, i) => {
-        checkFigures(c.title, x, reading.figures[i] as ReportFigures, c.tolerance);
+        checkFigures(c.title, x, reading.figures[i] as ReportFigures, toleranceOf(c.title, c.tolerance, x.value));
       });
       return;
     }
@@ -226,11 +242,12 @@ export function checkDatasetCase(c: DatasetCase, result: DatasetCaseResult): voi
     if (reading === undefined || !('values' in reading)) throw new Error(`${c.title}: ${e.column} was not read.`);
     if (e.unit !== undefined) expect(reading.unit, `${c.title}: the unit of ${e.column}`).toBe(e.unit);
     expect(reading.values, `${c.title}: ${e.column}`).toHaveLength(e.values.length);
+    const tolerance = toleranceOf(c.title, c.tolerance, e.column);
     e.values.forEach((want, i) => {
       const got = reading.values[i] ?? null;
       expect(
-        close(got, want, c.tolerance),
-        `${c.title}: ${e.column}[${i}] is ${JSON.stringify(got)}, expected ${JSON.stringify(want)} ± ${c.tolerance}`,
+        close(got, want, tolerance),
+        `${c.title}: ${e.column}[${i}] is ${JSON.stringify(got)}, expected ${JSON.stringify(want)} ± ${tolerance}`,
       ).toBe(true);
     });
   });

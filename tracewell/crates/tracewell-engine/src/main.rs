@@ -38,6 +38,8 @@ mod error;
 mod export;
 mod flatgeobuf;
 mod framing;
+mod gas;
+mod gas_step;
 mod geo;
 mod geodesy;
 mod geofn;
@@ -188,6 +190,8 @@ fn open(args: &Args) -> Result<Engine> {
     calculate::register(&conn)?;
     // A reading of local times reads each time through this.
     localtime::register(&conn)?;
+    // A gas's properties are calculated from each row's composition by this.
+    gas::register(&conn)?;
     let limit = if args.memory_limit == 0 {
         half_of_ram()
     } else {
@@ -403,6 +407,7 @@ fn call(shared: &Arc<Shared>, msg: &Incoming, method: &str, params: &[Value]) ->
         "listCrs" => Ok(e.list_crs()),
         "listMethods" => Ok(e.list_methods()),
         "listTimeZones" => Ok(e.list_time_zones()),
+        "listGasComponents" => Ok(e.list_gas_components()),
         "sniff" => e.sniff(msg, param(params, 0), param(params, 1)),
         "listMappingTemplates" => e.list_mapping_templates(),
         "saveMappingTemplate" => e.save_mapping_template(param(params, 0)),

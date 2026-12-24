@@ -22,6 +22,7 @@ const CONDITIONS_SHORT: Readonly<Record<string, string>> = {
   'std-60F-14.696psia': '60 °F / 14.696 psia',
   'std-15C-101.325kPa': '15 °C / 101.325 kPa',
   'std-0C-101.325kPa': '0 °C / 101.325 kPa',
+  'std-20C-101.325kPa': '20 °C / 101.325 kPa',
 };
 
 /** The conventions in a few words for the status bar; the full text is its tooltip. */

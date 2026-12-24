@@ -1,0 +1,302 @@
+{
+  "format": "tracewell-gas-components",
+  "version": "2026.1",
+  "standard": "ISO 6976:2016",
+  "basis": "Values of ISO 6976:2016 for the components that natural gas and LNG are analysed for. Molar masses are in kg/kmol. Summation factors, for a pressure of 101.325 kPa, follow the metering temperatures, and gross molar calorific values, in kJ/mol, the combustion temperatures, both in °C; 15.55 °C stands for 60 °F exactly. The values were read from published transcriptions of the standard's tables and compared with ISO/TR 29922:2017. Check them against your copy of the standard before you rely on them.",
+  "sources": [
+    "ISO 6976:2016, Natural gas: calculation of calorific values, density, relative density and Wobbe indices from composition.",
+    "ISO/TR 29922:2017, Natural gas: supporting information on the calculation of physical properties according to ISO 6976.",
+    "GIIGNL, LNG Custody Transfer Handbook, 6th edition (2021), Table A-29: molar masses and gross calorific values at 15 °C of the components of LNG."
+  ],
+  "gasConstant": 8.3144621,
+  "pressure": 101.325,
+  "combustionTemperatures": [0, 15, 15.55, 20, 25],
+  "meteringTemperatures": [0, 15, 15.55, 20],
+  "waterVaporisation": [45.064, 44.431, 44.408, 44.222, 44.013],
+  "air": {
+    "molarMass": 28.96546,
+    "compressionFactors": [0.999419, 0.999595, 0.999601, 0.999645]
+  },
+  "components": [
+    {
+      "id": "methane",
+      "name": "Methane",
+      "formula": "CH4",
+      "aliases": ["C1", "CH4"],
+      "molarMass": 16.04246,
+      "hydrogenAtoms": 4,
+      "summationFactors": [0.04886, 0.04452, 0.04437, 0.04317],
+      "grossCalorificValues": [892.92, 891.51, 891.46, 891.05, 890.58]
+    },
+    {
+      "id": "ethane",
+      "name": "Ethane",
+      "formula": "C2H6",
+      "aliases": ["C2", "C2H6"],
+      "molarMass": 30.06904,
+      "hydrogenAtoms": 6,
+      "summationFactors": [0.0997, 0.0919, 0.0916, 0.0895],
+      "grossCalorificValues": [1564.35, 1562.14, 1562.06, 1561.42, 1560.69]
+    },
+    {
+      "id": "propane",
+      "name": "Propane",
+      "formula": "C3H8",
+      "aliases": ["C3", "C3H8"],
+      "molarMass": 44.09562,
+      "hydrogenAtoms": 8,
+      "summationFactors": [0.1465, 0.1344, 0.134, 0.1308],
+      "grossCalorificValues": [2224.03, 2221.1, 2220.99, 2220.13, 2219.17]
+    },
+    {
+      "id": "n-butane",
+      "name": "n-Butane",
+      "formula": "C4H10",
+      "aliases": ["nC4", "nC4H10", "normal butane", "butane, n-"],
+      "molarMass": 58.1222,
+      "hydrogenAtoms": 10,
+      "summationFactors": [0.2022, 0.184, 0.1834, 0.1785],
+      "grossCalorificValues": [2883.35, 2879.76, 2879.63, 2878.58, 2877.4]
+    },
+    {
+      "id": "isobutane",
+      "name": "Isobutane",
+      "formula": "C4H10",
+      "aliases": ["iC4", "iC4H10", "iso-C4", "iso-C4H10", "i-butane", "butane, i-", "2-methylpropane"],
+      "molarMass": 58.1222,
+      "hydrogenAtoms": 10,
+      "summationFactors": [0.1885, 0.1722, 0.1717, 0.1673],
+      "grossCalorificValues": [2874.21, 2870.58, 2870.45, 2869.39, 2868.2]
+    },
+    {
+      "id": "n-pentane",
+      "name": "n-Pentane",
+      "formula": "C5H12",
+      "aliases": ["nC5", "nC5H12", "normal pentane", "pentane, n-"],
+      "molarMass": 72.14878,
+      "hydrogenAtoms": 12,
+      "summationFactors": [0.2586, 0.2361, 0.2354, 0.2295],
+      "grossCalorificValues": [3542.91, 3538.6, 3538.45, 3537.19, 3535.77]
+    },
+    {
+      "id": "isopentane",
+      "name": "Isopentane",
+      "formula": "C5H12",
+      "aliases": ["iC5", "iC5H12", "iso-C5", "iso-C5H12", "i-pentane", "pentane, i-", "2-methylbutane"],
+      "molarMass": 72.14878,
+      "hydrogenAtoms": 12,
+      "summationFactors": [0.2458, 0.2251, 0.2244, 0.2189],
+      "grossCalorificValues": [3536.01, 3531.68, 3531.52, 3530.25, 3528.83]
+    },
+    {
+      "id": "neopentane",
+      "name": "Neopentane",
+      "formula": "C5H12",
+      "aliases": ["neoC5", "neoC5H12", "2,2-dimethylpropane"],
+      "molarMass": 72.14878,
+      "hydrogenAtoms": 12,
+      "summationFactors": [0.2245, 0.204, 0.2033, 0.1979],
+      "grossCalorificValues": [3521.75, 3517.44, 3517.28, 3516.02, 3514.61]
+    },
+    {
+      "id": "n-hexane",
+      "name": "n-Hexane",
+      "formula": "C6H14",
+      "aliases": ["nC6", "nC6H14", "normal hexane", "hexane", "C6"],
+      "molarMass": 86.17536,
+      "hydrogenAtoms": 14,
+      "summationFactors": [0.3319, 0.3001, 0.299, 0.2907],
+      "grossCalorificValues": [4203.24, 4198.24, 4198.06, 4196.6, 4194.95]
+    },
+    {
+      "id": "2-methylpentane",
+      "name": "2-Methylpentane",
+      "formula": "C6H14",
+      "aliases": ["isohexane"],
+      "molarMass": 86.17536,
+      "hydrogenAtoms": 14,
+      "summationFactors": [0.3114, 0.2826, 0.2816, 0.274],
+      "grossCalorificValues": [4195.64, 4190.62, 4190.44, 4188.97, 4187.32]
+    },
+    {
+      "id": "3-methylpentane",
+      "name": "3-Methylpentane",
+      "formula": "C6H14",
+      "aliases": [],
+      "molarMass": 86.17536,
+      "hydrogenAtoms": 14,
+      "summationFactors": [0.2997, 0.2762, 0.2754, 0.269],
+      "grossCalorificValues": [4198.27, 4193.22, 4193.04, 4191.56, 4189.9]
+    },
+    {
+      "id": "2-2-dimethylbutane",
+      "name": "2,2-Dimethylbutane",
+      "formula": "C6H14",
+      "aliases": ["neohexane"],
+      "molarMass": 86.17536,
+      "hydrogenAtoms": 14,
+      "summationFactors": [0.253, 0.235, 0.2344, 0.2295],
+      "grossCalorificValues": [4185.86, 4180.83, 4180.65, 4179.17, 4177.52]
+    },
+    {
+      "id": "2-3-dimethylbutane",
+      "name": "2,3-Dimethylbutane",
+      "formula": "C6H14",
+      "aliases": [],
+      "molarMass": 86.17536,
+      "hydrogenAtoms": 14,
+      "summationFactors": [0.2836, 0.2632, 0.2625, 0.2569],
+      "grossCalorificValues": [4193.68, 4188.61, 4188.43, 4186.94, 4185.28]
+    },
+    {
+      "id": "n-heptane",
+      "name": "n-Heptane",
+      "formula": "C7H16",
+      "aliases": ["nC7", "nC7H16", "normal heptane", "heptane", "C7", "C7H16"],
+      "molarMass": 100.20194,
+      "hydrogenAtoms": 16,
+      "summationFactors": [0.4076, 0.3668, 0.3654, 0.3547],
+      "grossCalorificValues": [4862.88, 4857.18, 4856.98, 4855.31, 4853.43]
+    },
+    {
+      "id": "n-octane",
+      "name": "n-Octane",
+      "formula": "C8H18",
+      "aliases": ["nC8", "nC8H18", "normal octane", "octane", "C8", "C8H18"],
+      "molarMass": 114.22852,
+      "hydrogenAtoms": 18,
+      "summationFactors": [0.4845, 0.4346, 0.4329, 0.4198],
+      "grossCalorificValues": [5522.41, 5516.01, 5515.78, 5513.9, 5511.8]
+    },
+    {
+      "id": "n-nonane",
+      "name": "n-Nonane",
+      "formula": "C9H20",
+      "aliases": ["nC9", "nC9H20", "normal nonane", "nonane", "C9", "C9H20"],
+      "molarMass": 128.2551,
+      "hydrogenAtoms": 20,
+      "summationFactors": [0.5617, 0.503, 0.501, 0.4856],
+      "grossCalorificValues": [6182.92, 6175.82, 6175.56, 6173.48, 6171.15]
+    },
+    {
+      "id": "n-decane",
+      "name": "n-Decane",
+      "formula": "C10H22",
+      "aliases": ["nC10", "nC10H22", "normal decane", "decane", "C10", "C10H22"],
+      "molarMass": 142.28168,
+      "hydrogenAtoms": 22,
+      "summationFactors": [0.6713, 0.5991, 0.5967, 0.5778],
+      "grossCalorificValues": [6842.69, 6834.9, 6834.62, 6832.33, 6829.77]
+    },
+    {
+      "id": "benzene",
+      "name": "Benzene",
+      "formula": "C6H6",
+      "aliases": ["C6H6"],
+      "molarMass": 78.11184,
+      "hydrogenAtoms": 6,
+      "summationFactors": [0.2752, 0.2527, 0.252, 0.246],
+      "grossCalorificValues": [3305.12, 3302.9, 3302.81, 3302.16, 3301.43]
+    },
+    {
+      "id": "toluene",
+      "name": "Toluene",
+      "formula": "C7H8",
+      "aliases": ["C7H8", "methylbenzene"],
+      "molarMass": 92.13842,
+      "hydrogenAtoms": 8,
+      "summationFactors": [0.3726, 0.3359, 0.3347, 0.3251],
+      "grossCalorificValues": [3952.77, 3949.83, 3949.72, 3948.86, 3947.89]
+    },
+    {
+      "id": "hydrogen",
+      "name": "Hydrogen",
+      "formula": "H2",
+      "aliases": ["H2"],
+      "molarMass": 2.01588,
+      "hydrogenAtoms": 2,
+      "summationFactors": [-0.01, -0.01, -0.01, -0.01],
+      "grossCalorificValues": [286.64, 286.15, 286.13, 285.99, 285.83]
+    },
+    {
+      "id": "water",
+      "name": "Water",
+      "formula": "H2O",
+      "aliases": ["H2O", "water vapour", "water vapor"],
+      "molarMass": 18.01528,
+      "hydrogenAtoms": 2,
+      "summationFactors": [0.3093, 0.2562, 0.2546, 0.2419],
+      "grossCalorificValues": [45.064, 44.431, 44.408, 44.222, 44.013]
+    },
+    {
+      "id": "hydrogen-sulfide",
+      "name": "Hydrogen sulfide",
+      "formula": "H2S",
+      "aliases": ["H2S", "hydrogen sulphide"],
+      "molarMass": 34.08088,
+      "hydrogenAtoms": 2,
+      "summationFactors": [0.1006, 0.0923, 0.092, 0.0898],
+      "grossCalorificValues": [562.93, 562.38, 562.36, 562.19, 562.01]
+    },
+    {
+      "id": "carbon-monoxide",
+      "name": "Carbon monoxide",
+      "formula": "CO",
+      "aliases": ["CO"],
+      "molarMass": 28.0101,
+      "hydrogenAtoms": 0,
+      "summationFactors": [0.0258, 0.0217, 0.0215, 0.0203],
+      "grossCalorificValues": [282.8, 282.91, 282.91, 282.95, 282.98]
+    },
+    {
+      "id": "helium",
+      "name": "Helium",
+      "formula": "He",
+      "aliases": ["He"],
+      "molarMass": 4.002602,
+      "hydrogenAtoms": 0,
+      "summationFactors": [-0.01, -0.01, -0.01, -0.01],
+      "grossCalorificValues": [0, 0, 0, 0, 0]
+    },
+    {
+      "id": "argon",
+      "name": "Argon",
+      "formula": "Ar",
+      "aliases": ["Ar"],
+      "molarMass": 39.948,
+      "hydrogenAtoms": 0,
+      "summationFactors": [0.0307, 0.0273, 0.0272, 0.0262],
+      "grossCalorificValues": [0, 0, 0, 0, 0]
+    },
+    {
+      "id": "nitrogen",
+      "name": "Nitrogen",
+      "formula": "N2",
+      "aliases": ["N2"],
+      "molarMass": 28.0134,
+      "hydrogenAtoms": 0,
+      "summationFactors": [0.0214, 0.017, 0.0169, 0.0156],
+      "grossCalorificValues": [0, 0, 0, 0, 0]
+    },
+    {
+      "id": "oxygen",
+      "name": "Oxygen",
+      "formula": "O2",
+      "aliases": ["O2"],
+      "molarMass": 31.9988,
+      "hydrogenAtoms": 0,
+      "summationFactors": [0.0311, 0.0276, 0.0275, 0.0265],
+      "grossCalorificValues": [0, 0, 0, 0, 0]
+    },
+    {
+      "id": "carbon-dioxide",
+      "name": "Carbon dioxide",
+      "formula": "CO2",
+      "aliases": ["CO2"],
+      "molarMass": 44.0095,
+      "hydrogenAtoms": 0,
+      "summationFactors": [0.0821, 0.0752, 0.0749, 0.073],
+      "grossCalorificValues": [0, 0, 0, 0, 0]
+    }
+  ]
+}

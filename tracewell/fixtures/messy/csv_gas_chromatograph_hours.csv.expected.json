@@ -1,0 +1,25 @@
+{
+  "file": "csv_gas_chromatograph_hours.csv",
+  "format": "csv",
+  "detections": {"encoding": "utf-8", "delimiter": ",", "decimalSeparator": ".", "skipLines": 3, "headerRows": 1},
+  "confidence": {"encoding": "high", "delimiter": "high", "decimalSeparator": "high", "skipLines": "high", "headerRows": "high"},
+  "rowCount": 24,
+  "columns": [
+    {"name": "Time", "type": "datetime", "unit": null, "role": "time"},
+    {"name": "Sample", "type": "string", "unit": null, "role": "text"},
+    {"name": "Methane", "type": "number", "unit": "%", "role": "measure"},
+    {"name": "Ethane", "type": "number", "unit": "%", "role": "measure"},
+    {"name": "Propane", "type": "number", "unit": "%", "role": "measure"},
+    {"name": "i-Butane", "type": "number", "unit": "%", "role": "measure"},
+    {"name": "n-Butane", "type": "number", "unit": "%", "role": "measure"},
+    {"name": "i-Pentane", "type": "number", "unit": "%", "role": "measure"},
+    {"name": "n-Pentane", "type": "number", "unit": "%", "role": "measure"},
+    {"name": "C6+", "type": "number", "unit": "%", "role": "measure"},
+    {"name": "Nitrogen", "type": "number", "unit": "%", "role": "measure"},
+    {"name": "CO2", "type": "number", "unit": "%", "role": "measure"},
+    {"name": "H2S", "type": "number", "unit": "ppm", "role": "measure"},
+    {"name": "GCV", "type": "number", "unit": "MJ/Sm3", "role": "measure"}
+  ],
+  "issues": {"TW-DQ-001": 13, "TW-DQ-005": 1, "TW-DQ-007": 3, "TW-TIME-007": 3},
+  "notes": []
+}

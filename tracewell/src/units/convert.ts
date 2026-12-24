@@ -41,6 +41,7 @@ const CONVENTION_TEXT: Readonly<Record<UnitConvention, Msg>> = {
   'std-60F-14.696psia': tx`${'60 °F'} and ${'14.696 psia'}`,
   'std-15C-101.325kPa': tx`${'15 °C'} and ${'101.325 kPa'}`,
   'std-0C-101.325kPa': tx`${'0 °C'} and ${'101.325 kPa'}`,
+  'std-20C-101.325kPa': tx`${'20 °C'} and ${'101.325 kPa'}`,
 };
 
 function refuse(code: Refusal['code'], message: Msg, fix: Msg): Refusal {
@@ -115,6 +116,30 @@ function actualStandard(from: UnitDef, to: UnitDef): Refusal {
   );
 }
 
+/** Two calorific values by volume, or two densities, one of which states no reference conditions of its volume. */
+function unstatedConditions(from: UnitDef, to: UnitDef): Refusal {
+  const others = alternatives(from);
+  const [unstated, stated] = from.convention === null ? [from, to] : [to, from];
+  const conditions = conditionsOf(stated);
+  const message = tx`${unstated.code} does not state the reference conditions of its volume and ${stated.code} is at ${conditions}, so one cannot be converted to the other.`;
+  if (from === unstated) {
+    return refuse(
+      'UNIT_CONVENTION',
+      message,
+      others === ''
+        ? tx`If the values are at ${conditions}, change the column's unit to ${to.code} instead of converting.`
+        : tx`If the values are at ${conditions}, change the column's unit to ${to.code} instead of converting. Otherwise choose a unit that states none either: ${others}.`,
+    );
+  }
+  return refuse(
+    'UNIT_CONVENTION',
+    message,
+    others === ''
+      ? tx`No other unit at ${conditions} is in the registry, so keep ${from.code}.`
+      : tx`Choose a unit at ${conditions}: ${others}.`,
+  );
+}
+
 function dimension(from: UnitDef, to: UnitDef): Refusal {
   const [a, b] = [quantityText(from.quantity), quantityText(to.quantity)];
   const kinds = new Set([from.quantity, to.quantity]);
@@ -153,6 +178,9 @@ function refusalFor(from: UnitDef, to: UnitDef): Refusal | null {
   if (isPair(from, to, 'pressure_abs', 'pressure_gauge')) return gaugeAbsolute(from, to);
   if (isPair(from, to, 'volume', 'std_volume') || isPair(from, to, 'volume_rate', 'std_volume_rate')) {
     return actualStandard(from, to);
+  }
+  if (isPair(from, to, 'calorific_volume', 'calorific_std_volume') || isPair(from, to, 'density', 'std_density')) {
+    return unstatedConditions(from, to);
   }
   if (!sameFamily(from.quantity, to.quantity)) return dimension(from, to);
   if (from.convention !== to.convention) return convention(from, to);

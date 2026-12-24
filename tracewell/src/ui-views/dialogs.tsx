@@ -2,9 +2,10 @@
  * The dialogs commands and column menus open: unit conversion, coordinate transformation, local
  * times, calculated columns, joins, filter, columns, resampling, detection overrides, project area,
  * contracts, sites and assets, the Open report, licences, comments and the first-start profile.
- * Each one previews its effect where the engine can, and every change asks for a reason.
+ * Each one previews its effect where the engine can, and every change asks for a reason. The gas
+ * and methane dialogs and the register of methods have files of their own.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { EngineClient } from '@tw/engine-api';
 import {
   type AggregationMethod,
@@ -41,8 +42,6 @@ import {
   type Role,
   type SignOffStatus,
   type StepInput,
-  type StepPreview,
-  type StepResult,
   type TableSchema,
   type TimeZoneList,
   type UnitInfo,
@@ -70,6 +69,7 @@ import {
 } from '@tw/ui-shell';
 import { COLUMN_ROLE_TEXT, DetectionValue, ErrorNote, Modal, TYPE_TEXT, display, useReasonPrompt } from './common';
 import { OP_LABELS, buildPredicate, opsFor, type FilterCondition, type FilterFormState } from './filter-form';
+import { GasPropertiesDialog } from './GasDialog';
 import {
   OP_LABELS as CALCULATION_OPS,
   calculateStep,
@@ -78,7 +78,7 @@ import {
   type CalculateForm,
   type OperandForm,
 } from './calculate-form';
-import { attempt, useEngineQuery, useProject, useRedoWatch } from './hooks';
+import { applyStep, attempt, useEngineQuery, useProject, useRedoWatch, useSchema, useStepPreview } from './hooks';
 import {
   AttributionSettingsDialog,
   InvestigationDialog,
@@ -152,6 +152,8 @@ export function DialogHost(p: { engine: EngineClient }): React.JSX.Element | nul
       return <ResampleDialog engine={p.engine} datasetId={d.datasetId} onClose={closeDialog} />;
     case 'calculate':
       return <CalculateDialog engine={p.engine} datasetId={d.datasetId} onClose={closeDialog} />;
+    case 'gasProperties':
+      return <GasPropertiesDialog engine={p.engine} datasetId={d.datasetId} onClose={closeDialog} />;
     case 'join':
       return <JoinDialog engine={p.engine} datasetId={d.datasetId} onClose={closeDialog} />;
     case 'override':
@@ -193,59 +195,6 @@ export function DialogHost(p: { engine: EngineClient }): React.JSX.Element | nul
     case 'profile':
       return <SwitchProfileDialog engine={p.engine} onClose={closeDialog} />;
   }
-}
-
-/** Applies a step as a job, waits for it and reports a failure in the shell's error banner. */
-export async function applyStep(
-  engine: EngineClient,
-  datasetId: DatasetId,
-  s: StepInput,
-  reason: string,
-  label: string,
-): Promise<boolean> {
-  const store = useWorkbench.getState();
-  try {
-    store.showError(null);
-    const handle = await engine.applyStep(datasetId, s, reason);
-    store.trackJob(handle, label);
-    await engine.awaitJob<StepResult>(handle);
-    return true;
-  } catch (e) {
-    useWorkbench.getState().showError(toErrorData(e));
-    return false;
-  }
-}
-
-function useSchema(engine: EngineClient, datasetId: DatasetId, stage: 'working' | 'output') {
-  return useEngineQuery(engine, `${stage}:${datasetId}`, () => engine.getSchema(datasetId, stage), [
-    'schema',
-    'steps',
-    'datasets',
-  ]);
-}
-
-/** Debounced engine preview of a step, so typing does not flood the engine. */
-function useStepPreview(engine: EngineClient, datasetId: DatasetId, step: StepInput | null): StepPreview | null {
-  const [preview, setPreview] = useState<{ key: string; value: StepPreview } | null>(null);
-  const key = step === null ? null : JSON.stringify(step);
-  useEffect(() => {
-    if (key === null || step === null) return;
-    let live = true;
-    const timer = setTimeout(() => {
-      engine.previewStep(datasetId, step).then(
-        (value) => live && setPreview({ key, value }),
-        (e: unknown) =>
-          live && setPreview({ key, value: { ok: false, error: toErrorData(e), description: '', sample: [] } }),
-      );
-    }, 200);
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-    // `key` stands for `step`, whose identity changes on every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [engine, datasetId, key]);
-  return preview !== null && preview.key === key ? preview.value : null;
 }
 
 // ---------------------------------------------------------------------------------------------

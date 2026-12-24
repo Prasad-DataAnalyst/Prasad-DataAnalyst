@@ -23,6 +23,7 @@ import {
   type RawRow,
   type SheetInfo,
   type SniffResult,
+  type UnitNames,
   type XlsxOptions,
   tx,
 } from '@tw/model';
@@ -176,7 +177,13 @@ const DEFAULT_PREVIEW_BUDGET = 1.5 * 1024 ** 3;
 
 export async function previewSource(
   src: ByteSource,
-  o: { options?: FormatOptions; columnOverrides?: ColumnOverride[]; memoryBudgetBytes?: number } = {},
+  o: {
+    options?: FormatOptions;
+    columnOverrides?: ColumnOverride[];
+    memoryBudgetBytes?: number;
+    /** The release of the unit registry whose names the headers are read by, for work recorded with it (D-53). */
+    unitNames?: UnitNames;
+  } = {},
 ): Promise<ImportPreview & { spec: Omit<ImportSpec, 'fileId'> }> {
   const sniff = await sniffSource(src, o.options);
   const declared = sniff.detections['columnTypes']?.value;
@@ -185,6 +192,7 @@ export async function previewSource(
     ...detectOptionsFor(sniff.options),
     ...(Array.isArray(declared) ? { declaredTypes: declared as (LogicalType | null)[] } : {}),
     ...(Array.isArray(roles) ? { declaredRoles: roles as (ColumnRole | null)[] } : {}),
+    ...(o.unitNames === undefined ? {} : { unitNames: o.unitNames }),
   });
   const base: Omit<ImportSpec, 'fileId'> = {
     fileName: src.name,

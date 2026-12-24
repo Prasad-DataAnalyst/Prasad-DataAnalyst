@@ -261,6 +261,7 @@ pub fn derived(step: &Value, plan: &Plan) -> (StageColumn, Derived) {
             reads,
             sql: String::new(),
             local_time: Some(read),
+            together: None,
         },
     )
 }

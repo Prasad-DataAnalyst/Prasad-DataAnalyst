@@ -29,6 +29,7 @@ import {
   positionsOf,
 } from '@tw/geo';
 import {
+  FIRST_UNIT_NAMES,
   clockChangesBetween,
   physicalBounds,
   qualityLevel,
@@ -307,6 +308,10 @@ function limitsText(min: number | undefined, max: number | undefined): Msg | str
 const unitKnown: CheckFn = (rule, pack, columns, ctx) =>
   columns.filter((c) => c.unit.value === null).map((c) => columnScope(rule, pack, ctx, c, ''));
 
+/**
+ * Cells are read by the unit names of the registry's first release (SAD decision D-53): every
+ * release of a rule-pack so far was made with those, and a project's checks give the issues they gave.
+ */
 const unitConsistent: CheckFn = (rule, pack, columns, ctx) =>
   perColumn(rule, pack, columns, ctx, (c) => {
     const units: { row: RowId; code: string }[] = [];
@@ -315,7 +320,7 @@ const unitConsistent: CheckFn = (rule, pack, columns, ctx) =>
       const v = ctx.view.value(r, c.id);
       if (typeof v !== 'string' || v.trim() === '') continue;
       present++;
-      const split = splitValueUnit(v);
+      const split = splitValueUnit(v, FIRST_UNIT_NAMES);
       if (split !== null) units.push({ row: r, code: split.unit.code });
     }
     // Only a column whose values mostly carry a unit is a column "of values with units".

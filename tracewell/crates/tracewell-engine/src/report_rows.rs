@@ -1011,6 +1011,7 @@ mod tests {
             reads: reads.iter().map(|r| r.to_string()).collect(),
             sql: String::new(),
             local_time: None,
+            together: None,
         };
         // c1 is converted in place, then doubled beside it with c2, and converted once more.
         let steps = [

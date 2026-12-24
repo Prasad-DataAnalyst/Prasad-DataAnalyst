@@ -20,6 +20,7 @@ export const CATEGORY_TEXT: Readonly<Record<MethodCategory, string>> = {
   coordinates: msg('Coordinates'),
   time: msg('Time zones'),
   calculation: msg('Calculated columns'),
+  gas: msg('Gas and LNG'),
   resampling: msg('Resampling'),
   checks: msg('Checks'),
   quality: msg('Data quality'),

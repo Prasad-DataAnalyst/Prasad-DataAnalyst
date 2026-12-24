@@ -27,6 +27,7 @@ import {
   type CompareRequest,
   type DatasetHealth,
   type MethaneHierarchy,
+  type GasComponentList,
   type MethodRegister,
   type TimeZoneList,
   type ReconciliationSiteRows,
@@ -87,6 +88,7 @@ import {
   STUB_MEMORY_BUDGET,
   STUB_METHODS,
   STUB_PROFILES,
+  STUB_GAS_COMPONENTS,
   STUB_TIME_ZONES,
   stubHex,
 } from './stub-data';
@@ -549,6 +551,10 @@ class StubEngine implements EngineImpl {
 
   async listTimeZones(): Promise<TimeZoneList> {
     return structuredClone(STUB_TIME_ZONES);
+  }
+
+  async listGasComponents(): Promise<GasComponentList> {
+    return structuredClone(STUB_GAS_COMPONENTS);
   }
 
   /** The stub draws no charts. */

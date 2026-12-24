@@ -308,19 +308,19 @@ export function validateCalculation(s: CalculateStep, schema: TableSchema): void
   if (first === undefined) {
     throw invalid(tx`A calculated column reads at least one column.`, tx`Use a column in the calculation.`);
   }
-  // One calculation never mixes standard volumes at two reference conditions (FR-CNV-03).
+  // One calculation never mixes standard conditions (FR-CNV-03): neither standard volumes at two,
+  // nor a volume at one with a calorific value by a volume at another (SAD decision D-53).
   const conditions: [StandardConditions, string][] = [];
   for (const id of calculationColumns(s.expression)) {
     const c = findColumn(schema, id);
-    const u = c.unit.value === null ? undefined : getUnit(c.unit.value);
-    const at = u?.quantity === 'std_volume' || u?.quantity === 'std_volume_rate' ? u.convention : null;
+    const at = (c.unit.value === null ? undefined : getUnit(c.unit.value))?.convention ?? null;
     if (at !== null && at !== 'gauge' && !conditions.some(([k]) => k === at)) conditions.push([at, c.name]);
   }
   const [a, b] = conditions;
   if (a !== undefined && b !== undefined) {
     throw invalid(
       tx`${a[1]} is at ${standardConditionsText(a[0])} and ${b[1]} at ${standardConditionsText(b[0])}: one calculation cannot mix standard conditions.`,
-      tx`Calculate with standard volumes at one set of conditions.`,
+      tx`Calculate with values at one set of conditions.`,
     );
   }
   calculationUnit(s.expression, schema);

@@ -38,10 +38,10 @@ describe('project conventions', () => {
     const engine = await withProject();
     const refused = async (conventions: unknown, reason?: string) =>
       engine.decide(set(conventions, reason)).catch((e: unknown) => e);
-    expect(await refused({ ...LNG, standardConditions: 'std-20C-101.325kPa' })).toMatchObject({
+    expect(await refused({ ...LNG, standardConditions: 'std-25C-101.325kPa' })).toMatchObject({
       code: 'INVALID_INPUT',
       message:
-        'The conventions are not valid: the standard conditions "std-20C-101.325kPa" is not one of "std-60F-14.696psia", "std-15C-101.325kPa", "std-0C-101.325kPa".',
+        'The conventions are not valid: the standard conditions "std-25C-101.325kPa" is not one of "std-60F-14.696psia", "std-15C-101.325kPa", "std-0C-101.325kPa", "std-20C-101.325kPa".',
     });
     expect(await refused({ ...LNG, meteringTemperature: 25 })).toMatchObject({
       message: expect.stringContaining('the metering reference temperature 25 is not one of 20, 15.55, 15, 0'),

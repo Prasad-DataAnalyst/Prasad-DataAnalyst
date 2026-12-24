@@ -23,6 +23,7 @@ use crate::rules::{Draft, Installed, PackSet, Release, RowSet, find_rule};
 use crate::steps::{Places, Resampled, StageColumn, Stages};
 use crate::time::{Clock, IdSource, MS_PER_DAY, date_text, iso_from_millis};
 use crate::tx;
+use crate::units::UnitNames;
 use duckdb::Connection;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -34,7 +35,7 @@ use std::time::Instant;
 
 pub const ENGINE_NAME: &str = "tracewell-native";
 /// The protocol this engine speaks (engine-api/protocol.ts); the parity suite holds the two equal.
-pub const PROTOCOL_VERSION: &str = "0.50.0";
+pub const PROTOCOL_VERSION: &str = "0.51.0";
 
 /// The most features one answer to getPlaces gives, and how many it gives when not asked.
 const PLACES_MAX: u64 = 100_000;
@@ -763,9 +764,15 @@ impl Engine {
 
     /// Validates a decision, appends its entry and applies it. An override reads the file again
     /// before its entry is appended, so a file that cannot be read that way leaves no entry behind.
+    /// When it read the file into other rows, the entry keeps the columns as they were planned (SAD
+    /// decision D-53).
     fn commit_decision(&mut self, d: &Value) -> Result<Value> {
-        let draft = decision_draft(&self.conn, self.writable()?, d)?;
+        let mut draft = decision_draft(&self.conn, self.writable()?, d)?;
         let prepared = self.prepare_override(&draft)?;
+        if let Some(o) = prepared.as_ref().filter(|o| o.rows_change) {
+            let payload = draft.entry("payload").or_insert_with(|| json!({}));
+            payload["spec"] = o.spec.clone();
+        }
         let entry = self.append(draft, None)?;
         let reverted = self
             .project()?
@@ -820,7 +827,8 @@ impl Engine {
             workdir: &self.workdir,
             threads: self.threads,
         };
-        override_outcome(&self.conn, p, &e, reverted, &env, p.log.head().0 + 1).map(Some)
+        let seq = p.log.head().0 + 1;
+        override_outcome(&self.conn, p, &e, reverted, &env, seq, UnitNames::Current).map(Some)
     }
 
     pub(crate) fn project(&self) -> Result<&Project> {
@@ -2415,9 +2423,34 @@ fn working_before(d: &Dataset, stages: &Stages) -> Result<String> {
     Ok(base)
 }
 
-/// A reading of local times `s` checked against the times of the working view `steps` make,
-/// refused as applying it after them would be (planRecipe).
-fn local_time_at(
+/// What a step finds in the rows it reads, as its preview, its result and its entry state it: a
+/// reading of local times (localTimeOf), or a gas's properties (gasOf); nothing for another step.
+#[derive(Default)]
+struct Found {
+    local_time: Option<Value>,
+    gas: Option<Value>,
+}
+
+/// What a new step would find in the rows of `view`, a relation of the working view so far with
+/// the columns `cols`. Refuses times the zone's clocks skipped or outside the years it can read,
+/// and a composition that adds up to 100 % in no row.
+fn found_in(conn: &Connection, view: &str, s: &Value, cols: &[StageColumn]) -> Result<Found> {
+    let mut found = Found::default();
+    match s["kind"].as_str() {
+        Some("local_time") => {
+            found.local_time = Some(crate::localtime::summary_of(conn, view, s, cols)?);
+        }
+        Some("gas_properties") => {
+            found.gas = Some(crate::gas_step::summary_of(conn, view, s, cols)?);
+        }
+        _ => {}
+    }
+    Ok(found)
+}
+
+/// A step `s` that reads its rows before it is recorded checked against those of the working view
+/// `steps` make, refused as applying it after them would be (planRecipe).
+fn require_rows(
     conn: &Connection,
     d: &Dataset,
     steps: &[Value],
@@ -2426,7 +2459,7 @@ fn local_time_at(
 ) -> Result<()> {
     let stages = crate::steps::build(&d.base_columns(), steps, &Places::of(&d.spec), joins)?;
     let view = format!("({}) __w", working_before(d, &stages)?);
-    crate::localtime::summary_of(conn, &view, s, &stages.working).map(|_| ())
+    found_in(conn, &view, s, &stages.working).map(|_| ())
 }
 
 /// Reads the output before a resample, in row order, into a resampler (resampleRows).
@@ -3050,7 +3083,9 @@ fn author(actor: &Value) -> String {
 }
 
 /// What an override entry, or the revert of one, makes of its dataset (overrideOutcome), read
-/// from the dataset's original. `seq` is the entry that applies it.
+/// from the dataset's original. `seq` is the entry that applies it. The plan of the columns a
+/// replayed entry holds is used as it is; an entry made before decision D-53 holds none, so its
+/// columns are planned again by the unit names there were then, `names`.
 fn override_outcome(
     conn: &Connection,
     p: &Project,
@@ -3058,6 +3093,7 @@ fn override_outcome(
     reverted: Option<&Value>,
     env: &ReadEnv,
     seq: u64,
+    names: UnitNames,
 ) -> Result<Outcome> {
     let (property, column, value) = override_of(e, reverted)
         .ok_or_else(|| EngineError::internal(tx!("The entry is not a detection override.")))?;
@@ -3097,6 +3133,8 @@ fn override_outcome(
         column.as_deref(),
         &value,
         seq,
+        e["payload"].get("spec"),
+        names,
     )
 }
 
@@ -3258,7 +3296,7 @@ fn apply_decision(
             let with = run_with(p);
             let o = match prepared {
                 Some(o) => o,
-                None => override_outcome(conn, p, e, None, env, seq)?,
+                None => override_outcome(conn, p, e, None, env, seq, UnitNames::First)?,
             };
             let d = dataset_mut(p, &id)?;
             install_override(conn, d, o, &with, seq, !skip(&id, seq))?;
@@ -3495,7 +3533,9 @@ fn apply_decision(
                     let with = run_with(p);
                     let o = match prepared {
                         Some(o) => o,
-                        None => override_outcome(conn, p, e, Some(target), env, seq)?,
+                        None => {
+                            override_outcome(conn, p, e, Some(target), env, seq, UnitNames::First)?
+                        }
                     };
                     let d = dataset_mut(p, &tid)?;
                     install_override(conn, d, o, &with, seq, !skip(&tid, seq))?;
@@ -4057,6 +4097,13 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                     tx!("Change at least one convention, or close the dialog."),
                 ));
             }
+            require_gas_temperatures(
+                p,
+                &ConventionsChange {
+                    conventions: Some(&next),
+                    ..Default::default()
+                },
+            )?;
             let mut e = draft("project.conventions", json!({}));
             e.insert("old".into(), p.conventions.clone());
             e.insert("new".into(), next);
@@ -4131,6 +4178,13 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                         tx!("Change at least one convention, or close the dialog."),
                     ));
                 }
+                require_gas_temperatures(
+                    p,
+                    &ConventionsChange {
+                        contract: Some(&next),
+                        ..Default::default()
+                    },
+                )?;
                 e.insert("old".into(), existing.unwrap_or(Value::Null));
                 e.insert("new".into(), next);
             }
@@ -4181,6 +4235,13 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                     tx!("Choose another contract, or close the dialog."),
                 ));
             }
+            require_gas_temperatures(
+                p,
+                &ConventionsChange {
+                    under: Some((&ds.id, named.as_deref())),
+                    ..Default::default()
+                },
+            )?;
             let mut e = draft("dataset.contract", json!({ "datasetId": ds.id }));
             e.insert("old".into(), json!(ds.contract));
             e.insert("new".into(), json!(named));
@@ -4474,6 +4535,24 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                 ));
             }
             let dataset = &target["target"]["datasetId"];
+            if action == "project.conventions" {
+                require_gas_temperatures(
+                    p,
+                    &ConventionsChange {
+                        conventions: Some(&target["old"]),
+                        ..Default::default()
+                    },
+                )?;
+            }
+            if action == "contract.set" && !target["old"].is_null() {
+                require_gas_temperatures(
+                    p,
+                    &ConventionsChange {
+                        contract: Some(&target["old"]),
+                        ..Default::default()
+                    },
+                )?;
+            }
             if action == "contract.set" && target["old"].is_null() {
                 // Reverting the entry that added a contract removes it, which no dataset may still be under.
                 let added = &target["new"]["name"];
@@ -4633,6 +4712,15 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                     ),
                     tx!("Choose another entry."),
                 ));
+            }
+            if action == "dataset.contract" {
+                require_gas_temperatures(
+                    p,
+                    &ConventionsChange {
+                        under: Some((dataset.as_str().unwrap_or_default(), target["old"].as_str())),
+                        ..Default::default()
+                    },
+                )?;
             }
             if action == "dataset.methane"
                 && let Some(ds) = p.datasets.iter().find(|x| *dataset == x.id.as_str())
@@ -5324,12 +5412,13 @@ fn require_role_columns(d: &Dataset, steps: &[Value], what: &str) -> Result<()> 
     Ok(())
 }
 
-const STEP_KINDS: [&str; 8] = [
+const STEP_KINDS: [&str; 9] = [
     "convert_unit",
     "transform_crs",
     "calculate",
     "join",
     "local_time",
+    "gas_properties",
     "filter",
     "select_columns",
     "resample",
@@ -5347,15 +5436,83 @@ fn require_step_kind(s: &Value) -> Result<()> {
                 .map_or_else(|| "undefined".to_string(), String::from)
         ),
         tx!(
-            "Choose a unit conversion, a coordinate transformation, a calculated column, a join, a reading of local times, a filter, a column selection or a resample."
+            "Choose a unit conversion, a coordinate transformation, a calculated column, a join, a reading of local times, a gas's properties, a filter, a column selection or a resample."
         ),
     ))
 }
 
+/// The conventions a dataset works to (conventionsOf): its contract's, or else the project's.
+fn conventions_of<'a>(p: &'a Project, d: &Dataset) -> &'a Value {
+    crate::conventions::effective(&p.conventions, &p.contracts, d.contract.as_deref())
+}
+
+/// A change of what the project's datasets work to (ConventionsChange): its conventions, a contract
+/// set, added or put back in place of the one of its name, or one dataset's contract.
+#[derive(Default)]
+struct ConventionsChange<'a> {
+    conventions: Option<&'a Value>,
+    contract: Option<&'a Value>,
+    /// The dataset's ID, and the contract it would be under.
+    under: Option<(&'a str, Option<&'a str>)>,
+}
+
+/// Refuses a change after which a gas-properties step would have other reference temperatures than
+/// its dataset works to (requireGasTemperatures; FR-CNV-03, SAD decision D-53).
+fn require_gas_temperatures(p: &Project, change: &ConventionsChange) -> Result<()> {
+    let mut contracts = p.contracts.clone();
+    if let Some(set) = change.contract {
+        contracts.retain(|c| c["name"] != set["name"]);
+        contracts.push(set.clone());
+    }
+    for d in &p.datasets {
+        let contract = match change.under {
+            Some((id, contract)) if id == d.id => contract,
+            _ => d.contract.as_deref(),
+        };
+        let conventions = crate::conventions::effective(
+            change.conventions.unwrap_or(&p.conventions),
+            &contracts,
+            contract,
+        );
+        for step in d.steps.iter().filter(|s| s["kind"] == "gas_properties") {
+            let Some(clash) = crate::gas_step::convention_clash(step, conventions) else {
+                continue;
+            };
+            let id = step["id"].as_str().unwrap_or_default();
+            let has = crate::conventions::reference_temperature_text(clash.step);
+            let would = crate::conventions::reference_temperature_text(clash.convention);
+            return Err(EngineError::invalid(
+                if clash.combustion {
+                    tx!(
+                        "Step {} of dataset {} calculates gas properties with combustion at {}, and the dataset would then work to {}.",
+                        id,
+                        d.id,
+                        has,
+                        would
+                    )
+                } else {
+                    tx!(
+                        "Step {} of dataset {} calculates gas properties with metering at {}, and the dataset would then work to {}.",
+                        id,
+                        d.id,
+                        has,
+                        would
+                    )
+                },
+                tx!(
+                    "Remove step {} first, then calculate the properties again at the new reference temperatures.",
+                    id
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Checks a new step against the dataset as it stands (validStep): its kind, the resample that
-/// must stay last, the step itself, the steps it would break, a resample's size, and the local
-/// times a reading of them finds. Returns what a reading of local times would make of the times.
-fn valid_step(conn: &Connection, p: &Project, d: &Dataset, s: &Value) -> Result<Option<Value>> {
+/// must stay last, the step itself, the steps it would break, a resample's size, and the rows a
+/// reading of local times or a gas's properties read. Returns what those find in the rows.
+fn valid_step(conn: &Connection, p: &Project, d: &Dataset, s: &Value) -> Result<Found> {
     require_step_kind(s)?;
     crate::resample::require_nothing_after(&d.steps)?;
     let joins = checked_joins(conn, p, d, s)?;
@@ -5371,22 +5528,11 @@ fn valid_step(conn: &Connection, p: &Project, d: &Dataset, s: &Value) -> Result<
         steps.push(crate::steps::next_step_of(&d.steps, s));
         resample_size(conn, d, &steps, &joins)?;
     }
-    local_time_of(conn, d, s)
+    found_in(conn, &quote_ident(&d.view), s, &d.stages()?.working)
 }
 
-/// What a reading of local times would make of the times in the working view so far (localTimeOf):
-/// None for another step. Refuses times the zone's clocks skipped, and times outside the years it
-/// can read.
-fn local_time_of(conn: &Connection, d: &Dataset, s: &Value) -> Result<Option<Value>> {
-    if s["kind"] != "local_time" {
-        return Ok(None);
-    }
-    let stages = d.stages()?;
-    crate::localtime::summary_of(conn, &quote_ident(&d.view), s, &stages.working).map(Some)
-}
-
-/// Checks a step against the dataset as it stands, and a join against its other dataset too.
-/// Returns the joins the views build with, the step's own included under its next ID.
+/// Checks a step against the dataset as it stands and the conventions it works to, and a join
+/// against its other dataset too. Returns the joins the views build with, the step's own included under its next ID.
 fn checked_joins(
     conn: &Connection,
     p: &Project,
@@ -5399,7 +5545,7 @@ fn checked_joins(
         let next = crate::steps::next_step_of(&d.steps, s);
         joins.insert(next["id"].as_str().unwrap_or_default().to_string(), join);
     } else {
-        crate::steps::validate(s, &d.stages()?)?;
+        crate::steps::validate(s, &d.stages()?, conventions_of(p, d))?;
     }
     Ok(joins)
 }
@@ -5583,8 +5729,9 @@ impl Engine {
             crate::steps::describe(s, &stages)
         };
         // A reading of local times is refused, with its description, for the times it finds the
-        // zone's clocks skipped or outside the years it can read.
-        let local_time = match local_time_of(&self.conn, d, s) {
+        // zone's clocks skipped or outside the years it can read; a gas's properties, when no row
+        // has a composition that adds up to 100 %.
+        let found = match found_in(&self.conn, &quote_ident(&d.view), s, &stages.working) {
             Ok(found) => found,
             Err(e) => {
                 let mut out = json!({ "ok": false, "error": e.to_json() });
@@ -5652,6 +5799,11 @@ impl Engine {
                 let id = crate::localtime::column_id(&source);
                 (None, source, id)
             }
+            Some("gas_properties") => {
+                // The first component's column, and the first property.
+                let (first, id) = crate::gas_step::first_of(s);
+                (None, first, id)
+            }
             Some("transform_crs") => {
                 let plan = crate::steps::crs_plan(s, &stages.working, &stages.places)?;
                 let source = match (plan.geometry, plan.pair) {
@@ -5693,18 +5845,19 @@ impl Engine {
             // A reading of local times reads every row of a series, so its column is worked out
             // over the whole view before the rows shown are picked; any other, row by row.
             let view = quote_ident(&d.view);
-            let sql = match &der.local_time {
-                Some(_) => format!(
+            let sql = if der.local_time.is_some() || der.together.is_some() {
+                format!(
                     "SELECT __rid, {}, {} FROM ({}) __b WHERE __rid >= ? AND __rid < ? ORDER BY __rid",
                     quote_ident(&source),
                     quote_ident(&id),
                     der.layer(&format!("SELECT * FROM {view}"), None)
-                ),
-                None => format!(
+                )
+            } else {
+                format!(
                     "SELECT __rid, {}, {} FROM {view} __b WHERE __rid >= ? AND __rid < ? ORDER BY __rid",
                     quote_ident(&source),
                     der.sql
-                ),
+                )
             };
             let mut stmt = self.conn.prepare(&sql)?;
             let mut rows = stmt.query(duckdb::params![
@@ -5726,8 +5879,11 @@ impl Engine {
         description.put(&mut out, "description");
         out["sample"] = json!(sample);
         out["resultingRows"] = json!(resulting);
-        if let Some(found) = local_time {
-            out["localTime"] = found;
+        if let Some(times) = found.local_time {
+            out["localTime"] = times;
+        }
+        if let Some(gas) = found.gas {
+            out["gas"] = gas;
         }
         if let Some(join) = joins.get(&next_id).filter(|_| s["kind"] == "join") {
             // The rows here whose keys find no row there: a missing key finds none.
@@ -5783,6 +5939,11 @@ impl Engine {
     /// The time zones a reading of local times may name (listTimeZones, D-43).
     pub fn list_time_zones(&self) -> Value {
         crate::localtime::list_time_zones()
+    }
+
+    /// The components a gas-properties step may name (listGasComponents, D-53).
+    pub fn list_gas_components(&self) -> Value {
+        crate::gas::list_components()
     }
 
     /// The register of calculation methods (listMethods, FR-PRC-05).
@@ -5943,7 +6104,7 @@ impl Engine {
         };
         let sniffed = sniff_source(&self.conn, &src, &o["options"])?;
         let budget = self.memory_limit;
-        let mut detected = preview(&src, &sniffed, &[], budget)?;
+        let mut detected = preview(&src, &sniffed, &[], budget, UnitNames::Current)?;
         let plans = detected["columns"].as_array().cloned().unwrap_or_default();
         let Some(applied) = self.template_for(&plans, o.get("template"))? else {
             detected["template"] = Value::Null;
@@ -5953,7 +6114,7 @@ impl Engine {
         let mut shown = if overrides.is_empty() {
             detected
         } else {
-            preview(&src, &sniffed, &overrides, budget)?
+            preview(&src, &sniffed, &overrides, budget, UnitNames::Current)?
         };
         let columns = shown["columns"].as_array().cloned().unwrap_or_default();
         shown["columns"] = Value::from(credit_template(columns, &applied));
@@ -6737,7 +6898,7 @@ fn commit_step(
     let step_id = format!("s{}", p.next_step);
     let d = engine.dataset(&json!(dataset_id))?;
     let stages = d.stages()?;
-    let local_time = valid_step(&engine.conn, engine.project()?, d, input)?;
+    let found = valid_step(&engine.conn, engine.project()?, d, input)?;
     let convert = input["kind"] == "convert_unit";
     let method = if convert {
         Some(crate::steps::conversion_for(input, &stages.working)?)
@@ -6762,7 +6923,7 @@ fn commit_step(
         None
     };
     let mut target = json!({ "datasetId": dataset_id, "stepId": step_id });
-    if convert || local_time.is_some() {
+    if convert || found.local_time.is_some() {
         target["columnId"] = input["columnId"].clone();
     }
     let mut entry = draft("step.apply", target);
@@ -6773,15 +6934,20 @@ fn commit_step(
     }
     // The audit log stays English: its entries are evidence, not interface text. A reading of
     // local times records what it found, and the time-zone registry it read (D-43); a resample
-    // whose days are counted in a zone, the registry it counted them by (D-44).
+    // whose days are counted in a zone, the registry it counted them by (D-44); gas properties,
+    // what they made of the rows and the component data they were calculated from (D-53).
     let mut payload = json!({ "description": description.text });
     if let Some(t) = transformation {
         payload["transformation"] = t;
     }
-    if let Some(found) = &local_time {
-        payload["localTime"] = found.clone();
+    if let Some(times) = &found.local_time {
+        payload["localTime"] = times.clone();
     }
-    if local_time.is_some() || (input["kind"] == "resample" && input.get("zone").is_some()) {
+    if let Some(gas) = &found.gas {
+        payload["gas"] = gas.clone();
+        payload["gasData"] = crate::gas_step::data_release();
+    }
+    if found.local_time.is_some() || (input["kind"] == "resample" && input.get("zone").is_some()) {
         payload["zoneRegistry"] = json!({
             "version": crate::localtime::registry_version(),
             "sha256": crate::zones::registry().sha256,
@@ -6815,18 +6981,18 @@ fn commit_step(
         entry: appended,
         description,
         method,
-        local_time,
+        found,
     })
 }
 
 /// A step as commit_step records it: the step, its entry, its description, a conversion's method
-/// and what a reading of local times found.
+/// and what it found in the rows it read.
 struct Committed {
     step: Value,
     entry: Value,
     description: Text,
     method: Option<crate::steps::Method>,
-    local_time: Option<Value>,
+    found: Found,
 }
 
 /// The column names of a dataset's working view, for issue keys and baselines (columnNamer).
@@ -6993,9 +7159,10 @@ impl Engine {
             &d.joins,
             &p.packs.references(),
             &crate::recipes::PlanChecks {
+                conventions: conventions_of(p, d),
                 periods: &|steps, joins| resample_size(&self.conn, d, steps, joins),
                 join: &|s, cols| check_join(&self.conn, p, &d.id, cols, s),
-                local_time: &|steps, joins, s| local_time_at(&self.conn, d, steps, joins, s),
+                rows: &|steps, joins, s| require_rows(&self.conn, d, steps, joins, s),
             },
         )
         .0)
@@ -7067,9 +7234,10 @@ pub fn apply_recipe(
                 &d.joins,
                 &p.packs.references(),
                 &crate::recipes::PlanChecks {
+                    conventions: conventions_of(p, d),
                     periods: &|steps, joins| resample_size(&engine.conn, d, steps, joins),
                     join: &|s, cols| check_join(&engine.conn, p, &d.id, cols, s),
-                    local_time: &|steps, joins, s| local_time_at(&engine.conn, d, steps, joins, s),
+                    rows: &|steps, joins, s| require_rows(&engine.conn, d, steps, joins, s),
                 },
             );
             if plan["fits"] != true {
@@ -7232,7 +7400,7 @@ pub fn apply_step(
                 entry,
                 description,
                 method,
-                local_time,
+                found,
             } = commit_step(&mut engine, &dataset_id, &input, &text)?;
             let Engine { conn, project, .. } = &mut *engine;
             let p = project.as_mut().ok_or_else(|| {
@@ -7241,8 +7409,11 @@ pub fn apply_step(
             let d = dataset_mut(p, &dataset_id)?;
             let mut result = json!({ "step": step, "audit": entry });
             description.put(&mut result, "description");
-            if let Some(found) = local_time {
-                result["localTime"] = found;
+            if let Some(times) = found.local_time {
+                result["localTime"] = times;
+            }
+            if let Some(gas) = found.gas {
+                result["gas"] = gas;
             }
             result["outputRows"] = json!(d.output_rows);
             if let Some(m) = method {
@@ -7915,12 +8086,7 @@ fn export_input(
         .unwrap_or(Value::Null);
     let mut input = crate::export::ExportInput {
         export_id: String::new(),
-        conventions: crate::conventions::effective(
-            &p.conventions,
-            &p.contracts,
-            d.contract.as_deref(),
-        )
-        .clone(),
+        conventions: conventions_of(p, d).clone(),
         sign_off,
         base_name,
         profile: req["profile"].as_str().unwrap_or("").to_string(),
@@ -8820,6 +8986,7 @@ pub fn import_file(shared: &Arc<Shared>, msg: &Incoming, file: &Value, o: &Value
         &crate::sniff::sniff_source(&engine.conn, &src, &Value::Null)?,
         &[],
         budget,
+        UnitNames::Current,
     )?;
     let chosen = if o["options"].is_null() {
         planned.clone()
@@ -8829,6 +8996,7 @@ pub fn import_file(shared: &Arc<Shared>, msg: &Incoming, file: &Value, o: &Value
             &crate::sniff::sniff_source(&engine.conn, &src, &o["options"])?,
             &[],
             budget,
+            UnitNames::Current,
         )?
     };
     let chosen_plans = chosen["columns"].as_array().cloned().unwrap_or_default();

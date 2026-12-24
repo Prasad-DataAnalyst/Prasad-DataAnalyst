@@ -564,6 +564,16 @@ export function defaultCommands(): Command[] {
       },
     },
     {
+      id: 'data.gasProperties',
+      label: msg('Gas properties…'),
+      menu: 'data',
+      enabled: hasData,
+      run: (ctx) => {
+        const id = activeDataset(ctx.store);
+        if (id !== null) openDialog({ kind: 'gasProperties', datasetId: id });
+      },
+    },
+    {
       id: 'data.join',
       label: msg('Join columns…'),
       menu: 'data',

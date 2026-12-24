@@ -47,12 +47,14 @@ import {
   type ReconciliationSettings,
   type RulePackRef,
   type StepInput,
+  type UnitNames,
   type UserProfile,
   tx,
 } from '@tw/model';
 import { builtinRelease, FIRST_RELEASES, runRules, type BuiltinRelease } from '@tw/rules';
 import { isWorkingStep, readJoin, type JoinSource } from '@tw/steps';
 import { Overlay, RowSet } from '@tw/table';
+import { FIRST_UNIT_NAMES } from '@tw/units';
 import { mergeCheckRun } from './issues-state';
 import { newDatasetState, type DatasetState, type ProjectState } from './state';
 import { joinSource, workingView } from './views';
@@ -239,6 +241,7 @@ async function overrideSpec(
   columnId: string | undefined,
   value: JsonValue,
   seq: AuditSeq,
+  unitNames: UnitNames | undefined,
 ): Promise<ImportSpec> {
   if (property === 'crs') return { ...ds.spec, crs: userDetection(value as unknown as CrsRef, seq) };
   if (COLUMN_PROPERTIES.has(property)) {
@@ -253,19 +256,39 @@ async function overrideSpec(
   }
   // A reading option: plan the columns again with the new option.
   const options = withOption(ds.spec.options, property, value);
-  const preview = await previewSource(originalSource(state, ds), { options });
+  const preview = await previewSource(originalSource(state, ds), {
+    options,
+    ...(unitNames === undefined ? {} : { unitNames }),
+  });
   const planned = JSON.parse(JSON.stringify(preview.spec)) as Omit<ImportSpec, 'fileId'>;
   return { ...planned, fileId: ds.spec.fileId, datasetName: ds.spec.datasetName };
+}
+
+/**
+ * What an override's entry, or its revert's, keeps of how the file was read (SAD decision D-53): the
+ * columns planned with the new reading option, as an import's entry keeps its own, so that a replay
+ * reads them as they were and never detects them again.
+ */
+interface RecordedReading {
+  spec?: ImportSpec;
 }
 
 /** Reads the dataset again as audit entry `seq` says it should be read. */
 export async function overrideOutcome(
   state: ProjectState,
   ds: DatasetState,
-  o: { property: OverridableProperty; columnId: string | undefined; value: JsonValue; seq: AuditSeq },
+  o: {
+    property: OverridableProperty;
+    columnId: string | undefined;
+    value: JsonValue;
+    seq: AuditSeq;
+    /** The plan the entry holds, when it is replayed. */
+    recorded?: ImportSpec | undefined;
+    unitNames?: UnitNames;
+  },
   env: Pick<ReduceEnv, 'memoryBudgetBytes' | 'signal'>,
 ): Promise<ImportOutcome> {
-  const spec = await overrideSpec(state, ds, o.property, o.columnId, o.value, o.seq);
+  const spec = o.recorded ?? (await overrideSpec(state, ds, o.property, o.columnId, o.value, o.seq, o.unitNames));
   return importSource(originalSource(state, ds), ds.id, spec, {
     signal: env.signal,
     memoryBudgetBytes: env.memoryBudgetBytes,
@@ -332,21 +355,32 @@ function install(ds: DatasetState, outcome: ImportOutcome, rowsChange: boolean):
   }
 }
 
-/** Applies an override (or the revert of one, with the old value) recorded by entry `seq`. */
+/**
+ * Applies the override `target` with `value`, as entry `e` records it: the override itself, or its
+ * revert with the old value. An entry made before decision D-53 holds no plan of the columns, so
+ * they are planned again, by the unit names there were then.
+ */
 async function applyOverride(
   state: ProjectState,
+  e: AuditEntry,
   target: AuditEntry,
   value: JsonValue,
-  seq: AuditSeq,
   env: ReduceEnv,
 ): Promise<void> {
   const ds = dataset(state, target.target.datasetId);
   const { property } = payload<{ property: OverridableProperty }>(target);
+  const { columnId } = target.target;
+  const recorded = (e.payload as unknown as RecordedReading | undefined)?.spec;
   const outcome =
     preparedFor(env, ds.id)?.outcome ??
-    (await overrideOutcome(state, ds, { property, columnId: target.target.columnId, value, seq }, env));
+    (await overrideOutcome(
+      state,
+      ds,
+      { property, columnId, value, seq: e.seq, recorded, unitNames: FIRST_UNIT_NAMES },
+      env,
+    ));
   install(ds, outcome, changesRows(property));
-  await recheck(state, ds, seq);
+  await recheck(state, ds, e.seq);
 }
 
 export async function applyEntry(state: ProjectState, e: AuditEntry, env: ReduceEnv): Promise<void> {
@@ -390,7 +424,7 @@ export async function applyEntry(state: ProjectState, e: AuditEntry, env: Reduce
       return;
     }
     case 'detection.override':
-      await applyOverride(state, e, e.new as JsonValue, e.seq, env);
+      await applyOverride(state, e, e, e.new as JsonValue, env);
       return;
     case 'check.run': {
       const ds = dataset(state, e.target.datasetId);
@@ -608,7 +642,7 @@ async function applyRevert(state: ProjectState, e: AuditEntry, env: ReduceEnv): 
       return;
     }
     case 'detection.override':
-      await applyOverride(state, target, target.old as JsonValue, e.seq, env);
+      await applyOverride(state, e, target, target.old as JsonValue, env);
       return;
     case 'project.area': {
       state.projectArea = target.old as BBox | null;

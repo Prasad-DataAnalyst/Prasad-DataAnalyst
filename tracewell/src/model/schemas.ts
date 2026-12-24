@@ -17,6 +17,7 @@ import {
   type StandardConditions,
   type TonneEnergyUnit,
 } from './conventions';
+import { GAS_PROPERTIES, GAS_SHARE_UNITS, MAX_GAS_TOLERANCE } from './gas';
 import type { AttributionSettings } from './attribution';
 import type { Confidence } from './detection';
 import type { OverridableProperty, Decision } from './decisions';
@@ -130,8 +131,14 @@ const QUANTITY_KINDS = members<QuantityKind>()([
   'pressure_gauge',
   'pressure_diff',
   'energy',
+  'calorific_mass',
+  'calorific_volume',
+  'calorific_std_volume',
+  'calorific_molar',
   'power',
   'density',
+  'std_density',
+  'molar_mass',
   'mass_rate',
   'volume_rate',
   'std_volume_rate',
@@ -145,6 +152,7 @@ const UNIT_CONVENTIONS = members<UnitConvention>()([
   'std-60F-14.696psia',
   'std-15C-101.325kPa',
   'std-0C-101.325kPa',
+  'std-20C-101.325kPa',
 ]);
 const CONFIDENCES = members<Confidence>()(['high', 'medium', 'low']);
 const SEVERITIES = members<Severity>()(['error', 'warning', 'note']);
@@ -709,6 +717,22 @@ const localTimeStep = z.strictObject({
   by: z.array(columnId).refine((ids) => duplicates(ids).length === 0, 'Each series column can be named only once.'),
 });
 
+const gasPropertiesStep = z.strictObject({
+  kind: z.literal('gas_properties'),
+  components: z
+    .array(z.strictObject({ component: nonEmpty, column: columnId }))
+    .min(1)
+    .refine((cs) => duplicates(cs.map((c) => c.column)).length === 0, 'Each column can hold only one component.'),
+  unit: z.enum(GAS_SHARE_UNITS).exactOptional(),
+  combustionTemperature: z.number().refine((t) => COMBUSTION_TEMPERATURES.includes(t), 'Not a combustion temperature.'),
+  meteringTemperature: z.number().refine((t) => METERING_TEMPERATURES.includes(t), 'Not a metering temperature.'),
+  tolerance: z.number().min(0).max(MAX_GAS_TOLERANCE),
+  columns: z
+    .array(z.strictObject({ property: z.enum(GAS_PROPERTIES), name: nonEmpty }))
+    .min(1)
+    .refine((cs) => duplicates(cs.map((c) => c.property)).length === 0, 'Each property can be calculated only once.'),
+});
+
 const resampleStep = z.strictObject({
   kind: z.literal('resample'),
   time: columnId,
@@ -727,6 +751,7 @@ const stepInput = z.discriminatedUnion('kind', [
   calculateStep,
   joinStep,
   localTimeStep,
+  gasPropertiesStep,
   filterStep,
   selectColumnsStep,
   resampleStep,
@@ -739,6 +764,7 @@ const step = z.discriminatedUnion('kind', [
   calculateStep.extend(stepIdentity),
   joinStep.extend(stepIdentity),
   localTimeStep.extend(stepIdentity),
+  gasPropertiesStep.extend(stepIdentity),
   filterStep.extend(stepIdentity),
   selectColumnsStep.extend(stepIdentity),
   resampleStep.extend(stepIdentity),
@@ -1211,7 +1237,7 @@ const datasetCaseParts = {
 };
 
 const datasetCase = z.union([
-  z.strictObject({ ...datasetCaseParts, expect: z.array(datasetExpectation).min(1), tolerance: z.number().min(0) }),
+  z.strictObject({ ...datasetCaseParts, expect: z.array(datasetExpectation).min(1), tolerance: methodTolerance }),
   z.strictObject({ ...datasetCaseParts, refusal: z.string().regex(/^[A-Z][A-Z0-9_]*$/, 'Expected an error code.') }),
 ]);
 

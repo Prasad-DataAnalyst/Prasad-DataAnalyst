@@ -64,6 +64,7 @@ fn step_columns(s: &Value) -> Vec<String> {
                     .filter_map(|c| c.as_str().map(String::from)),
             );
         }
+        Some("gas_properties") => out.extend(crate::gas_step::columns(s)),
         Some("resample") => {
             out.extend(s["time"].as_str().map(String::from));
             out.extend(
@@ -135,6 +136,16 @@ pub fn map_step_columns(s: &Value, f: &dyn Fn(&str) -> String) -> Value {
                 .into_iter()
                 .flatten()
                 .map(|c| json!(f(c.as_str().unwrap_or(""))))
+                .collect();
+        }
+        Some("gas_properties") => {
+            out["components"] = s["components"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|c| {
+                    json!({ "component": c["component"], "column": f(c["column"].as_str().unwrap_or("")) })
+                })
                 .collect();
         }
         Some("resample") => {
@@ -429,6 +440,98 @@ fn predicate_in_order(p: Value) -> Value {
     )
 }
 
+/// The items of a list, each passed through `f`.
+fn each(v: Value, f: &dyn Fn(Value) -> Value) -> Value {
+    match v {
+        Value::Array(items) => Value::Array(items.into_iter().map(f).collect()),
+        other => other,
+    }
+}
+
+/// An object with its member `name`, when it has one, passed through `f`.
+fn part(v: Value, name: &str, f: &dyn Fn(Value) -> Value) -> Value {
+    match v {
+        Value::Object(mut o) => {
+            if let Some(slot) = o.get_mut(name) {
+                *slot = f(slot.take());
+            }
+            Value::Object(o)
+        }
+        other => other,
+    }
+}
+
+/// A calculation with its members as the calculation schema lists them, all the way down.
+fn calculation_in_order(e: Value) -> Value {
+    let e = in_order(e, &["column", "value", "op", "left", "right"]);
+    part(
+        part(e, "left", &calculation_in_order),
+        "right",
+        &calculation_in_order,
+    )
+}
+
+/// A step with its members, and those of its lists, as the schema of its kind lists them.
+fn step_in_order(s: Value) -> Value {
+    let list = |s: Value, name: &str, members: &[&str]| {
+        part(s, name, &|items| each(items, &|i| in_order(i, members)))
+    };
+    let kind = s["kind"].as_str().unwrap_or_default().to_string();
+    match kind.as_str() {
+        "convert_unit" => in_order(s, &["kind", "columnId", "toUnit", "mode"]),
+        "calculate" => part(
+            in_order(s, &["kind", "name", "expression"]),
+            "expression",
+            &calculation_in_order,
+        ),
+        "join" => {
+            let s = in_order(s, &["kind", "datasetId", "keys", "columns"]);
+            list(
+                list(s, "keys", &["left", "right"]),
+                "columns",
+                &["column", "name"],
+            )
+        }
+        "local_time" => in_order(s, &["kind", "columnId", "zone", "by"]),
+        "gas_properties" => {
+            const MEMBERS: &[&str] = &[
+                "kind",
+                "components",
+                "unit",
+                "combustionTemperature",
+                "meteringTemperature",
+                "tolerance",
+                "columns",
+            ];
+            list(
+                list(in_order(s, MEMBERS), "components", &["component", "column"]),
+                "columns",
+                &["property", "name"],
+            )
+        }
+        "filter" => part(
+            in_order(s, &["kind", "predicate", "label"]),
+            "predicate",
+            &predicate_in_order,
+        ),
+        "resample" => {
+            const MEMBERS: &[&str] = &[
+                "kind",
+                "time",
+                "interval",
+                "zone",
+                "dayStart",
+                "by",
+                "aggregations",
+                "interpolation",
+                "gaps",
+            ];
+            list(in_order(s, MEMBERS), "aggregations", &["column", "method"])
+        }
+        _ => in_order(s, &["kind", "toCrs", "columnIds"]),
+    }
+}
+
 /// The recipe with the members of each of its parts in the order the recipe schema lists them,
 /// which is how the TypeScript engine holds a recipe it has read, whatever order the file has.
 fn in_schema_order(doc: Value) -> Value {
@@ -447,28 +550,6 @@ fn in_schema_order(doc: Value) -> Value {
         "export",
         "baseline",
     ];
-    const STEP: &[&str] = &[
-        "kind",
-        "columnId",
-        "toUnit",
-        "mode",
-        "predicate",
-        "label",
-        "columnIds",
-    ];
-    let each = |v: Value, f: &dyn Fn(Value) -> Value| match v {
-        Value::Array(items) => Value::Array(items.into_iter().map(f).collect()),
-        other => other,
-    };
-    let part = |v: Value, name: &str, f: &dyn Fn(Value) -> Value| match v {
-        Value::Object(mut o) => {
-            if let Some(slot) = o.get_mut(name) {
-                *slot = f(slot.take());
-            }
-            Value::Object(o)
-        }
-        other => other,
-    };
     let Value::Object(members) = in_order(doc, RECIPE) else {
         unreachable!("a recipe is an object");
     };
@@ -481,9 +562,7 @@ fn in_schema_order(doc: Value) -> Value {
                     "check" => part(in_order(v, &["packs"]), "packs", &|packs| {
                         each(packs, &|p| in_order(p, &["id", "version", "sha256"]))
                     }),
-                    "steps" => each(v, &|s| {
-                        part(in_order(s, STEP), "predicate", &predicate_in_order)
-                    }),
+                    "steps" => each(v, &step_in_order),
                     "export" => in_order(v, &["profile", "neutralizeFormulas"]),
                     "baseline" => part(in_order(v, &["rows", "issues"]), "issues", &|issues| {
                         each(issues, &|i| {
@@ -500,12 +579,14 @@ fn in_schema_order(doc: Value) -> Value {
 
 /// What a recipe plan asks of the engine: the rows a step list that ends with a resample would
 /// make (refused past the most it makes), a join checked against its other dataset given the
-/// working view's columns here, with what it would read, and a reading of local times checked
-/// against the times of the working view a step list makes (refused as applying it would be).
+/// working view's columns here, with what it would read, and a reading of local times or a gas's
+/// properties checked against the rows of the working view a step list makes (refused as applying
+/// it would be); with the conventions the dataset works to, which the steps must follow.
 pub struct PlanChecks<'a> {
+    pub conventions: &'a Value,
     pub periods: &'a dyn Fn(&[Value], &crate::join::Joins) -> crate::error::Result<u64>,
     pub join: &'a dyn Fn(&Value, &[StageColumn]) -> crate::error::Result<crate::join::Join>,
-    pub local_time: &'a dyn Fn(&[Value], &crate::join::Joins, &Value) -> crate::error::Result<()>,
+    pub rows: &'a dyn Fn(&[Value], &crate::join::Joins, &Value) -> crate::error::Result<()>,
 }
 
 /// How the recipe maps onto a dataset, and the steps as they would be applied there (planRecipe).
@@ -604,7 +685,7 @@ pub fn plan(
                         let join = (checks.join)(&input, &stages.working)?;
                         joins.insert(next_id.clone(), join);
                     } else {
-                        crate::steps::validate(&input, &stages)?;
+                        crate::steps::validate(&input, &stages, checks.conventions)?;
                     }
                     Ok(stages)
                 })
@@ -614,9 +695,10 @@ pub fn plan(
                 })
                 .and_then(|stages| {
                     // Times the zone's clocks skipped, or outside the years it can read, would
-                    // refuse the reading when it is applied, so the plan names them first.
-                    if input["kind"] == "local_time" {
-                        (checks.local_time)(&so_far, &joins, &input)?;
+                    // refuse the reading when it is applied, so the plan names them first; as it
+                    // does a composition that adds up to 100 % in no row.
+                    if input["kind"] == "local_time" || input["kind"] == "gas_properties" {
+                        (checks.rows)(&so_far, &joins, &input)?;
                     }
                     Ok(stages)
                 })
@@ -797,6 +879,54 @@ mod tests {
                 recipe_id("A")
             )
         );
+    }
+
+    #[test]
+    fn each_kind_of_step_follows_the_order_of_its_schema() {
+        let ordered = |s: Value| serde_json::to_string(&step_in_order(s)).unwrap();
+        let cases = [
+            (
+                json!({ "toCrs": "EPSG:4326", "kind": "transform_crs" }),
+                r#"{"kind":"transform_crs","toCrs":"EPSG:4326"}"#,
+            ),
+            (
+                json!({ "expression": { "right": { "value": 2 }, "left": { "right": { "column": "c2" }, "left": { "column": "c1" }, "op": "add" }, "op": "divide" }, "name": "Mean", "kind": "calculate" }),
+                r#"{"kind":"calculate","name":"Mean","expression":{"op":"divide","left":{"op":"add","left":{"column":"c1"},"right":{"column":"c2"}},"right":{"value":2}}}"#,
+            ),
+            (
+                json!({ "columns": [{ "name": "Field", "column": "c1" }], "keys": [{ "right": "c0", "left": "c3" }], "datasetId": "d2", "kind": "join" }),
+                r#"{"kind":"join","datasetId":"d2","keys":[{"left":"c3","right":"c0"}],"columns":[{"column":"c1","name":"Field"}]}"#,
+            ),
+            (
+                json!({ "by": ["c0"], "zone": "Europe/Oslo", "columnId": "c1", "kind": "local_time" }),
+                r#"{"kind":"local_time","columnId":"c1","zone":"Europe/Oslo","by":["c0"]}"#,
+            ),
+            (
+                json!({
+                    "columns": [{ "name": "GCV", "property": "gross_volume" }],
+                    "tolerance": 1, "meteringTemperature": 0, "combustionTemperature": 25, "unit": "fraction",
+                    "components": [{ "column": "c1", "component": "methane" }], "kind": "gas_properties"
+                }),
+                concat!(
+                    r#"{"kind":"gas_properties","components":[{"component":"methane","column":"c1"}],"unit":"fraction","#,
+                    r#""combustionTemperature":25,"meteringTemperature":0,"tolerance":1,"#,
+                    r#""columns":[{"property":"gross_volume","name":"GCV"}]}"#
+                ),
+            ),
+            (
+                json!({
+                    "gaps": "mark", "interpolation": "step", "aggregations": [{ "method": "mean", "column": "c2" }], "by": [],
+                    "dayStart": 6, "zone": "Europe/Oslo", "interval": "day", "time": "c1", "kind": "resample"
+                }),
+                concat!(
+                    r#"{"kind":"resample","time":"c1","interval":"day","zone":"Europe/Oslo","dayStart":6,"by":[],"#,
+                    r#""aggregations":[{"column":"c2","method":"mean"}],"interpolation":"step","gaps":"mark"}"#
+                ),
+            ),
+        ];
+        for (step, text) in cases {
+            assert_eq!(ordered(step), text);
+        }
     }
 
     #[test]

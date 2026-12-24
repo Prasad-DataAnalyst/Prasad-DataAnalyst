@@ -1,7 +1,10 @@
-/** Data hooks for the views: engine queries that refresh when the project changes. */
+/**
+ * What the views share to ask the engine: queries that refresh when the project changes, the preview
+ * of a step while it is typed, and applying one.
+ */
 import { useEffect, useRef, useState } from 'react';
 import type { EngineClient, EngineEvent } from '@tw/engine-api';
-import type { DatasetId, EngineErrorData, ProjectSummary } from '@tw/model';
+import type { DatasetId, EngineErrorData, ProjectSummary, StepInput, StepPreview, StepResult } from '@tw/model';
 import { toErrorData, useWorkbench, type CentreTab } from '@tw/ui-shell';
 import { heldRedo, unchangedSince } from './redo';
 import { views } from './store';
@@ -91,6 +94,60 @@ export async function attempt<T>(run: () => Promise<T>): Promise<T | null> {
     useWorkbench.getState().showError(toErrorData(e));
     return null;
   }
+}
+
+/** Applies a step as a job, waits for it and reports a failure in the shell's error banner. */
+export async function applyStep(
+  engine: EngineClient,
+  datasetId: DatasetId,
+  s: StepInput,
+  reason: string,
+  label: string,
+): Promise<boolean> {
+  const store = useWorkbench.getState();
+  try {
+    store.showError(null);
+    const handle = await engine.applyStep(datasetId, s, reason);
+    store.trackJob(handle, label);
+    await engine.awaitJob<StepResult>(handle);
+    return true;
+  } catch (e) {
+    useWorkbench.getState().showError(toErrorData(e));
+    return false;
+  }
+}
+
+/** The columns of a dataset's working table or output, read again when its steps change. */
+export function useSchema(engine: EngineClient, datasetId: DatasetId, stage: 'working' | 'output') {
+  return useEngineQuery(engine, `${stage}:${datasetId}`, () => engine.getSchema(datasetId, stage), [
+    'schema',
+    'steps',
+    'datasets',
+  ]);
+}
+
+/** Debounced engine preview of a step, so typing does not flood the engine. */
+export function useStepPreview(engine: EngineClient, datasetId: DatasetId, step: StepInput | null): StepPreview | null {
+  const [preview, setPreview] = useState<{ key: string; value: StepPreview } | null>(null);
+  const key = step === null ? null : JSON.stringify(step);
+  useEffect(() => {
+    if (key === null || step === null) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      engine.previewStep(datasetId, step).then(
+        (value) => live && setPreview({ key, value }),
+        (e: unknown) =>
+          live && setPreview({ key, value: { ok: false, error: toErrorData(e), description: '', sample: [] } }),
+      );
+    }, 200);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+    // `key` stands for `step`, whose identity changes on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [engine, datasetId, key]);
+  return preview !== null && preview.key === key ? preview.value : null;
 }
 
 /**

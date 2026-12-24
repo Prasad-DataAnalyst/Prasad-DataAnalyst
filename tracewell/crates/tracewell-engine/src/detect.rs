@@ -10,7 +10,7 @@ use crate::parse::{
 };
 use crate::quality::{Level, opc_level, word_level};
 use crate::time::iso_from_millis;
-use crate::units::{get_unit, js_trim, parse_header_unit};
+use crate::units::{UnitNames, get_unit, js_trim, parse_header_unit};
 use regex::Regex;
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
@@ -48,6 +48,8 @@ pub struct DetectOptions {
     /// What the file says each column holds (a GeoTIFF's cell row and column identify the cell),
     /// by column index; a column without one (None, or past the end) has its role detected.
     pub declared_roles: Vec<Option<String>>,
+    /// The release of the unit registry whose names a header is read by (D-53).
+    pub unit_names: UnitNames,
 }
 
 fn re(cell: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
@@ -1450,7 +1452,7 @@ pub fn detect_columns(
     let named: Vec<(String, Vec<String>, Value)> = (0..width)
         .map(|i| {
             let text = flat.get(i).cloned().unwrap_or_else(|| placeholder_name(i));
-            let parsed = parse_header_unit(&text);
+            let parsed = parse_header_unit(&text, o.unit_names);
             let unit = parsed.unit.unwrap_or_else(|| {
                 det(
                     Value::Null,

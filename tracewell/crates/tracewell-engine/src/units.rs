@@ -1,5 +1,5 @@
 //! Units, read from the same files as the TypeScript engine (src/units): the cited registry
-//! (registry-2026.1.json) and the quantity table (quantities-2026.1.json). Lookup and the
+//! (registry-2026.2.json) and the quantity table (quantities-2026.2.json). Lookup and the
 //! value-then-unit split are ports of names.ts, registry.ts and header.ts, so a text names the
 //! same unit in both engines.
 
@@ -8,8 +8,22 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 use unicode_normalization::UnicodeNormalization;
 
-pub const REGISTRY_JSON: &str = include_str!("../../../src/units/registry-2026.1.json");
-pub const QUANTITIES_JSON: &str = include_str!("../../../src/units/quantities-2026.1.json");
+pub const REGISTRY_JSON: &str = include_str!("../../../src/units/registry-2026.2.json");
+pub const QUANTITIES_JSON: &str = include_str!("../../../src/units/quantities-2026.2.json");
+const FIRST_REGISTRY_JSON: &str = include_str!("../../../src/units/registry-2026.1.json");
+
+/// A release of the registry whose unit names a text is read by (UnitNames, SAD decision D-53). A
+/// later release adds names and never changes a unit, so a column keeps its unit; but a text that
+/// named no unit may name one of the later release's. Work recorded before release 2026.2 is
+/// therefore read again by the names of 2026.1, and a project gives the values and issues it gave
+/// when it was saved.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum UnitNames {
+    /// Release 2026.1, for what was recorded, or released, before there was a second.
+    First,
+    #[default]
+    Current,
+}
 
 #[derive(Clone, Debug)]
 pub struct Unit {
@@ -222,18 +236,39 @@ pub fn lookup_key(text: &str) -> String {
     }
 }
 
-pub fn find_unit(text: &str) -> Option<&'static Unit> {
+/// The unit each name of the registry's first release names, by lookup key: its code.
+fn first_names() -> &'static HashMap<String, String> {
+    static NAMES: OnceLock<HashMap<String, String>> = OnceLock::new();
+    NAMES.get_or_init(|| {
+        let units: Value = serde_json::from_str(FIRST_REGISTRY_JSON).unwrap_or(Value::Null);
+        let mut keys = HashMap::new();
+        for u in units["units"].as_array().into_iter().flatten() {
+            let code = u["code"].as_str().unwrap_or_default();
+            let names = std::iter::once(&u["code"])
+                .chain(u["aliases"].as_array().into_iter().flatten())
+                .filter_map(Value::as_str);
+            for name in names {
+                keys.insert(lookup_key(name), code.to_string());
+            }
+        }
+        keys
+    })
+}
+
+/// The unit a code or alias names, however it is written (findUnit): of the names the release
+/// `names` had, and always the current registry's unit.
+pub fn find_unit(text: &str, names: UnitNames) -> Option<&'static Unit> {
     let key = lookup_key(text);
-    if key.is_empty() {
-        None
-    } else {
-        registry().by_key.get(&key)
+    match names {
+        _ if key.is_empty() => None,
+        UnitNames::Current => registry().by_key.get(&key),
+        UnitNames::First => first_names().get(&key).and_then(|code| get_unit(code)),
     }
 }
 
 /// Splits '12.5 psi' into the value text and the unit, as header.ts splitValueUnit (whose regular
 /// expression this follows, backtracking included).
-pub fn split_value_unit(text: &str) -> Option<(String, &'static Unit)> {
+pub fn split_value_unit(text: &str, names: UnitNames) -> Option<(String, &'static Unit)> {
     let t: Vec<char> = js_trim(text).chars().collect();
     let n = t.len();
     let digit = |i: usize| i < n && t[i].is_ascii_digit();
@@ -289,7 +324,7 @@ pub fn split_value_unit(text: &str) -> Option<(String, &'static Unit)> {
             };
             let unit_text: String = t[unit_from..].iter().collect();
             let value: String = t[..v_end].iter().collect();
-            return find_unit(&unit_text).map(|u| (value, u));
+            return find_unit(&unit_text, names).map(|u| (value, u));
         }
     }
     None
@@ -630,11 +665,11 @@ fn found(
     }
 }
 
-fn unit_text(raw: &str) -> Option<&'static Unit> {
+fn unit_text(raw: &str, names: UnitNames) -> Option<&'static Unit> {
     if utf16_len(raw) > MAX_UNIT_TEXT {
         None
     } else {
-        find_unit(raw)
+        find_unit(raw, names)
     }
 }
 
@@ -658,13 +693,13 @@ fn bracket_groups(chars: &[char]) -> Vec<(usize, usize, String)> {
     groups
 }
 
-fn from_brackets(text: &str) -> Option<HeaderUnit> {
+fn from_brackets(text: &str, names: UnitNames) -> Option<HeaderUnit> {
     let chars: Vec<char> = text.chars().collect();
     let units: Vec<((usize, usize), String, &Unit)> = bracket_groups(&chars)
         .into_iter()
         .filter_map(|(start, end, content)| {
             let raw = js_trim(&content).to_string();
-            unit_text(&raw).map(|u| ((start, end), raw, u))
+            unit_text(&raw, names).map(|u| ((start, end), raw, u))
         })
         .collect();
     let ((start, end), raw, unit) = units.last()?;
@@ -721,13 +756,13 @@ fn from_brackets(text: &str) -> Option<HeaderUnit> {
     ))
 }
 
-fn suffix_unit(raw: &str) -> Option<&'static Unit> {
+fn suffix_unit(raw: &str, names: UnitNames) -> Option<&'static Unit> {
     if is_word_not_unit(raw) {
         return None;
     }
-    find_unit(raw).or_else(|| {
+    find_unit(raw, names).or_else(|| {
         raw.contains('_')
-            .then(|| find_unit(&raw.replace('_', "/")))
+            .then(|| find_unit(&raw.replace('_', "/"), names))
             .flatten()
     })
 }
@@ -753,7 +788,7 @@ fn tokens<'a>(text: &'a str, stops: &str) -> Vec<(usize, &'a str)> {
     out
 }
 
-fn from_suffix(text: &str) -> Option<HeaderUnit> {
+fn from_suffix(text: &str, names: UnitNames) -> Option<HeaderUnit> {
     let toks = tokens(text, "_,;");
     for i in 1..toks.len() {
         let start = toks[i].0;
@@ -761,7 +796,7 @@ fn from_suffix(text: &str) -> Option<HeaderUnit> {
             continue;
         }
         let raw = js_trim(&text[start..]);
-        let Some(unit) = suffix_unit(raw) else {
+        let Some(unit) = suffix_unit(raw, names) else {
             continue;
         };
         let name = clean_name(&text[..start], true);
@@ -810,13 +845,13 @@ fn from_suffix(text: &str) -> Option<HeaderUnit> {
     None
 }
 
-fn from_word(text: &str) -> Option<HeaderUnit> {
+fn from_word(text: &str, names: UnitNames) -> Option<HeaderUnit> {
     let stops = "_,;()[]{}\u{ff08}\u{ff09}\u{ff3b}\u{ff3d}\u{ff5b}\u{ff5d}";
     for (_, word) in tokens(text, stops).into_iter().rev() {
         if utf16_len(word) > MAX_UNIT_TEXT || is_single_letter(word) || is_word_not_unit(word) {
             continue;
         }
-        let Some(unit) = find_unit(word) else {
+        let Some(unit) = find_unit(word, names) else {
             continue;
         };
         let evidence = format!(
@@ -837,12 +872,13 @@ fn from_word(text: &str) -> Option<HeaderUnit> {
 }
 
 /// The column name and unit a header gives (parseHeaderUnit): a unit in brackets, then a unit
-/// suffix, then a unit word anywhere, each with its evidence.
-pub fn parse_header_unit(header: &str) -> HeaderUnit {
+/// suffix, then a unit word anywhere, each with its evidence; read by the unit names of the
+/// registry's release `names`.
+pub fn parse_header_unit(header: &str, names: UnitNames) -> HeaderUnit {
     let text = js_trim(header);
-    from_brackets(text)
-        .or_else(|| from_suffix(text))
-        .or_else(|| from_word(text))
+    from_brackets(text, names)
+        .or_else(|| from_suffix(text, names))
+        .or_else(|| from_word(text, names))
         .unwrap_or(HeaderUnit {
             name: text.to_string(),
             unit: None,
@@ -885,18 +921,45 @@ mod tests {
             ("°F", "degF"),
         ] {
             assert_eq!(
-                find_unit(text).map(|u| u.code.as_str()),
+                find_unit(text, UnitNames::Current).map(|u| u.code.as_str()),
                 Some(code),
                 "{text}"
             );
         }
-        assert!(find_unit("MM").is_none_or(|u| u.code != "mm"));
-        assert!(find_unit("").is_none());
+        assert!(find_unit("MM", UnitNames::Current).is_none_or(|u| u.code != "mm"));
+        assert!(find_unit("", UnitNames::Current).is_none());
+    }
+
+    #[test]
+    fn knows_the_names_of_release_2026_2_only_by_that_release() {
+        for (text, code) in [
+            ("MJ/m³(n)", "MJ/Nm3"),
+            ("MJ/m3 (20 °C)", "MJ/m3_20C"),
+            ("BTU/SCF", "Btu/scf"),
+            ("MJ/kmol", "kJ/mol"),
+            ("lb/lbmol", "kg/kmol"),
+            ("Mole fraction", "fraction"),
+            ("Vol.-%", "%"),
+        ] {
+            let code_by = |names| find_unit(text, names).map(|u| u.code.as_str());
+            assert_eq!(code_by(UnitNames::Current), Some(code), "{text}");
+            assert_eq!(code_by(UnitNames::First), None, "{text}");
+        }
+        assert_eq!(first_names().get("psia").map(String::as_str), Some("psia"));
+        for (key, code) in first_names() {
+            let unit = find_unit(key, UnitNames::First).unwrap_or_else(|| panic!("{key}"));
+            assert_eq!(unit.code, *code);
+            assert_eq!(registry().by_key[key].code, *code);
+        }
+        let name = |names| parse_header_unit("GCV (MJ/m3)", names).name;
+        assert_eq!(name(UnitNames::Current), "GCV");
+        assert_eq!(name(UnitNames::First), "GCV (MJ/m3)");
     }
 
     #[test]
     fn splits_a_value_and_its_unit() {
-        let split = |t: &str| split_value_unit(t).map(|(v, u)| (v, u.code.clone()));
+        let split =
+            |t: &str| split_value_unit(t, UnitNames::Current).map(|(v, u)| (v, u.code.clone()));
         assert_eq!(split("12.5 psi"), Some(("12.5".into(), "psi".into())));
         assert_eq!(split(" -3,5bar "), Some(("-3,5".into(), "bar".into())));
         assert_eq!(split("1 200 m3/d"), Some(("1 200".into(), "m3/d".into())));

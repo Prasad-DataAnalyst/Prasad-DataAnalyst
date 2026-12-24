@@ -3,6 +3,7 @@
  * (SAD section 4.2). Steps never change the original data; they build views over it.
  */
 import type { AuditSeq, BBox, ColumnId, DatasetId, StepId } from './ids';
+import type { GasProperty, GasShareUnit } from './gas';
 import type { DateCell, DateTimeCell } from './values';
 
 export type PredicateValue = string | number | boolean | DateCell | DateTimeCell;
@@ -64,6 +65,31 @@ export type StepInput =
       zone: string;
       /** Columns whose values tell series apart (such as a tag); none reads all rows as one series. */
       by: ColumnId[];
+    }
+  /**
+   * Adds columns of a gas's properties, calculated from its composition in each row by ISO
+   * 6976:2016 (SAD decision D-53): the calorific value, the density, the Wobbe index and what they
+   * are made from. A working step, as a calculation is. An empty cell is none of its component; a
+   * row without any component, with a negative value or with a total outside the tolerance has no
+   * values, and one with a total within it is scaled to 100 %.
+   */
+  | {
+      kind: 'gas_properties';
+      /**
+       * The number columns that hold the gas's composition, as mole fractions, and the component of
+       * each (listGasComponents). A component may have several columns, which are added: the
+       * standard counts the isomers of heptane and heavier alkanes with the normal one.
+       */
+      components: { component: string; column: ColumnId }[];
+      /** What the component columns without a unit hold; named when one has none. */
+      unit?: GasShareUnit;
+      /** The combustion and metering reference temperatures, °C: one of each that ISO 6976 lists (15.55 °C is 60 °F). */
+      combustionTemperature: number;
+      meteringTemperature: number;
+      /** The most that a row's total may differ from 100 %, in mol%: 0 to MAX_GAS_TOLERANCE. */
+      tolerance: number;
+      /** The columns to add, in order: the property each holds and its name. */
+      columns: { property: GasProperty; name: string }[];
     }
   | { kind: 'filter'; predicate: Predicate; label?: string }
   | { kind: 'select_columns'; columnIds: ColumnId[] }

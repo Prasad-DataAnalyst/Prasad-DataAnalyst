@@ -230,6 +230,59 @@ describe('refusals', () => {
   });
 });
 
+describe('calorific values and densities by volume (D-53)', () => {
+  it('converts calorific values as their definitions say', () => {
+    expect(convert(1, 'Btu/lb', 'kJ/kg')).toBe(2.326);
+    expect(convert(50, 'MJ/kg', 'GJ/t')).toBe(50);
+    // 1 MMBtu = 1.055056 GJ and 293.071 kWh.
+    expect(convert(1, 'MMBtu/t', 'GJ/t')).toBeCloseTo(1.055056, 6);
+    expect(convert(1, 'MMBtu/t', 'kWh/t')).toBeCloseTo(293.071, 3);
+    expect(convert(1000, 'Btu/ft3', 'MJ/m3')).toBeCloseTo(37.25895, 5);
+    expect(convert(36, 'MJ/Nm3', 'kWh/Nm3')).toBe(10);
+    expect(convert(16.04246, 'kg/kmol', 'kg/kmol')).toBe(16.04246);
+  });
+
+  it('refuses a conversion between two sets of reference conditions', () => {
+    expect(refusal('MJ/Nm3', 'MJ/Sm3')).toEqual({
+      code: 'UNIT_CONVENTION',
+      message:
+        'MJ/Nm3 is a calorific value by standard volume at 0 °C and 101.325 kPa and MJ/Sm3 is at 15 °C and 101.325 kPa. Changing the reference conditions needs a correction for the fluid, which Tracewell does not apply silently.',
+      fix: 'Choose a unit at 0 °C and 101.325 kPa: kWh/Nm3. Conversions between reference conditions are not supported in this version.',
+    });
+    expect(refusal('m3_20C', 'Sm3').message).toBe(
+      'm3_20C is a standard volume at 20 °C and 101.325 kPa and Sm3 is at 15 °C and 101.325 kPa. Changing the reference conditions needs a correction for the fluid, which Tracewell does not apply silently.',
+    );
+  });
+
+  it('refuses a conversion where one side states no conditions, and says which', () => {
+    expect(refusal('MJ/m3', 'Btu/scf')).toEqual({
+      code: 'UNIT_CONVENTION',
+      message:
+        'MJ/m3 does not state the reference conditions of its volume and Btu/scf is at 60 °F and 14.696 psia, so one cannot be converted to the other.',
+      fix: "If the values are at 60 °F and 14.696 psia, change the column's unit to Btu/scf instead of converting. Otherwise choose a unit that states none either: kJ/m3, kWh/m3, Btu/ft3.",
+    });
+    expect(refusal('Btu/scf', 'MJ/m3')).toEqual({
+      code: 'UNIT_CONVENTION',
+      message:
+        'MJ/m3 does not state the reference conditions of its volume and Btu/scf is at 60 °F and 14.696 psia, so one cannot be converted to the other.',
+      fix: 'No other unit at 60 °F and 14.696 psia is in the registry, so keep Btu/scf.',
+    });
+    expect(refusal('kWh/Sm3', 'kWh/m3').fix).toBe('Choose a unit at 15 °C and 101.325 kPa: MJ/Sm3.');
+    expect(refusal('kg/m3', 'kg/Sm3').message).toBe(
+      'kg/m3 does not state the reference conditions of its volume and kg/Sm3 is at 15 °C and 101.325 kPa, so one cannot be converted to the other.',
+    );
+  });
+
+  it('refuses a conversion from mass to volume, which needs a density', () => {
+    expect(refusal('MJ/kg', 'MJ/m3')).toEqual({
+      code: 'UNIT_DIMENSION',
+      message:
+        'MJ/kg measures calorific value by mass and MJ/m3 measures calorific value by volume, so one cannot be converted to the other.',
+      fix: 'Choose a unit of calorific value by mass: kJ/kg, GJ/t, kWh/kg, kWh/t, MMBtu/t, Btu/lb.',
+    });
+  });
+});
+
 describe('checkConvertible and compatibleUnits', () => {
   it('lists the units of the same quantity and convention, in registry order', () => {
     expect(compatibleUnits('psia').map((u) => u.code)).toEqual(['Pa', 'kPa', 'MPa', 'bar', 'psia', 'psi']);
@@ -270,7 +323,7 @@ describe('conversionMethod', () => {
       toFactor: 1000,
       toOffset: 0,
       formula: 'y = x * 6894.757293168361 / 1000',
-      registryVersion: '2026.1',
+      registryVersion: '2026.2',
     });
     expect(m.source).toContain('psia: Pound-force per square inch');
     expect(m.source).toContain('NIST SP 811 (2008), Appendix B.8');

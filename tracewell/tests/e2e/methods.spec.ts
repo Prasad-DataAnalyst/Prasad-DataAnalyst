@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { expect, test } from './fixtures';
 
-const FILE = readFileSync(new URL('../../src/engine/methods-2026.9.json', import.meta.url));
+const FILE = readFileSync(new URL('../../src/engine/methods-2026.10.json', import.meta.url));
 const SHA256 = createHash('sha256').update(FILE).digest('hex');
 
 test('Help › Calculation methods shows the register by category, each method with its sources and reference cases', async ({
@@ -17,12 +17,13 @@ test('Help › Calculation methods shows the register by category, each method w
   await app.open();
   await app.menu('Help', 'Calculation methods…');
   const dialog = page.getByRole('dialog', { name: 'Calculation methods' });
-  await expect(dialog.getByTestId('tw-methods-version')).toHaveText(`Register 2026.9, SHA-256 ${SHA256}`);
+  await expect(dialog.getByTestId('tw-methods-version')).toHaveText(`Register 2026.10, SHA-256 ${SHA256}`);
   await expect(dialog.getByRole('heading', { level: 3 })).toHaveText([
     'Units',
     'Coordinates',
     'Time zones',
     'Calculated columns',
+    'Gas and LNG',
     'Resampling',
     'Checks',
     'Data quality',
@@ -30,7 +31,7 @@ test('Help › Calculation methods shows the register by category, each method w
     'Reports',
     'Methane',
   ]);
-  await expect(dialog.locator('details.tw-calc-method')).toHaveCount(27);
+  await expect(dialog.locator('details.tw-calc-method')).toHaveCount(28);
 
   // Closed until asked for; opened, the method states its formula, range, sources and uses.
   const method = dialog.getByTestId('tw-method-unit-conversion');
@@ -39,15 +40,15 @@ test('Help › Calculation methods shows the register by category, each method w
   await method.getByText('Unit conversion through SI').click();
   await expect(method.getByText('FR-PRC-01')).toBeVisible();
   await expect(method.locator('dt')).toHaveText(['Formula', 'Range and accuracy', 'Sources', 'Used by']);
-  await expect(method.getByText(/^Tracewell unit registry 2026\.1: each unit's factor and offset to SI/)).toBeVisible();
+  await expect(method.getByText(/^Tracewell unit registry 2026\.2: each unit's factor and offset to SI/)).toBeVisible();
   await expect(method.getByRole('listitem')).toHaveText([
-    /^Tracewell unit registry 2026\.1/,
+    /^Tracewell unit registry 2026\.2/,
     'Data › Convert units…',
     'Methane › Reconcile, which reads rates in kg/h and amounts in kg',
   ]);
 
   // Every case, with what it expects in full and how near a result must come.
-  await expect(cases.getByRole('row')).toHaveCount(5);
+  await expect(cases.getByRole('row')).toHaveCount(7);
   const pressure = cases.getByRole('row', { name: /Pressure: 1 psia and 14\.696 psia in kPa/ });
   await expect(pressure.getByRole('cell').nth(1)).toHaveText('p in kPa: 6.894757293168361, 101.32535318040223');
   await expect(pressure.getByRole('cell').nth(2)).toHaveText('within ±1e-9');
@@ -59,6 +60,25 @@ test('Help › Calculation methods shows the register by category, each method w
   await pressure.getByText('File and settings').click();
   await expect(pressure.locator('pre')).toHaveText(
     'p (psia)\n1\n14.696\n\n{"kind":"convert_unit","column":"p","toUnit":"kPa","mode":"replace"}',
+  );
+
+  // A gas's properties, each printed to its own number of digits, so each has its own tolerance.
+  const gas = dialog.getByTestId('tw-method-iso-6976');
+  await gas.getByText('Calorific value, density and Wobbe index of a gas from its composition').click();
+  await expect(gas.getByText(/An LNG metering expert has not yet reviewed the method/)).toBeVisible();
+  const example = gas.getByRole('row', { name: /example 1: a gas of five components at 15\/15 °C/ });
+  await expect(example.getByRole('cell').nth(1).locator('div')).toHaveText([
+    'Molar mass in kg/kmol: 17.3884301',
+    'Compression factor, with no unit: 0.99776224',
+    'GCV by mole in kJ/mol: 906.1799588',
+    'GCV by mass in MJ/kg: 52.113961',
+    'GCV in MJ/Sm3: 38.410611',
+  ]);
+  await expect(example.getByRole('cell').nth(2)).toHaveText(
+    'Molar mass within ±5e-8; Compression factor within ±5e-9; GCV by mole within ±5e-8; GCV by mass within ±5e-7; GCV within ±5e-7',
+  );
+  await expect(gas.getByRole('row', { name: /A composition by mass is refused/ })).toContainText(
+    'Refused with INVALID_INPUT',
   );
 
   // A report's figures, and its settings beside the file it is made of.

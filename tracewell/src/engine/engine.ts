@@ -43,6 +43,8 @@ import {
   type SeriesRequest,
   type SeriesWindow,
   type CrsInfo,
+  type GasComponentList,
+  type GasSummary,
   type MethodRegister,
   type LocalTimeSummary,
   type TimeZoneList,
@@ -132,6 +134,7 @@ import {
   crsTransformationOf,
   describeStep,
   isWorkingStep,
+  gasOf,
   localTimeOf,
   densityOf,
   placesOf,
@@ -140,6 +143,7 @@ import {
   requireNothingAfterResample,
   validateStep,
 } from '@tw/steps';
+import { GAS_DATA_RELEASE, listGasComponents } from '@tw/gas';
 import { REGISTRY_JSON, REGISTRY_VERSION, ZONES_JSON, zoneRegistry } from '@tw/units';
 import {
   checkOverrideValue,
@@ -171,6 +175,7 @@ import { listTimeZones } from './zones';
 import { datasetHealth, listIssues, listOccurrences, listUnits } from './queries';
 import {
   applyEntry,
+  changesRows,
   checkDrafts,
   checkPacksOf,
   conventionsOf,
@@ -882,7 +887,7 @@ export class LocalEngine implements EngineImpl {
     const ds = this.dataset(datasetId);
     const recipe = parseRecipe(await this.readAll(file), this.fileName(file));
     const state = this.project();
-    return planRecipe(recipe, ds, packRefsOf(state), (id) => joinSource(state, id)).plan;
+    return planRecipe(recipe, ds, packRefsOf(state), conventionsOf(state, ds), (id) => joinSource(state, id)).plan;
   }
 
   /**
@@ -900,7 +905,8 @@ export class LocalEngine implements EngineImpl {
         const state = this.writable();
         const ds = datasetOf(state, datasetId);
         const recipe = parseRecipe(await this.readAll(file), this.fileName(file));
-        const { plan, steps } = planRecipe(recipe, ds, packRefsOf(this.project()), (id) =>
+        const now = this.project();
+        const { plan, steps } = planRecipe(recipe, ds, packRefsOf(now), conventionsOf(now, ds), (id) =>
           joinSource(this.project(), id),
         );
         if (!plan.fits) {
@@ -1188,7 +1194,13 @@ export class LocalEngine implements EngineImpl {
   async previewStep(datasetId: DatasetId, s: StepInput): Promise<StepPreview> {
     const ds = this.dataset(datasetId);
     const state = this.project();
-    return structuredClone(previewStep(ds.dataset, { ...ds, other: (id) => joinSource(state, id) }, s));
+    return structuredClone(
+      previewStep(
+        ds.dataset,
+        { ...ds, other: (id) => joinSource(state, id), conventions: conventionsOf(state, ds) },
+        s,
+      ),
+    );
   }
 
   async applyStep(datasetId: DatasetId, s: StepInput, reason: string): Promise<JobHandle> {
@@ -1202,13 +1214,14 @@ export class LocalEngine implements EngineImpl {
         const state = this.writable();
         const ds = datasetOf(state, datasetId);
         ctx.checkCancelled();
-        const { input, step, entry, description, method, localTime } = await this.commitStep(state, ds, s, text);
+        const { input, step, entry, description, method, localTime, gas } = await this.commitStep(state, ds, s, text);
         const result: StepResult = {
           step: structuredClone(step),
           audit: structuredClone(entry),
           description: description.text,
           descriptionText: textOf(description),
           ...(localTime === undefined ? {} : { localTime }),
+          ...(gas === undefined ? {} : { gas }),
           outputRows: outputView(ds).rowCount,
         };
         if (method !== undefined && input.kind === 'convert_unit') {
@@ -1241,8 +1254,9 @@ export class LocalEngine implements EngineImpl {
     description: Msg;
     method: ConversionMethod | undefined;
     localTime: LocalTimeSummary | undefined;
+    gas: GasSummary | undefined;
   }> {
-    const { input, schema, localTime } = this.validStep(state, ds, s);
+    const { input, schema, localTime, gas } = this.validStep(state, ds, s);
     const stepId = `s${state.nextStep}`;
     const method = input.kind === 'convert_unit' ? conversionFor(input, schema) : undefined;
     const description = describeStep(input, schema, { ...ds, other: (id) => joinSource(state, id) });
@@ -1260,27 +1274,30 @@ export class LocalEngine implements EngineImpl {
       ...(method === undefined ? {} : { method }),
       // The audit log stays English: its entries are evidence, not interface text. A reading of
       // local times records what it found, and the time-zone registry it read (D-43); a resample
-      // whose days are counted in a zone, the registry it counted them by (D-44).
+      // whose days are counted in a zone, the registry it counted them by (D-44); gas properties,
+      // what they made of the rows and the component data they were calculated from (D-53).
       payload:
         transformation !== undefined
           ? asJson({ description: description.text, transformation })
-          : localTime !== undefined
-            ? asJson({
-                description: description.text,
-                localTime,
-                zoneRegistry: { version: localTime.registryVersion, sha256: sha256Hex(ZONES_JSON) },
-              })
-            : input.kind === 'resample' && input.zone !== undefined
+          : gas !== undefined
+            ? asJson({ description: description.text, gas, gasData: { ...GAS_DATA_RELEASE } })
+            : localTime !== undefined
               ? asJson({
                   description: description.text,
-                  zoneRegistry: { version: zoneRegistry().version, sha256: sha256Hex(ZONES_JSON) },
+                  localTime,
+                  zoneRegistry: { version: localTime.registryVersion, sha256: sha256Hex(ZONES_JSON) },
                 })
-              : { description: description.text },
+              : input.kind === 'resample' && input.zone !== undefined
+                ? asJson({
+                    description: description.text,
+                    zoneRegistry: { version: zoneRegistry().version, sha256: sha256Hex(ZONES_JSON) },
+                  })
+                : { description: description.text },
     });
     const step = ds.steps.find((x) => x.id === stepId);
     if (step === undefined)
       throw new EngineError('INTERNAL', tx`Step ${stepId} was not applied.`, tx`Apply the step again.`);
-    return { input, step, entry, description, method, localTime };
+    return { input, step, entry, description, method, localTime, gas };
   }
 
   async removeStep(datasetId: DatasetId, stepId: StepId, reason: string): Promise<AuditEntry> {
@@ -1328,6 +1345,10 @@ export class LocalEngine implements EngineImpl {
 
   async listTimeZones(): Promise<TimeZoneList> {
     return listTimeZones();
+  }
+
+  async listGasComponents(): Promise<GasComponentList> {
+    return listGasComponents();
   }
 
   async listRulePacks(): Promise<RulePack[]> {
@@ -1679,7 +1700,8 @@ export class LocalEngine implements EngineImpl {
 
   /**
    * Commits a decision's draft. An override reads the file again; that is done before the entry is
-   * appended, so a file that cannot be read that way leaves no entry behind.
+   * appended, so a file that cannot be read that way leaves no entry behind. When it read the file
+   * into other rows, the entry keeps the columns as they were planned (SAD decision D-53).
    */
   private async commitDraft(state: ProjectState, draft: AuditDraft): Promise<AuditEntry> {
     const seq = state.log.head.seq + 1;
@@ -1697,14 +1719,22 @@ export class LocalEngine implements EngineImpl {
     const ds = datasetOf(state, source.target.datasetId as DatasetId);
     const { property } = source.payload as { property: OverridableProperty };
     const outcome = await overrideOutcome(state, ds, { property, columnId: source.target.columnId, value, seq }, env);
-    return this.commit(state, draft, { datasetId: ds.id, outcome });
+    const recorded = changesRows(property)
+      ? { ...draft, payload: asJson({ ...(draft.payload as object | undefined), spec: outcome.spec }) }
+      : draft;
+    return this.commit(state, recorded, { datasetId: ds.id, outcome });
   }
 
   private validStep(
     state: ProjectState,
     ds: DatasetState,
     s: StepInput,
-  ): { input: StepInput; schema: TableSchema; localTime: LocalTimeSummary | undefined } {
+  ): {
+    input: StepInput;
+    schema: TableSchema;
+    localTime: LocalTimeSummary | undefined;
+    gas: GasSummary | undefined;
+  } {
     const kind = (s as { kind?: unknown } | undefined)?.kind;
     if (
       kind !== 'convert_unit' &&
@@ -1712,13 +1742,14 @@ export class LocalEngine implements EngineImpl {
       kind !== 'calculate' &&
       kind !== 'join' &&
       kind !== 'local_time' &&
+      kind !== 'gas_properties' &&
       kind !== 'filter' &&
       kind !== 'select_columns' &&
       kind !== 'resample'
     ) {
       throw invalid(
         tx`The step kind ${String(kind)} does not exist.`,
-        tx`Choose a unit conversion, a coordinate transformation, a calculated column, a join, a reading of local times, a filter, a column selection or a resample.`,
+        tx`Choose a unit conversion, a coordinate transformation, a calculated column, a join, a reading of local times, a gas's properties, a filter, a column selection or a resample.`,
       );
     }
     requireNothingAfterResample(ds.steps);
@@ -1726,13 +1757,15 @@ export class LocalEngine implements EngineImpl {
     // A conversion or transformation reads the working view (every column); filters and selections
     // the output so far.
     const schema = isWorkingStep(input) ? workingView(ds).schema : outputView(ds).schema;
-    const st = { ...ds, other: (id: DatasetId) => joinSource(state, id) };
+    const st = { ...ds, other: (id: DatasetId) => joinSource(state, id), conventions: conventionsOf(state, ds) };
     const valid = validateStep(input, schema, st);
     if (!valid.ok) throw EngineError.from(valid.error);
     requireNextStepBuilds(ds.dataset, st, input);
     // Local times the zone's clocks skipped, or outside the years it can read, are refused.
     const localTime = input.kind === 'local_time' ? localTimeOf(ds.dataset, st, input) : undefined;
-    return { input, schema, localTime };
+    // So is a composition that adds up to 100 % in no row.
+    const gas = input.kind === 'gas_properties' ? gasOf(ds.dataset, st, input) : undefined;
+    return { input, schema, localTime, gas };
   }
 
   private exportInput(

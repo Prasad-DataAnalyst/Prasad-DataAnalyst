@@ -11,6 +11,7 @@ import {
   type CsvOptions,
   type ExportProfile,
   type FormatOptions,
+  type GasComponentList,
   type MethodRegister,
   type TimeZoneList,
   type QuantityKind,
@@ -22,7 +23,7 @@ import {
 
 export const STUB_ENGINE_NAME = 'tracewell-stub';
 export const STUB_ENGINE_VERSION = '0.1.0';
-export const STUB_REGISTRY_VERSION = '2026.1';
+export const STUB_REGISTRY_VERSION = '2026.2';
 export const STUB_MEMORY_BUDGET = 1_500_000_000;
 
 /** Every stub timestamp counts whole seconds from this instant, so runs are reproducible. */
@@ -252,7 +253,7 @@ export const STUB_RULE_PACK_REF = {
   sha256: stubHex('rule-pack:tracewell.generic-dq@0.1.0'),
 };
 
-export const STUB_REGISTRY_REF = { version: STUB_REGISTRY_VERSION, sha256: stubHex('unit-registry:2026.1') };
+export const STUB_REGISTRY_REF = { version: STUB_REGISTRY_VERSION, sha256: stubHex('unit-registry:2026.2') };
 
 /** An excerpt of the time-zone registry: three zones and two other names, enough for its dialog. */
 export const STUB_TIME_ZONES: TimeZoneList = {
@@ -290,6 +291,21 @@ export const STUB_TIME_ZONES: TimeZoneList = {
   links: [
     ['Europe/Belfast', 'Europe/London'],
     ['US/Central', 'America/Chicago'],
+  ],
+};
+
+/** An excerpt of the gas components of ISO 6976:2016, enough for the gas-properties dialog. */
+export const STUB_GAS_COMPONENTS: GasComponentList = {
+  version: '2026.1',
+  sha256: stubHex('gas-components:2026.1'),
+  standard: 'ISO 6976:2016',
+  basis: 'Component data of ISO 6976:2016 (stub excerpt).',
+  sources: ['ISO 6976:2016, Natural gas.'],
+  components: [
+    { id: 'methane', name: 'Methane', formula: 'CH4', aliases: ['C1', 'CH4'] },
+    { id: 'ethane', name: 'Ethane', formula: 'C2H6', aliases: ['C2', 'C2H6'] },
+    { id: 'n-butane', name: 'n-Butane', formula: 'C4H10', aliases: ['nC4', 'n-C4'] },
+    { id: 'nitrogen', name: 'Nitrogen', formula: 'N2', aliases: ['N2'] },
   ],
 };
 

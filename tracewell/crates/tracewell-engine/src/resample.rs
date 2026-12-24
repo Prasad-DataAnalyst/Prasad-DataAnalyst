@@ -76,7 +76,7 @@ fn js_text(v: Option<&Value>) -> String {
 }
 
 /// A value as JavaScript's JSON.stringify writes it in a message: `undefined` when it is missing.
-fn js_json(v: Option<&Value>) -> String {
+pub(crate) fn js_json(v: Option<&Value>) -> String {
     v.map_or_else(|| "undefined".into(), stringify)
 }
 

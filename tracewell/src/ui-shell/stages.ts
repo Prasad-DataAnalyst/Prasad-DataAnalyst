@@ -2,7 +2,7 @@
  * The process toolbar's stage states, derived only from the project summary and the open-issue
  * count, so the toolbar always reflects the engine's state rather than what the user clicked.
  */
-import type { ProjectSummary } from '@tw/model';
+import type { ProjectSummary, Step } from '@tw/model';
 import { STAGES, type Stage, type StageState } from './types';
 
 export function stageStates(p: ProjectSummary | null, issues: { open: number } | null): Record<Stage, StageState> {
@@ -23,10 +23,10 @@ export function stageStates(p: ProjectSummary | null, issues: { open: number } |
   states.review = issues.open > 0 ? 'attention' : 'done';
 
   const steps = datasets.flatMap((d) => d.steps);
-  const processed = steps.some(
-    (s) => s.kind === 'convert_unit' || s.kind === 'transform_crs' || s.kind === 'calculate' || s.kind === 'join',
-  );
-  const extracted = steps.some((s) => s.kind === 'filter' || s.kind === 'select_columns' || s.kind === 'resample');
+  // A step either chooses what goes on to the output, or it processes the values.
+  const extracts = (s: Step) => s.kind === 'filter' || s.kind === 'select_columns' || s.kind === 'resample';
+  const processed = steps.some((s) => !extracts(s));
+  const extracted = steps.some(extracts);
   states.process = processed ? 'done' : 'active';
   states.extract = extracted ? 'done' : 'active';
   states.export = p.exports.length > 0 ? 'done' : 'active';

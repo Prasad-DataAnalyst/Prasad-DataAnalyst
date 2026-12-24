@@ -84,8 +84,8 @@ no deep imports, no relative imports across module folders, no undeclared npm pa
 from the user interface to engine internals.
 
 ```text
-src/          model, io, units, geo, engine-api, formats/{csv,xlsx,geojson}, detect, table, audit,
-              ingest, rules, steps, export, project, engine, ui-shell, ui-views, app
+src/          model, io, units, geo, gas, engine-api, formats/{csv,xlsx,geojson}, detect, table, audit,
+              ingest, rules, steps, export, project, methane, engine, ui-shell, ui-views, app
 fixtures/     messy-file library, expectations, generators and the fixture loader
 tests/        architecture, conformance, e2e, oracle
 scripts/      test-all.mjs, check-hygiene.mjs, check-licences.mjs, sbom.mjs, sign-rulepack.mjs
@@ -353,6 +353,17 @@ one operation after another (SAD decision D-21), such as a gas-oil ratio or net 
 follows from the units it reads: values in two units are not added until one is converted, the
 difference of two pressures or temperatures is in the difference unit, and absolute and gauge
 pressures are never combined. The checks see the new column, so a negative rate is flagged.
+
+Data › Gas properties… calculates what a gas is billed and accepted by from its composition, by ISO
+6976:2016 (SAD decision D-53): the calorific value by volume, by mass and by mole, gross and net,
+the density and the Wobbe index. Give each column of the composition its component. The form
+proposes those the headers name and leaves C6+ to you, because what stands for it is for you or your
+contract to say. The reference temperatures of combustion and metering are chosen or come from the
+conventions, never assumed, and the names of the new columns state them. A row whose shares do not
+add up to 100 % within 1 mol%, such as an analysis with a peak lost, gets no properties, and the
+form says which rows and why. It is an independent check, not a custody-transfer system. Its data
+were read from published transcriptions of the standard, and an LNG metering expert has not
+reviewed it yet, so compare them with your own copy of the standard before you rely on them.
 
 Data › Join columns… adds columns of another dataset's output by key columns (SAD decision D-22),
 such as each well's operator from a well list beside daily production. Each row takes the values
