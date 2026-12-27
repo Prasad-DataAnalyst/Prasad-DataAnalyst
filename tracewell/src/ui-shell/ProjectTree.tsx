@@ -155,6 +155,7 @@ function stepLabel(s: ProjectSummary['datasets'][number]['steps'][number], t: Tr
     case 'local_time':
       return t('Read local times in {zone}', { zone: s.zone });
     case 'gas_properties':
+    case 'lng_energy':
       return t('Calculate {columns}', { columns: s.columns.map((c) => c.name).join(', ') });
   }
 }

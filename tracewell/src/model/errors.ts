@@ -119,12 +119,13 @@ export function joinTexts(parts: readonly Msg[], word: 'and' | 'or'): Msg {
  * Message parts joined one after another ("a and b and c", or "a, b, c" with ", "), each kept for
  * translation; a single part is itself.
  */
-export function chainTexts(parts: readonly Msg[], joiner: ', ' | ' and ' | ' or '): Msg {
+export function chainTexts(parts: readonly Msg[], joiner: ', ' | '; ' | ' and ' | ' or '): Msg {
   if (parts.length === 0) return { text: '', template: '', values: [] };
   let joined = parts[0] as Msg;
   for (const part of parts.slice(1)) {
     if (joiner === ' and ') joined = tx`${joined} and ${part}`;
     else if (joiner === ' or ') joined = tx`${joined} or ${part}`;
+    else if (joiner === '; ') joined = tx`${joined}; ${part}`;
     else joined = tx`${joined}, ${part}`;
   }
   return joined;

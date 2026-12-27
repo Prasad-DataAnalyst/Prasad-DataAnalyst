@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { expect, test } from './fixtures';
 
-const FILE = readFileSync(new URL('../../src/engine/methods-2026.10.json', import.meta.url));
+const FILE = readFileSync(new URL('../../src/engine/methods-2026.11.json', import.meta.url));
 const SHA256 = createHash('sha256').update(FILE).digest('hex');
 
 test('Help › Calculation methods shows the register by category, each method with its sources and reference cases', async ({
@@ -17,7 +17,7 @@ test('Help › Calculation methods shows the register by category, each method w
   await app.open();
   await app.menu('Help', 'Calculation methods…');
   const dialog = page.getByRole('dialog', { name: 'Calculation methods' });
-  await expect(dialog.getByTestId('tw-methods-version')).toHaveText(`Register 2026.10, SHA-256 ${SHA256}`);
+  await expect(dialog.getByTestId('tw-methods-version')).toHaveText(`Register 2026.11, SHA-256 ${SHA256}`);
   await expect(dialog.getByRole('heading', { level: 3 })).toHaveText([
     'Units',
     'Coordinates',
@@ -31,7 +31,7 @@ test('Help › Calculation methods shows the register by category, each method w
     'Reports',
     'Methane',
   ]);
-  await expect(dialog.locator('details.tw-calc-method')).toHaveCount(28);
+  await expect(dialog.locator('details.tw-calc-method')).toHaveCount(30);
 
   // Closed until asked for; opened, the method states its formula, range, sources and uses.
   const method = dialog.getByTestId('tw-method-unit-conversion');
@@ -40,15 +40,15 @@ test('Help › Calculation methods shows the register by category, each method w
   await method.getByText('Unit conversion through SI').click();
   await expect(method.getByText('FR-PRC-01')).toBeVisible();
   await expect(method.locator('dt')).toHaveText(['Formula', 'Range and accuracy', 'Sources', 'Used by']);
-  await expect(method.getByText(/^Tracewell unit registry 2026\.2: each unit's factor and offset to SI/)).toBeVisible();
+  await expect(method.getByText(/^Tracewell unit registry 2026\.3: each unit's factor and offset to SI/)).toBeVisible();
   await expect(method.getByRole('listitem')).toHaveText([
-    /^Tracewell unit registry 2026\.2/,
+    /^Tracewell unit registry 2026\.3/,
     'Data › Convert units…',
     'Methane › Reconcile, which reads rates in kg/h and amounts in kg',
   ]);
 
   // Every case, with what it expects in full and how near a result must come.
-  await expect(cases.getByRole('row')).toHaveCount(7);
+  await expect(cases.getByRole('row')).toHaveCount(8);
   const pressure = cases.getByRole('row', { name: /Pressure: 1 psia and 14\.696 psia in kPa/ });
   await expect(pressure.getByRole('cell').nth(1)).toHaveText('p in kPa: 6.894757293168361, 101.32535318040223');
   await expect(pressure.getByRole('cell').nth(2)).toHaveText('within ±1e-9');
@@ -80,6 +80,28 @@ test('Help › Calculation methods shows the register by category, each method w
   await expect(gas.getByRole('row', { name: /A composition by mass is refused/ })).toContainText(
     'Refused with INVALID_INPUT',
   );
+
+  // A cargo of LNG against the example of the standard, and the density against the laboratory's.
+  const energy = dialog.getByTestId('tw-method-lng-energy');
+  await energy.getByText('Energy of LNG delivered at custody transfer').click();
+  const delivered = energy.getByRole('row', { name: /The example of ISO 6578:1991: 45 550 m³/ });
+  await expect(delivered.getByRole('cell').nth(1).locator('div')).toHaveText([
+    'Energy delivered in GJ: 1153000',
+    'Energy of the gas in GJ: 3460',
+  ]);
+  await expect(energy.getByRole('row', { name: /^A gauge pressure without the atmospheric pressure/ })).toContainText(
+    'Refused with INVALID_INPUT',
+  );
+  const density = dialog.getByTestId('tw-method-iso-6578-density');
+  await density.getByText('Density of LNG from its composition and temperature').click();
+  const measured = density.getByRole('row', { name: /Thirteen densities measured in the laboratory/ });
+  await expect(measured.getByRole('cell').nth(1)).toHaveText(/^Density deviation in %: 0\.13, 0\.14, 0\.07, /);
+  await expect(
+    density
+      .getByRole('row', { name: /LNG at a limit of the method/ })
+      .getByRole('cell')
+      .nth(1),
+  ).toHaveText(/^Calculated density in kg\/m3: \d+\.\d+(, empty){6}$/);
 
   // A report's figures, and its settings beside the file it is made of.
   const report = dialog.getByTestId('tw-method-daily-monthly-report');

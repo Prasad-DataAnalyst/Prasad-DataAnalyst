@@ -341,6 +341,12 @@ export function validateStep(ds: StubDataset, s: StepInput): void {
         tx`The stub engine does not calculate the properties of a gas.`,
         tx`Use the Lite or the desktop engine to calculate them.`,
       );
+    case 'lng_energy':
+      throw new EngineError(
+        'INVALID_INPUT',
+        tx`The stub engine does not calculate the energy of LNG.`,
+        tx`Use the Lite or the desktop engine to calculate it.`,
+      );
     case 'convert_unit': {
       conversionMethod(findColumn(view, s.columnId).schema, s.toUnit);
       const target = derivedId(s.columnId, s.toUnit);
@@ -410,6 +416,9 @@ export function stepColumns(s: StepInput): ColumnId[] {
       return [s.columnId, ...s.by];
     case 'gas_properties':
       return s.components.map((c) => c.column);
+    case 'lng_energy':
+      // The stub engine applies no such step, so none is ever asked for its columns.
+      return [];
     case 'filter':
       return predicateColumns(s.predicate);
     case 'select_columns':

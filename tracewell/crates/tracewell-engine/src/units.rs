@@ -1,5 +1,5 @@
 //! Units, read from the same files as the TypeScript engine (src/units): the cited registry
-//! (registry-2026.2.json) and the quantity table (quantities-2026.2.json). Lookup and the
+//! (registry-2026.3.json) and the quantity table (quantities-2026.2.json). Lookup and the
 //! value-then-unit split are ports of names.ts, registry.ts and header.ts, so a text names the
 //! same unit in both engines.
 
@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 use unicode_normalization::UnicodeNormalization;
 
-pub const REGISTRY_JSON: &str = include_str!("../../../src/units/registry-2026.2.json");
+pub const REGISTRY_JSON: &str = include_str!("../../../src/units/registry-2026.3.json");
 pub const QUANTITIES_JSON: &str = include_str!("../../../src/units/quantities-2026.2.json");
 const FIRST_REGISTRY_JSON: &str = include_str!("../../../src/units/registry-2026.1.json");
 
@@ -378,6 +378,16 @@ pub fn all_units() -> impl Iterator<Item = &'static Unit> {
     r.order.iter().filter_map(|c| r.by_code.get(c))
 }
 
+/// The place in registry order of the unit with exactly this code, and the unit at a place: how a
+/// function called from SQL, whose arguments are numbers, is given a unit.
+pub fn place_of(code: &str) -> Option<usize> {
+    registry().order.iter().position(|c| c == code)
+}
+
+pub fn unit_at(place: usize) -> Option<&'static Unit> {
+    get_unit(registry().order.get(place)?)
+}
+
 /// True when values of the two quantities convert into each other (sameFamily).
 pub fn same_family(a: &str, b: &str) -> bool {
     let f = &registry().family;
@@ -572,8 +582,13 @@ fn either(codes: &[String]) -> String {
     }
 }
 
-fn suggestion(unit: &Unit, quantity: &str) -> String {
-    let candidates: Vec<&Unit> = all_units().filter(|u| u.quantity == quantity).collect();
+/// The unit of `quantity` that matches `unit` best, or the choices, among the units the release
+/// `names` had.
+fn suggestion(unit: &Unit, quantity: &str, names: UnitNames) -> String {
+    let candidates: Vec<&Unit> = all_units()
+        .filter(|u| u.quantity == quantity)
+        .filter(|u| names == UnitNames::Current || first_names().contains_key(&lookup_key(&u.code)))
+        .collect();
     let same_scale: Vec<&&Unit> = candidates
         .iter()
         .filter(|u| u.factor == unit.factor)
@@ -596,14 +611,21 @@ fn suggestion(unit: &Unit, quantity: &str) -> String {
 /// Reads the quantity a word in a header names.
 type QuantityWords = fn(&str) -> Option<&'static str>;
 
+/// A header, and the release whose unit names it is read by.
+#[derive(Clone, Copy)]
+struct Header<'a> {
+    text: &'a str,
+    names: UnitNames,
+}
+
 /// Whether the header leaves the unit's reference in doubt, and what to add to the evidence.
-fn reference_note(header: &str, raw: &str, unit: &Unit) -> (bool, String) {
+fn reference_note(header: Header, raw: &str, unit: &Unit) -> (bool, String) {
     let (words, pressure): (Option<QuantityWords>, bool) = match unit.quantity.as_str() {
         "pressure_abs" | "pressure_gauge" | "pressure_diff" => (Some(pressure_words), true),
         "temperature" | "temperature_diff" => (Some(temperature_words), false),
         _ => (None, false),
     };
-    let stated = words.map_or_else(Vec::new, |w| stated_quantities(header, w, pressure));
+    let stated = words.map_or_else(Vec::new, |w| stated_quantities(header.text, w, pressure));
     if let Some((q, word)) = stated.first()
         && !stated.iter().any(|(s, _)| *s == unit.quantity)
     {
@@ -614,7 +636,7 @@ fn reference_note(header: &str, raw: &str, unit: &Unit) -> (bool, String) {
                 " The header also says \"{word}\", which points to {wanted}, while {} measures {}. If the values are {wanted}, set the unit to {}.",
                 unit.code,
                 quantity_label(&unit.quantity),
-                suggestion(unit, q)
+                suggestion(unit, q, header.names)
             ),
         );
     }
@@ -645,7 +667,7 @@ fn reference_note(header: &str, raw: &str, unit: &Unit) -> (bool, String) {
 }
 
 fn found(
-    header: &str,
+    header: Header,
     raw: &str,
     name: String,
     unit: &Unit,
@@ -732,7 +754,7 @@ fn from_brackets(text: &str, names: UnitNames) -> Option<HeaderUnit> {
     );
     if others.is_empty() {
         return Some(found(
-            text,
+            Header { text, names },
             raw,
             name,
             unit,
@@ -746,7 +768,7 @@ fn from_brackets(text: &str, names: UnitNames) -> Option<HeaderUnit> {
         others.join(", ")
     );
     Some(found(
-        text,
+        Header { text, names },
         raw,
         name,
         unit,
@@ -815,7 +837,7 @@ fn from_suffix(text: &str, names: UnitNames) -> Option<HeaderUnit> {
                 quoted(raw, unit)
             );
             return Some(found(
-                text,
+                Header { text, names },
                 raw,
                 name,
                 unit,
@@ -830,7 +852,7 @@ fn from_suffix(text: &str, names: UnitNames) -> Option<HeaderUnit> {
         );
         return Some(if single {
             found(
-                text,
+                Header { text, names },
                 raw,
                 text.to_string(),
                 unit,
@@ -839,7 +861,15 @@ fn from_suffix(text: &str, names: UnitNames) -> Option<HeaderUnit> {
                 evidence,
             )
         } else {
-            found(text, raw, name, unit, "medium", "header-suffix", evidence)
+            found(
+                Header { text, names },
+                raw,
+                name,
+                unit,
+                "medium",
+                "header-suffix",
+                evidence,
+            )
         });
     }
     None
@@ -859,7 +889,7 @@ fn from_word(text: &str, names: UnitNames) -> Option<HeaderUnit> {
             quoted(word, unit)
         );
         return Some(found(
-            text,
+            Header { text, names },
             word,
             text.to_string(),
             unit,
@@ -931,7 +961,7 @@ mod tests {
     }
 
     #[test]
-    fn knows_the_names_of_release_2026_2_only_by_that_release() {
+    fn knows_the_names_of_later_releases_only_by_the_current_one() {
         for (text, code) in [
             ("MJ/m³(n)", "MJ/Nm3"),
             ("MJ/m3 (20 °C)", "MJ/m3_20C"),
@@ -940,6 +970,10 @@ mod tests {
             ("lb/lbmol", "kg/kmol"),
             ("Mole fraction", "fraction"),
             ("Vol.-%", "%"),
+            ("mbar(g)", "mbarg"),
+            ("MWh", "MWh"),
+            ("MMBTU/kg", "MMBtu/kg"),
+            ("cbm", "m3"),
         ] {
             let code_by = |names| find_unit(text, names).map(|u| u.code.as_str());
             assert_eq!(code_by(UnitNames::Current), Some(code), "{text}");
@@ -954,6 +988,14 @@ mod tests {
         let name = |names| parse_header_unit("GCV (MJ/m3)", names).name;
         assert_eq!(name(UnitNames::Current), "GCV");
         assert_eq!(name(UnitNames::First), "GCV (MJ/m3)");
+        // The unit to set instead is one the release had.
+        let advice = |names| {
+            let unit = parse_header_unit("Gauge pressure (Pa)", names).unit;
+            unit.and_then(|u| u["evidence"].as_str().map(String::from))
+                .unwrap_or_default()
+        };
+        assert!(advice(UnitNames::Current).ends_with("set the unit to kPag, barg, mbarg or psig."));
+        assert!(advice(UnitNames::First).ends_with("set the unit to kPag, barg or psig."));
     }
 
     #[test]

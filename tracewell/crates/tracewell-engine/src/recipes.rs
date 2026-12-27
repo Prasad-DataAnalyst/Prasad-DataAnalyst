@@ -65,6 +65,7 @@ fn step_columns(s: &Value) -> Vec<String> {
             );
         }
         Some("gas_properties") => out.extend(crate::gas_step::columns(s)),
+        Some("lng_energy") => out.extend(crate::lng_step::columns(s)),
         Some("resample") => {
             out.extend(s["time"].as_str().map(String::from));
             out.extend(
@@ -138,6 +139,7 @@ pub fn map_step_columns(s: &Value, f: &dyn Fn(&str) -> String) -> Value {
                 .map(|c| json!(f(c.as_str().unwrap_or(""))))
                 .collect();
         }
+        Some("lng_energy") => out = crate::lng_step::map_columns(s, f),
         Some("gas_properties") => {
             out["components"] = s["components"]
                 .as_array()
@@ -509,6 +511,53 @@ fn step_in_order(s: Value) -> Value {
                 &["property", "name"],
             )
         }
+        "lng_energy" => {
+            const MEMBERS: &[&str] = &[
+                "kind",
+                "transfer",
+                "volume",
+                "quality",
+                "combustionTemperature",
+                "vapour",
+                "engineRoom",
+                "stated",
+                "energyUnit",
+                "columns",
+            ];
+            const PARTS: [(&str, &[&str]); 4] = [
+                ("volume", &["transferred", "before", "after"]),
+                (
+                    "quality",
+                    &[
+                        "components",
+                        "unit",
+                        "tolerance",
+                        "temperature",
+                        "density",
+                        "grossMass",
+                    ],
+                ),
+                (
+                    "vapour",
+                    &[
+                        "energy",
+                        "temperature",
+                        "pressure",
+                        "atmosphere",
+                        "gas",
+                        "meteringTemperature",
+                    ],
+                ),
+                ("stated", &["density", "grossMass", "energy"]),
+            ];
+            let mut s = in_order(s, MEMBERS);
+            for (name, members) in PARTS {
+                s = part(s, name, &|p| {
+                    list(in_order(p, members), "components", &["component", "column"])
+                });
+            }
+            list(s, "columns", &["output", "name"])
+        }
         "filter" => part(
             in_order(s, &["kind", "predicate", "label"]),
             "predicate",
@@ -579,9 +628,10 @@ fn in_schema_order(doc: Value) -> Value {
 
 /// What a recipe plan asks of the engine: the rows a step list that ends with a resample would
 /// make (refused past the most it makes), a join checked against its other dataset given the
-/// working view's columns here, with what it would read, and a reading of local times or a gas's
-/// properties checked against the rows of the working view a step list makes (refused as applying
-/// it would be); with the conventions the dataset works to, which the steps must follow.
+/// working view's columns here, with what it would read, and a reading of local times, a gas's
+/// properties or an LNG energy checked against the rows of the working view a step list makes
+/// (refused as applying it would be); with the conventions the dataset works to, which the steps
+/// must follow.
 pub struct PlanChecks<'a> {
     pub conventions: &'a Value,
     pub periods: &'a dyn Fn(&[Value], &crate::join::Joins) -> crate::error::Result<u64>,
@@ -675,7 +725,7 @@ pub fn plan(
         let mut so_far: Vec<Value> = applied.to_vec();
         let mut joins = joins.clone();
         for (i, raw) in recipe["steps"].as_array().into_iter().flatten().enumerate() {
-            let input = map_step_columns(raw, &map);
+            let input = crate::gas_step::as_recorded(&map_step_columns(raw, &map));
             let next = crate::steps::next_step_of(&so_far, &input);
             let next_id = next["id"].as_str().unwrap_or_default().to_string();
             let checked = crate::resample::require_nothing_after(&so_far)
@@ -696,8 +746,12 @@ pub fn plan(
                 .and_then(|stages| {
                     // Times the zone's clocks skipped, or outside the years it can read, would
                     // refuse the reading when it is applied, so the plan names them first; as it
-                    // does a composition that adds up to 100 % in no row.
-                    if input["kind"] == "local_time" || input["kind"] == "gas_properties" {
+                    // does a composition that adds up to 100 % in no row, and an energy that no
+                    // row has.
+                    if matches!(
+                        input["kind"].as_str(),
+                        Some("local_time" | "gas_properties" | "lng_energy")
+                    ) {
                         (checks.rows)(&so_far, &joins, &input)?;
                     }
                     Ok(stages)
@@ -911,6 +965,27 @@ mod tests {
                     r#"{"kind":"gas_properties","components":[{"component":"methane","column":"c1"}],"unit":"fraction","#,
                     r#""combustionTemperature":25,"meteringTemperature":0,"tolerance":1,"#,
                     r#""columns":[{"property":"gross_volume","name":"GCV"}]}"#
+                ),
+            ),
+            (
+                json!({
+                    "columns": [{ "name": "Energy", "output": "delivered_energy" }], "energyUnit": "GJ",
+                    "stated": { "energy": "c9", "density": "c8" }, "engineRoom": "c7",
+                    "vapour": { "meteringTemperature": 15, "gas": "methane", "pressure": "c6", "temperature": "c5" },
+                    "combustionTemperature": 15,
+                    "quality": {
+                        "temperature": "c4", "tolerance": 1, "unit": "%",
+                        "components": [{ "column": "c3", "component": "methane" }]
+                    },
+                    "volume": { "after": "c2", "before": "c1" }, "transfer": "loading", "kind": "lng_energy"
+                }),
+                concat!(
+                    r#"{"kind":"lng_energy","transfer":"loading","volume":{"before":"c1","after":"c2"},"#,
+                    r#""quality":{"components":[{"component":"methane","column":"c3"}],"unit":"%","tolerance":1,"temperature":"c4"},"#,
+                    r#""combustionTemperature":15,"#,
+                    r#""vapour":{"temperature":"c5","pressure":"c6","gas":"methane","meteringTemperature":15},"#,
+                    r#""engineRoom":"c7","stated":{"density":"c8","energy":"c9"},"energyUnit":"GJ","#,
+                    r#""columns":[{"output":"delivered_energy","name":"Energy"}]}"#
                 ),
             ),
             (

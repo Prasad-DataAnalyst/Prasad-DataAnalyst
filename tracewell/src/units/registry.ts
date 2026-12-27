@@ -6,7 +6,7 @@
 import { EngineError, schemas, type UnitDef, type UnitInfo, type UnitNames, tx } from '@tw/model';
 import { lookupKey } from './names';
 import firstRegistryText from './registry-2026.1.json?raw';
-import registryText from './registry-2026.2.json?raw';
+import registryText from './registry-2026.3.json?raw';
 
 export interface Registry {
   version: string;
@@ -69,20 +69,27 @@ export function loadRegistry(text: string): Registry {
 
 const REGISTRY = loadRegistry(registryText);
 
-/** Exact text of registry-2026.2.json, as stored in `.twp` files and hashed into manifests. */
+/** Exact text of registry-2026.3.json, as stored in `.twp` files and hashed into manifests. */
 export const REGISTRY_JSON: string = registryText;
 
-/** '2026.2'. */
+/** '2026.3'. */
 export const REGISTRY_VERSION: string = REGISTRY.version;
 
 /** The names of the first release, for what was recorded, or released, before there was a second (D-53). */
 export const FIRST_UNIT_NAMES: UnitNames = '2026.1';
 
-let firstKeys: ReadonlyMap<string, UnitDef> | undefined;
+let first: Registry | undefined;
+const firstRegistry = (): Registry => (first ??= loadRegistry(firstRegistryText));
 
 /** Every unit, in registry order (grouped by quantity). The array and its units are frozen. */
 export function allUnits(): readonly UnitDef[] {
   return REGISTRY.units;
+}
+
+/** The units the release `names` had, as the current registry has them: every unit when left out. */
+export function unitsOf(names?: UnitNames): readonly UnitDef[] {
+  if (names !== FIRST_UNIT_NAMES) return REGISTRY.units;
+  return REGISTRY.units.filter((u) => firstRegistry().byCode.has(u.code));
 }
 
 /** The unit with exactly this code; aliases and other spellings are not accepted here. */
@@ -100,8 +107,7 @@ export function findUnit(text: string, names?: UnitNames): UnitDef | undefined {
   const key = lookupKey(text);
   if (key === '') return undefined;
   if (names !== FIRST_UNIT_NAMES) return REGISTRY.byKey.get(key);
-  firstKeys ??= loadRegistry(firstRegistryText).byKey;
-  const unit = firstKeys.get(key);
+  const unit = firstRegistry().byKey.get(key);
   return unit === undefined ? undefined : getUnit(unit.code);
 }
 

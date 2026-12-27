@@ -4,8 +4,9 @@
 //! composition is read only as mole fractions: a column whose name or header states mass fractions
 //! is refused, and one that states volume fractions is read as mole fractions and named in what
 //! the step says of its rows. The reference temperatures are the user's choice and must be the
-//! ones the dataset works to, where its conventions set them (FR-CNV-03). The checks run in the
-//! same order with the same messages.
+//! ones the dataset works to, where its conventions set them (FR-CNV-03; step_conventions.rs). The
+//! checks run in the same order with the same messages; an LNG step (lng_step.rs) shares those of
+//! a composition, of the reference temperatures and of the columns a step adds.
 
 use crate::canonical::{canonical_number, js_round};
 use crate::checks::type_text;
@@ -13,7 +14,7 @@ use crate::conventions::{
     COMBUSTION_TEMPERATURES, METERING_TEMPERATURES, reference_temperature_text,
 };
 use crate::error::{EngineError, Result, Text};
-use crate::gas::{BLANKS, KIND, PROPERTIES, SHARE_UNITS, data};
+use crate::gas::{BLANKS, KIND, PROPERTIES, SHARE_UNITS, TOTAL_ROUNDING, data};
 use crate::import::quote_ident;
 use crate::parse::Kind;
 use crate::resample::js_json;
@@ -27,21 +28,39 @@ use serde_json::{Map, Value, json};
 /// (MAX_GAS_TOLERANCE).
 const MAX_TOLERANCE: u32 = 5;
 
-/// A column of the composition: its component's place in the data, and its unit's in SHARE_UNITS.
-struct Source {
-    column: StageColumn,
-    component: usize,
-    unit: usize,
+/// A column of a composition: its component's place in the data, and its unit's in SHARE_UNITS.
+pub struct Source {
+    pub column: StageColumn,
+    pub component: usize,
+    pub unit: usize,
+}
+
+/// The columns of a composition by mole (CompositionColumns).
+pub struct Composition {
+    pub sources: Vec<Source>,
+    /// The names of the columns that state volume fractions.
+    pub by_volume: Vec<String>,
 }
 
 /// What the step needs: its component columns, and the method's settings.
 pub struct Plan {
-    sources: Vec<Source>,
-    /// The names of the columns that state volume fractions.
-    by_volume: Vec<String>,
+    composition: Composition,
     combustion: f64,
     metering: f64,
+    /// The most that a total may differ from 100, and what it may be out by on top of that.
     tolerance: f64,
+    rounding: f64,
+}
+
+/// A new step as the engine reads and records it (asRecorded): a gas step allows for what its
+/// totals are out by as doubles add them, and says so. One recorded before protocol 0.52 does
+/// neither, so its project keeps the values it had (SAD decision D-54).
+pub fn as_recorded(step: &Value) -> Value {
+    let mut out = step.clone();
+    if out["kind"] == "gas_properties" {
+        out["rounding"] = json!(TOTAL_ROUNDING);
+    }
+    out
 }
 
 fn invalid(message: impl Into<Text>, fix: impl Into<Text>) -> EngineError {
@@ -162,7 +181,7 @@ pub fn first_of(step: &Value) -> (String, String) {
 }
 
 /// The list in `step[key]` when each of its items holds both members as text.
-fn listed<'a>(step: &'a Value, key: &str, members: [&str; 2]) -> Option<&'a Vec<Value>> {
+pub fn listed<'a>(step: &'a Value, key: &str, members: [&str; 2]) -> Option<&'a Vec<Value>> {
     step[key].as_array().filter(|items| {
         items
             .iter()
@@ -170,9 +189,9 @@ fn listed<'a>(step: &'a Value, key: &str, members: [&str; 2]) -> Option<&'a Vec<
     })
 }
 
-/// The component columns of a step in its order, checked against the working view so far
-/// (gasSources).
-fn sources(step: &Value, cols: &[StageColumn]) -> Result<(Vec<Source>, Vec<String>)> {
+/// The component columns of a composition, as a step's `components` and `unit` give it, in its
+/// order, checked against the working view so far (compositionColumns).
+pub fn composition_of(step: &Value, cols: &[StageColumn]) -> Result<Composition> {
     let Some(components) = listed(step, "components", ["component", "column"]) else {
         return Err(invalid(
             tx!("The composition is not a list of columns and their components."),
@@ -197,7 +216,7 @@ fn sources(step: &Value, cols: &[StageColumn]) -> Result<(Vec<Source>, Vec<Strin
             tx!("Choose %, fraction or ppm."),
         ));
     }
-    let mut out: Vec<Source> = Vec::new();
+    let mut sources: Vec<Source> = Vec::new();
     let mut by_volume = Vec::new();
     let mut without = false;
     for c in components {
@@ -229,7 +248,7 @@ fn sources(step: &Value, cols: &[StageColumn]) -> Result<(Vec<Source>, Vec<Strin
                 tx!("Choose a number column, or change the column type first."),
             ));
         }
-        if out.iter().any(|x| x.column.id() == c.id()) {
+        if sources.iter().any(|x| x.column.id() == c.id()) {
             return Err(invalid(
                 tx!("{} is given a component twice.", c.name()),
                 tx!("Give each column one component."),
@@ -275,7 +294,7 @@ fn sources(step: &Value, cols: &[StageColumn]) -> Result<(Vec<Source>, Vec<Strin
         if basis == Some(Basis::Volume) {
             by_volume.push(c.name().to_string());
         }
-        out.push(Source {
+        sources.push(Source {
             column: c.clone(),
             component,
             unit,
@@ -289,7 +308,7 @@ fn sources(step: &Value, cols: &[StageColumn]) -> Result<(Vec<Source>, Vec<Strin
             tx!("Leave the unit out."),
         ));
     }
-    Ok((out, by_volume))
+    Ok(Composition { sources, by_volume })
 }
 
 /// Checks the columns a step adds: their properties, names and IDs (checkColumns).
@@ -306,14 +325,31 @@ fn check_columns(step: &Value, cols: &[StageColumn], first: &str) -> Result<()> 
             tx!("Choose at least one property."),
         ));
     }
-    let mut made: Vec<(&str, &str, String)> = Vec::new();
-    for (property, name) in properties(step) {
-        if !PROPERTIES.contains(&property) {
-            return Err(invalid(
-                tx!("There is no gas property {}.", property),
-                tx!("Choose a listed property."),
-            ));
+    let known = |property: &str| {
+        if PROPERTIES.contains(&property) {
+            return Ok(());
         }
+        Err(invalid(
+            tx!("There is no gas property {}.", property),
+            tx!("Choose a listed property."),
+        ))
+    };
+    check_added(&properties(step), &known, cols, &|name| {
+        column_id(first, name)
+    })
+}
+
+/// Checks the columns a step adds, in its order (checkAdded): what each holds, which `known`
+/// refuses when there is no such thing, its name, and the ID that `id_of` makes of the name.
+pub fn check_added(
+    added: &[(&str, &str)],
+    known: &dyn Fn(&str) -> Result<()>,
+    cols: &[StageColumn],
+    id_of: &dyn Fn(&str) -> String,
+) -> Result<()> {
+    let mut made: Vec<(&str, &str, String)> = Vec::new();
+    for &(holds, name) in added {
+        known(holds)?;
         if name.is_empty() {
             return Err(invalid(
                 tx!("One of the new columns has no name."),
@@ -332,13 +368,13 @@ fn check_columns(step: &Value, cols: &[StageColumn], first: &str) -> Result<()> 
                 tx!("Give each new column its own name."),
             ));
         }
-        if let Some((_, same, _)) = made.iter().find(|(p, _, _)| *p == property) {
+        if let Some((_, same, _)) = made.iter().find(|(h, _, _)| *h == holds) {
             return Err(invalid(
-                tx!("{} and {} would hold the same property.", same, name),
-                tx!("Calculate each property in one column."),
+                tx!("{} and {} would hold the same values.", same, name),
+                tx!("Calculate each of them in one column."),
             ));
         }
-        let id = column_id(first, name);
+        let id = id_of(name);
         let other = cols
             .iter()
             .find(|c| c.id() == id)
@@ -350,7 +386,7 @@ fn check_columns(step: &Value, cols: &[StageColumn], first: &str) -> Result<()> 
                 tx!("Choose another name."),
             ));
         }
-        made.push((property, name, id));
+        made.push((holds, name, id));
     }
     Ok(())
 }
@@ -378,10 +414,9 @@ fn temperature(
         })
 }
 
-/// Checks a gas-properties step against the working view so far (gasPlanFor).
-pub fn plan(step: &Value, cols: &[StageColumn]) -> Result<Plan> {
-    let (sources, by_volume) = sources(step, cols)?;
-    let combustion = temperature(
+/// The combustion reference temperature of a step (requireCombustion).
+pub fn combustion_of(step: &Value) -> Result<f64> {
+    temperature(
         step,
         "combustionTemperature",
         &COMBUSTION_TEMPERATURES,
@@ -392,8 +427,13 @@ pub fn plan(step: &Value, cols: &[StageColumn]) -> Result<Plan> {
                 choices
             )
         },
-    )?;
-    let metering = temperature(
+    )
+}
+
+/// The metering reference temperature of a step, or of the displaced gas of an LNG step
+/// (requireMetering).
+pub fn metering_of(step: &Value) -> Result<f64> {
+    temperature(
         step,
         "meteringTemperature",
         &METERING_TEMPERATURES,
@@ -404,8 +444,12 @@ pub fn plan(step: &Value, cols: &[StageColumn]) -> Result<Plan> {
                 choices
             )
         },
-    )?;
-    let tolerance = step["tolerance"]
+    )
+}
+
+/// The most that a composition's total may differ from 100 %, in mol% (requireTolerance).
+pub fn tolerance_of(step: &Value) -> Result<f64> {
+    step["tolerance"]
         .as_f64()
         .filter(|t| (0.0..=f64::from(MAX_TOLERANCE)).contains(t))
         .ok_or_else(|| {
@@ -416,66 +460,23 @@ pub fn plan(step: &Value, cols: &[StageColumn]) -> Result<Plan> {
                 ),
                 tx!("Type how many mol% a total may differ from 100 %, such as 1."),
             )
-        })?;
-    check_columns(step, cols, sources[0].column.id())?;
-    Ok(Plan {
-        sources,
-        by_volume,
-        combustion,
-        metering,
-        tolerance,
-    })
-}
-
-/// A reference temperature of a step that the conventions set otherwise (GasConventionClash).
-pub struct Clash {
-    pub combustion: bool,
-    pub step: f64,
-    pub convention: f64,
-}
-
-/// The first reference temperature of a step that differs from the one the conventions set
-/// (gasConventionClash).
-pub fn convention_clash(step: &Value, conventions: &Value) -> Option<Clash> {
-    ["combustionTemperature", "meteringTemperature"]
-        .into_iter()
-        .find_map(|key| {
-            let convention = conventions[key].as_f64()?;
-            let step = step[key].as_f64()?;
-            (step != convention).then_some(Clash {
-                combustion: key == "combustionTemperature",
-                step,
-                convention,
-            })
         })
 }
 
-/// Refuses a step at other reference temperatures than the dataset works to (FR-CNV-03).
-pub fn require_conventions(step: &Value, conventions: &Value) -> Result<()> {
-    let Some(clash) = convention_clash(step, conventions) else {
-        return Ok(());
-    };
-    let step = reference_temperature_text(clash.step);
-    let convention = reference_temperature_text(clash.convention);
-    Err(invalid(
-        if clash.combustion {
-            tx!(
-                "The dataset works to a combustion reference temperature of {}, and this step has {}.",
-                convention,
-                step
-            )
-        } else {
-            tx!(
-                "The dataset works to a metering reference temperature of {}, and this step has {}.",
-                convention,
-                step
-            )
-        },
-        tx!(
-            "Choose {}, or change the conventions the dataset works to first.",
-            convention
-        ),
-    ))
+/// Checks a gas-properties step against the working view so far (gasPlanFor).
+pub fn plan(step: &Value, cols: &[StageColumn]) -> Result<Plan> {
+    let composition = composition_of(step, cols)?;
+    let combustion = combustion_of(step)?;
+    let metering = metering_of(step)?;
+    let tolerance = tolerance_of(step)?;
+    check_columns(step, cols, composition.sources[0].column.id())?;
+    Ok(Plan {
+        composition,
+        combustion,
+        metering,
+        tolerance,
+        rounding: step["rounding"].as_f64().unwrap_or(0.0),
+    })
 }
 
 /// The SQL of what tw_gas answers for each row of the view the step reads, all of it at once.
@@ -483,9 +484,9 @@ fn asked(plan: &Plan) -> String {
     let mut args = vec![
         double(plan.combustion),
         double(plan.metering),
-        double(plan.tolerance),
+        double(plan.tolerance + plan.rounding),
     ];
-    for s in &plan.sources {
+    for s in &plan.composition.sources {
         args.push(double(s.component as f64));
         args.push(double(s.unit as f64));
         args.push(format!(
@@ -582,12 +583,12 @@ pub fn summary_of(
         "largest": largest,
         "blanks": blanks,
         "compressed": compressed,
-        "byVolume": plan.by_volume,
+        "byVolume": plan.composition.by_volume,
     }))
 }
 
 /// A total as a message writes it: to four decimals (totalText).
-fn total_text(total: f64) -> String {
+pub fn total_text(total: f64) -> String {
     canonical_number(if total < 1e9 {
         js_round(total * 10_000.0) / 10_000.0
     } else {
@@ -595,22 +596,42 @@ fn total_text(total: f64) -> String {
     })
 }
 
-/// The release of the component data a step was calculated from, as its entry records it
-/// (GAS_DATA_RELEASE).
-pub fn data_release() -> Value {
-    json!({ "version": data().version, "sha256": data().sha256 })
+/// A column of calculated numbers that a step (with its `id` and `seq`) adds, made from `first`.
+pub fn calculated_column(
+    step: &Value,
+    first: &StageColumn,
+    id: &str,
+    name: &str,
+    unit: Option<&str>,
+) -> StageColumn {
+    let seq = &step["seq"];
+    let mut schema = Map::new();
+    schema.insert("id".into(), json!(id));
+    schema.insert("name".into(), json!(name));
+    schema.insert("sourceHeader".into(), json!([]));
+    schema.insert("sourceIndex".into(), first.schema["sourceIndex"].clone());
+    schema.insert("type".into(), user_detection_of(json!("number"), seq));
+    schema.insert("role".into(), user_detection_of(json!("measure"), seq));
+    schema.insert("unit".into(), user_detection_of(json!(unit), seq));
+    let quantity = unit.and_then(get_unit).map(|u| &u.quantity);
+    schema.insert("quantity".into(), json!(quantity));
+    schema.insert("nullMarkers".into(), user_detection_of(json!([]), seq));
+    schema.insert(
+        "derivedFrom".into(),
+        json!({ "column": first.id(), "step": step["id"] }),
+    );
+    StageColumn {
+        schema: Value::Object(schema),
+        kind: Kind::Number,
+    }
 }
 
 /// The columns the step (with its `id` and `seq`) adds, in its order, and how the views work each
 /// out (gasDerived).
 pub fn derived(step: &Value, plan: &Plan) -> Vec<(StageColumn, Derived)> {
-    let (id, seq) = (&step["id"], &step["seq"]);
-    let first = &plan.sources[0].column;
-    let reads: Vec<String> = plan
-        .sources
-        .iter()
-        .map(|s| s.column.id().to_string())
-        .collect();
+    let sources = &plan.composition.sources;
+    let first = &sources[0].column;
+    let reads: Vec<String> = sources.iter().map(|s| s.column.id().to_string()).collect();
     let named = properties(step);
     // The answers are worked out once, in a hidden column; no column ID of a schema holds a #.
     let all = format!(
@@ -623,28 +644,8 @@ pub fn derived(step: &Value, plan: &Plan) -> Vec<(StageColumn, Derived)> {
         .map(|(i, (property, name))| {
             let column = column_id(first.id(), name);
             let unit = property_unit(property, plan.metering);
-            let mut schema = Map::new();
-            schema.insert("id".into(), json!(column));
-            schema.insert("name".into(), json!(name));
-            schema.insert("sourceHeader".into(), json!([]));
-            schema.insert("sourceIndex".into(), first.schema["sourceIndex"].clone());
-            schema.insert("type".into(), user_detection_of(json!("number"), seq));
-            schema.insert("role".into(), user_detection_of(json!("measure"), seq));
-            schema.insert("unit".into(), user_detection_of(json!(unit), seq));
-            schema.insert(
-                "quantity".into(),
-                json!(unit.and_then(get_unit).map(|u| &u.quantity)),
-            );
-            schema.insert("nullMarkers".into(), user_detection_of(json!([]), seq));
-            schema.insert(
-                "derivedFrom".into(),
-                json!({ "column": first.id(), "step": id }),
-            );
             (
-                StageColumn {
-                    schema: Value::Object(schema),
-                    kind: Kind::Number,
-                },
+                calculated_column(step, first, &column, name, unit),
                 Derived {
                     id: column,
                     source: first.id().to_string(),
@@ -720,6 +721,18 @@ mod tests {
         }
         assert_eq!(property_unit("gross_wobbe", 15.0), Some("MJ/Sm3"));
         assert_eq!(property_unit("density", 15.55), Some("lb/scf"));
+    }
+
+    #[test]
+    fn only_a_new_gas_step_says_what_its_totals_may_be_out_by() {
+        let gas = json!({ "kind": "gas_properties", "tolerance": 0, "rounding": 5 });
+        assert_eq!(
+            as_recorded(&gas),
+            json!({ "kind": "gas_properties", "tolerance": 0, "rounding": 1e-10 })
+        );
+        for other in [json!({ "kind": "filter" }), json!({}), json!(null)] {
+            assert_eq!(as_recorded(&other), other);
+        }
     }
 
     #[test]

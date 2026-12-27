@@ -1116,6 +1116,7 @@ pub fn is_working_step(step: &Value) -> bool {
                 | "join"
                 | "local_time"
                 | "gas_properties"
+                | "lng_energy"
         )
     )
 }
@@ -1227,18 +1228,23 @@ pub fn build(
             working = visible(&order, &hidden, &every);
             continue;
         }
-        if step["kind"] == "gas_properties" {
-            let plan = crate::gas_step::plan(step, &working)?;
-            // After the last component column, in the order the step lists them.
-            let at = crate::gas_step::columns(step)
+        if step["kind"] == "gas_properties" || step["kind"] == "lng_energy" {
+            let (reads, added) = if step["kind"] == "gas_properties" {
+                let plan = crate::gas_step::plan(step, &working)?;
+                let added = crate::gas_step::derived(step, &plan);
+                (crate::gas_step::columns(step), added)
+            } else {
+                let plan = crate::lng_step::plan(step, &working)?;
+                let added = crate::lng_step::derived(step, &plan);
+                (crate::lng_step::columns(step), added)
+            };
+            // After the last column it reads, in the order the step lists them.
+            let at = reads
                 .iter()
                 .filter_map(|c| order.iter().position(|o| o == c))
                 .max()
                 .map_or(0, |a| a + 1);
-            for (i, (column, d)) in crate::gas_step::derived(step, &plan)
-                .into_iter()
-                .enumerate()
-            {
+            for (i, (column, d)) in added.into_iter().enumerate() {
                 order.insert(at + i, d.id.clone());
                 every.push(column);
                 derived.push(d);
@@ -1399,9 +1405,12 @@ pub fn require_next_step_builds(
     joins: &crate::join::Joins,
     s: &Value,
 ) -> Result<()> {
-    // A resample is last and reads the output so far, and a join or a gas's properties only add
-    // columns, so none breaks an earlier step: what fails is its own.
-    if s["kind"] == "resample" || s["kind"] == "join" || s["kind"] == "gas_properties" {
+    // A resample is last and reads the output so far, and a join, a gas's properties or an LNG
+    // energy only add columns, so none breaks an earlier step: what fails is its own.
+    if matches!(
+        s["kind"].as_str(),
+        Some("resample" | "join" | "gas_properties" | "lng_energy")
+    ) {
         let mut all = steps.to_vec();
         all.push(next_step_of(steps, s));
         return build(base, &all, places, joins).map(|_| ());
@@ -1465,7 +1474,11 @@ pub fn validate(step: &Value, stages: &Stages, conventions: &Value) -> Result<()
         }
         Some("gas_properties") => {
             crate::gas_step::plan(step, &stages.working)?;
-            crate::gas_step::require_conventions(step, conventions)?;
+            crate::step_conventions::require(step, conventions)?;
+        }
+        Some("lng_energy") => {
+            crate::lng_step::plan(step, &stages.working)?;
+            crate::step_conventions::require(step, conventions)?;
         }
         // A join is checked against its other dataset, which the engine holds (join.rs).
         Some("join") => {
@@ -1503,7 +1516,7 @@ pub fn validate(step: &Value, stages: &Stages, conventions: &Value) -> Result<()
                     other.unwrap_or("undefined")
                 ),
                 tx!(
-                    "Choose a unit conversion, a coordinate transformation, a calculated column, a join, a reading of local times, a gas's properties, a filter, a column selection or a resample."
+                    "Choose a unit conversion, a coordinate transformation, a calculated column, a join, a reading of local times, a gas's properties, the energy of LNG, a filter, a column selection or a resample."
                 ),
             ));
         }
@@ -1604,6 +1617,7 @@ pub fn describe(step: &Value, stages: &Stages) -> Text {
         Some("join") => crate::join::describe(step, cols, None),
         Some("local_time") => crate::localtime::describe(step, cols),
         Some("gas_properties") => crate::gas_step::describe(step, cols),
+        Some("lng_energy") => crate::lng_step::describe(step, cols),
         _ => {
             let names: Vec<String> = step["columnIds"]
                 .as_array()
@@ -1672,7 +1686,7 @@ mod tests {
             fix,
             Some(json!({
                 "template": "Choose a unit of {0}: {1}.",
-                "values": [{ "template": "absolute pressure", "values": [] }, "Pa, MPa, bar, psia, psi"]
+                "values": [{ "template": "absolute pressure", "values": [] }, "Pa, MPa, bar, mbar, psia, psi"]
             }))
         );
         let (message, fix) = template("Nm3", "Sm3");
@@ -1694,7 +1708,7 @@ mod tests {
         let e = conversion_method("psia", "psig").expect_err("refused");
         assert_eq!(
             e.fix,
-            "Choose a unit that is also absolute: Pa, kPa, MPa, bar, psi. If the values are really gauge readings, change the column's unit to psig instead of converting."
+            "Choose a unit that is also absolute: Pa, kPa, MPa, bar, mbar, psi. If the values are really gauge readings, change the column's unit to psig instead of converting."
         );
     }
 

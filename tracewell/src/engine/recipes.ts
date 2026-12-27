@@ -31,14 +31,18 @@ import {
 } from '@tw/model';
 import { sha256Hex } from '@tw/io';
 import {
+  asRecorded,
   buildOutputView,
   buildWorkingView,
   calculationColumns,
   describeStep,
   gasOf,
   isWorkingStep,
+  lngColumns,
+  lngOf,
   localTimeOf,
   mapCalculation,
+  mapLngColumns,
   type JoinSource,
   requireNextStepBuilds,
   requireNothingAfterResample,
@@ -85,6 +89,8 @@ function stepColumns(s: StepInput): ColumnId[] {
       return [s.columnId, ...s.by];
     case 'gas_properties':
       return s.components.map((c) => c.column);
+    case 'lng_energy':
+      return lngColumns(s);
     case 'filter':
       return predicateColumns(s.predicate);
     case 'select_columns':
@@ -118,6 +124,8 @@ export function mapStepColumns(s: StepInput, f: (c: ColumnId) => ColumnId): Step
       return { ...s, columnId: f(s.columnId), by: s.by.map(f) };
     case 'gas_properties':
       return { ...s, components: s.components.map((c) => ({ component: c.component, column: f(c.column) })) };
+    case 'lng_energy':
+      return mapLngColumns(s, f);
     case 'filter':
       return { ...s, predicate: mapPredicate(s.predicate, f) };
     case 'select_columns':
@@ -288,7 +296,7 @@ export function planRecipe(
     };
     const applied = [...ds.steps];
     for (const [i, raw] of recipe.steps.entries()) {
-      const input = mapStepColumns(raw, map);
+      const input = asRecorded(mapStepColumns(raw, map));
       const st = {
         overlay: ds.overlay,
         excluded: ds.excluded,
@@ -315,9 +323,10 @@ export function planRecipe(
         requireNextStepBuilds(ds.dataset, st, input);
         // Times the zone's clocks skipped, or outside the years it can read, would refuse the
         // reading when it is applied, so the plan names them first; as it does a composition that
-        // adds up to 100 % in no row.
+        // adds up to 100 % in no row, and an energy that no row has.
         if (input.kind === 'local_time') localTimeOf(ds.dataset, st, input);
         if (input.kind === 'gas_properties') gasOf(ds.dataset, st, input);
+        if (input.kind === 'lng_energy') lngOf(ds.dataset, st, input);
       } catch (e) {
         problems.push(tx`Step ${i + 1} cannot be applied: ${messageOf(EngineError.from(e))}`);
         break;

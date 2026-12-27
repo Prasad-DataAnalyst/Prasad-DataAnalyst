@@ -43,7 +43,8 @@ pub struct GasData {
     pub sha256: String,
     /// The standard and its edition, such as ISO 6976:2016.
     pub standard: String,
-    gas_constant: f64,
+    /// J/(mol·K).
+    pub gas_constant: f64,
     /// The reference pressure of combustion and metering, kPa.
     pub pressure: f64,
     combustion_temperatures: Vec<f64>,
@@ -99,8 +100,15 @@ pub fn data() -> &'static GasData {
     })
 }
 
+/// The release of the component data and the SHA-256 of its file, as a step's entry records them
+/// (GAS_DATA_RELEASE).
+pub fn data_release() -> Value {
+    json!({ "version": data().version, "sha256": data().sha256 })
+}
+
 /// The components a step may name (listGasComponents): each with its formula and the other names a
-/// header may use, with the release of the data and the SHA-256 of its file.
+/// header may use, with the release of the data and the SHA-256 of its file, and those of the
+/// density method of LNG.
 pub fn list_components() -> Value {
     let data = data();
     let components: Vec<Value> = data.file["components"]
@@ -118,6 +126,7 @@ pub fn list_components() -> Value {
         "basis": data.file["basis"],
         "sources": data.file["sources"],
         "components": components,
+        "lng": crate::lng::list(),
     })
 }
 
@@ -138,6 +147,12 @@ pub const PROPERTIES: [&str; 13] = [
     "total",
 ];
 
+/// Where the properties that an LNG step reads are in PROPERTIES.
+pub const GROSS_MASS: usize = 2;
+pub const GROSS_MOLAR: usize = 4;
+pub const MOLAR_MASS: usize = 10;
+pub const COMPRESSION_FACTOR: usize = 11;
+
 /// The compression factor above which the method gives the properties by volume.
 const LEAST_COMPRESSION_FACTOR: f64 = 0.9;
 
@@ -145,6 +160,20 @@ const LEAST_COMPRESSION_FACTOR: f64 = 0.9;
 const FT3: f64 = 0.028316846592;
 const BTU: f64 = 0.00105505585262;
 const LB: f64 = 0.45359237;
+
+/// What the total of a row's shares may be out by as doubles add it, in mol%: 92.51, 2.55, 1.28,
+/// 0.12 and 3.54 add up to 100.00000000000001, and count as 100. It comes on top of a tolerance.
+pub const TOTAL_ROUNDING: f64 = 1e-10;
+
+/// A metering temperature in K; 15.55 °C stands for 60 °F, 15 5/9 °C (meteringKelvin).
+pub fn metering_kelvin(temperature: f64) -> f64 {
+    273.15
+        + if temperature == 15.55 {
+            140.0 / 9.0
+        } else {
+            temperature
+        }
+}
 
 /// What one row's composition gives (GasRow): nothing, a total only in mol%, or every property.
 #[derive(Debug, PartialEq)]
@@ -170,7 +199,7 @@ pub struct Calculator {
     amounts: Vec<f64>,
     burned: usize,
     metered: usize,
-    /// The metering temperature in K; 15.55 °C stands for 60 °F, 15 5/9 °C.
+    /// The metering temperature in K.
     kelvin: f64,
     imperial: bool,
     tolerance: f64,
@@ -178,7 +207,7 @@ pub struct Calculator {
 
 impl Calculator {
     /// `at` holds the position in the data of each column's component; both temperatures are ones
-    /// the data has.
+    /// the data has. `tolerance` is the most that a total may differ from 100, as doubles add it.
     pub fn new(at: Vec<usize>, combustion: f64, metering: f64, tolerance: f64) -> Option<Self> {
         let data = data();
         let mut used = at.clone();
@@ -188,15 +217,14 @@ impl Calculator {
             return None;
         }
         let place = |list: &[f64], t: f64| list.iter().position(|x| *x == t);
-        let imperial = metering == 15.55;
         Some(Calculator {
             at,
             used,
             amounts: vec![0.0; data.components.len()],
             burned: place(&data.combustion_temperatures, combustion)?,
             metered: place(&data.metering_temperatures, metering)?,
-            kelvin: 273.15 + if imperial { 140.0 / 9.0 } else { metering },
-            imperial,
+            kelvin: metering_kelvin(metering),
+            imperial: metering == 15.55,
             tolerance,
         })
     }
@@ -243,11 +271,11 @@ impl Calculator {
         let gross = calorific / total;
         let net = gross - (hydrogen / total / 2.0) * data.water_vaporisation[self.burned];
         let mut values = [None; 12];
-        values[2] = Some(gross / molar_mass);
+        values[GROSS_MASS] = Some(gross / molar_mass);
         values[3] = Some(net / molar_mass);
-        values[4] = Some(gross);
+        values[GROSS_MOLAR] = Some(gross);
         values[5] = Some(net);
-        values[10] = Some(molar_mass);
+        values[MOLAR_MASS] = Some(molar_mass);
         if z > LEAST_COMPRESSION_FACTOR {
             let volume = (z * data.gas_constant * self.kelvin) / data.pressure;
             let air_factor = data.air_compression_factors[self.metered];
@@ -272,7 +300,7 @@ impl Calculator {
                 density
             });
             values[9] = Some(relative);
-            values[11] = Some(z);
+            values[COMPRESSION_FACTOR] = Some(z);
         }
         Row::Calculated {
             total,
@@ -295,14 +323,19 @@ const ANSWERS: usize = PROPERTIES.len() + 2;
 /// What the numbers of a column of shares are, by their place in this list (GAS_SHARE_UNITS).
 pub const SHARE_UNITS: [&str; 3] = ["%", "fraction", "ppm"];
 
-/// A share in the unit of its column, in mol%; None for an empty cell, which SQL gives as NaN
-/// because a function with a NULL among its arguments is not called.
-fn percent(value: f64, unit: usize) -> Option<f64> {
-    (!value.is_nan()).then(|| match unit {
+/// A share in the unit of its column, in mol% (toPercent).
+pub fn to_percent(value: f64, unit: usize) -> f64 {
+    match unit {
         0 => value,
         1 => value * 100.0,
         _ => value / 10_000.0,
-    })
+    }
+}
+
+/// The value of a cell; None for an empty one, which SQL gives as NaN because a function with a
+/// NULL among its arguments is not called.
+pub fn cell(value: f64) -> Option<f64> {
+    (!value.is_nan()).then_some(value)
 }
 
 /// The answer for a row; the total is given for every row that has a composition, unless it is
@@ -328,8 +361,33 @@ fn answer(row: &Row) -> [Option<f64>; ANSWERS] {
     out
 }
 
-fn answers() -> DataType {
-    DataType::new_fixed_size_list(DataType::Float64, ANSWERS as i32, true)
+/// The type of an answer that is a list of so many numbers.
+pub fn list_of(numbers: usize) -> DataType {
+    DataType::new_fixed_size_list(DataType::Float64, numbers as i32, true)
+}
+
+/// The arguments of a call, when all of them are numbers.
+pub fn numbers(batch: &RecordBatch) -> Option<Vec<&Float64Array>> {
+    let columns = batch.columns().iter();
+    columns
+        .map(|c| c.as_primitive_opt::<Float64Type>())
+        .collect()
+}
+
+/// The answers of a call, a list of numbers for each row, as `of` gives it.
+pub fn lists<const N: usize>(
+    rows: usize,
+    mut of: impl FnMut(usize) -> [Option<f64>; N],
+) -> Arc<dyn Array> {
+    let numbers = Float64Builder::with_capacity(rows * N);
+    let mut out = FixedSizeListBuilder::with_capacity(numbers, N as i32, rows);
+    for i in 0..rows {
+        for x in of(i) {
+            out.values().append_option(x);
+        }
+        out.append(true);
+    }
+    Arc::new(out.finish())
 }
 
 struct Gas;
@@ -338,15 +396,10 @@ impl VArrowScalar for Gas {
     type State = ();
 
     fn invoke(_: &(), batch: RecordBatch) -> Result<Arc<dyn Array>, Box<dyn Error>> {
-        let columns: Vec<&Float64Array> = batch
-            .columns()
-            .iter()
-            .map(|c| c.as_primitive_opt::<Float64Type>())
-            .collect::<Option<_>>()
-            .ok_or("tw_gas takes numbers")?;
+        let columns = numbers(&batch).ok_or("tw_gas takes numbers")?;
         let rows = batch.num_rows();
         if rows == 0 || columns.len() < 3 {
-            return Ok(new_null_array(&answers(), rows));
+            return Ok(new_null_array(&list_of(ANSWERS), rows));
         }
         // Everything but the shares is a constant of the step, the same in every row.
         let constant = |i: usize| columns[i].value(0);
@@ -361,27 +414,18 @@ impl VArrowScalar for Gas {
         let mut calculator = Calculator::new(at, constant(0), constant(1), constant(2))
             .ok_or("tw_gas was given a temperature or a component that the data do not have")?;
         let mut shares = vec![None; sources.len()];
-        let mut out = FixedSizeListBuilder::with_capacity(
-            Float64Builder::with_capacity(rows * ANSWERS),
-            ANSWERS as i32,
-            rows,
-        );
-        for i in 0..rows {
+        Ok(lists(rows, |i| {
             for (share, (unit, values)) in shares.iter_mut().zip(&sources) {
-                *share = percent(values.value(i), *unit);
+                *share = cell(values.value(i)).map(|x| to_percent(x, *unit));
             }
-            for x in answer(&calculator.row(&shares)) {
-                out.values().append_option(x);
-            }
-            out.append(true);
-        }
-        Ok(Arc::new(out.finish()))
+            answer(&calculator.row(&shares))
+        }))
     }
 
     fn signatures() -> Vec<ArrowFunctionSignature> {
         vec![ArrowFunctionSignature::variadic(
             DataType::Float64,
-            answers(),
+            list_of(ANSWERS),
         )]
     }
 }
@@ -511,6 +555,17 @@ mod tests {
             panic!("99 mol% is within 1 of 100");
         };
         assert_eq!((total, blanks), (99.0, 1));
+        assert_eq!(c.row(&[Some(98.999), None]), Row::Outside(98.999));
+        // 92.4, 6, 1.2, 0.2 and 0.2 add up to 100.00000000000001 as doubles, which is 100 when a
+        // total may be out by what adding them rounds.
+        let exact = [92.4, 6.0, 1.2, 0.2, 0.2].map(Some);
+        let of = |tolerance: f64| {
+            Calculator::new(vec![0, 1, 2, 3, 4], 15.0, 15.0, tolerance).expect("temperatures")
+        };
+        assert!(matches!(of(0.0).row(&exact), Row::Outside(t) if t != 100.0));
+        let mut c = of(TOTAL_ROUNDING);
+        assert!(matches!(c.row(&exact), Row::Calculated { total, .. } if total != 100.0));
+        assert_eq!(c.row(&[Some(100.000001), None]), Row::Outside(100.000001));
         assert!(Calculator::new(vec![99], 15.0, 15.0, 1.0).is_none());
         assert!(Calculator::new(vec![0], 15.0, 25.0, 1.0).is_none());
         // Octane as a gas is past the method: a mass, and nothing by volume.

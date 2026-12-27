@@ -4,7 +4,17 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import type { EngineClient, EngineEvent } from '@tw/engine-api';
-import type { DatasetId, EngineErrorData, ProjectSummary, StepInput, StepPreview, StepResult } from '@tw/model';
+import {
+  NO_CONVENTIONS,
+  effectiveConventions,
+  type Conventions,
+  type DatasetId,
+  type EngineErrorData,
+  type ProjectSummary,
+  type StepInput,
+  type StepPreview,
+  type StepResult,
+} from '@tw/model';
 import { toErrorData, useWorkbench, type CentreTab } from '@tw/ui-shell';
 import { heldRedo, unchangedSince } from './redo';
 import { views } from './store';
@@ -75,6 +85,14 @@ export function useEngineQuery<T>(
 
 export function useProject(): ProjectSummary | null {
   return useWorkbench((s) => s.project);
+}
+
+/** The conventions a dataset works to: its contract's where it is under one and it sets them, else the project's. */
+export function useConventions(datasetId: DatasetId): Conventions {
+  const project = useProject();
+  if (project === null) return NO_CONVENTIONS;
+  const contract = project.datasets.find((d) => d.id === datasetId)?.contract ?? null;
+  return effectiveConventions(project.conventions, project.contracts, contract);
 }
 
 /** The dataset a view is about: its tab's dataset, else the selected one, else the first. */

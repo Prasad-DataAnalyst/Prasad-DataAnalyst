@@ -1,8 +1,9 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { GAS_PROPERTIES, type GasProperty } from '@tw/model';
-import { GAS_DATA, GAS_DATA_RELEASE, listGasComponents, loadGasData, GAS_DATA_JSON } from './data';
-import { GasCalculator } from './properties';
+import { GAS_DATA, GAS_DATA_RELEASE, loadGasData, GAS_DATA_JSON } from './data';
+import { listGasComponents } from './list';
+import { GasCalculator, TOTAL_ROUNDING } from './properties';
 
 type Fractions = Record<string, number>;
 
@@ -114,6 +115,19 @@ describe('the gas calculator', () => {
       '0.998',
     );
     expect(((f.density * 0.45359237) / 0.028316846592 / (s?.density as number)).toFixed(3)).toBe('0.998');
+  });
+
+  it('counts a total at the tolerance as within it when that allows for how doubles add', () => {
+    const components = ['methane', 'ethane', 'propane', 'n-butane', 'nitrogen'];
+    const of = (tolerance: number, ...shares: number[]) =>
+      new GasCalculator(components, 15, 15, tolerance + TOTAL_ROUNDING).row(shares);
+    const doubles = new GasCalculator(components, 15, 15, 0).row([92.51, 2.55, 1.28, 0.12, 3.54]);
+    expect(doubles).toEqual({ kind: 'outside', total: 100.00000000000001 });
+    expect(of(0, 92.51, 2.55, 1.28, 0.12, 3.54)).toMatchObject({ kind: 'calculated', total: 100.00000000000001 });
+    expect(of(1, 89.34, 2.35, 3.21, 3.38, 0.72)).toMatchObject({ kind: 'calculated', total: 98.99999999999999 });
+    expect(of(1, 93.51, 2.55, 1.28, 0.12, 3.54)).toMatchObject({ kind: 'calculated', total: 101.00000000000001 });
+    expect(of(0, 92.51, 2.55, 1.28, 0.12, 3.5401)).toMatchObject({ kind: 'outside' });
+    expect(of(1, 89.3399, 2.35, 3.21, 3.38, 0.72)).toMatchObject({ kind: 'outside' });
   });
 
   it('scales a total within the tolerance to 100 % and says no more of one outside it', () => {

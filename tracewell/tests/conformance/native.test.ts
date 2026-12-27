@@ -45,11 +45,13 @@ import { openWorkbook } from '@tw/formats-xlsx';
 import { readPdf } from '@tw/formats-pdf';
 import {
   GAS_PROPERTIES,
+  LNG_ENERGY_UNITS,
   NO_CONVENTIONS,
   canonicalJson,
   type AuditEntry,
   type CellValue,
   type CheckSummary,
+  type Conventions,
   type ExportResult,
   type DatasetSummary,
   type FormatOptions,
@@ -90,8 +92,18 @@ import { columnDigest } from '@tw/table';
 import { parquetWriteBuffer } from 'hyparquet-writer';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { opensBefore050, savedNowAndBefore050 } from './earlier-numbers';
+import { opensAsBeforeD54, savedBeforeD54 } from './earlier-totals';
 import { opensAsBeforeD53, savedBeforeD53 } from './earlier-units';
 import { GAS_LOG, GAS_ODDITIES, drawnGas, gasLogStep, refusedGasSteps } from './gas-cases';
+import {
+  LNG_LOG,
+  LNG_ODDITIES,
+  LNG_STATEMENTS,
+  drawnLng,
+  lngLogStep,
+  lngStatementStep,
+  refusedLngSteps,
+} from './lng-cases';
 import { ENGINE_FACTORIES, PROFILE, START, engineWithPolicy } from './harness';
 import { PACK, publisherKey, signPack } from './rulepack-signing';
 import { beforeD47 } from './releases';
@@ -1412,6 +1424,15 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
         ['title_block', 'Daily report\nExported 2025-12-01\n\na;b;c\n1,5;2.000,25;3\n4,5;5;6\n'],
         ['single_quotes.csv', "x;y\n'a;b';c\n'd';e\n"],
         ['no_delimiter.csv', 'only\none\ncolumn\n'],
+        // LNG is a cargo, and longitude only beside a latitude; a cargo or a voyage is an identifier.
+        [
+          'lng_headers.csv',
+          `Cargo,LNG temperature (°C),LNG level,Long tons (t)\n${[1, 2, 3, 4, 5].map((i) => `26-${i},-159.${i},12.${i},7${i}000`).join('\n')}\n`,
+        ],
+        [
+          'lat_lng.csv',
+          `VOYAGE,site_lat,site_lng,LNG volume (m3)\n${[1, 2, 3, 4, 5].map((i) => `10${i},51.${i},-1.${i},14${i}000`).join('\n')}\n`,
+        ],
         ['empty.csv', ''],
       ];
       for (const [name, body] of files) {
@@ -2588,6 +2609,30 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
     }
   });
 
+  it('opens a project whose gas step was recorded without a rounding as it was saved', async () => {
+    const engines = [1, 2].map(() => startNative(['--fixed-clock', START, '--seed', '1', '--owner', 'Prasad']));
+    const [made, read] = engines as [NativeProcess, NativeProcess];
+    const lite = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+    try {
+      const bytes = await savedBeforeD54(made.client);
+      for (const opener of [read.client, lite]) await opensAsBeforeD54(opener, bytes);
+      await sameState(read.client, lite);
+      // The recipe keeps when it was saved, by each engine's own clock.
+      const logged = async (e: EngineClient) =>
+        (await allAudit(e)).map(
+          (x) => JSON.parse(JSON.stringify(content(x)).replace(/"savedAt":"[^"]*"/, '"savedAt":""')) as unknown,
+        );
+      const [a, b] = [await logged(read.client), await logged(lite)];
+      expect(a).toEqual(b);
+      const found = new Map<string, string>();
+      orderDifferences(a, b, 'log', found);
+      expect([...found]).toEqual([]);
+    } finally {
+      engines.forEach(stopNative);
+      lite.close();
+    }
+  });
+
   const allAudit = async (e: EngineClient): Promise<AuditEntry[]> => {
     const out: AuditEntry[] = [];
     for (let offset = 0; ; offset += 500) {
@@ -2821,7 +2866,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
           cases++;
         }
       }
-      expect(cases).toBe(63);
+      expect(cases).toBe(75);
     } finally {
       stopNative(nat);
       lite.close();
@@ -7966,6 +8011,362 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       }
       // The drawing reaches every kind of row.
       const kinds = ['calculated', 'empty', 'negative', 'outside', 'compressed', 'blanks', 'refused'];
+      expect(kinds.filter((k) => (seen.get(k) ?? 0) < 3)).toEqual([]);
+    } finally {
+      close();
+    }
+  }, 120_000);
+
+  it('calculates LNG energies as the TypeScript engine does: values, edits, checks, conventions, recipes and project files', async () => {
+    const { nat, lite, both, importing, columns, decide, close } = await sideBySide();
+    const load = (what: string, lines: readonly string[]) => importing(what, `${what}.csv`, `${lines.join('\n')}\n`);
+    const preview = (what: string, datasetId: string, s: unknown) =>
+      both(what, (e) => e.previewStep(datasetId, s as StepInput));
+    const apply = (what: string, datasetId: string, s: unknown) =>
+      both(what, async (e) => {
+        const r = await e.awaitJob<StepResult>(await e.applyStep(datasetId, s as StepInput, 'For the energy invoice'));
+        return { ...r, audit: content(r.audit) };
+      });
+    const rows = (what: string, datasetId: string, stage: 'working' | 'output' = 'working') =>
+      both(what, (e) => e.getRows({ datasetId, stage, offset: 0, limit: 1000 }));
+    const conventions = (over: Partial<Conventions>): Decision => ({
+      kind: 'set_conventions',
+      conventions: { ...NO_CONVENTIONS, ...over },
+      reason: 'Sales contract, clause 4',
+    });
+    try {
+      for (const e of [nat, lite]) await e.newProject({ name: 'Cargoes', profile: { ...PROFILE } });
+      await both('the components', (e) => e.listGasComponents());
+      const ds = await load('unloadings', LNG_LOG);
+      const next = await load('next', LNG_LOG.slice(0, 4));
+      const schema = await lite.getSchema(ds.id);
+      const id = await columns(ds.id);
+      const step = lngLogStep(schema);
+      const { vapour: _vapour, engineRoom: _engineRoom, stated: _stated, ...alone } = step;
+      const byGauge = {
+        temperature: id('Gas temp'),
+        pressure: id('Gas gauge'),
+        atmosphere: id('Atmosphere'),
+        gas: 'methane',
+        meteringTemperature: 15,
+      };
+      const energy = { columns: [{ output: 'delivered_energy', name: 'E' }] };
+      // Every unit of energy, both ways of taking the gas, and each pair of reference temperatures.
+      for (const energyUnit of LNG_ENERGY_UNITS) await preview(`in ${energyUnit}`, ds.id, { ...step, energyUnit });
+      await preview('the LNG alone', ds.id, { ...alone, ...energy });
+      await preview('as loaded', ds.id, { ...step, transfer: 'loading' });
+      for (const metering of [0, 15, 15.55, 20]) {
+        for (const combustion of [0, 15, 15.55, 20, 25]) {
+          await preview(`${combustion}/${metering} °C`, ds.id, {
+            ...step,
+            ...energy,
+            combustionTemperature: combustion,
+            vapour: { ...byGauge, meteringTemperature: metering },
+          });
+        }
+      }
+      const applied = await apply('applied', ds.id, step);
+      expect(applied.lng).toMatchObject({ rows: 13, calculated: 4, blanks: 2, noEngineRoom: 1 });
+      const gauge = { ...step, vapour: byGauge, columns: [{ output: 'vapour_energy', name: ' Gas by gauge ' }] };
+      const second = await apply('the gas by gauge applied', ds.id, gauge);
+      for (const stage of ['working', 'output'] as const) {
+        await both(`${stage} schema`, (e) => e.getSchema(ds.id, stage));
+        await rows(`${stage} rows`, ds.id, stage);
+      }
+      const statements = await load('statements', LNG_STATEMENTS);
+      const stated = lngStatementStep(await lite.getSchema(statements.id));
+      await apply('a stated quality applied', statements.id, stated);
+      await rows('rows of a stated quality', statements.id);
+      await both('the log', async (e) => (await e.listAudit({ action: ['step.apply'] })).items.map(content));
+      const energies = `${id('Before')}~lng_Energy`;
+      await both('statistics', (e) => e.getColumnStats(ds.id, energies));
+      await both('lineage', async (e) => {
+        const l = await e.explainCell(ds.id, 1, energies);
+        return { ...l, history: l.history.map(({ at: _at, ...h }) => h) };
+      });
+      await both('checks', async (e) => (await e.awaitJob<CheckSummary>(await e.runChecks(ds.id))).issues);
+
+      // Edited and excluded rows are read as they then stand; later steps read the new columns.
+      const edit = (rowId: number, name: string, text: string): Decision => ({
+        kind: 'edit_cell',
+        datasetId: ds.id,
+        rowId,
+        columnId: id(name),
+        value: { text },
+        reason: 'Read from the certificate',
+      });
+      await decide('an edit that completes a composition', edit(5, 'Ethane', '6'));
+      await decide('an edit that empties a cell', edit(0, 'Engine room', ''));
+      await decide('an edit past the largest number', edit(2, 'Engine room', '1e308'));
+      await rows('rows after the edits', ds.id);
+      await decide('an exclusion', { kind: 'exclude_rows', datasetId: ds.id, rows: [3, 6], reason: 'Not a cargo' });
+      await rows('rows after the exclusion', ds.id);
+      await preview('previewed with rows excluded', ds.id, { ...step, columns: [{ output: 'mass', name: 'Again' }] });
+      await apply('a calculation on them', ds.id, {
+        kind: 'calculate',
+        name: 'Both gases',
+        expression: {
+          op: 'add',
+          left: { column: `${id('Before')}~lng_Gas_energy` },
+          right: { column: `${id('Before')}~lng_Gas_by_gauge` },
+        },
+      });
+      await apply('a conversion of them', ds.id, {
+        kind: 'convert_unit',
+        columnId: energies,
+        toUnit: 'MWh',
+        mode: 'add_column',
+      });
+      await apply('a filter on them', ds.id, { kind: 'filter', predicate: { column: energies, op: 'not_null' } });
+      await rows('the rows left', ds.id, 'output');
+      await both('refuses to remove the step', (e) => e.removeStep(ds.id, applied.step.id, 'Not needed'));
+      await both('an export', async (e) => {
+        const r = await e.awaitJob<ExportResult>(await e.exportData({ datasetId: ds.id, profile: 'csv' }));
+        return { csv: readZip(r.bytes as Uint8Array).readText('data.csv'), dataset: r.manifest.dataset };
+      });
+
+      // Conventions that a step contradicts are refused, and steps that contradict them.
+      for (const over of [{ combustionTemperature: 25 }, { meteringTemperature: 0 }, { energyUnit: 'GJ' }] as const)
+        await both(`${Object.keys(over)[0]} against the steps`, (e) => e.decide(conventions(over)));
+      const same = { combustionTemperature: 15, meteringTemperature: 15 } as const;
+      await both('MMBtu against the step in MWh', (e) => e.decide(conventions({ ...same, energyUnit: 'MMBtu' })));
+      await both('the step in MWh goes', async (e) => content(await e.removeStep(statements.id, 's3', 'One unit')));
+      await decide('conventions as the steps', conventions({ ...same, energyUnit: 'MMBtu' }));
+      await preview('previews no other unit', statements.id, stated);
+      await both('applies no other unit', async (e) =>
+        e.awaitJob(await e.applyStep(statements.id, stated as StepInput, 'Not allowed')),
+      );
+      await preview('previews no other combustion', ds.id, { ...step, combustionTemperature: 0 });
+      await preview('previews no other metering', ds.id, { ...gauge, vapour: { ...byGauge, meteringTemperature: 20 } });
+      const contract = (name: string, over: Partial<Conventions>): Decision => ({
+        kind: 'set_contract',
+        name,
+        conventions: { ...NO_CONVENTIONS, ...over },
+        reason: 'Signed 2026-03-01',
+      });
+      const under = (datasetId: string, name: string): Decision => ({
+        kind: 'assign_contract',
+        datasetId,
+        contract: name,
+        reason: 'Cargoes under this contract',
+      });
+      await decide('a contract in kWh', contract('Hub', { energyUnit: 'kWh' }));
+      await decide('a contract in MMBtu', contract('SPA', { energyUnit: 'MMBtu' }));
+      await both('refuses the contract in kWh', (e) => e.decide(under(ds.id, 'Hub')));
+      await decide('under the contract in MMBtu', under(ds.id, 'SPA'));
+      await both('refuses to change it to kWh', (e) => e.decide(contract('SPA', { energyUnit: 'kWh' })));
+      await decide('the statements under the contract in kWh', under(statements.id, 'Hub'));
+      await apply('the step in MWh again', statements.id, stated);
+
+      // The recipe calculates the next file the same way; its plan names what would refuse it.
+      await both('the later step cannot go', (e) => e.removeStep(ds.id, second.step.id, 'One way of taking the gas'));
+      const options = { name: 'Cargo energy', export: null };
+      const recipes = [
+        await nat.saveRecipe({ datasetId: ds.id, ...options }),
+        await lite.saveRecipe({ datasetId: ds.id, ...options }),
+      ];
+      expect({ ...recipes[0]?.recipe, savedAt: '' }).toEqual({ ...recipes[1]?.recipe, savedAt: '' });
+      const file = (e: EngineClient) => {
+        const r = recipes[e === lite ? 1 : 0];
+        return { kind: 'bytes' as const, bytes: r?.bytes as Uint8Array, name: r?.fileName ?? '' };
+      };
+      const planned = (what: string, datasetId: string) =>
+        both(what, async (e) => ({ ...(await e.planRecipe(datasetId, file(e))), recipe: null }));
+      expect((await planned('the plan', next.id)).problems).toEqual([]);
+      await both('the recipe', async (e) =>
+        e.awaitJob<RecipeRun>(await e.applyRecipe(next.id, file(e), 'The next month')),
+      );
+      await rows('the recipe rows', next.id, 'output');
+      // The same columns with every cargo at the temperature of its gas: the first step gives none an energy.
+      const warm = LNG_LOG.slice(0, 4).map((l) => l.replace(/,-16\d\.\d+,|,-159\.4,/, ',-130.5,'));
+      const other = await load('warm', warm);
+      expect((await planned('the plan of a warm file', other.id)).problems).toHaveLength(1);
+
+      // Each engine opens the other's project file, with every digest matching.
+      const [byNative, byLite] = [
+        await nat.awaitJob<SaveResult>(await nat.saveProject()),
+        await lite.awaitJob<SaveResult>(await lite.saveProject()),
+      ];
+      const opener = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+      const own = await openNatively(byNative.bytes as Uint8Array);
+      const theirs = await openNatively(byLite.bytes as Uint8Array);
+      try {
+        const report = await opener.awaitJob<ProjectOpenReport>(
+          await opener.openProject({ kind: 'bytes', bytes: byNative.bytes as Uint8Array, name: 'lng.twp' }),
+        );
+        for (const r of [report, own.report, theirs.report]) expect(r.checks.filter((c) => !c.ok)).toEqual([]);
+        const request = { datasetId: ds.id, stage: 'output' as const, offset: 0, limit: 1000 };
+        const want = await lite.getRows(request);
+        for (const e of [opener, own.opened.client, theirs.opened.client])
+          expect(await e.getRows(request)).toEqual(want);
+      } finally {
+        stopNative(own.opened);
+        stopNative(theirs.opened);
+        opener.close();
+      }
+    } finally {
+      close();
+    }
+  }, 120_000);
+
+  it('refuses LNG energies as the TypeScript engine does', async () => {
+    const { nat, lite, both, importing, columns, step, decide, close } = await sideBySide();
+    try {
+      for (const e of [nat, lite]) await e.newProject({ name: 'Refusals', profile: { ...PROFILE } });
+      const ds = await importing('oddities', 'oddities.csv', `${LNG_ODDITIES.join('\n')}\n`);
+      const schema = await lite.getSchema(ds.id);
+      const id = await columns(ds.id);
+      const refused = async (what: string, s: unknown) => {
+        const said = await both(what, async (e) => {
+          await e.awaitJob(await e.applyStep(ds.id, s as StepInput, 'Refused'));
+          return 'no refusal';
+        });
+        expect(said, what).not.toBe('no refusal');
+        await both(`${what}, previewed`, (e) => e.previewStep(ds.id, s as StepInput));
+      };
+      for (const r of refusedLngSteps(schema)) await refused(r.what, r.step);
+      // What JSON can hold besides: members of other types, lists of other things, and nothing.
+      const vapour = { temperature: id('T gas'), pressure: id('P'), gas: 'methane', meteringTemperature: 15 };
+      const quality = {
+        components: [
+          { component: 'methane', column: id('C1') },
+          { component: 'ethane', column: id('C2') },
+          { component: 'nitrogen', column: id('N2') },
+          { component: 'propane', column: id('C3') },
+        ],
+        tolerance: 1,
+        temperature: id('T'),
+      };
+      const good = {
+        kind: 'lng_energy',
+        transfer: 'unloading',
+        volume: { transferred: id('Net') },
+        quality,
+        combustionTemperature: 15,
+        vapour,
+        energyUnit: 'MMBtu',
+        columns: [{ output: 'delivered_energy', name: 'Energy' }],
+      };
+      const each = (what: string, given: unknown[], put: (v: unknown) => object): [string, unknown][] =>
+        given.map((v, i) => [`${what} ${i}`, { ...good, ...put(v) }]);
+      const anything = [null, true, 7, 'x', [], {}, [null], { of: 'x' }];
+      const odd: [string, unknown][] = [
+        ['nothing but a kind', { kind: 'lng_energy' }],
+        ...each('transfer', [...anything, 'Loading'], (transfer) => ({ transfer })),
+        ...each('volume', [...anything, { transferred: 5 }, { before: id('Net'), after: null }], (volume) => ({
+          volume,
+        })),
+        ...each('quality', [...anything, { components: null }, { components: [], temperature: 5 }], (v) => ({
+          quality: v,
+        })),
+        ...each('components', [...anything, [{ component: 5, column: id('C1') }], ['c1']], (components) => ({
+          quality: { ...quality, components },
+        })),
+        ...each('share unit', [...anything, 'Fraction'], (unit) => ({ quality: { ...quality, unit } })),
+        ...each('tolerance', [...anything, '1', 5.000001, -1e-9], (tolerance) => ({
+          quality: { ...quality, tolerance },
+        })),
+        ...each('LNG temperature', [...anything, id('T warm')], (temperature) => ({
+          quality: { ...quality, temperature },
+        })),
+        ...each('combustion', [...anything, 15.549999, -15, [15]], (t) => ({ combustionTemperature: t })),
+        ...each('vapour', [...anything, { energy: 5 }, { energy: id('T') }], (v) => ({ vapour: v })),
+        ...each('gas', [...anything, 'Methane'], (gas) => ({ vapour: { ...vapour, gas } })),
+        ...each('metering', [...anything, 25, '15'], (t) => ({ vapour: { ...vapour, meteringTemperature: t } })),
+        ...each('atmosphere', anything, (atmosphere) => ({ vapour: { ...vapour, atmosphere } })),
+        ...each('engine room', [...anything, id('Net')], (engineRoom) => ({ engineRoom })),
+        ...each('stated', [...anything, { energy: null }, { density: id('D'), energy: 5 }], (stated) => ({ stated })),
+        ...each('energy unit', [...anything, 'mmbtu', 'Btu'], (energyUnit) => ({ energyUnit })),
+        ...each('new columns', [...anything, [{ output: 5, name: 'E' }], [{ output: 'mass', name: null }]], (of) => ({
+          columns: of,
+        })),
+        ['a name of other white space', { ...good, columns: [{ output: 'mass', name: '\u00a0\u2003\ufeff' }] }],
+        [
+          'a name with an emoji twice',
+          {
+            ...good,
+            columns: [
+              { output: 'mass', name: 'x😀' },
+              { output: 'lng_energy', name: 'x__' },
+            ],
+          },
+        ],
+      ];
+      for (const [what, s] of odd) await refused(what, s);
+      // A null where a member may be left out is a member of the wrong type.
+      expect(
+        await both('a null engine room', (e) => e.previewStep(ds.id, { ...good, engineRoom: null } as never)),
+      ).toMatchObject({ ok: false });
+
+      // Of several reasons that a register gives, the one of the most rows is named, and the first of equals.
+      const several = await importing(
+        'several reasons',
+        'several.csv',
+        'V (m3),D (kg/m3),H (MJ/kg)\n,450,54\n-1,450,54\n1,,54\n1,450,0\n1,450,-2\n',
+      );
+      const of = await columns(several.id);
+      const { vapour: _vapour, ...bare } = good;
+      const quantities = {
+        ...bare,
+        volume: { transferred: of('V') },
+        quality: { density: of('D'), grossMass: of('H') },
+      };
+      expect(await both('several reasons', (e) => e.previewStep(several.id, quantities as StepInput))).toMatchObject({
+        error: { message: 'No row has an energy delivered: row 2 has -1 in V, which cannot be.' },
+      });
+      await decide('the row of a negative volume excluded', {
+        kind: 'exclude_rows',
+        datasetId: several.id,
+        rows: [1],
+        reason: 'Not a cargo',
+      });
+      expect(await both('as many of each', (e) => e.previewStep(several.id, quantities as StepInput))).toMatchObject({
+        error: { message: 'No row has an energy delivered: row 1 has no value in V.' },
+      });
+      // An empty dataset has nothing to refuse and nothing to calculate.
+      await decide('no row left', {
+        kind: 'exclude_rows',
+        datasetId: several.id,
+        rows: [0, 2, 3, 4],
+        reason: 'Not needed',
+      });
+      expect(await both('no rows, previewed', (e) => e.previewStep(several.id, quantities as StepInput))).toMatchObject(
+        {
+          ok: true,
+          lng: { rows: 0, calculated: 0, total: null, gaps: [] },
+        },
+      );
+      await step('no rows, applied', several.id, quantities as StepInput);
+    } finally {
+      close();
+    }
+  }, 120_000);
+
+  it('calculates the energies of generated registers of LNG cargoes as the TypeScript engine does', async () => {
+    const { nat, lite, both, importing, columns, step, close } = await sideBySide();
+    const seen = new Map<string, number>();
+    const count = (what: string, n = 1) => seen.set(what, (seen.get(what) ?? 0) + n);
+    try {
+      for (const e of [nat, lite]) await e.newProject({ name: 'Generated', profile: { ...PROFILE } });
+      for (let seed = 1; seed <= 100; seed++) {
+        const drawn = drawnLng(draws(seed));
+        const ds = await importing(`${seed}: import`, `lng-${seed}.csv`, drawn.text);
+        const s = drawn.step(await columns(ds.id));
+        const { lng, error } = await both(`${seed}: preview`, (e) => e.previewStep(ds.id, s));
+        if (lng === undefined) {
+          count('refused');
+          expect(error?.message, `seed ${seed}`).toMatch(/^No row has an energy delivered: /);
+          continue;
+        }
+        for (const k of ['calculated', 'blanks', 'noEngineRoom'] as const) count(k, lng[k]);
+        for (const g of lng.gaps) count(g.reason, g.rows);
+        if (lng.stated !== null) count('stated', lng.stated.rows);
+        await step(`${seed}: apply`, ds.id, s);
+        await both(`${seed}: rows`, (e) => e.getRows({ datasetId: ds.id, stage: 'working', offset: 0, limit: 1000 }));
+      }
+      // The drawing reaches every kind of row.
+      const reasons = ['missing', 'impossible', 'direction', 'outside', 'limits'];
+      const kinds = [...reasons, 'calculated', 'blanks', 'noEngineRoom', 'stated'];
       expect(kinds.filter((k) => (seen.get(k) ?? 0) < 3)).toEqual([]);
     } finally {
       close();

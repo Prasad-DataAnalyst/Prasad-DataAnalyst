@@ -40,7 +40,7 @@ import {
 } from '@tw/model';
 import { msg, roleOf, toErrorData, useT, useWorkbench, type Translate } from '@tw/ui-shell';
 import { attributionFields, attributionFromFields, sameAttribution, type AttributionFields } from './attribution-form';
-import { ErrorNote, Modal, useReasonPrompt } from './common';
+import { ErrorNote, Modal, Scroller, useReasonPrompt } from './common';
 import { useEngineQuery } from './hooks';
 import {
   investigationFields,
@@ -283,7 +283,7 @@ export function TechnologyLibraryDialog(p: { engine: EngineClient; onClose(): vo
           })}
         </p>
       )}
-      <div className="tw-table-scroll">
+      <Scroller label={t('Technology library')}>
         <table className="tw-table" data-testid={TID.technologyTable}>
           <thead>
             <tr>
@@ -320,7 +320,7 @@ export function TechnologyLibraryDialog(p: { engine: EngineClient; onClose(): vo
             ))}
           </tbody>
         </table>
-      </div>
+      </Scroller>
       {removed.length > 0 && (
         <div className="tw-removed-technologies">
           <p className="tw-hint">{t('Built-in technologies the project removed:')}</p>

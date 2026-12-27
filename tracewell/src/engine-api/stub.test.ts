@@ -960,7 +960,7 @@ describe('createStubEngine: steps', () => {
       method: { from: 'psia', to: 'kPa' },
       outputRows: 10,
     });
-    expect(result.audit.method).toMatchObject({ from: 'psia', to: 'kPa', registryVersion: '2026.2' });
+    expect(result.audit.method).toMatchObject({ from: 'psia', to: 'kPa', registryVersion: '2026.3' });
     expect((await c.getSchema('d1')).columns.map((col) => col.id)).toEqual(['c0', 'c1', 'c2', 'c3~kPa', 'c4']);
     expect((await issueOf(c, 'TW-DQ-001')).counts.open).toBe(2);
     const l = await c.explainCell('d1', 0, 'c3~kPa');

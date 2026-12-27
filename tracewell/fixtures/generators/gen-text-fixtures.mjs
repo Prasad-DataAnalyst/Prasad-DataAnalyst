@@ -1350,6 +1350,296 @@ function gasChromatographHoursCsv() {
   return { name: 'csv_gas_chromatograph_hours.csv', bytes: utf8(delimited([header, ...rows], { preamble })) };
 }
 
+/** The components of LNG_CARGOES, in its order, by their names in src/gas. */
+const LNG_COMPONENTS = ['methane', 'ethane', 'propane', 'isobutane', 'n-butane', 'isopentane', 'nitrogen'];
+
+/**
+ * What was measured of each cargo of lngCargoRegisterCsv: its number, ship and day, the volumes on
+ * board in m³ before and after unloading, the mean temperature of the LNG and of the gas above it in
+ * °C, the pressure of that gas in mbar, the gas burned in the engine room meanwhile in MMBtu, and
+ * the composition in mol%. An empty text is what the register leaves blank.
+ * @type {[cargo: string, ship: string, day: string, before: string, after: string, lng: string,
+ *   vapour: string, pressure: string, engineRoom: string, composition: string][]}
+ */
+const LNG_CARGOES = [
+  [
+    '26-001',
+    'Fulmar',
+    '2026-01-05',
+    '170412.6',
+    '3187.2',
+    '-159.9',
+    '-137.4',
+    '1108',
+    '428',
+    '90.912 6.431 1.683 0.318 0.402 0.021 0.233',
+  ],
+  [
+    '26-002',
+    'Gannet',
+    '2026-01-12',
+    '172880.4',
+    '2950.8',
+    '-160.6',
+    '-141.0',
+    '1096',
+    '',
+    '96.781 2.714 0.352 0.049 0.061 - 0.043',
+  ],
+  [
+    '26-003',
+    'Skua',
+    '2026-01-20',
+    '143905.1',
+    '1842.7',
+    '-159.4',
+    '-133.9',
+    '1121',
+    '516',
+    '88.874 8.421 1.602 0.171 0.198 - 0.734',
+  ],
+  [
+    '26-004',
+    'Tern',
+    '2026-01-27',
+    '168233.9',
+    '3305.5',
+    '-160.1',
+    '-138.8',
+    '1102',
+    '391',
+    '92.046 5.772 1.297 0.204 0.236 0.008 0.437',
+  ],
+  [
+    '26-005',
+    'Fulmar',
+    '2026-02-03',
+    '169977.0',
+    '3154.9',
+    '-160.0',
+    '-136.6',
+    '1105',
+    '436',
+    '91.036 6.352 1.641 0.309 0.394 0.019 0.249',
+  ],
+  [
+    '26-006',
+    'Gannet',
+    '2026-02-11',
+    '173102.2',
+    '3018.3',
+    '-160.3',
+    '-140.2',
+    '1099',
+    '',
+    '96.902 2.618 0.331 0.047 0.058 - 0.044',
+  ],
+  [
+    '26-007',
+    'Tern',
+    '2026-02-17',
+    '168440.7',
+    '3290.1',
+    '-159.7',
+    '-137.5',
+    '1110',
+    '402',
+    '91.874 5.903 1.331 0.211 0.243 0.009 0.429',
+  ],
+  [
+    '26-008',
+    'Skua',
+    '2026-02-25',
+    '144210.8',
+    '1795.4',
+    '-159.6',
+    '-134.8',
+    '1117',
+    '508',
+    '88.951 8.366 1.577 0.168 0.195 - 0.743',
+  ],
+  [
+    '26-009',
+    'Fulmar',
+    '2026-03-04',
+    '170655.3',
+    '3240.9',
+    '-157.9',
+    '-131.5',
+    '1148',
+    '441',
+    '90.874 6.462 1.691 0.322 0.405 0.022 0.224',
+  ],
+  [
+    '26-010',
+    'Gannet',
+    '2026-03-11',
+    '172671.9',
+    '2887.6',
+    '-160.4',
+    '-140.8',
+    '1097',
+    '',
+    '96.845 2.664 0.342 0.048 0.059 - 0.042',
+  ],
+  [
+    '26-011',
+    'Tern',
+    '2026-03-19',
+    '167985.2',
+    '3266.8',
+    '-160.2',
+    '-139.1',
+    '1101',
+    '387',
+    '92.113 5.714 1.285 0.201 0.232 0.007 0.448',
+  ],
+  [
+    '26-012',
+    'Skua',
+    '2026-03-26',
+    '144087.5',
+    '1811.2',
+    '-159.5',
+    '-134.1',
+    '1119',
+    '511',
+    '88.902 8.397 1.594 0.170 0.197 - 0.740',
+  ],
+  [
+    '26-013',
+    'Fulmar',
+    '2026-04-02',
+    '170236.8',
+    '3161.4',
+    '-159.8',
+    '-136.9',
+    '1106',
+    '431',
+    '90.953 6.407 1.664 0.314 0.399 0.020 0.243',
+  ],
+  [
+    '26-014',
+    'Gannet',
+    '2026-04-10',
+    '172945.6',
+    '2972.5',
+    '-160.5',
+    '-140.6',
+    '1095',
+    '',
+    '96.823 2.681 0.347 0.048 0.060 - 0.041',
+  ],
+  [
+    '26-015',
+    'Tern',
+    '2026-04-17',
+    '168102.4',
+    '3279.6',
+    '-160.0',
+    '-138.5',
+    '1104',
+    '395',
+    '92.008 5.803 1.309 0.206 0.239 0.008 0.427',
+  ],
+  [
+    '26-016',
+    'Skua',
+    '2026-04-25',
+    '143988.0',
+    '1828.9',
+    '-159.7',
+    '-135.2',
+    '1116',
+    '503',
+    '88.927 8.385 1.585 0.169 0.196 - 0.738',
+  ],
+];
+
+/**
+ * A register of the cargoes that an LNG terminal took in, under two title rows: what was measured of
+ * each, and the density, the gross calorific value and the energy delivered that were stated for it.
+ * They follow the revised Klosek-McKinley method of ISO 6578, ISO 6976:2016 at 15 °C and the general
+ * formula of the GIIGNL handbook, with the displaced gas as pure methane at 15 °C, worked out here
+ * apart from the engines from the tables of src/gas and rounded only as they are written. Four of
+ * them are wrong as such values go wrong: 26-003 has the density of the LNG as it was loaded, 2.4 K
+ * colder; 26-006 the calorific value at 25 °C; 26-010 leaves the displaced gas in; and 26-015 has
+ * its energy in MWh. Four cargoes cannot be recalculated: 26-005 has no volume after unloading,
+ * 26-007 two digits of its ethane exchanged, so that it adds up to 103.6 %, 26-009 is too warm for
+ * the method, and 26-012 has its two volumes exchanged. Pentane that was not found and engine rooms
+ * that burned no gas are left blank.
+ */
+function lngCargoRegisterCsv() {
+  /** @param {string} file */
+  const data = (file) => JSON.parse(readFileSync(join(ROOT, 'src', 'gas', file), 'utf8'));
+  const gas = data('components-2026.1.json');
+  const lng = data('lng-density-2026.1.json');
+  /** @param {string} id */
+  const values = (id) => gas.components.find((/** @type {{ id: string }} */ c) => c.id === id);
+  const parts = LNG_COMPONENTS.map(values);
+  const volumes = LNG_COMPONENTS.map(
+    (id) => lng.molarVolumes.find((/** @type {{ id: string }} */ v) => v.id === id).volumes,
+  );
+  /** The value at x of the line through the places of xs around it, or its last two. @param {number[]} xs @param {number[]} ys @param {number} x */
+  const between = (xs, ys, x) => {
+    const i = Math.min(xs.filter((v) => v <= x).length, xs.length - 1);
+    const [x0 = 0, x1 = 0, y0 = 0, y1 = 0] = [xs[i - 1], xs[i], ys[i - 1], ys[i]];
+    return y0 + ((y1 - y0) * (x - x0)) / (x1 - x0);
+  };
+  /** @param {number[]} x @param {(i: number) => number} of */
+  const mean = (x, of) => x.reduce((a, share, i) => a + (share / 100) * of(i), 0);
+  /** @param {number[]} x */
+  const molarMass = (x) => mean(x, (i) => parts[i].molarMass);
+  /** kg/m³ at t °C @param {number[]} x @param {number} t */
+  const density = (x, t) => {
+    const kelvin = t + 273.15;
+    const [k1, k2] = [lng.k1, lng.k2].map((/** @type {number[][]} */ table) => {
+      const rows = table.map((row) => between(lng.correctionMolarMasses, row, molarMass(x)));
+      return between(lng.correctionTemperatures, rows, kelvin) / 1000;
+    });
+    const [methane = 0, nitrogen = 0] = [x[0], x[6]].map((share) => (share ?? 0) / 100);
+    const correction = (k1 ?? 0) + (((k2 ?? 0) - (k1 ?? 0)) * nitrogen) / lng.nitrogenAtK2;
+    return molarMass(x) / (mean(x, (i) => between(lng.temperatures, volumes[i], kelvin)) - correction * methane);
+  };
+  /** MJ/kg at a combustion temperature of t °C @param {number[]} x @param {number} t */
+  const gross = (x, t) =>
+    mean(x, (i) => parts[i].grossCalorificValues[gas.combustionTemperatures.indexOf(t)]) / molarMass(x);
+  /** MJ in a m³ of methane at 15 °C and 101.325 kPa, burned at 15 °C. */
+  const methane = (values('methane').grossCalorificValues[1] * 101.325) / ((1 - 0.04452 ** 2) * 8.3144621 * 288.15);
+  const rows = LNG_CARGOES.map(([cargo, ship, day, before, after, t, tVapour, pVapour, engineRoom, composition]) => {
+    const shares = composition.split(' ').map((share) => (share === '-' ? '' : share));
+    const x = shares.map(Number);
+    if (Math.abs(x.reduce((a, b) => a + b, 0) - 100) > 1e-9) throw new Error(`${cargo} does not add up to 100 %.`);
+    const volume = Number(before) - Number(after);
+    const kgPerM3 = density(x, Number(t) - (cargo === '26-003' ? 2.4 : 0));
+    const mjPerKg = gross(x, cargo === '26-006' ? 25 : 15);
+    const displaced =
+      cargo === '26-010' ? 0 : (volume * methane * 288.15 * Number(pVapour)) / ((Number(tVapour) + 273.15) * 1013.25);
+    const mmbtu = (volume * kgPerM3 * mjPerKg - displaced) / 1055.05585262 - Number(engineRoom);
+    const written = {
+      before: cargo === '26-012' ? after : before,
+      after: cargo === '26-012' ? before : cargo === '26-005' ? '' : after,
+      shares: shares.map((share, i) => (cargo === '26-007' && i === 1 ? share.replace('5.9', '9.5') : share)),
+      energy: cargo === '26-015' ? mmbtu * 0.293_071_070_172 : mmbtu,
+    };
+    return [
+      ...[cargo, ship, day, written.before, written.after, t, tVapour, pVapour, ...written.shares, engineRoom],
+      ...[fixed(kgPerM3, 2), fixed(mjPerKg, 3), fixed(written.energy, 0)],
+    ];
+  });
+  const header = [
+    ...['Cargo', 'Ship', 'Unloaded', 'Before unloading (m3)', 'After unloading (m3)'],
+    ...['LNG temperature (°C)', 'Vapour temperature (°C)', 'Vapour pressure (mbar)'],
+    ...['Methane', 'Ethane', 'Propane', 'i-Butane', 'n-Butane', 'i-Pentane', 'Nitrogen'].map((x) => `${x} (mol%)`),
+    ...['Gas to engine room (MMBtu)', 'Density (kg/m3)', 'GCV (MJ/kg)', 'Energy delivered (MMBtu)'],
+  ];
+  const preamble = [
+    'LNG cargoes unloaded, January to April 2026',
+    'Gross calorific values at 15 °C, displaced gas taken as methane at 15 °C',
+  ];
+  return { name: 'csv_lng_cargo_register.csv', bytes: utf8(delimited([header, ...rows], { preamble })) };
+}
+
 /** Units written inside the cells, mixed within a column, and a numeric column with no unit at all. */
 function mixedUnitsCsv() {
   const rows = [
@@ -2829,6 +3119,7 @@ export function buildTextFixtures() {
     historianGasMetersCsv(),
     accountingGasDaysCsv(),
     gasChromatographHoursCsv(),
+    lngCargoRegisterCsv(),
     wellsWgs84(),
     legacyCrs27700(),
     invalidGeometries(),

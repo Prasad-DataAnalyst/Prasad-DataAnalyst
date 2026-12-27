@@ -54,6 +54,18 @@ describe('detectRole rules', () => {
     expect(detectRole('lon_dd', 'number', [-179.5], null).value).toBe('longitude');
   });
 
+  it('takes no abbreviated axis from a column with a unit, and lng only beside a latitude: LNG is a cargo too', () => {
+    expect(detectRole('LNG temperature', 'number', [-159.9], 'degC').value).toBe('measure');
+    expect(detectRole('Long tons', 'number', [12.5], 't').value).toBe('measure');
+    expect(detectRole('Lat acceleration', 'number', [0.2], 'm/s').value).toBe('measure');
+    expect(detectRole('LNG temperature', 'number', [-159.9], null).value).toBe('measure');
+    expect(detectRole('lng', 'number', [1.79], null).value).toBe('measure');
+    expect(detectRole('lng', 'number', [1.79], null, true).value).toBe('longitude');
+    expect(detectRole('site_lng', 'number', [1.79], null, true).value).toBe('longitude');
+    expect(detectRole('LNG volume', 'number', [3187.2], 'm3', true).value).toBe('measure');
+    expect(detectRole('Longitude', 'number', [1.79], 'm').value).toBe('longitude');
+  });
+
   it('needs a numeric type for spatial roles', () => {
     expect(detectRole('Latitude', 'string', ['57N'], null).value).toBe('text');
   });
@@ -78,6 +90,14 @@ describe('detectRole rules', () => {
       confidence: 'medium',
     });
     expect(detectRole('Tag', 'string', ['a', 'a', 'a', 'a', 'b'], null).value).toBe('text');
+  });
+
+  it('takes a cargo or a voyage alone for an identifier, when its values are distinct', () => {
+    const cargoes = ['26-001', '26-002', '26-003', '26-004', '26-005'];
+    expect(detectRole('Cargo', 'string', cargoes, null)).toMatchObject({ value: 'id', assumed: true });
+    expect(detectRole('VOYAGE', 'integer', [101, 102, 103, 104, 105], null).value).toBe('id');
+    expect(detectRole('Cargo', 'string', ['LNG', 'LNG', 'LPG', 'LNG', 'LNG'], null).value).toBe('text');
+    expect(detectRole('Cargo size', 'integer', [145000, 173400, 174000, 210100, 266000], null).value).toBe('measure');
   });
 
   it('finds unit columns', () => {

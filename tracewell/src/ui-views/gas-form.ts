@@ -22,16 +22,20 @@ import {
 import { formatList, msg, t } from '@tw/ui-shell';
 import { typedNumber } from './typed-number';
 
-export interface GasForm {
-  /** The component of each column that holds a share of the gas; a column without one holds none. */
+/** The composition of a gas, or of an LNG (lng-form.ts). */
+export interface CompositionForm {
+  /** The component of each column that holds a share; a column without one holds none. */
   components: Readonly<Record<ColumnId, string>>;
   /** What the columns without a unit hold; '' until chosen. */
   unit: GasShareUnit | '';
+  /** How many mol% a total may differ from 100 %, as typed. */
+  tolerance: string;
+}
+
+export interface GasForm extends CompositionForm {
   /** The reference temperatures, °C; null until chosen. */
   combustion: number | null;
   metering: number | null;
-  /** How many mol% a total may differ from 100 %, as typed. */
-  tolerance: string;
   properties: readonly GasProperty[];
   /** The names typed for the properties' columns; one without has the name gasColumnName gives. */
   names: Readonly<Partial<Record<GasProperty, string>>>;
@@ -88,8 +92,11 @@ function areNames(words: readonly string[], names: ReadonlySet<string>): boolean
   );
 }
 
+/** The components a header may name, as listGasComponents gives them. */
+export type NamedComponents = Pick<GasComponentList, 'components'>;
+
 /** The component a text names, with nothing else in it but how its numbers are given; null for none. */
-export function componentNamed(text: string, list: GasComponentList): string | null {
+export function componentNamed(text: string, list: NamedComponents): string | null {
   const words = wordsOf(text).filter((w) => !HOW_GIVEN.has(w) && statedBasis(w) === null);
   if (words.length === 0) return null;
   const found = list.components.find((c) =>
@@ -103,7 +110,7 @@ export function componentNamed(text: string, list: GasComponentList): string | n
  * columns name the same component, one that states mole fractions comes first and one that states
  * volume fractions last; a column of mass fractions is not proposed.
  */
-export function proposedComponents(schema: TableSchema, list: GasComponentList): Record<ColumnId, string> {
+export function proposedComponents(schema: TableSchema, list: NamedComponents): Record<ColumnId, string> {
   const best = new Map<string, { column: ColumnId; rank: number }>();
   for (const c of shareColumns(schema)) {
     const header = c.sourceHeader.join(' ');
@@ -117,7 +124,7 @@ export function proposedComponents(schema: TableSchema, list: GasComponentList):
 }
 
 /** Where the form starts, for a dataset that works to `conventions`. */
-export function initialGas(schema: TableSchema, list: GasComponentList, conventions: Conventions): GasForm {
+export function initialGas(schema: TableSchema, list: NamedComponents, conventions: Conventions): GasForm {
   return {
     components: proposedComponents(schema, list),
     unit: '',
@@ -130,13 +137,29 @@ export function initialGas(schema: TableSchema, list: GasComponentList, conventi
 }
 
 /** The columns of the composition, in the table's order. */
-export function composition(f: GasForm, schema: TableSchema): ColumnSchema[] {
+export function composition(f: CompositionForm, schema: TableSchema): ColumnSchema[] {
   return shareColumns(schema).filter((c) => f.components[c.id] !== undefined);
 }
 
 /** Whether a column of the composition has no unit, so that the step must say what those hold. */
-export function lacksUnit(f: GasForm, schema: TableSchema): boolean {
+export function lacksUnit(f: CompositionForm, schema: TableSchema): boolean {
   return composition(f, schema).some((c) => c.unit.value === null);
+}
+
+/** What is still to choose of a composition; null when it is whole. */
+export function compositionLacks(f: CompositionForm, schema: TableSchema): string | null {
+  if (composition(f, schema).length === 0) return t('Give each column of the composition its component.');
+  if (lacksUnit(f, schema) && f.unit === '') return t('Choose what the columns without a unit hold.');
+  return null;
+}
+
+/** A composition as a step records it. */
+export function compositionOf(f: CompositionForm, schema: TableSchema) {
+  return {
+    components: composition(f, schema).map((c) => ({ component: f.components[c.id] ?? '', column: c.id })),
+    ...(lacksUnit(f, schema) && f.unit !== '' ? { unit: f.unit } : {}),
+    tolerance: typedNumber(f.tolerance),
+  };
 }
 
 /** Reference temperatures as a column's name states them: 25/0 °C, 15 °C, 60 °F. */
@@ -196,14 +219,12 @@ export function nameOf(f: GasForm, p: GasProperty): string {
   return f.names[p] ?? gasColumnName(p, f.combustion, f.metering);
 }
 
-export type GasFormResult = { ok: true; step: StepInput } | { ok: false; message: string };
+export type FormResult = { ok: true; step: StepInput } | { ok: false; message: string };
 
 /** The step the form records, or what to choose first; the engine has the last word on the rest. */
-export function gasStep(f: GasForm, schema: TableSchema): GasFormResult {
-  const columns = composition(f, schema);
-  if (columns.length === 0) return { ok: false, message: t('Give each column of the composition its component.') };
-  const lacking = lacksUnit(f, schema);
-  if (lacking && f.unit === '') return { ok: false, message: t('Choose what the columns without a unit hold.') };
+export function gasStep(f: GasForm, schema: TableSchema): FormResult {
+  const lacks = compositionLacks(f, schema);
+  if (lacks !== null) return { ok: false, message: lacks };
   if (f.combustion === null || f.metering === null) {
     return { ok: false, message: t('Choose the reference temperatures of combustion and metering.') };
   }
@@ -212,11 +233,9 @@ export function gasStep(f: GasForm, schema: TableSchema): GasFormResult {
     ok: true,
     step: {
       kind: 'gas_properties',
-      components: columns.map((c) => ({ component: f.components[c.id] ?? '', column: c.id })),
-      ...(lacking && f.unit !== '' ? { unit: f.unit } : {}),
+      ...compositionOf(f, schema),
       combustionTemperature: f.combustion,
       meteringTemperature: f.metering,
-      tolerance: typedNumber(f.tolerance),
       columns: GAS_PROPERTIES.filter((p) => f.properties.includes(p)).map((property) => ({
         property,
         name: nameOf(f, property),
@@ -247,7 +266,7 @@ export function gasNotes(g: GasSummary, tolerance: number): string[] {
           count: g.outside,
           tolerance,
           row: row + 1,
-          total: total < 1e9 ? total : total.toPrecision(6),
+          total: totalNoted(total),
         },
       ),
     );
@@ -266,13 +285,7 @@ export function gasNotes(g: GasSummary, tolerance: number): string[] {
       }),
     );
   }
-  if (g.blanks > 0) {
-    notes.push(
-      t('{count, plural, one {# empty cell is} other {# empty cells are}} read as none of the component.', {
-        count: g.blanks,
-      }),
-    );
-  }
+  if (g.blanks > 0) notes.push(blanksNote(g.blanks));
   if (g.compressed > 0) {
     notes.push(
       t(
@@ -281,13 +294,20 @@ export function gasNotes(g: GasSummary, tolerance: number): string[] {
       ),
     );
   }
-  if (g.byVolume.length > 0) {
-    notes.push(
-      t(
-        '{columns}: volume fractions, read as mole fractions. For an ideal gas they are the same, and for a real gas nearly.',
-        { columns: formatList(g.byVolume) },
-      ),
-    );
-  }
+  if (g.byVolume.length > 0) notes.push(byVolumeNote(g.byVolume));
   return notes;
 }
+
+/** What an empty cell of a composition is read as. */
+export const blanksNote = (count: number): string =>
+  t('{count, plural, one {# empty cell is} other {# empty cells are}} read as none of the component.', { count });
+
+/** What the columns of volume fractions are read as. */
+export const byVolumeNote = (columns: readonly string[]): string =>
+  t(
+    '{columns}: volume fractions, read as mole fractions. For an ideal gas they are the same, and for a real gas nearly.',
+    { columns: formatList(columns) },
+  );
+
+/** A total as a note writes it: in full, unless it is beyond reason. */
+export const totalNoted = (total: number): number | string => (total < 1e9 ? total : total.toPrecision(6));

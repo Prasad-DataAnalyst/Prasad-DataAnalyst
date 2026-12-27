@@ -870,6 +870,8 @@
 .tw-dialog-body {
   max-height: min(70vh, 720px);
   overflow: auto;
+  /* A SHA-256 wraps in a narrow window instead of widening the dialog's text. */
+  overflow-wrap: break-word;
 }
 .tw-form-grid {
   display: grid;
@@ -1342,15 +1344,33 @@ fieldset.tw-field {
   cursor: pointer;
   min-height: 24px;
 }
-/* A property's check box, unit and name in one line, though a name's field is taller. */
-.tw-gas-properties td {
+/* A value's check box, unit and name in one line, though a name's field is taller. */
+.tw-new-columns td {
   vertical-align: middle;
 }
-.tw-gas-properties td > label {
+.tw-new-columns td > label {
   display: flex;
   align-items: center;
   gap: 6px;
   min-height: 24px;
+}
+/* In a narrow window headings wrap and names shrink, so that no table widens the dialog around it. */
+@media (max-width: 500px) {
+  .tw-sample thead th,
+  .tw-new-columns thead th {
+    white-space: normal;
+  }
+  .tw-sample th,
+  .tw-sample td,
+  .tw-new-columns th,
+  .tw-new-columns td {
+    padding-inline: 5px;
+  }
+  .tw-new-columns td > input {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 7ch;
+  }
 }
 .tw-orderable {
   list-style: none;

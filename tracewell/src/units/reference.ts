@@ -5,10 +5,10 @@
  * as the unit alone suggests would be silently wrong (the atmosphere ignored, or an offset added to
  * a difference), so the detection drops below high confidence and names the unit to set instead.
  */
-import type { QuantityKind, UnitDef } from '@tw/model';
+import type { QuantityKind, UnitDef, UnitNames } from '@tw/model';
 import { lookupKey } from './names';
 import { quantityLabel } from './quantities';
-import { allUnits } from './registry';
+import { unitsOf } from './registry';
 
 export interface ReferenceNote {
   /** True when the header leaves the reference in doubt, so the detection must not be high. */
@@ -72,21 +72,24 @@ function either(codes: readonly string[]): string {
   return codes.length < 2 ? (codes[0] ?? '') : `${codes.slice(0, -1).join(', ')} or ${codes.at(-1) ?? ''}`;
 }
 
-/** The unit of `quantity` that matches `unit` best (kPa → kPag, degC → delta_degC), or the choices. */
-function suggestion(unit: UnitDef, quantity: QuantityKind): string {
-  const candidates = allUnits().filter((u) => u.quantity === quantity);
+/**
+ * The unit of `quantity` that matches `unit` best (kPa → kPag, degC → delta_degC), or the choices,
+ * among the units the release `names` had.
+ */
+function suggestion(unit: UnitDef, quantity: QuantityKind, names: UnitNames | undefined): string {
+  const candidates = unitsOf(names).filter((u) => u.quantity === quantity);
   const sameScale = candidates.filter((u) => u.toSI.factor === unit.toSI.factor);
   const twin = sameScale.find((u) => u.code.includes(unit.code)) ?? sameScale[0];
   return twin?.code ?? either(candidates.map((u) => u.code));
 }
 
-function conflict(unit: UnitDef, quantity: QuantityKind, word: string): ReferenceNote {
+function conflict(unit: UnitDef, quantity: QuantityKind, word: string, names: UnitNames | undefined): ReferenceNote {
   const wanted = quantityLabel(quantity);
   return {
     doubt: true,
     note:
       ` The header also says "${word}", which points to ${wanted}, while ${unit.code} measures ` +
-      `${quantityLabel(unit.quantity)}. If the values are ${wanted}, set the unit to ${suggestion(unit, quantity)}.`,
+      `${quantityLabel(unit.quantity)}. If the values are ${wanted}, set the unit to ${suggestion(unit, quantity, names)}.`,
   };
 }
 
@@ -101,12 +104,15 @@ function unstatedGauge(raw: string, unit: UnitDef): string | null {
   return unit.code === 'bar' && lookupKey(raw) === 'bar' ? 'barg' : null;
 }
 
-/** Whether the words of `header` put the reference of `unit` (written `raw`) in doubt, and why. */
-export function referenceNote(header: string, raw: string, unit: UnitDef): ReferenceNote {
+/**
+ * Whether the words of `header` put the reference of `unit` (written `raw`) in doubt, and why. The
+ * unit to set instead is one the release `names` had, the current one when left out.
+ */
+export function referenceNote(header: string, raw: string, unit: UnitDef, names?: UnitNames): ReferenceNote {
   const words = WORDS_FOR[unit.quantity];
   const stated = words === undefined ? new Map<QuantityKind, string>() : statedQuantities(header, words);
   const [first] = stated;
-  if (first !== undefined && !stated.has(unit.quantity)) return conflict(unit, first[0], first[1]);
+  if (first !== undefined && !stated.has(unit.quantity)) return conflict(unit, first[0], first[1], names);
   const gauge = unstatedGauge(raw, unit);
   if (gauge === null) return NOTHING;
   const absolute = stated.get('pressure_abs');

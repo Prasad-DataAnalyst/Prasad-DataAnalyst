@@ -1,0 +1,30 @@
+{
+  "file": "csv_lng_cargo_register.csv",
+  "format": "csv",
+  "detections": {"encoding": "utf-8", "delimiter": ",", "decimalSeparator": ".", "skipLines": 2, "headerRows": 1},
+  "confidence": {"encoding": "high", "delimiter": "high", "decimalSeparator": "high", "skipLines": "high", "headerRows": "high"},
+  "rowCount": 16,
+  "columns": [
+    {"name": "Cargo", "type": "string", "unit": null, "role": "id", "assumed": ["role"]},
+    {"name": "Ship", "type": "string", "unit": null, "role": "text"},
+    {"name": "Unloaded", "type": "date", "unit": null, "role": "time"},
+    {"name": "Before unloading", "type": "number", "unit": "m3", "role": "measure"},
+    {"name": "After unloading", "type": "number", "unit": "m3", "role": "measure"},
+    {"name": "LNG temperature", "type": "number", "unit": "degC", "role": "measure"},
+    {"name": "Vapour temperature", "type": "number", "unit": "degC", "role": "measure"},
+    {"name": "Vapour pressure", "type": "integer", "unit": "mbar", "role": "measure"},
+    {"name": "Methane", "type": "number", "unit": "%", "role": "measure"},
+    {"name": "Ethane", "type": "number", "unit": "%", "role": "measure"},
+    {"name": "Propane", "type": "number", "unit": "%", "role": "measure"},
+    {"name": "i-Butane", "type": "number", "unit": "%", "role": "measure"},
+    {"name": "n-Butane", "type": "number", "unit": "%", "role": "measure"},
+    {"name": "i-Pentane", "type": "number", "unit": "%", "role": "measure"},
+    {"name": "Nitrogen", "type": "number", "unit": "%", "role": "measure"},
+    {"name": "Gas to engine room", "type": "integer", "unit": "MMBtu", "role": "measure"},
+    {"name": "Density", "type": "number", "unit": "kg/m3", "role": "measure"},
+    {"name": "GCV", "type": "number", "unit": "MJ/kg", "role": "measure"},
+    {"name": "Energy delivered", "type": "integer", "unit": "MMBtu", "role": "measure"}
+  ],
+  "issues": {"TW-DQ-001": 13, "TW-IMP-005": 1},
+  "notes": []
+}

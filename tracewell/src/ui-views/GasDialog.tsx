@@ -9,40 +9,28 @@ import type { EngineClient } from '@tw/engine-api';
 import {
   COMBUSTION_TEMPERATURES,
   GAS_PROPERTIES,
-  GAS_SHARE_UNITS,
   METERING_TEMPERATURES,
-  NO_CONVENTIONS,
-  effectiveConventions,
   gasPropertyUnit,
-  referenceTemperatureText,
   type DatasetId,
   type GasComponentList,
   type GasProperty,
-  type GasShareUnit,
 } from '@tw/model';
-import { engineText, formatCell, msg, useT } from '@tw/ui-shell';
+import { engineText, useT } from '@tw/ui-shell';
 import { ErrorNote, Modal, useReasonPrompt } from './common';
+import { CompositionFields, MethodData, NewColumnsTable, StepSample, TemperatureField } from './gas-fields';
 import {
   GAS_PROPERTY_LABELS,
   composition,
   gasNotes,
   gasStep,
   initialGas,
-  lacksUnit,
   nameOf,
   shareColumns,
   type GasForm,
 } from './gas-form';
-import { applyStep, useEngineQuery, useProject, useSchema, useStepPreview } from './hooks';
+import { applyStep, useConventions, useEngineQuery, useSchema, useStepPreview } from './hooks';
+import { withUnit } from './report-format';
 import { TID } from './testids';
-
-const UNIT_LABELS: Readonly<Record<GasShareUnit, string>> = {
-  '%': msg('percentages, which add up to 100'),
-  fraction: msg('fractions, which add up to 1'),
-  ppm: msg('parts per million'),
-};
-
-const withUnit = (name: string, unit: string | null) => (unit === null ? name : `${name} [${unit}]`);
 
 export function GasPropertiesDialog(p: {
   engine: EngineClient;
@@ -53,10 +41,7 @@ export function GasPropertiesDialog(p: {
   const { engine, datasetId } = p;
   const s = useSchema(engine, datasetId, 'working').data;
   const list = useEngineQuery<GasComponentList>(engine, 'gas-components', () => engine.listGasComponents(), []).data;
-  const project = useProject();
-  const contract = project?.datasets.find((d) => d.id === datasetId)?.contract ?? null;
-  const conventions =
-    project === null ? NO_CONVENTIONS : effectiveConventions(project.conventions, project.contracts, contract);
+  const conventions = useConventions(datasetId);
   const [form, setForm] = useState<GasForm | null>(null);
   const current = form ?? (s === null || list === null ? null : initialGas(s, list, conventions));
   const built = current === null || s === null ? null : gasStep(current, s);
@@ -65,11 +50,6 @@ export function GasPropertiesDialog(p: {
   const reason = useReasonPrompt();
   const update = (patch: Partial<GasForm>) => {
     if (current !== null) setForm({ ...current, ...patch });
-  };
-  const setComponent = (columnId: string, component: string) => {
-    if (current === null) return;
-    const { [columnId]: _before, ...others } = current.components;
-    update({ components: component === '' ? others : { ...others, [columnId]: component } });
   };
   const choose = (property: GasProperty, chosen: boolean) => {
     if (current === null) return;
@@ -86,30 +66,6 @@ export function GasPropertiesDialog(p: {
   const columns = s === null ? [] : shareColumns(s);
   const first = current === null || s === null ? undefined : composition(current, s)[0];
   const firstProperty = GAS_PROPERTIES.find((x) => current?.properties.includes(x) === true);
-  const temperature = (
-    of: 'combustion' | 'metering',
-    label: string,
-    choices: readonly number[],
-    value: number | null,
-  ) => (
-    <label className="tw-field">
-      <span>{label}</span>
-      <select
-        data-testid={TID.gasTemperature(of)}
-        value={value === null ? '' : String(value)}
-        onChange={(e) => update({ [of]: Number(e.target.value) })}
-      >
-        <option value="" disabled>
-          {t('Choose a temperature')}
-        </option>
-        {choices.map((x) => (
-          <option key={x} value={String(x)}>
-            {referenceTemperatureText(x)}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
   return (
     <Modal
       title={t('Gas properties')}
@@ -148,53 +104,7 @@ export function GasPropertiesDialog(p: {
         <>
           <fieldset className="tw-section">
             <legend>{t('Component of each column')}</legend>
-            <div className="tw-form-grid">
-              {columns.map((c) => (
-                <label key={c.id} className="tw-field">
-                  <span>{withUnit(c.name, c.unit.value)}</span>
-                  <select
-                    data-testid={TID.gasComponent(c.id)}
-                    value={current.components[c.id] ?? ''}
-                    onChange={(e) => setComponent(c.id, e.target.value)}
-                  >
-                    <option value="">{t('Not in the composition')}</option>
-                    {list.components.map((x) => (
-                      <option key={x.id} value={x.id}>
-                        {t(x.name)} ({x.formula})
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ))}
-              {lacksUnit(current, s) && (
-                <label className="tw-field">
-                  <span>{t('The columns without a unit hold')}</span>
-                  <select
-                    data-testid={TID.gasUnit}
-                    value={current.unit}
-                    onChange={(e) => update({ unit: e.target.value as GasShareUnit })}
-                  >
-                    <option value="" disabled>
-                      {t('Choose what they hold')}
-                    </option>
-                    {GAS_SHARE_UNITS.map((u) => (
-                      <option key={u} value={u}>
-                        {t(UNIT_LABELS[u])}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              <label className="tw-field">
-                <span>{t('Tolerance of the total, mol%')}</span>
-                <input
-                  data-testid={TID.gasTolerance}
-                  inputMode="decimal"
-                  value={current.tolerance}
-                  onChange={(e) => update({ tolerance: e.target.value })}
-                />
-              </label>
-            </div>
+            <CompositionFields schema={s} components={list.components} form={current} onChange={update} />
             <p className="tw-hint">
               {t(
                 'A row whose total differs from 100 % by more than the tolerance gets no properties; within it, the shares are scaled to 100 %. A column of several components, such as C6+, is given the one component that stands for them, which is your choice.',
@@ -204,8 +114,20 @@ export function GasPropertiesDialog(p: {
           <fieldset className="tw-section">
             <legend>{t('Reference temperatures')}</legend>
             <div className="tw-form-grid">
-              {temperature('combustion', t('Combustion'), COMBUSTION_TEMPERATURES, current.combustion)}
-              {temperature('metering', t('Metering, for values by volume'), METERING_TEMPERATURES, current.metering)}
+              <TemperatureField
+                of="combustion"
+                label={t('Combustion')}
+                choices={COMBUSTION_TEMPERATURES}
+                value={current.combustion}
+                onChange={(combustion) => update({ combustion })}
+              />
+              <TemperatureField
+                of="metering"
+                label={t('Metering, for values by volume')}
+                choices={METERING_TEMPERATURES}
+                value={current.metering}
+                onChange={(metering) => update({ metering })}
+              />
             </div>
             <p className="tw-hint">
               {conventions.combustionTemperature !== null && conventions.meteringTemperature !== null
@@ -228,45 +150,19 @@ export function GasPropertiesDialog(p: {
           </div>
           <fieldset className="tw-section">
             <legend>{t('Properties')}</legend>
-            <table className="tw-table tw-gas-properties">
-              <thead>
-                <tr>
-                  <th scope="col">{t('Property')}</th>
-                  <th scope="col">{t('Unit')}</th>
-                  <th scope="col">{t('Name of the new column')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {GAS_PROPERTIES.map((x) => {
-                  const chosen = current.properties.includes(x);
-                  return (
-                    <tr key={x}>
-                      <td>
-                        <label>
-                          <input
-                            type="checkbox"
-                            data-testid={TID.gasProperty(x)}
-                            checked={chosen}
-                            onChange={(e) => choose(x, e.target.checked)}
-                          />
-                          {t(GAS_PROPERTY_LABELS[x])}
-                        </label>
-                      </td>
-                      <td>{gasPropertyUnit(x, current.metering) ?? ''}</td>
-                      <td>
-                        <input
-                          data-testid={TID.gasName(x)}
-                          aria-label={t('Name of the column of {property}', { property: t(GAS_PROPERTY_LABELS[x]) })}
-                          value={nameOf(current, x)}
-                          disabled={!chosen}
-                          onChange={(e) => update({ names: { ...current.names, [x]: e.target.value } })}
-                        />
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <NewColumnsTable
+              heading={t('Property')}
+              columns={GAS_PROPERTIES.map((x) => ({
+                key: x,
+                label: t(GAS_PROPERTY_LABELS[x]),
+                unit: gasPropertyUnit(x, current.metering),
+                chosen: current.properties.includes(x),
+                name: nameOf(current, x),
+              }))}
+              testIds={{ chosen: TID.gasProperty, name: TID.gasName }}
+              onChoose={choose}
+              onName={(x, name) => update({ names: { ...current.names, [x]: name } })}
+            />
             <p className="tw-hint">
               {t(
                 'Gross values count the water formed as condensed, net values as vapour. Convert units… gives a column in another unit.',
@@ -277,48 +173,21 @@ export function GasPropertiesDialog(p: {
             <summary>
               {t('Component data: {standard}, release {version}', { standard: list.standard, version: list.version })}
             </summary>
-            <p>{t(list.basis)}</p>
-            <ul>
-              {list.sources.map((x) => (
-                <li key={x}>{x}</li>
-              ))}
-            </ul>
+            <MethodData basis={list.basis} sources={list.sources} />
           </details>
         </>
       )}
-      {preview?.ok === true && step?.kind === 'gas_properties' && (
-        <div data-testid={TID.gasPreview} className="tw-preview-box">
-          <p>
-            <strong>{engineText(preview.description, preview.descriptionText, t)}</strong>
-          </p>
-          <table className="tw-table tw-sample">
-            <thead>
-              <tr>
-                <th scope="col">{t('Row')}</th>
-                <th scope="col" className="tw-num">
-                  {first === undefined ? '' : withUnit(first.name, first.unit.value)}
-                </th>
-                <th scope="col" className="tw-num">
-                  {current === null || firstProperty === undefined
-                    ? ''
-                    : withUnit(
-                        nameOf(current, firstProperty),
-                        gasPropertyUnit(firstProperty, step.meteringTemperature),
-                      )}
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {preview.sample.slice(0, 8).map((x) => (
-                <tr key={x.rowId}>
-                  <td className="tw-num">{x.rowId + 1}</td>
-                  <td className="tw-num">{formatCell(x.before, 'number')}</td>
-                  <td className="tw-num">{formatCell(x.after, 'number')}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      {preview?.ok === true && step?.kind === 'gas_properties' && current !== null && (
+        <StepSample
+          testId={TID.gasPreview}
+          preview={preview}
+          before={first === undefined ? '' : withUnit(first.name, first.unit.value)}
+          after={
+            firstProperty === undefined
+              ? ''
+              : withUnit(nameOf(current, firstProperty), gasPropertyUnit(firstProperty, step.meteringTemperature))
+          }
+        />
       )}
       {reason.element}
     </Modal>

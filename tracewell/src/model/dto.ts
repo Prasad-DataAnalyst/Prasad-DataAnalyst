@@ -8,6 +8,7 @@ import type { EngineErrorData, EngineText } from './errors';
 import type { FormatOptions, SniffResult } from './formats';
 import type { GasSummary } from './gas';
 import type { AuditSeq, ColumnId, DatasetId, FileId, IsoUtc, JobId, JsonValue, RowId } from './ids';
+import type { LngSummary } from './lng';
 import type { RulePackRef, Severity } from './rules';
 import type { ColumnPlan, ColumnRole, CrsRef, DateFormat, TimezoneMode } from './schema';
 import type { Step } from './steps';
@@ -341,6 +342,8 @@ export interface StepPreview {
   localTime?: LocalTimeSummary;
   /** For a gas-properties step (protocol 0.51). */
   gas?: GasSummary;
+  /** For an LNG step (protocol 0.52). */
+  lng?: LngSummary;
 }
 
 export interface StepResult {
@@ -356,6 +359,8 @@ export interface StepResult {
   localTime?: LocalTimeSummary;
   /** For a gas-properties step (protocol 0.51). */
   gas?: GasSummary;
+  /** For an LNG step (protocol 0.52). */
+  lng?: LngSummary;
   outputRows: number;
 }
 

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { EXCEL_MAX_CELL_CHARS, type Confidence } from '@tw/model';
 import { describe, expect, it } from 'vitest';
-import { allUnits, parseHeaderUnit, splitValueUnit } from './index';
+import { allUnits, FIRST_UNIT_NAMES, parseHeaderUnit, splitValueUnit } from './index';
 
 interface HeaderCase {
   header: string;
@@ -73,7 +73,7 @@ describe('parseHeaderUnit', () => {
       ['Differential pressure (psia)', '"Differential"', 'set the unit to delta_psi'],
       ['Absolute pressure (barg)', '"Absolute"', 'set the unit to bar'],
       ['DP (MPa)', '"DP"', 'set the unit to delta_kPa, delta_psi or inH2O'],
-      ['Gauge pressure (Pa)', '"Gauge"', 'set the unit to kPag, barg or psig'],
+      ['Gauge pressure (Pa)', '"Gauge"', 'set the unit to kPag, barg, mbarg or psig'],
     ];
     for (const [header, word, fix] of cases) {
       const { unit } = parseHeaderUnit(header);
@@ -81,6 +81,10 @@ describe('parseHeaderUnit', () => {
       expect(unit?.evidence, header).toContain(`The header also says ${word}`);
       expect(unit?.evidence, header).toContain(fix);
     }
+    // The unit to set instead is one the release the header is read by had.
+    expect(parseHeaderUnit('Gauge pressure (Pa)', FIRST_UNIT_NAMES).unit?.evidence).toMatch(
+      /set the unit to kPag, barg or psig\.$/,
+    );
   });
 
   it('names the difference unit when header words say a temperature is a difference', () => {

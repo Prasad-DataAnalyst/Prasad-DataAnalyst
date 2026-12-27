@@ -29,7 +29,7 @@ import {
 import { parseNumber } from './numbers';
 import { SAMPLE_LIMIT, type DetectOptions } from './options';
 import { makeParser } from './parser';
-import { detectRole } from './roles';
+import { detectRole, namesLatitude } from './roles';
 import { inferType, type TypeInference } from './types';
 
 /**
@@ -186,7 +186,13 @@ function parsedValues(plan: ColumnPlan, values: RawField[], o: DetectOptions): C
   });
 }
 
-function planColumn(named: NamedColumn, index: number, values: RawField[], o: DetectOptions): ColumnPlan {
+function planColumn(
+  named: NamedColumn,
+  index: number,
+  values: RawField[],
+  o: DetectOptions,
+  besideLatitude: boolean,
+): ColumnPlan {
   const nullMarkers = detectNullMarkers(values);
   const typed = values.filter((v) => matchNullMarker(v, nullMarkers.value, o.decimalSeparator) === undefined);
   const declared = o.declaredTypes?.[index] ?? null;
@@ -218,7 +224,7 @@ function planColumn(named: NamedColumn, index: number, values: RawField[], o: De
   const declaredRole = o.declaredRoles?.[index] ?? null;
   plan.role =
     declaredRole === null
-      ? detectRole(plan.name, plan.type.value, parsedValues(plan, values, o), plan.unit.value)
+      ? detectRole(plan.name, plan.type.value, parsedValues(plan, values, o), plan.unit.value, besideLatitude)
       : detection(declaredRole, 'high', 'source-format', 'The file declares what this column holds.');
   return plan;
 }
@@ -310,6 +316,7 @@ export function detectColumns(header: string[][], sample: RawRow[], o: DetectOpt
     headerColumn(header, flat[i] ?? placeholderName(i), i, o.unitNames),
   );
   const names = uniqueNames([...named.map((c) => c.name), ...(o.geometryColumn === true ? ['geometry'] : [])]);
+  const besideLatitude = names.some(namesLatitude);
   const plans = withSeriesKey(
     named.map((column, i) =>
       planColumn(
@@ -317,6 +324,7 @@ export function detectColumns(header: string[][], sample: RawRow[], o: DetectOpt
         i,
         rows.map((r) => r.fields[i] ?? null),
         o,
+        besideLatitude,
       ),
     ),
     rows,

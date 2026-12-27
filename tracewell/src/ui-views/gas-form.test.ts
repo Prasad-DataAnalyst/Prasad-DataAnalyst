@@ -33,7 +33,7 @@ const component = (id: string, name: string, formula: string, ...aliases: string
 });
 
 /** Components as the engines list them, with the other names of each: those that these tests need. */
-const LIST: GasComponentList = {
+const LIST: Omit<GasComponentList, 'lng'> = {
   version: '2026.1',
   sha256: '0'.repeat(64),
   standard: 'ISO 6976:2016',

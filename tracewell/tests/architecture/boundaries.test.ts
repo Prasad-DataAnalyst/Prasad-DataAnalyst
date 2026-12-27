@@ -467,7 +467,7 @@ describe('boundary checker', () => {
       },
       {
         path: 'src/units/index.ts',
-        source: "import registryText from './registry-2026.2.json?raw';\nexport * from './convert';\n",
+        source: "import registryText from './registry-2026.3.json?raw';\nexport * from './convert';\n",
       },
       {
         path: 'src/app/main.tsx',

@@ -365,6 +365,19 @@ form says which rows and why. It is an independent check, not a custody-transfer
 were read from published transcriptions of the standard, and an LNG metering expert has not
 reviewed it yet, so compare them with your own copy of the standard before you rely on them.
 
+Data › LNG energy… recalculates the energy of each LNG cargo in a register, by the general formula of
+the GIIGNL custody-transfer handbook (SAD decision D-54): volume × density × calorific value, less
+the gas that takes the place of the LNG, and with the gas the ship's engine room burned meanwhile
+added when loading and taken off when unloading. The density follows ISO 6578 and the calorific
+value ISO 6976, both from the composition, or both are read from columns. The form asks for what the
+contract settles, such as the reference temperatures and what the displaced gas is taken as, and
+never assumes it. Beside the energy it gives how far the stated energy, density and calorific value
+are from the calculated ones, so a cargo billed at the density of the day it was loaded, or in MWh
+under a header of MMBtu, stands out. A cargo that lacks a value, or whose LNG is outside the limits of
+the density method, gets no energy, and the form says which and why. It is an independent check, not
+a custody-transfer system. ISO 6578 was read only in its public previews and in what the handbook and
+the method's own report quote, and an LNG metering expert has not reviewed the method yet.
+
 Data › Join columns… adds columns of another dataset's output by key columns (SAD decision D-22),
 such as each well's operator from a well list beside daily production. Each row takes the values
 of the one row there whose keys equal its own, or none, and the preview counts the rows that find

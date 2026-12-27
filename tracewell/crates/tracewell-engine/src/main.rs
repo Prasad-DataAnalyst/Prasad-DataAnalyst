@@ -53,6 +53,9 @@ mod join;
 mod json;
 mod kml;
 mod kml_import;
+mod lng;
+mod lng_cargo;
+mod lng_step;
 mod localtime;
 mod memory;
 mod methane;
@@ -84,6 +87,7 @@ mod shapefile;
 mod shapefile_import;
 mod sniff;
 mod sqlite;
+mod step_conventions;
 mod steps;
 mod stream;
 mod time;
@@ -192,6 +196,8 @@ fn open(args: &Args) -> Result<Engine> {
     localtime::register(&conn)?;
     // A gas's properties are calculated from each row's composition by this.
     gas::register(&conn)?;
+    // The energy of an LNG cargo is calculated from its row by this.
+    lng_cargo::register(&conn)?;
     let limit = if args.memory_limit == 0 {
         half_of_ram()
     } else {

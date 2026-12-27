@@ -7,7 +7,7 @@
  * editions run it.
  */
 import AxeBuilder from '@axe-core/playwright';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { fixturePath } from './files';
 import { chooseFile, expect, test } from './fixtures';
 
@@ -129,6 +129,39 @@ async function expectFocusVisible(page: Page, where: string, stops: number | 'di
   }
 }
 
+/**
+ * No part of a dialog scrolls sideways, so a narrow window hides none of it. A field may, for a long
+ * text typed in it, and so may a wide table in a region of its own that takes the focus.
+ */
+async function expectNothingSideways(dialog: Locator, where = 'the dialog'): Promise<void> {
+  const sideways = await dialog.evaluate((el) =>
+    [el, ...Array.from(el.querySelectorAll('*'))]
+      .filter((x) => x.scrollWidth > x.clientWidth + 1 && getComputedStyle(x).overflowX !== 'visible')
+      .filter((x) => !x.matches('input, .tw-visually-hidden, [role="region"][tabindex="0"]'))
+      .map((x) => `${x.tagName.toLowerCase()}.${x.className}`),
+  );
+  expect.soft(sideways, `parts of ${where} that scroll sideways`).toEqual([]);
+}
+
+/** Waits until a dialog that asks the engine for what it shows has it: nothing in it changed for 200 ms. */
+async function settled(dialog: Locator): Promise<void> {
+  await dialog.evaluate(
+    (el) =>
+      new Promise<void>((done) => {
+        const finish = () => {
+          observer.disconnect();
+          done();
+        };
+        let quiet = setTimeout(finish, 200);
+        const observer = new MutationObserver(() => {
+          clearTimeout(quiet);
+          quiet = setTimeout(finish, 200);
+        });
+        observer.observe(el, { childList: true, subtree: true, characterData: true });
+      }),
+  );
+}
+
 async function menu(page: Page, name: string, item: string): Promise<void> {
   await page.getByRole('menubar').getByRole('menuitem', { name, exact: true }).click();
   await page.getByRole('menu', { name }).getByRole('menuitem', { name: item, exact: true }).click();
@@ -148,6 +181,7 @@ const DIALOGS: [string, string][] = [
   ['Data', 'Local time…'],
   ['Data', 'Calculate column…'],
   ['Data', 'Gas properties…'],
+  ['Data', 'LNG energy…'],
   ['Data', 'Filter…'],
   ['Data', 'Columns…'],
   ['Data', 'Resample…'],
@@ -474,12 +508,54 @@ test('WCAG 2.2 AA: gas properties, with what its rows come to, in both themes an
   await dialog.getByTestId('tw-gas-temperature-metering').selectOption('0');
   await expect(notes).toContainText('Properties for 20 of 24 rows.');
   await expectConformant(page, 'dark, narrow: gas properties');
-  const sideways = await dialog.evaluate((el) =>
-    [el, ...Array.from(el.querySelectorAll('*'))]
-      .filter((x) => x.scrollWidth > x.clientWidth + 1 && getComputedStyle(x).overflowX !== 'visible')
-      .map((x) => `${x.tagName.toLowerCase()}.${x.className}`),
-  );
-  expect(sideways, 'parts of the dialog that scroll sideways').toEqual([]);
+  await expectNothingSideways(dialog);
+  await page.setViewportSize({ width: 320, height: 700 });
+  await expectNothingSideways(dialog);
+});
+
+test('WCAG 2.2 AA: LNG energy, with what its rows come to, in both themes and in a narrow window', async ({
+  app,
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await app.open();
+  await app.importFixture('csv_lng_cargo_register.csv');
+  await menu(page, 'Data', 'LNG energy…');
+  const dialog = page.getByTestId('tw-lng-dialog');
+  const notes = dialog.getByTestId('tw-lng-notes');
+  const choose = async (gas: string, reference: string) => {
+    await dialog.getByTestId('tw-lng-transfer').selectOption('unloading');
+    await dialog.getByTestId('tw-gas-temperature-combustion').selectOption(reference);
+    await dialog.getByTestId('tw-lng-gas').selectOption(gas);
+    await dialog.getByTestId('tw-gas-temperature-metering').selectOption(reference);
+    await dialog.getByTestId('tw-lng-energy-unit').selectOption('MMBtu');
+    await expect(notes).toContainText('An energy for 12 of 16 rows');
+  };
+  await expect(notes).toHaveText('Choose whether the LNG was loaded or unloaded.');
+  await expectConformant(page, 'LNG energy: the direction still to choose');
+  await choose('methane', '15');
+  await dialog.locator('summary').click();
+  await expectConformant(page, 'LNG energy: the preview, the data of the method open');
+  await dialog.getByTestId('tw-gas-tolerance').fill('9');
+  await expect(notes.getByRole('alert')).toBeVisible();
+  await expectConformant(page, 'LNG energy: a tolerance refused');
+  await dialog.getByTestId('tw-gas-tolerance').fill('1');
+  await expect(notes).toContainText('An energy for 12 of 16 rows');
+  await dialog.locator('select').first().focus();
+  await expectFocusVisible(page, 'LNG energy', 'dialog');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+
+  // In a narrow window nothing of the dialog is lost to the side.
+  await menu(page, 'View', 'Light/Dark theme');
+  await expect(page.locator('.tw-app')).toHaveAttribute('data-theme', 'dark');
+  await page.setViewportSize({ width: 640, height: 700 });
+  await menu(page, 'Data', 'LNG energy…');
+  await choose('equilibrium', '0');
+  await expectConformant(page, 'dark, narrow: LNG energy');
+  await expectNothingSideways(dialog);
+  await page.setViewportSize({ width: 320, height: 700 });
+  await expectNothingSideways(dialog);
 });
 
 test('WCAG 2.2 AA: a right-to-left language, the frame mirrored', async ({ app, page }) => {
@@ -606,6 +682,29 @@ test('the docks are sized without dragging, by View › Panel sizes… (2.5.7)',
   await expect.poll(() => width('left')).toBeCloseTo(0.18, 1);
 });
 
+/** Whether the open dialog stands within the width of the window. */
+function dialogFits(page: Page): Promise<boolean> {
+  return page
+    .locator('dialog[open]')
+    .evaluate((d) => d.getBoundingClientRect().right <= window.innerWidth && d.getBoundingClientRect().left >= 0);
+}
+
+test('every dialog reflows at 320 CSS pixels (1.4.10)', async ({ app, page }) => {
+  test.setTimeout(240_000);
+  await app.open();
+  await app.importFixture('csv_well_daily_golden.csv');
+  await page.setViewportSize({ width: 320, height: 256 });
+  const dialog = page.locator('dialog[open]');
+  for (const [name, item] of DIALOGS) {
+    await menu(page, name, item);
+    await settled(dialog);
+    expect.soft(await dialogFits(page), `${name} › ${item} fits the width of the window`).toBe(true);
+    await expectNothingSideways(dialog, `${name} › ${item}`);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+  }
+});
+
 test('reflow at 320 CSS pixels and text spacing lose nothing (1.4.10, 1.4.12)', async ({ app, page }) => {
   await app.open();
   await app.importFixture('csv_well_daily_golden.csv');
@@ -649,10 +748,7 @@ test('reflow at 320 CSS pixels and text spacing lose nothing (1.4.10, 1.4.12)', 
   );
   expect(overflow, 'the page scrolls sideways at 320 pixels').toBeLessThanOrEqual(0);
   await menu(page, 'Data', 'Filter…');
-  const fits = await page
-    .locator('dialog[open]')
-    .evaluate((d) => d.getBoundingClientRect().right <= window.innerWidth && d.getBoundingClientRect().left >= 0);
-  expect(fits, 'a dialog fits the width of the window').toBe(true);
+  expect(await dialogFits(page), 'a dialog fits the width of the window').toBe(true);
 });
 
 test('keyboard only: import, check and export', async ({ app, page }) => {

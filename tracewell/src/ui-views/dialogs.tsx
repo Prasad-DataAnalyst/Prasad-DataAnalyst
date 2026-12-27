@@ -2,8 +2,8 @@
  * The dialogs commands and column menus open: unit conversion, coordinate transformation, local
  * times, calculated columns, joins, filter, columns, resampling, detection overrides, project area,
  * contracts, sites and assets, the Open report, licences, comments and the first-start profile.
- * Each one previews its effect where the engine can, and every change asks for a reason. The gas
- * and methane dialogs and the register of methods have files of their own.
+ * Each one previews its effect where the engine can, and every change asks for a reason. The gas,
+ * LNG and methane dialogs and the register of methods have files of their own.
  */
 import { useMemo, useState } from 'react';
 import type { EngineClient } from '@tw/engine-api';
@@ -67,9 +67,19 @@ import {
   useWorkbench,
   type Translate,
 } from '@tw/ui-shell';
-import { COLUMN_ROLE_TEXT, DetectionValue, ErrorNote, Modal, TYPE_TEXT, display, useReasonPrompt } from './common';
+import {
+  COLUMN_ROLE_TEXT,
+  DetectionValue,
+  ErrorNote,
+  Modal,
+  Scroller,
+  TYPE_TEXT,
+  display,
+  useReasonPrompt,
+} from './common';
 import { OP_LABELS, buildPredicate, opsFor, type FilterCondition, type FilterFormState } from './filter-form';
 import { GasPropertiesDialog } from './GasDialog';
+import { LngEnergyDialog } from './LngDialog';
 import {
   OP_LABELS as CALCULATION_OPS,
   calculateStep,
@@ -154,6 +164,8 @@ export function DialogHost(p: { engine: EngineClient }): React.JSX.Element | nul
       return <CalculateDialog engine={p.engine} datasetId={d.datasetId} onClose={closeDialog} />;
     case 'gasProperties':
       return <GasPropertiesDialog engine={p.engine} datasetId={d.datasetId} onClose={closeDialog} />;
+    case 'lngEnergy':
+      return <LngEnergyDialog engine={p.engine} datasetId={d.datasetId} onClose={closeDialog} />;
     case 'join':
       return <JoinDialog engine={p.engine} datasetId={d.datasetId} onClose={closeDialog} />;
     case 'override':
@@ -2571,24 +2583,26 @@ function LicencesDialog(p: { onClose(): void }): React.JSX.Element {
       }
     >
       <p>{t('Tracewell is built on these open-source libraries, which bring further packages with them.')}</p>
-      <table className="tw-table">
-        <thead>
-          <tr>
-            <th scope="col">{t('Library')}</th>
-            <th scope="col">{t('Licence')}</th>
-            <th scope="col">{t('Used for')}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {LIBRARIES.map((l) => (
-            <tr key={l.name}>
-              <td>{l.name}</td>
-              <td>{l.licence}</td>
-              <td>{l.use}</td>
+      <Scroller label={t('Open-source licences')}>
+        <table className="tw-table">
+          <thead>
+            <tr>
+              <th scope="col">{t('Library')}</th>
+              <th scope="col">{t('Licence')}</th>
+              <th scope="col">{t('Used for')}</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {LIBRARIES.map((l) => (
+              <tr key={l.name}>
+                <td>{l.name}</td>
+                <td>{l.licence}</td>
+                <td>{l.use}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Scroller>
       <SbomLinks />
     </Modal>
   );

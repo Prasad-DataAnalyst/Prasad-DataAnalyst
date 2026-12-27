@@ -14,10 +14,14 @@ import {
 import { opcQualityLevel, qualityWordLevel } from '@tw/units';
 import { nameTokens } from './names';
 
-/** Full words name the axis outright; abbreviations need the values to agree. */
+/**
+ * Full words name the axis outright; abbreviations need the values to agree and no unit, as a unit
+ * is of something else: `Long tons (t)`. LNG is liquefied natural gas too, so `lng` abbreviates
+ * longitude only `beside` a latitude.
+ */
 const AXES = {
-  latitude: { words: ['latitude'], abbreviations: ['lat'], limit: 90 },
-  longitude: { words: ['longitude'], abbreviations: ['lon', 'long', 'lng'], limit: 180 },
+  latitude: { words: ['latitude'], abbreviations: ['lat'], beside: [], limit: 90 },
+  longitude: { words: ['longitude'], abbreviations: ['lon', 'long'], beside: ['lng'], limit: 180 },
 } as const;
 
 const EASTING_WORDS: ReadonlySet<string> = new Set(['easting', 'eastings']);
@@ -35,6 +39,8 @@ const ID_LIKE_WORDS: ReadonlySet<string> = new Set([
   'ref',
   'reference',
 ]);
+/** Whole names that do too: `Cargo` numbers the cargoes of a register, but `Cargo size` does not. */
+const ID_LIKE_NAMES: ReadonlySet<string> = new Set(['cargo', 'voyage']);
 
 /**
  * Words that name the quality of each reading (SAD decision D-49): `Quality`, `_QUALITY`
@@ -61,11 +67,17 @@ function isNumeric(type: LogicalType): boolean {
   return type === 'integer' || type === 'number';
 }
 
-function axisRole(axis: keyof typeof AXES, tokens: string[], values: CellValue[]): Detection<ColumnRole> | null {
+function axisRole(
+  axis: keyof typeof AXES,
+  tokens: string[],
+  values: CellValue[],
+  unit: string | null,
+  besideLatitude: boolean,
+): Detection<ColumnRole> | null {
   const spec = AXES[axis];
   const has = (words: readonly string[]): boolean => tokens.some((t) => words.includes(t));
   if (has(spec.words)) return detection<ColumnRole>(axis, 'high', 'name', `The name says ${axis}.`);
-  if (!has(spec.abbreviations)) return null;
+  if (unit !== null || !(has(spec.abbreviations) || (besideLatitude && has(spec.beside)))) return null;
   if (withinLimit(values, spec.limit))
     return detection<ColumnRole>(
       axis,
@@ -90,7 +102,7 @@ function idRole(tokens: string[], type: LogicalType, values: CellValue[]): Detec
   if (type !== 'string' && type !== 'integer') return null;
   if (tokens.some((t) => ID_WORDS.has(t)))
     return detection<ColumnRole>('id', 'high', 'name', 'The name marks an identifier.');
-  if (!tokens.some((t) => ID_LIKE_WORDS.has(t))) return null;
+  if (!tokens.some((t) => ID_LIKE_WORDS.has(t)) && !ID_LIKE_NAMES.has(tokens.join(' '))) return null;
   const { count, share } = distinctShare(values);
   if (count < CARDINALITY_MIN_VALUES || share < CARDINALITY_SHARE) return null;
   return detection<ColumnRole>(
@@ -101,8 +113,21 @@ function idRole(tokens: string[], type: LogicalType, values: CellValue[]): Detec
   );
 }
 
-function spatialRole(tokens: string[], values: CellValue[]): Detection<ColumnRole> | null {
-  const axis = axisRole('latitude', tokens, values) ?? axisRole('longitude', tokens, values);
+/** Whether a column's name says latitude, in full or abbreviated. */
+export function namesLatitude(name: string): boolean {
+  const { words, abbreviations }: Record<'words' | 'abbreviations', readonly string[]> = AXES.latitude;
+  return nameTokens(name).some((t) => words.includes(t) || abbreviations.includes(t));
+}
+
+function spatialRole(
+  tokens: string[],
+  values: CellValue[],
+  unit: string | null,
+  besideLatitude: boolean,
+): Detection<ColumnRole> | null {
+  const axis =
+    axisRole('latitude', tokens, values, unit, besideLatitude) ??
+    axisRole('longitude', tokens, values, unit, besideLatitude);
   if (axis !== null) return axis;
   if (tokens.some((t) => EASTING_WORDS.has(t)))
     return detection<ColumnRole>('easting', 'high', 'name', 'The name says easting.');
@@ -165,13 +190,14 @@ function fallbackRole(type: LogicalType, unit: string | null): Detection<ColumnR
  * name and every value; latitude, longitude, easting and northing from the name (checked against
  * the values); identifiers from
  * the name, or an id-like name with mostly distinct values; other numbers are measures and the
- * rest text.
+ * rest text. `besideLatitude` says that a column of the table is named latitude.
  */
 export function detectRole(
   name: string,
   type: LogicalType,
   values: CellValue[],
   unit: string | null,
+  besideLatitude = false,
 ): Detection<ColumnRole> {
   if (type === 'geometry') return detection<ColumnRole>('geometry', 'high', 'type', 'The column holds geometries.');
   if (type === 'date' || type === 'datetime')
@@ -179,7 +205,7 @@ export function detectRole(
   const tokens = nameTokens(name);
   const quality = qualityRole(tokens, type, values, unit);
   if (quality !== null) return quality;
-  const spatial = isNumeric(type) ? spatialRole(tokens, values) : null;
+  const spatial = isNumeric(type) ? spatialRole(tokens, values, unit, besideLatitude) : null;
   if (spatial !== null) return spatial;
   if (type === 'string' && tokens.some((t) => UNIT_WORDS.has(t)))
     return detection<ColumnRole>('unit', 'high', 'name', 'The name says the column holds units.');

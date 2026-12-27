@@ -254,8 +254,8 @@ export function refusedGasSteps(schema: TableSchema): RefusedGasStep[] {
     refused(
       'one property twice',
       named(['density', 'D1'], ['density', 'D2']),
-      'D1 and D2 would hold the same property.',
-      'Calculate each property in one column.',
+      'D1 and D2 would hold the same values.',
+      'Calculate each of them in one column.',
     ),
     {
       what: 'names that make one column ID',

@@ -33,6 +33,11 @@ export const LIBRARY_CSV_NAMES = [
   'csv_scada_local_clock.csv',
   'csv_scada_unix_ms_opc_quality.csv',
   'csv_scada_unix_s_status_words.csv',
+  'csv_run_status_on_change.csv',
+  'csv_historian_gas_meters.csv',
+  'csv_accounting_gas_days.csv',
+  'csv_gas_chromatograph_hours.csv',
+  'csv_lng_cargo_register.csv',
 ] as const;
 
 /** The parts of a library expectation this module is responsible for. */

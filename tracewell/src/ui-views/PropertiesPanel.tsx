@@ -573,6 +573,7 @@ const STEP_KIND_TEXT: Readonly<Record<StepInput['kind'], string>> = {
   join: msg('join'),
   local_time: msg('local time'),
   gas_properties: msg('gas properties'),
+  lng_energy: msg('LNG energy'),
   filter: msg('filter'),
   select_columns: msg('select columns'),
   resample: msg('resample'),

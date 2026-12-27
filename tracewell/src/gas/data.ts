@@ -6,12 +6,7 @@
  * with each step, and a change is a new version. The native engine reads the same file (gas.rs).
  */
 import { sha256Hex } from '@tw/io';
-import {
-  COMBUSTION_TEMPERATURES,
-  METERING_TEMPERATURES,
-  type GasComponentInfo,
-  type GasComponentList,
-} from '@tw/model';
+import { COMBUSTION_TEMPERATURES, METERING_TEMPERATURES, type GasComponentInfo } from '@tw/model';
 import dataText from './components-2026.1.json?raw';
 
 /** One component's data; the lists follow the file's metering and combustion temperatures. */
@@ -44,7 +39,7 @@ export interface GasData {
   components: readonly GasComponent[];
 }
 
-function deepFreeze<T>(v: T): T {
+export function deepFreeze<T>(v: T): T {
   if (typeof v === 'object' && v !== null && !Object.isFrozen(v)) {
     for (const child of Object.values(v)) deepFreeze(child);
     Object.freeze(v);
@@ -86,19 +81,3 @@ export const GAS_DATA_RELEASE: Readonly<{ version: string; sha256: string }> = O
   version: GAS_DATA.version,
   sha256: sha256Hex(dataText),
 });
-
-/** The components a step may name, as listGasComponents gives them. */
-export function listGasComponents(): GasComponentList {
-  return {
-    ...GAS_DATA_RELEASE,
-    standard: GAS_DATA.standard,
-    basis: GAS_DATA.basis,
-    sources: [...GAS_DATA.sources],
-    components: GAS_DATA.components.map(({ id, name, formula, aliases }) => ({
-      id,
-      name,
-      formula,
-      aliases: [...aliases],
-    })),
-  };
-}

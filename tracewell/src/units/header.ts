@@ -118,6 +118,8 @@ function quoted(raw: string, unit: UnitDef): string {
 /** A unit read from `header`, written there as `raw`. */
 interface Finding {
   header: string;
+  /** The release whose unit names the header was read by. */
+  names: UnitNames | undefined;
   raw: string;
   name: string;
   unit: UnitDef;
@@ -128,7 +130,7 @@ interface Finding {
 
 /** A unit whose reference the header leaves in doubt is at most medium confidence, and says why. */
 function found(f: Finding): HeaderUnit {
-  const { doubt, note } = referenceNote(f.header, f.raw, f.unit);
+  const { doubt, note } = referenceNote(f.header, f.raw, f.unit, f.names);
   const confidence = doubt && f.confidence === 'high' ? 'medium' : f.confidence;
   return { name: f.name, unit: detection(f.unit.code, confidence, f.method, f.evidence + note) };
 }
@@ -170,7 +172,7 @@ function fromBrackets(text: string, names: UnitNames | undefined): HeaderUnit | 
   const name = withoutGroup(text, group) || text;
   const others = [...new Set(units.map((u) => u.unit.code))].filter((code) => code !== unit.code);
   const evidence = `The header "${text}" gives the unit ${quoted(raw, unit)} in brackets.`;
-  const finding = { header: text, raw, name, unit, method: 'header-brackets' };
+  const finding = { header: text, names, raw, name, unit, method: 'header-brackets' };
   if (others.length === 0) return found({ ...finding, confidence: 'high', evidence });
   const conflict = ` Another bracket also names ${others.join(', ')}, so the last one is taken as a guess.`;
   return found({ ...finding, confidence: 'medium', evidence: evidence + conflict });
@@ -182,10 +184,13 @@ function suffixUnit(raw: string, names: UnitNames | undefined): UnitDef | undefi
   return findUnit(raw, names) ?? (raw.includes('_') ? findUnit(raw.replace(/_/gu, '/'), names) : undefined);
 }
 
-function suffixDetection(text: string, name: string, raw: string, unit: UnitDef, unitRow: boolean): HeaderUnit {
+function suffixDetection(
+  { header: text, names, raw, name, unit }: Omit<Finding, 'confidence' | 'method' | 'evidence'>,
+  unitRow: boolean,
+): HeaderUnit {
   const single = isSingleLetter(raw);
   const guess = single ? ' A single letter is often not a unit, so this is a guess.' : '';
-  const finding = { header: text, raw, unit };
+  const finding = { header: text, names, raw, unit };
   if (unitRow) {
     const evidence = `The header "${text}" gives the unit ${quoted(raw, unit)} after " / ", as a units row does.${guess}`;
     return found({ ...finding, name, confidence: single ? 'medium' : 'high', method: 'header-unit-row', evidence });
@@ -208,7 +213,7 @@ function fromSuffix(text: string, names: UnitNames | undefined): HeaderUnit | nu
     if (unit === undefined) continue;
     const name = cleanName(text.slice(0, start), true);
     if (name === '') continue;
-    return suffixDetection(text, name, raw, unit, tokens[i - 1]?.[0] === '/');
+    return suffixDetection({ header: text, names, raw, name, unit }, tokens[i - 1]?.[0] === '/');
   }
   return null;
 }
@@ -220,7 +225,16 @@ function fromWord(text: string, names: UnitNames | undefined): HeaderUnit | null
     const unit = findUnit(word, names);
     if (unit === undefined) continue;
     const evidence = `The header "${text}" contains the word ${quoted(word, unit)}, which may be its unit.`;
-    return found({ header: text, raw: word, name: text, unit, confidence: 'low', method: 'header-word', evidence });
+    return found({
+      header: text,
+      names,
+      raw: word,
+      name: text,
+      unit,
+      confidence: 'low',
+      method: 'header-word',
+      evidence,
+    });
   }
   return null;
 }

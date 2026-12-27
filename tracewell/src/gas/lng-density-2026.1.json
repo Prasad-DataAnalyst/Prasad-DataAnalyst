@@ -1,0 +1,140 @@
+{
+  "format": "tracewell-lng-density",
+  "version": "2026.1",
+  "standard": "ISO 6578:2017",
+  "method": "revised Klosek-McKinley method",
+  "basis": "The molar volumes and the correction factors were read from NBS Technical Note 1030 (1980), where the method was published and from which the standard's tables come. Those at 105 to 116 K were compared one by one with the tables of ISO 6578:2017 as the GIIGNL handbook quotes them, and those from 100 K also with the handbook's extended tables; the standard itself was not at hand. One value differs between the sources: k1 at 110 K and 17 kg/kmol is 0.180 × 10⁻³ in the report's table, in the standard and in the handbook's worked example, and 0.190 × 10⁻³ in the report's program and in the handbook's extended table. The first is used, and the other would change a density by 0.024 % at most. With these tables the method gives the deviations that the report prints for it from 31 measured densities, to within 0.01 %. The standard also has tables in steps of 5 °C: as an open-source program holds them, they give densities within 0.06 % of these, or within 0.18 % where nitrogen comes close to 4 mol%.",
+  "sources": [
+    "R. D. McCarty, Four Mathematical Models for the Prediction of LNG Densities, NBS Technical Note 1030, National Bureau of Standards, December 1980: tables 8, 9 and 10.",
+    "ISO 6578:2017, Refrigerated hydrocarbon liquids — Static measurement — Calculation procedure. Its successor, ISO 6578:2025, names no change to the method.",
+    "GIIGNL, LNG Custody Transfer Handbook, 6th edition, 2021: sections 9 and 10 and appendices 9, 10 and 16."
+  ],
+  "limits": {
+    "temperature": {
+      "from": 90,
+      "below": 115
+    },
+    "methaneAbove": 60,
+    "butanesBelow": 4,
+    "pentanesBelow": 2,
+    "nitrogenBelow": 4,
+    "molarMass": {
+      "from": 16,
+      "to": 25
+    }
+  },
+  "temperatures": [90, 92, 94, 96, 98, 100, 102, 104, 106, 108, 110, 112, 114, 116],
+  "molarVolumes": [
+    {
+      "id": "methane",
+      "volumes": [
+        0.035441, 0.035649, 0.035861, 0.036077, 0.036298, 0.036524, 0.036755, 0.036992, 0.037234, 0.037481, 0.037735,
+        0.037995, 0.038262, 0.038536
+      ]
+    },
+    {
+      "id": "ethane",
+      "volumes": [
+        0.046081, 0.046235, 0.04639, 0.046547, 0.046704, 0.046863, 0.047023, 0.047185, 0.047348, 0.047512, 0.047678,
+        0.047845, 0.048014, 0.048184
+      ]
+    },
+    {
+      "id": "propane",
+      "volumes": [
+        0.060461, 0.060632, 0.060804, 0.060977, 0.061151, 0.061325, 0.061501, 0.061677, 0.061855, 0.062033, 0.062212,
+        0.062392, 0.062574, 0.062756
+      ]
+    },
+    {
+      "id": "n-butane",
+      "volumes": [
+        0.074708, 0.074891, 0.075075, 0.075259, 0.075445, 0.075631, 0.075818, 0.076006, 0.076194, 0.076384, 0.076574,
+        0.076765, 0.076957, 0.07715
+      ]
+    },
+    {
+      "id": "isobutane",
+      "volumes": [
+        0.076084, 0.076274, 0.076466, 0.076659, 0.076853, 0.077047, 0.077243, 0.07744, 0.077637, 0.077836, 0.078035,
+        0.078236, 0.078438, 0.07864
+      ]
+    },
+    {
+      "id": "n-pentane",
+      "volumes": [
+        0.089173, 0.089379, 0.089586, 0.089793, 0.09, 0.090208, 0.090416, 0.090624, 0.090833, 0.091042, 0.091252,
+        0.091462, 0.091673, 0.091884
+      ]
+    },
+    {
+      "id": "isopentane",
+      "volumes": [
+        0.089243, 0.089454, 0.089666, 0.089878, 0.090091, 0.090304, 0.090518, 0.090733, 0.090948, 0.091163, 0.091379,
+        0.091596, 0.091814, 0.092032
+      ]
+    },
+    {
+      "id": "nitrogen",
+      "volumes": [
+        0.037543, 0.038081, 0.03865, 0.039254, 0.039897, 0.040586, 0.041327, 0.042128, 0.043002, 0.043963, 0.045031,
+        0.046231, 0.047602, 0.049179
+      ]
+    }
+  ],
+  "standIns": [
+    {
+      "id": "neopentane",
+      "for": "isopentane"
+    },
+    {
+      "id": "n-hexane",
+      "for": "isopentane"
+    },
+    {
+      "id": "carbon-dioxide",
+      "for": "nitrogen"
+    },
+    {
+      "id": "argon",
+      "for": "nitrogen"
+    },
+    {
+      "id": "helium",
+      "for": "nitrogen"
+    }
+  ],
+  "correctionTemperatures": [90, 95, 100, 105, 110, 115],
+  "correctionMolarMasses": [16, 17, 18, 19, 20, 21, 22, 23, 24, 25],
+  "k1": [
+    [-0.005, 0.12, 0.22, 0.34, 0.43, 0.515, 0.595, 0.66, 0.725, 0.795],
+    [-0.006, 0.135, 0.26, 0.38, 0.5, 0.59, 0.665, 0.74, 0.81, 0.885],
+    [-0.007, 0.15, 0.3, 0.425, 0.575, 0.675, 0.755, 0.83, 0.91, 0.99],
+    [-0.007, 0.165, 0.34, 0.475, 0.635, 0.735, 0.84, 0.92, 1.045, 1.12],
+    [-0.008, 0.18, 0.375, 0.535, 0.725, 0.835, 0.95, 1.055, 1.155, 1.245],
+    [-0.009, 0.22, 0.44, 0.61, 0.81, 0.945, 1.065, 1.18, 1.28, 1.38]
+  ],
+  "k2": [
+    [-0.004, 0.1, 0.22, 0.35, 0.5, 0.6, 0.69, 0.78, 0.86, 0.95],
+    [-0.005, 0.12, 0.28, 0.43, 0.59, 0.71, 0.83, 0.94, 1.05, 1.14],
+    [-0.007, 0.16, 0.34, 0.49, 0.64, 0.79, 0.94, 1.08, 1.17, 1.27],
+    [-0.01, 0.24, 0.42, 0.61, 0.75, 0.91, 1.05, 1.19, 1.33, 1.45],
+    [-0.015, 0.32, 0.59, 0.77, 0.92, 1.07, 1.22, 1.37, 1.52, 1.71],
+    [-0.024, 0.41, 0.72, 0.95, 1.15, 1.22, 1.3, 1.45, 1.65, 2.0]
+  ],
+  "nitrogenAtK2": 0.0425,
+  "vapourRatios": [
+    {
+      "id": "nitrogen",
+      "ratio": 23
+    },
+    {
+      "id": "methane",
+      "ratio": 1
+    },
+    {
+      "id": "ethane",
+      "ratio": 0.005
+    }
+  ]
+}

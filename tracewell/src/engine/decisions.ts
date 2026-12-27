@@ -16,7 +16,6 @@ import {
   canonicalJson,
   conventionsProblem,
   effectiveConventions,
-  referenceTemperatureText,
   METHANE_ROLE_COLUMNS,
   methaneRoleProblem,
   reconciliationProblem,
@@ -59,7 +58,7 @@ import {
   typeWord,
 } from '@tw/model';
 import { LATEST_RELEASES } from '@tw/rules';
-import { buildOutputView, buildWorkingView, gasConventionClash } from '@tw/steps';
+import { buildOutputView, buildWorkingView, conventionClash } from '@tw/steps';
 import { locator } from '@tw/table';
 import { getUnit } from '@tw/units';
 import { COLUMN_PROPERTIES, changesRows, withOption } from './reducer';
@@ -601,25 +600,34 @@ interface ConventionsChange {
 }
 
 /**
- * Refuses a change after which a gas-properties step would have other reference temperatures than
- * its dataset works to (FR-CNV-03, SAD decision D-53).
+ * Refuses a change after which a gas-properties or an LNG step would work by other conventions than
+ * its dataset (FR-CNV-03, SAD decisions D-53 and D-54).
  */
-function requireGasTemperatures(state: ProjectState, change: ConventionsChange): void {
+function requireStepConventions(state: ProjectState, change: ConventionsChange): void {
   const { contract: set, under } = change;
   const contracts = set === undefined ? state.contracts : [...state.contracts.filter((c) => c.name !== set.name), set];
   for (const ds of state.datasets.values()) {
     const contract = under?.id === ds.id ? under.contract : ds.contract;
     const conventions = effectiveConventions(change.conventions ?? state.conventions, contracts, contract);
     for (const step of ds.steps) {
-      const clash = step.kind === 'gas_properties' ? gasConventionClash(step, conventions) : null;
+      const clash = conventionClash(step, conventions);
       if (clash === null) continue;
-      const [has, would] = [referenceTemperatureText(clash.step), referenceTemperatureText(clash.convention)];
+      const { what, step: has, convention: would } = clash;
+      const gas = step.kind === 'gas_properties';
       throw new EngineError(
         'INVALID_INPUT',
-        clash.what === 'combustion'
-          ? tx`Step ${step.id} of dataset ${ds.id} calculates gas properties with combustion at ${has}, and the dataset would then work to ${would}.`
-          : tx`Step ${step.id} of dataset ${ds.id} calculates gas properties with metering at ${has}, and the dataset would then work to ${would}.`,
-        tx`Remove step ${step.id} first, then calculate the properties again at the new reference temperatures.`,
+        what === 'combustion'
+          ? gas
+            ? tx`Step ${step.id} of dataset ${ds.id} calculates gas properties with combustion at ${has}, and the dataset would then work to ${would}.`
+            : tx`Step ${step.id} of dataset ${ds.id} calculates LNG energy with combustion at ${has}, and the dataset would then work to ${would}.`
+          : what === 'metering'
+            ? gas
+              ? tx`Step ${step.id} of dataset ${ds.id} calculates gas properties with metering at ${has}, and the dataset would then work to ${would}.`
+              : tx`Step ${step.id} of dataset ${ds.id} calculates LNG energy with metering at ${has}, and the dataset would then work to ${would}.`
+            : tx`Step ${step.id} of dataset ${ds.id} calculates LNG energy in ${has}, and the dataset would then work to ${would}.`,
+        gas
+          ? tx`Remove step ${step.id} first, then calculate the properties again at the new reference temperatures.`
+          : tx`Remove step ${step.id} first, then calculate the energy again by the new conventions.`,
         { datasetId: ds.id, stepId: step.id },
       );
     }
@@ -640,7 +648,7 @@ function conventionsDraft(state: ProjectState, d: Extract<Decision, { kind: 'set
       tx`Change at least one convention, or close the dialog.`,
     );
   }
-  requireGasTemperatures(state, { conventions: next });
+  requireStepConventions(state, { conventions: next });
   return {
     action: 'project.conventions',
     target: {},
@@ -694,7 +702,7 @@ function contractDraft(state: ProjectState, d: Extract<Decision, { kind: 'set_co
       tx`Change at least one convention, or close the dialog.`,
     );
   }
-  requireGasTemperatures(state, { contract: next });
+  requireStepConventions(state, { contract: next });
   return {
     action: 'contract.set',
     target: {},
@@ -722,7 +730,7 @@ function assignContractDraft(state: ProjectState, d: Extract<Decision, { kind: '
       tx`Choose another contract, or close the dialog.`,
     );
   }
-  requireGasTemperatures(state, { under: { id: ds.id, contract } });
+  requireStepConventions(state, { under: { id: ds.id, contract } });
   return { action: 'dataset.contract', target: { datasetId: ds.id }, old: ds.contract, new: contract, reason };
 }
 
@@ -808,7 +816,7 @@ function requireRevertible(state: ProjectState, target: AuditEntry): void {
   const ds = target.target.datasetId === undefined ? undefined : state.datasets.get(target.target.datasetId);
   if (target.action === 'project.area') return;
   if (target.action === 'project.conventions') {
-    requireGasTemperatures(state, { conventions: target.old as unknown as Conventions });
+    requireStepConventions(state, { conventions: target.old as unknown as Conventions });
     return;
   }
   if (target.action === 'project.technology') {
@@ -874,7 +882,7 @@ function requireRevertible(state: ProjectState, target: AuditEntry): void {
         tx`Place the dataset under another contract or the project's conventions first.`,
       );
     }
-    if (target.old !== null) requireGasTemperatures(state, { contract: target.old as unknown as Contract });
+    if (target.old !== null) requireStepConventions(state, { contract: target.old as unknown as Contract });
     return;
   }
   if (ds === undefined)
@@ -953,7 +961,7 @@ function requireRevertible(state: ProjectState, target: AuditEntry): void {
           tx`Choose another entry.`,
         );
       }
-      requireGasTemperatures(state, { under: { id: ds.id, contract: old } });
+      requireStepConventions(state, { under: { id: ds.id, contract: old } });
       return;
     }
     default:

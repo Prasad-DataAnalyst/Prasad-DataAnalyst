@@ -63,6 +63,14 @@ function expressionWithIds(e: JsonValue | undefined, id: (name: JsonValue | unde
   return node;
 }
 
+/** The components of a composition, whose columns are named, with the IDs in their place. */
+function componentsWithIds(components: JsonValue | undefined, id: (name: JsonValue | undefined) => string): Step[] {
+  return asList(components, 'components').map((c) => {
+    const o = asStep(c, 'A component');
+    return { ...o, column: id(o['column']) };
+  });
+}
+
 /** A case's step, its column names replaced by the IDs the engine gave those columns. */
 function withIds(step: Step, id: (name: JsonValue | undefined) => string): StepInput {
   switch (step['kind']) {
@@ -87,13 +95,27 @@ function withIds(step: Step, id: (name: JsonValue | undefined) => string): StepI
         }),
       } as unknown as StepInput;
     case 'gas_properties':
+      return { ...step, components: componentsWithIds(step['components'], id) } as unknown as StepInput;
+    case 'lng_energy': {
+      // Every member of these names a column, but for the components and what is no column's name.
+      const named = (o: Step): Step =>
+        Object.fromEntries(
+          Object.entries(o).map(([k, v]) => [k, typeof v === 'string' && k !== 'gas' && k !== 'unit' ? id(v) : v]),
+        );
+      const { volume, quality, vapour, stated, engineRoom, ...rest } = step;
+      const { components, ...ofLng } = asStep(quality, 'The quality');
       return {
-        ...step,
-        components: asList(step['components'], 'components').map((c) => {
-          const o = asStep(c, 'A component');
-          return { ...o, column: id(o['column']) };
-        }),
+        ...rest,
+        volume: named(asStep(volume, 'The volume')),
+        quality: {
+          ...named(ofLng),
+          ...(components === undefined ? {} : { components: componentsWithIds(components, id) }),
+        },
+        ...(vapour === undefined ? {} : { vapour: named(asStep(vapour, 'The displaced gas')) }),
+        ...(stated === undefined ? {} : { stated: named(asStep(stated, 'The stated values')) }),
+        ...(engineRoom === undefined ? {} : { engineRoom: id(engineRoom) }),
       } as unknown as StepInput;
+    }
     default:
       throw new Error(`The cases do not name the columns of a ${String(step['kind'])} step.`);
   }

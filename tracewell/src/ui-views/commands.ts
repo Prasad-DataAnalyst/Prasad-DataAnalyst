@@ -574,6 +574,16 @@ export function defaultCommands(): Command[] {
       },
     },
     {
+      id: 'data.lngEnergy',
+      label: msg('LNG energy…'),
+      menu: 'data',
+      enabled: hasData,
+      run: (ctx) => {
+        const id = activeDataset(ctx.store);
+        if (id !== null) openDialog({ kind: 'lngEnergy', datasetId: id });
+      },
+    },
+    {
       id: 'data.join',
       label: msg('Join columns…'),
       menu: 'data',

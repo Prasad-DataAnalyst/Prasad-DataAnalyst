@@ -985,11 +985,20 @@ fn is_numeric(typ: &str) -> bool {
     typ == "integer" || typ == "number"
 }
 
-fn axis_role(axis: &str, tokens: &[String], values: &[Value]) -> Option<Value> {
-    let (words, abbreviations, limit): (&[&str], &[&str], f64) = if axis == "latitude" {
-        (&["latitude"], &["lat"], 90.0)
-    } else {
-        (&["longitude"], &["lon", "long", "lng"], 180.0)
+/// Full words name the axis outright; abbreviations need the values to agree and no unit, as a
+/// unit is of something else. LNG is liquefied natural gas too, so `lng` abbreviates longitude only
+/// beside a latitude (axisRole).
+fn axis_role(
+    axis: &str,
+    tokens: &[String],
+    values: &[Value],
+    unit: Option<&str>,
+    beside_latitude: bool,
+) -> Option<Value> {
+    let (words, abbreviations, limit): (&[&str], &[&str], f64) = match (axis, beside_latitude) {
+        ("latitude", _) => (&["latitude"], &["lat"], 90.0),
+        (_, true) => (&["longitude"], &["lon", "long", "lng"], 180.0),
+        (_, false) => (&["longitude"], &["lon", "long"], 180.0),
     };
     let has = |ws: &[&str]| tokens.iter().any(|t| ws.contains(&t.as_str()));
     if has(words) {
@@ -1001,7 +1010,7 @@ fn axis_role(axis: &str, tokens: &[String], values: &[Value]) -> Option<Value> {
             false,
         ));
     }
-    if !has(abbreviations) {
+    if unit.is_some() || !has(abbreviations) {
         return None;
     }
     let shown = crate::canonical::canonical_number(limit);
@@ -1116,6 +1125,8 @@ fn id_role(tokens: &[String], typ: &str, values: &[Value]) -> Option<Value> {
         "ref",
         "reference",
     ];
+    /// Whole names that often name an identifier too: `Cargo`, but not `Cargo size`.
+    const ID_LIKE_NAMES: [&str; 2] = ["cargo", "voyage"];
     if typ != "string" && typ != "integer" {
         return None;
     }
@@ -1128,7 +1139,9 @@ fn id_role(tokens: &[String], typ: &str, values: &[Value]) -> Option<Value> {
             false,
         ));
     }
-    if !tokens.iter().any(|t| ID_LIKE.contains(&t.as_str())) {
+    if !tokens.iter().any(|t| ID_LIKE.contains(&t.as_str()))
+        && !ID_LIKE_NAMES.contains(&tokens.join(" ").as_str())
+    {
         return None;
     }
     let present: Vec<String> = values
@@ -1157,7 +1170,20 @@ fn id_role(tokens: &[String], typ: &str, values: &[Value]) -> Option<Value> {
     ))
 }
 
-fn detect_role(name: &str, typ: &str, values: &[Value], unit: Option<&str>) -> Value {
+/// Whether a column's name says latitude, in full or abbreviated (namesLatitude).
+fn names_latitude(name: &str) -> bool {
+    name_tokens(name)
+        .iter()
+        .any(|t| t == "latitude" || t == "lat")
+}
+
+fn detect_role(
+    name: &str,
+    typ: &str,
+    values: &[Value],
+    unit: Option<&str>,
+    beside_latitude: bool,
+) -> Value {
     if typ == "geometry" {
         return det(
             json!("geometry"),
@@ -1181,8 +1207,8 @@ fn detect_role(name: &str, typ: &str, values: &[Value], unit: Option<&str>) -> V
         return role;
     }
     if is_numeric(typ) {
-        let spatial = axis_role("latitude", &tokens, values)
-            .or_else(|| axis_role("longitude", &tokens, values))
+        let spatial = axis_role("latitude", &tokens, values, unit, beside_latitude)
+            .or_else(|| axis_role("longitude", &tokens, values, unit, beside_latitude))
             .or_else(|| {
                 if tokens.iter().any(|t| t == "easting" || t == "eastings") {
                     Some(det(
@@ -1268,6 +1294,7 @@ fn plan_column(
     index: usize,
     values: &[&Raw],
     o: &DetectOptions,
+    beside_latitude: bool,
 ) -> Value {
     let null_markers = detect_null_markers(values);
     let markers: Vec<String> = null_markers["value"]
@@ -1352,6 +1379,7 @@ fn plan_column(
             &typ,
             &parsed,
             unit_code.as_deref(),
+            beside_latitude,
         ),
     };
     plan
@@ -1479,6 +1507,7 @@ pub fn detect_columns(
         wanted.push("geometry".into());
     }
     let names = unique_names(&wanted);
+    let beside_latitude = names.iter().any(|n| names_latitude(n));
     let mut plans: Vec<Value> = named
         .into_iter()
         .enumerate()
@@ -1494,6 +1523,7 @@ pub fn detect_columns(
                 i,
                 &values,
                 o,
+                beside_latitude,
             )
         })
         .collect();

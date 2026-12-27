@@ -34,6 +34,7 @@ export type DialogRequest =
   | { kind: 'resample'; datasetId: DatasetId }
   | { kind: 'calculate'; datasetId: DatasetId }
   | { kind: 'gasProperties'; datasetId: DatasetId }
+  | { kind: 'lngEnergy'; datasetId: DatasetId }
   | { kind: 'join'; datasetId: DatasetId }
   | { kind: 'override'; datasetId: DatasetId; columnId?: ColumnId }
   | { kind: 'area' }

@@ -27,9 +27,7 @@ import {
   type ColumnId,
   type ColumnRole,
   type ColumnSchema,
-  type Conventions,
   type FractionBasis,
-  type GasProperty,
   type GasShareUnit,
   type GasSummary,
   type LogicalType,
@@ -38,26 +36,38 @@ import {
   type StepInput,
   type TableSchema,
 } from '@tw/model';
-import { GAS_DATA, GasCalculator, type GasRow } from '@tw/gas';
+import { GAS_DATA, GasCalculator, TOTAL_ROUNDING, type GasRow } from '@tw/gas';
 import type { DerivedColumn, View } from '@tw/table';
 import { getUnit } from '@tw/units';
 
 export type GasStep = Extract<StepInput, { kind: 'gas_properties' }>;
 
-/** What the step needs: its component columns, each with what takes its values to mol%, and the method. */
-export interface GasPlan {
+/**
+ * A new step as the engine reads and records it: a gas step allows for what its totals are out by
+ * as doubles add them, and says so. One recorded before protocol 0.52 does neither (SAD decision D-54).
+ */
+export function asRecorded(s: StepInput): StepInput {
+  return s.kind === 'gas_properties' ? { ...s, rounding: TOTAL_ROUNDING } : s;
+}
+
+/** The columns of a composition by mole, each with what takes its values to mol%. */
+export interface CompositionColumns {
   sources: { column: ColumnSchema; unit: GasShareUnit }[];
   /** The names of the columns that state volume fractions. */
   byVolume: string[];
+}
+
+/** What the step needs: its component columns and the method. */
+export interface GasPlan extends CompositionColumns {
   /** The properties of one row, whose values `get` gives. */
   row(get: (c: ColumnId) => CellValue): GasRow;
 }
 
-function invalid(message: string | Msg, fix: string | Msg): EngineError {
+export function invalid(message: string | Msg, fix: string | Msg): EngineError {
   return new EngineError('INVALID_INPUT', message, fix);
 }
 
-function findColumn(schema: TableSchema, id: ColumnId): ColumnSchema {
+export function findColumn(schema: TableSchema, id: ColumnId): ColumnSchema {
   const c = schema.columns.find((x) => x.id === id);
   if (c === undefined) {
     throw new EngineError('NOT_FOUND', tx`There is no column ${id} at this step.`, tx`Choose a listed column.`);
@@ -71,20 +81,22 @@ function basisOf(c: ColumnSchema): FractionBasis | null {
 }
 
 /** A mole fraction in the unit of its column, in mol%. */
-function toPercent(v: number, unit: GasShareUnit): number {
+export function toPercent(v: number, unit: GasShareUnit): number {
   return unit === '%' ? v : unit === 'fraction' ? v * 100 : v / 10_000;
 }
 
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-const written = (v: unknown) => (v === undefined ? 'undefined' : JSON.stringify(v));
+export const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+/** A setting as it was given, in a message. */
+export const written = (v: unknown) => (v === undefined ? 'undefined' : JSON.stringify(v));
 
 /** The column ID of a gas property's column: the first component's column, and its name. */
 export function gasColumnId(first: ColumnId, name: string): ColumnId {
   return `${first}~${`gas_${name}`.replace(/[^A-Za-z0-9_]/g, '_')}`;
 }
 
-/** The component columns of a step in its order, checked against the working view so far. */
-function gasSources(s: GasStep, schema: TableSchema): Pick<GasPlan, 'sources' | 'byVolume'> {
+/** The component columns of a composition in its order, checked against the working view so far. */
+export function compositionColumns(s: Pick<GasStep, 'components' | 'unit'>, schema: TableSchema): CompositionColumns {
   const listed = s.components as unknown;
   if (
     !Array.isArray(listed) ||
@@ -104,7 +116,7 @@ function gasSources(s: GasStep, schema: TableSchema): Pick<GasPlan, 'sources' | 
       tx`Choose %, fraction or ppm.`,
     );
   }
-  const sources: GasPlan['sources'] = [];
+  const sources: CompositionColumns['sources'] = [];
   const byVolume: string[] = [];
   let without = false;
   for (const { component, column } of s.components) {
@@ -172,11 +184,31 @@ function checkColumns(s: GasStep, schema: TableSchema, first: ColumnId): void {
   if (s.columns.length === 0) {
     throw invalid(tx`The step calculates no property.`, tx`Choose at least one property.`);
   }
-  const made: { property: GasProperty; name: string; id: ColumnId }[] = [];
-  for (const { property, name: text } of s.columns) {
-    if (!GAS_PROPERTIES.includes(property)) {
-      throw invalid(tx`There is no gas property ${property}.`, tx`Choose a listed property.`);
-    }
+  checkAdded(
+    s.columns.map(({ property, name }) => ({ holds: property, name })),
+    (property) => {
+      if (!GAS_PROPERTIES.includes(property)) {
+        throw invalid(tx`There is no gas property ${property}.`, tx`Choose a listed property.`);
+      }
+    },
+    schema,
+    (name) => gasColumnId(first, name),
+  );
+}
+
+/**
+ * Checks the columns a step adds, in its order: what each holds, which `known` refuses when there is
+ * no such thing, its name, and the ID that `idOf` makes of the name.
+ */
+export function checkAdded<T extends string>(
+  added: readonly { holds: T; name: string }[],
+  known: (holds: T) => void,
+  schema: TableSchema,
+  idOf: (name: string) => ColumnId,
+): void {
+  const made: { holds: T; name: string; id: ColumnId }[] = [];
+  for (const { holds, name: text } of added) {
+    known(holds);
     const name = text.trim();
     if (name === '') throw invalid(tx`One of the new columns has no name.`, tx`Type a name for each new column.`);
     if (schema.columns.some((c) => c.name === name)) {
@@ -185,49 +217,58 @@ function checkColumns(s: GasStep, schema: TableSchema, first: ColumnId): void {
     if (made.some((m) => m.name === name)) {
       throw invalid(tx`Two of the new columns are named ${name}.`, tx`Give each new column its own name.`);
     }
-    const same = made.find((m) => m.property === property);
+    const same = made.find((m) => m.holds === holds);
     if (same !== undefined) {
       throw invalid(
-        tx`${same.name} and ${name} would hold the same property.`,
-        tx`Calculate each property in one column.`,
+        tx`${same.name} and ${name} would hold the same values.`,
+        tx`Calculate each of them in one column.`,
       );
     }
-    const id = gasColumnId(first, name);
+    const id = idOf(name);
     const other = schema.columns.find((c) => c.id === id) ?? made.find((m) => m.id === id);
     if (other !== undefined) {
       throw invalid(tx`${name} would have the same column ID as ${other.name}.`, tx`Choose another name.`);
     }
-    made.push({ property, name, id });
+    made.push({ holds, name, id });
   }
+}
+
+export function requireCombustion(temperature: number): void {
+  if (COMBUSTION_TEMPERATURES.includes(temperature)) return;
+  throw invalid(
+    tx`The combustion reference temperature ${written(temperature)} is not one of ${COMBUSTION_TEMPERATURES.join(', ')}.`,
+    tx`Choose a reference temperature that ${GAS_DATA.standard} lists.`,
+  );
+}
+
+export function requireMetering(temperature: number): void {
+  if (METERING_TEMPERATURES.includes(temperature)) return;
+  throw invalid(
+    tx`The metering reference temperature ${written(temperature)} is not one of ${METERING_TEMPERATURES.join(', ')}.`,
+    tx`Choose a reference temperature that ${GAS_DATA.standard} lists.`,
+  );
+}
+
+export function requireTolerance(tolerance: number): void {
+  if (typeof tolerance === 'number' && tolerance >= 0 && tolerance <= MAX_GAS_TOLERANCE) return;
+  throw invalid(
+    tx`The tolerance of the total is not a number from 0 to ${MAX_GAS_TOLERANCE}.`,
+    tx`Type how many mol% a total may differ from 100 %, such as 1.`,
+  );
 }
 
 /** Checks a gas-properties step against the working view so far (validateStep). */
 export function gasPlanFor(s: GasStep, schema: TableSchema): GasPlan {
-  const { sources, byVolume } = gasSources(s, schema);
-  if (!COMBUSTION_TEMPERATURES.includes(s.combustionTemperature)) {
-    throw invalid(
-      tx`The combustion reference temperature ${written(s.combustionTemperature)} is not one of ${COMBUSTION_TEMPERATURES.join(', ')}.`,
-      tx`Choose a reference temperature that ${GAS_DATA.standard} lists.`,
-    );
-  }
-  if (!METERING_TEMPERATURES.includes(s.meteringTemperature)) {
-    throw invalid(
-      tx`The metering reference temperature ${written(s.meteringTemperature)} is not one of ${METERING_TEMPERATURES.join(', ')}.`,
-      tx`Choose a reference temperature that ${GAS_DATA.standard} lists.`,
-    );
-  }
-  if (typeof s.tolerance !== 'number' || !(s.tolerance >= 0 && s.tolerance <= MAX_GAS_TOLERANCE)) {
-    throw invalid(
-      tx`The tolerance of the total is not a number from 0 to ${MAX_GAS_TOLERANCE}.`,
-      tx`Type how many mol% a total may differ from 100 %, such as 1.`,
-    );
-  }
+  const { sources, byVolume } = compositionColumns(s, schema);
+  requireCombustion(s.combustionTemperature);
+  requireMetering(s.meteringTemperature);
+  requireTolerance(s.tolerance);
   checkColumns(s, schema, (sources[0] as GasPlan['sources'][number]).column.id);
   const calculator = new GasCalculator(
     s.components.map((c) => c.component),
     s.combustionTemperature,
     s.meteringTemperature,
-    s.tolerance,
+    s.tolerance + (s.rounding ?? 0),
   );
   const row = (get: (c: ColumnId) => CellValue) =>
     calculator.row(
@@ -237,38 +278,6 @@ export function gasPlanFor(s: GasStep, schema: TableSchema): GasPlan {
       }),
     );
   return { sources, byVolume, row };
-}
-
-/** A reference temperature of a step that the conventions set otherwise: which, the step's and theirs. */
-export interface GasConventionClash {
-  what: 'combustion' | 'metering';
-  step: number;
-  convention: number;
-}
-
-/** The first reference temperature of a step that differs from the one the conventions set. */
-export function gasConventionClash(s: GasStep, conventions: Conventions): GasConventionClash | null {
-  const { combustionTemperature: burned, meteringTemperature: metered } = conventions;
-  if (burned !== null && burned !== s.combustionTemperature) {
-    return { what: 'combustion', step: s.combustionTemperature, convention: burned };
-  }
-  if (metered !== null && metered !== s.meteringTemperature) {
-    return { what: 'metering', step: s.meteringTemperature, convention: metered };
-  }
-  return null;
-}
-
-/** Refuses a step at other reference temperatures than the dataset works to (FR-CNV-03). */
-export function requireGasConventions(s: GasStep, conventions: Conventions): void {
-  const clash = gasConventionClash(s, conventions);
-  if (clash === null) return;
-  const [step, convention] = [referenceTemperatureText(clash.step), referenceTemperatureText(clash.convention)];
-  throw invalid(
-    clash.what === 'combustion'
-      ? tx`The dataset works to a combustion reference temperature of ${convention}, and this step has ${step}.`
-      : tx`The dataset works to a metering reference temperature of ${convention}, and this step has ${step}.`,
-    tx`Choose ${convention}, or change the conventions the dataset works to first.`,
-  );
 }
 
 /** What the step makes of the rows of `view`, as previews, results and the audit log state it. */
@@ -304,7 +313,7 @@ export function gasSummary(view: View, plan: GasPlan): GasSummary {
 }
 
 /** A total as a message writes it: to four decimals. */
-function totalText(total: number): string {
+export function totalText(total: number): string {
   return canonicalNumber(total < 1e9 ? Math.round(total * 10_000) / 10_000 : total);
 }
 

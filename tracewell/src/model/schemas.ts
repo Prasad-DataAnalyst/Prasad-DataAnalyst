@@ -32,6 +32,7 @@ import type { ImportNoteCode } from './formats';
 import type { BBox, JsonValue } from './ids';
 import { isJsonValue, MAX_JSON_DEPTH, withinDepth } from './json';
 import { members } from './literals';
+import { LNG_ENERGY_UNITS, LNG_OUTPUTS, LNG_TRANSFERS, LNG_VAPOUR_GASES } from './lng';
 import {
   METHANE_ROLE_KINDS,
   RUN_THRESHOLDS,
@@ -717,20 +718,66 @@ const localTimeStep = z.strictObject({
   by: z.array(columnId).refine((ids) => duplicates(ids).length === 0, 'Each series column can be named only once.'),
 });
 
-const gasPropertiesStep = z.strictObject({
-  kind: z.literal('gas_properties'),
+const combustionTemperature = z
+  .number()
+  .refine((t) => COMBUSTION_TEMPERATURES.includes(t), 'Not a combustion temperature.');
+const meteringTemperature = z.number().refine((t) => METERING_TEMPERATURES.includes(t), 'Not a metering temperature.');
+/** The composition of a gas or of LNG, and the tolerance of its total. */
+const compositionParts = {
   components: z
     .array(z.strictObject({ component: nonEmpty, column: columnId }))
     .min(1)
     .refine((cs) => duplicates(cs.map((c) => c.column)).length === 0, 'Each column can hold only one component.'),
   unit: z.enum(GAS_SHARE_UNITS).exactOptional(),
-  combustionTemperature: z.number().refine((t) => COMBUSTION_TEMPERATURES.includes(t), 'Not a combustion temperature.'),
-  meteringTemperature: z.number().refine((t) => METERING_TEMPERATURES.includes(t), 'Not a metering temperature.'),
   tolerance: z.number().min(0).max(MAX_GAS_TOLERANCE),
+};
+
+const gasPropertiesStep = z.strictObject({
+  kind: z.literal('gas_properties'),
+  ...compositionParts,
+  rounding: z.number().min(0).exactOptional(),
+  combustionTemperature,
+  meteringTemperature,
   columns: z
     .array(z.strictObject({ property: z.enum(GAS_PROPERTIES), name: nonEmpty }))
     .min(1)
     .refine((cs) => duplicates(cs.map((c) => c.property)).length === 0, 'Each property can be calculated only once.'),
+});
+
+const lngEnergyStep = z.strictObject({
+  kind: z.literal('lng_energy'),
+  transfer: z.enum(LNG_TRANSFERS),
+  volume: z.union([z.strictObject({ transferred: columnId }), z.strictObject({ before: columnId, after: columnId })]),
+  quality: z.union([
+    z.strictObject({ ...compositionParts, temperature: columnId }),
+    z.strictObject({ density: columnId, grossMass: columnId }),
+  ]),
+  combustionTemperature,
+  vapour: z
+    .union([
+      z.strictObject({ energy: columnId }),
+      z.strictObject({
+        temperature: columnId,
+        pressure: columnId,
+        atmosphere: columnId.exactOptional(),
+        gas: z.enum(LNG_VAPOUR_GASES),
+        meteringTemperature,
+      }),
+    ])
+    .exactOptional(),
+  engineRoom: columnId.exactOptional(),
+  stated: z
+    .strictObject({
+      density: columnId.exactOptional(),
+      grossMass: columnId.exactOptional(),
+      energy: columnId.exactOptional(),
+    })
+    .exactOptional(),
+  energyUnit: z.enum(LNG_ENERGY_UNITS),
+  columns: z
+    .array(z.strictObject({ output: z.enum(LNG_OUTPUTS), name: nonEmpty }))
+    .min(1)
+    .refine((cs) => duplicates(cs.map((c) => c.output)).length === 0, 'Each value can be calculated only once.'),
 });
 
 const resampleStep = z.strictObject({
@@ -752,6 +799,7 @@ const stepInput = z.discriminatedUnion('kind', [
   joinStep,
   localTimeStep,
   gasPropertiesStep,
+  lngEnergyStep,
   filterStep,
   selectColumnsStep,
   resampleStep,
@@ -765,6 +813,7 @@ const step = z.discriminatedUnion('kind', [
   joinStep.extend(stepIdentity),
   localTimeStep.extend(stepIdentity),
   gasPropertiesStep.extend(stepIdentity),
+  lngEnergyStep.extend(stepIdentity),
   filterStep.extend(stepIdentity),
   selectColumnsStep.extend(stepIdentity),
   resampleStep.extend(stepIdentity),

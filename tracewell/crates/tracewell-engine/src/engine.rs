@@ -35,7 +35,7 @@ use std::time::Instant;
 
 pub const ENGINE_NAME: &str = "tracewell-native";
 /// The protocol this engine speaks (engine-api/protocol.ts); the parity suite holds the two equal.
-pub const PROTOCOL_VERSION: &str = "0.51.0";
+pub const PROTOCOL_VERSION: &str = "0.52.0";
 
 /// The most features one answer to getPlaces gives, and how many it gives when not asked.
 const PLACES_MAX: u64 = 100_000;
@@ -2424,16 +2424,18 @@ fn working_before(d: &Dataset, stages: &Stages) -> Result<String> {
 }
 
 /// What a step finds in the rows it reads, as its preview, its result and its entry state it: a
-/// reading of local times (localTimeOf), or a gas's properties (gasOf); nothing for another step.
+/// reading of local times (localTimeOf), a gas's properties (gasOf) or the energy of LNG (lngOf);
+/// nothing for another step.
 #[derive(Default)]
 struct Found {
     local_time: Option<Value>,
     gas: Option<Value>,
+    lng: Option<Value>,
 }
 
 /// What a new step would find in the rows of `view`, a relation of the working view so far with
 /// the columns `cols`. Refuses times the zone's clocks skipped or outside the years it can read,
-/// and a composition that adds up to 100 % in no row.
+/// a composition that adds up to 100 % in no row, and an energy that no row has.
 fn found_in(conn: &Connection, view: &str, s: &Value, cols: &[StageColumn]) -> Result<Found> {
     let mut found = Found::default();
     match s["kind"].as_str() {
@@ -2442,6 +2444,9 @@ fn found_in(conn: &Connection, view: &str, s: &Value, cols: &[StageColumn]) -> R
         }
         Some("gas_properties") => {
             found.gas = Some(crate::gas_step::summary_of(conn, view, s, cols)?);
+        }
+        Some("lng_energy") => {
+            found.lng = Some(crate::lng_step::summary_of(conn, view, s, cols)?);
         }
         _ => {}
     }
@@ -4097,7 +4102,7 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                     tx!("Change at least one convention, or close the dialog."),
                 ));
             }
-            require_gas_temperatures(
+            require_step_conventions(
                 p,
                 &ConventionsChange {
                     conventions: Some(&next),
@@ -4178,7 +4183,7 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                         tx!("Change at least one convention, or close the dialog."),
                     ));
                 }
-                require_gas_temperatures(
+                require_step_conventions(
                     p,
                     &ConventionsChange {
                         contract: Some(&next),
@@ -4235,7 +4240,7 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                     tx!("Choose another contract, or close the dialog."),
                 ));
             }
-            require_gas_temperatures(
+            require_step_conventions(
                 p,
                 &ConventionsChange {
                     under: Some((&ds.id, named.as_deref())),
@@ -4536,7 +4541,7 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
             }
             let dataset = &target["target"]["datasetId"];
             if action == "project.conventions" {
-                require_gas_temperatures(
+                require_step_conventions(
                     p,
                     &ConventionsChange {
                         conventions: Some(&target["old"]),
@@ -4545,7 +4550,7 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                 )?;
             }
             if action == "contract.set" && !target["old"].is_null() {
-                require_gas_temperatures(
+                require_step_conventions(
                     p,
                     &ConventionsChange {
                         contract: Some(&target["old"]),
@@ -4714,7 +4719,7 @@ fn decision_draft(conn: &Connection, p: &Project, d: &Value) -> Result<Map<Strin
                 ));
             }
             if action == "dataset.contract" {
-                require_gas_temperatures(
+                require_step_conventions(
                     p,
                     &ConventionsChange {
                         under: Some((dataset.as_str().unwrap_or_default(), target["old"].as_str())),
@@ -5412,13 +5417,14 @@ fn require_role_columns(d: &Dataset, steps: &[Value], what: &str) -> Result<()> 
     Ok(())
 }
 
-const STEP_KINDS: [&str; 9] = [
+const STEP_KINDS: [&str; 10] = [
     "convert_unit",
     "transform_crs",
     "calculate",
     "join",
     "local_time",
     "gas_properties",
+    "lng_energy",
     "filter",
     "select_columns",
     "resample",
@@ -5436,7 +5442,7 @@ fn require_step_kind(s: &Value) -> Result<()> {
                 .map_or_else(|| "undefined".to_string(), String::from)
         ),
         tx!(
-            "Choose a unit conversion, a coordinate transformation, a calculated column, a join, a reading of local times, a gas's properties, a filter, a column selection or a resample."
+            "Choose a unit conversion, a coordinate transformation, a calculated column, a join, a reading of local times, a gas's properties, the energy of LNG, a filter, a column selection or a resample."
         ),
     ))
 }
@@ -5456,9 +5462,9 @@ struct ConventionsChange<'a> {
     under: Option<(&'a str, Option<&'a str>)>,
 }
 
-/// Refuses a change after which a gas-properties step would have other reference temperatures than
-/// its dataset works to (requireGasTemperatures; FR-CNV-03, SAD decision D-53).
-fn require_gas_temperatures(p: &Project, change: &ConventionsChange) -> Result<()> {
+/// Refuses a change after which a gas-properties or an LNG step would work by other conventions than
+/// its dataset (requireStepConventions; FR-CNV-03, SAD decisions D-53 and D-54).
+fn require_step_conventions(p: &Project, change: &ConventionsChange) -> Result<()> {
     let mut contracts = p.contracts.clone();
     if let Some(set) = change.contract {
         contracts.retain(|c| c["name"] != set["name"]);
@@ -5474,36 +5480,8 @@ fn require_gas_temperatures(p: &Project, change: &ConventionsChange) -> Result<(
             &contracts,
             contract,
         );
-        for step in d.steps.iter().filter(|s| s["kind"] == "gas_properties") {
-            let Some(clash) = crate::gas_step::convention_clash(step, conventions) else {
-                continue;
-            };
-            let id = step["id"].as_str().unwrap_or_default();
-            let has = crate::conventions::reference_temperature_text(clash.step);
-            let would = crate::conventions::reference_temperature_text(clash.convention);
-            return Err(EngineError::invalid(
-                if clash.combustion {
-                    tx!(
-                        "Step {} of dataset {} calculates gas properties with combustion at {}, and the dataset would then work to {}.",
-                        id,
-                        d.id,
-                        has,
-                        would
-                    )
-                } else {
-                    tx!(
-                        "Step {} of dataset {} calculates gas properties with metering at {}, and the dataset would then work to {}.",
-                        id,
-                        d.id,
-                        has,
-                        would
-                    )
-                },
-                tx!(
-                    "Remove step {} first, then calculate the properties again at the new reference temperatures.",
-                    id
-                ),
-            ));
+        for step in &d.steps {
+            crate::step_conventions::require_kept(&d.id, step, conventions)?;
         }
     }
     Ok(())
@@ -5511,7 +5489,7 @@ fn require_gas_temperatures(p: &Project, change: &ConventionsChange) -> Result<(
 
 /// Checks a new step against the dataset as it stands (validStep): its kind, the resample that
 /// must stay last, the step itself, the steps it would break, a resample's size, and the rows a
-/// reading of local times or a gas's properties read. Returns what those find in the rows.
+/// reading of local times, a gas's properties or an LNG energy read. Returns what those find.
 fn valid_step(conn: &Connection, p: &Project, d: &Dataset, s: &Value) -> Result<Found> {
     require_step_kind(s)?;
     crate::resample::require_nothing_after(&d.steps)?;
@@ -5691,6 +5669,7 @@ impl Engine {
     /// What a step would do, without recording it (previewStep): its description, the output's
     /// row count after it, and for a conversion the method and the first rows before and after.
     pub fn preview_step(&self, dataset: &Value, s: &Value) -> Result<Value> {
+        let s = &crate::gas_step::as_recorded(s);
         let d = self.dataset(dataset)?;
         let refused = |e: EngineError| {
             Ok(json!({ "ok": false, "error": e.to_json(), "description": "", "sample": [] }))
@@ -5799,9 +5778,13 @@ impl Engine {
                 let id = crate::localtime::column_id(&source);
                 (None, source, id)
             }
+            // The first column it reads, and the first it adds.
             Some("gas_properties") => {
-                // The first component's column, and the first property.
                 let (first, id) = crate::gas_step::first_of(s);
+                (None, first, id)
+            }
+            Some("lng_energy") => {
+                let (first, id) = crate::lng_step::first_of(s);
                 (None, first, id)
             }
             Some("transform_crs") => {
@@ -5885,6 +5868,9 @@ impl Engine {
         if let Some(gas) = found.gas {
             out["gas"] = gas;
         }
+        if let Some(lng) = found.lng {
+            out["lng"] = lng;
+        }
         if let Some(join) = joins.get(&next_id).filter(|_| s["kind"] == "join") {
             // The rows here whose keys find no row there: a missing key finds none.
             let found: Vec<String> = join
@@ -5941,7 +5927,7 @@ impl Engine {
         crate::localtime::list_time_zones()
     }
 
-    /// The components a gas-properties step may name (listGasComponents, D-53).
+    /// The components a gas-properties and an LNG step may name (listGasComponents, D-53, D-54).
     pub fn list_gas_components(&self) -> Value {
         crate::gas::list_components()
     }
@@ -6887,7 +6873,7 @@ impl Engine {
 
 /// Validates a step against the dataset as it stands, records it with its description (and a
 /// conversion's method) and applies it (commitStep). Returns the step, its entry, the description
-/// and the method.
+/// and the method. `input` is the step as it is recorded (gas_step::as_recorded).
 fn commit_step(
     engine: &mut Engine,
     dataset_id: &str,
@@ -6934,8 +6920,8 @@ fn commit_step(
     }
     // The audit log stays English: its entries are evidence, not interface text. A reading of
     // local times records what it found, and the time-zone registry it read (D-43); a resample
-    // whose days are counted in a zone, the registry it counted them by (D-44); gas properties,
-    // what they made of the rows and the component data they were calculated from (D-53).
+    // whose days are counted in a zone, the registry it counted them by (D-44); gas properties and
+    // LNG energies, what they made of the rows and the data they were calculated from (D-53, D-54).
     let mut payload = json!({ "description": description.text });
     if let Some(t) = transformation {
         payload["transformation"] = t;
@@ -6945,7 +6931,16 @@ fn commit_step(
     }
     if let Some(gas) = &found.gas {
         payload["gas"] = gas.clone();
-        payload["gasData"] = crate::gas_step::data_release();
+        payload["gasData"] = crate::gas::data_release();
+    }
+    if let Some(lng) = &found.lng {
+        payload["lng"] = lng.clone();
+        if !lng["calorific"].is_null() {
+            payload["gasData"] = crate::gas::data_release();
+        }
+        if !lng["density"].is_null() {
+            payload["lngData"] = crate::lng::data_release();
+        }
     }
     if found.local_time.is_some() || (input["kind"] == "resample" && input.get("zone").is_some()) {
         payload["zoneRegistry"] = json!({
@@ -7382,9 +7377,9 @@ pub fn apply_step(
     let text = reason_of(reason)?;
     engine.writable()?;
     let d = engine.dataset(dataset)?;
-    valid_step(&engine.conn, engine.project()?, d, s)?;
+    let input = crate::gas_step::as_recorded(s);
+    valid_step(&engine.conn, engine.project()?, d, &input)?;
     let dataset_id = d.id.clone();
-    let input = s.clone();
     let (job, _cancel) = engine.start_job("step");
     drop(engine);
     let shared = shared.clone();
@@ -7414,6 +7409,9 @@ pub fn apply_step(
             }
             if let Some(gas) = found.gas {
                 result["gas"] = gas;
+            }
+            if let Some(lng) = found.lng {
+                result["lng"] = lng;
             }
             result["outputRows"] = json!(d.output_rows);
             if let Some(m) = method {

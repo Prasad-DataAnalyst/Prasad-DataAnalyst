@@ -6,11 +6,12 @@ import {
   gasPropertyUnit,
   type ColumnSchema,
   type Step,
+  type StepInput,
 } from '@tw/model';
 import { Overlay, RowSet, TableBuilder, type Dataset } from '@tw/table';
 import { getUnit } from '@tw/units';
 import { describe, expect, it } from 'vitest';
-import { buildWorkingView, gasConventionClash, validateStep, type GasStep, type StepState } from './index';
+import { asRecorded, buildWorkingView, validateStep, type GasStep, type StepState } from './index';
 
 /** Rows of shares in the columns c0, c1 and so on, of the names given. */
 function analyses(names: string[], rows: (number | null)[][]): Dataset {
@@ -93,6 +94,23 @@ describe('gas properties in the working view', () => {
     expect(view.value(0, 'c0~gas_Density')).toBeGreaterThan(0.68);
   });
 
+  it('allow for how doubles add in a new step, and not in one recorded without saying so', () => {
+    const ds = analyses(['C1', 'C2', 'C3', 'nC4', 'N2'], [[92.51, 2.55, 1.28, 0.12, 3.54]]);
+    const components = ['methane', 'ethane', 'propane', 'n-butane', 'nitrogen'].map((component, i) => ({
+      component,
+      column: `c${i}`,
+    }));
+    const earlier = gas({ components, tolerance: 0 });
+    const density = (step: StepInput) =>
+      buildWorkingView(ds, state(ds, [{ ...step, id: 's1', seq: 5 }])).value(0, 'c0~gas_Density');
+    expect(density(earlier)).toBeNull();
+    expect(density(asRecorded(earlier))).toBeGreaterThan(0.7);
+    // Whatever a new step is given; other steps stay as they are.
+    expect(asRecorded({ ...earlier, rounding: 5 })).toEqual({ ...earlier, rounding: 1e-10 });
+    const other: StepInput = { kind: 'select_columns', columnIds: ['c0'] };
+    expect(asRecorded(other)).toBe(other);
+  });
+
   it('have a unit of the registry, in one quantity at every metering temperature', () => {
     for (const property of GAS_PROPERTIES) {
       const units = METERING_TEMPERATURES.map((t) => gasPropertyUnit(property, t));
@@ -104,20 +122,6 @@ describe('gas properties in the working view', () => {
 });
 
 describe('the reference temperatures and the conventions', () => {
-  it('clash where a convention is set otherwise, combustion before metering', () => {
-    const at = (combustionTemperature: number | null, meteringTemperature: number | null) =>
-      gasConventionClash(gas({ combustionTemperature: 25, meteringTemperature: 0 }), {
-        ...NO_CONVENTIONS,
-        combustionTemperature,
-        meteringTemperature,
-      });
-    expect(at(null, null)).toBeNull();
-    expect(at(25, null)).toBeNull();
-    expect(at(25, 0)).toBeNull();
-    expect(at(null, 15)).toEqual({ what: 'metering', step: 0, convention: 15 });
-    expect(at(15, 15)).toEqual({ what: 'combustion', step: 25, convention: 15 });
-  });
-
   it('count when a new step is checked, and the standard conditions of volumes do not', () => {
     const { schema } = analyses(['Methane', 'Flow', 'Nitrogen'], [[95, 10, 5]]);
     const conventions = { ...NO_CONVENTIONS, standardConditions: 'std-0C-101.325kPa' as const };

@@ -172,7 +172,7 @@ pub fn join_texts(parts: &[Text], word: &str) -> Text {
 }
 
 /// Message parts joined one after another ("a and b and c", or "a, b, c" with ", "), each kept for
-/// translation (chainTexts); `joiner` is ", ", " and " or " or ", and a single part is itself.
+/// translation (chainTexts); `joiner` is ", ", "; ", " and " or " or ", and a single part is itself.
 pub fn chain_texts(parts: &[Text], joiner: &str) -> Text {
     let Some(first) = parts.first() else {
         return Text::fixed("");
@@ -182,6 +182,7 @@ pub fn chain_texts(parts: &[Text], joiner: &str) -> Text {
         joined = match joiner {
             " and " => crate::tx!("{} and {}", joined, part),
             " or " => crate::tx!("{} or {}", joined, part),
+            "; " => crate::tx!("{}; {}", joined, part),
             _ => crate::tx!("{}, {}", joined, part),
         };
     }

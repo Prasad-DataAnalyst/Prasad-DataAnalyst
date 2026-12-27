@@ -70,7 +70,7 @@ import type {
 } from '@tw/model';
 
 /** Semantic version of this protocol; a major mismatch between UI and engine is refused (SAD section 4.2). */
-export const PROTOCOL_VERSION = '0.51.0';
+export const PROTOCOL_VERSION = '0.52.0';
 
 /** What an engine is and can do; the UI adapts to the capabilities rather than assuming them. */
 export interface EngineInfo {
@@ -184,14 +184,14 @@ export interface EngineApi {
   verifyAudit(): Promise<ChainReport>;
   /**
    * The `resample` step kind is protocol 0.14, `calculate` 0.15, `join` with the preview's
-   * `unmatched` 0.16, `local_time` with the preview's `localTime` 0.41, and `gas_properties` with
-   * the preview's `gas` 0.51.
+   * `unmatched` 0.16, `local_time` with the preview's `localTime` 0.41, `gas_properties` with the
+   * preview's `gas` 0.51, and `lng_energy` with the preview's `lng` 0.52.
    */
   previewStep(datasetId: DatasetId, s: StepInput): Promise<StepPreview>;
   /**
    * Result: StepResult. The `resample` step kind is protocol 0.14, `calculate` 0.15, `join` 0.16,
-   * `local_time` with the result's `localTime` 0.41, and `gas_properties` with the result's `gas`
-   * 0.51.
+   * `local_time` with the result's `localTime` 0.41, `gas_properties` with the result's `gas` 0.51,
+   * and `lng_energy` with the result's `lng` 0.52.
    */
   applyStep(datasetId: DatasetId, s: StepInput, reason: string): Promise<JobHandle>;
   removeStep(datasetId: DatasetId, stepId: StepId, reason: string): Promise<AuditEntry>;
@@ -215,7 +215,8 @@ export interface EngineApi {
   /**
    * The components a gas-properties step may name (SAD decision D-53): each with its formula and
    * the other names a header may use, with the standard whose data the step calculates from, and
-   * the release and SHA-256 of the data's file. Protocol 0.51.
+   * the release and SHA-256 of the data's file. Protocol 0.51. `lng` is protocol 0.52: which of them
+   * an LNG step may name (D-54), with the same of its density method's data, and its limits.
    */
   listGasComponents(): Promise<GasComponentList>;
   /**

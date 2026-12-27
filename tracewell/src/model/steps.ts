@@ -4,6 +4,7 @@
  */
 import type { AuditSeq, BBox, ColumnId, DatasetId, StepId } from './ids';
 import type { GasProperty, GasShareUnit } from './gas';
+import type { LngEnergyUnit, LngOutput, LngQuality, LngStated, LngTransfer, LngVapour, LngVolume } from './lng';
 import type { DateCell, DateTimeCell } from './values';
 
 export type PredicateValue = string | number | boolean | DateCell | DateTimeCell;
@@ -88,8 +89,39 @@ export type StepInput =
       meteringTemperature: number;
       /** The most that a row's total may differ from 100 %, in mol%: 0 to MAX_GAS_TOLERANCE. */
       tolerance: number;
+      /**
+       * What a total may be out by as doubles add it, in mol%, on top of the tolerance: 92.51, 2.55,
+       * 1.28, 0.12 and 3.54 add up to 100.00000000000001. The engine sets it on every step it records
+       * (protocol 0.52, SAD decision D-54), whatever is given. A step recorded before then has none,
+       * and its totals are compared as they come out, so its project keeps the values it had.
+       */
+      rounding?: number;
       /** The columns to add, in order: the property each holds and its name. */
       columns: { property: GasProperty; name: string }[];
+    }
+  /**
+   * Adds columns of the energy delivered by each LNG cargo, one to a row, and what it is made from
+   * (SAD decision D-54): the volume transferred × the density × the gross calorific value by mass,
+   * less the energy of the gas that takes the place of the LNG, and more or less that of the gas
+   * the ship burns meanwhile. A working step, as a calculation is. A row that lacks a value, or
+   * whose LNG is outside the limits of the density method, has no energy; an energy of gas to the
+   * engine room that is left empty is none.
+   */
+  | {
+      kind: 'lng_energy';
+      transfer: LngTransfer;
+      volume: LngVolume;
+      quality: LngQuality;
+      /** The combustion reference temperature of the calorific values, °C: one that ISO 6976 lists. */
+      combustionTemperature: number;
+      /** The gas that takes the place of the LNG; not deducted when left out. */
+      vapour?: LngVapour;
+      /** The energy of the gas the ship burns between the two surveys: added for a loading, deducted for an unloading. */
+      engineRoom?: ColumnId;
+      stated?: LngStated;
+      energyUnit: LngEnergyUnit;
+      /** The columns to add, in order: what each holds and its name. */
+      columns: { output: LngOutput; name: string }[];
     }
   | { kind: 'filter'; predicate: Predicate; label?: string }
   | { kind: 'select_columns'; columnIds: ColumnId[] }

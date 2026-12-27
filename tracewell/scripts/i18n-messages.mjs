@@ -185,6 +185,18 @@ function componentTexts(file) {
 }
 
 /**
+ * The texts of the data of the LNG density method the interface shows translated: what the method is
+ * called and what its data are. Its standard and its sources are citations, shown as written.
+ * @param {string} file
+ * @returns {string[]}
+ */
+function densityTexts(file) {
+  /** @type {{ method: string; basis: string }} */
+  const data = JSON.parse(readFileSync(file, 'utf8'));
+  return [data.method, data.basis];
+}
+
+/**
  * The texts of the register of calculation methods the interface shows translated: its basis, each
  * method's name, description, formula, range and uses, and its cases' titles. Sources are
  * citations, shown as written.
@@ -273,6 +285,8 @@ export function extractEngineMessages(root) {
     for (const entry of readdirSync(gas).sort()) {
       if (/^components-.*\.json$/.test(entry)) {
         for (const m of componentTexts(join(gas, entry))) add(m, join(gas, entry));
+      } else if (/^lng-density-.*\.json$/.test(entry)) {
+        for (const m of densityTexts(join(gas, entry))) add(m, join(gas, entry));
       }
     }
   }

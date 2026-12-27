@@ -14,8 +14,9 @@ import {
 import { lookupKey, normalizeUnitText } from './names';
 import { loadRegistry } from './registry';
 
-const FILE_NAME = 'registry-2026.2.json';
-const FILE_URL = new URL('./registry-2026.2.json', import.meta.url);
+const FILE_NAME = 'registry-2026.3.json';
+const FILE_URL = new URL('./registry-2026.3.json', import.meta.url);
+const SECOND_URL = new URL('./registry-2026.2.json', import.meta.url);
 const FIRST_URL = new URL('./registry-2026.1.json', import.meta.url);
 
 // Defining constants, typed in independently of the registry so a mistyped factor is caught.
@@ -24,6 +25,7 @@ const IN = 0.0254;
 const LB = 0.45359237;
 const G0 = 9.80665;
 const BTU = 1055.05585262;
+const CAL = 4.1868;
 const BBL = 42 * 231 * IN ** 3;
 const FT3 = FT ** 3;
 const PSI = (LB * G0) / IN ** 2;
@@ -68,10 +70,12 @@ const DEFINITIONS: Record<string, number | [number, number]> = {
   kPa: 1e3,
   MPa: 1e6,
   bar: 1e5,
+  mbar: 1e2,
   psia: PSI,
   psi: PSI,
   kPag: 1e3,
   barg: 1e5,
+  mbarg: 1e2,
   psig: PSI,
   delta_kPa: 1e3,
   delta_psi: PSI,
@@ -79,17 +83,26 @@ const DEFINITIONS: Record<string, number | [number, number]> = {
   J: 1,
   MJ: 1e6,
   GJ: 1e9,
+  TJ: 1e12,
   kWh: 3.6e6,
+  MWh: 1e6 * HOUR,
+  GWh: 1e9 * HOUR,
   Btu: BTU,
   MMBtu: 1e6 * BTU,
+  Gcal: 1e9 * CAL,
   'MJ/kg': 1e6,
   'kJ/kg': 1e3,
   'GJ/t': 1e9 / 1e3,
+  'GJ/kg': 1e9,
   'kWh/kg': 1e3 * HOUR,
   'kWh/t': HOUR,
+  'MWh/kg': 1e6 * HOUR,
+  'MWh/t': 1e3 * HOUR,
   'MMBtu/t': (1e6 * BTU) / 1e3,
+  'MMBtu/kg': 1e6 * BTU,
   // 2326 J/kg exactly: the definition of the International Table Btu.
   'Btu/lb': 2326,
+  'kcal/kg': 1e3 * CAL,
   'MJ/m3': 1e6,
   'kJ/m3': 1e3,
   'kWh/m3': 1e3 * HOUR,
@@ -173,8 +186,8 @@ describe('registry file', () => {
     expect(REGISTRY_JSON).not.toContain('\r');
   });
 
-  it('has version 2026.2, matching its file name', () => {
-    expect(REGISTRY_VERSION).toBe('2026.2');
+  it('has version 2026.3, matching its file name', () => {
+    expect(REGISTRY_VERSION).toBe('2026.3');
     expect(FILE_NAME).toBe(`registry-${REGISTRY_VERSION}.json`);
     expect((JSON.parse(REGISTRY_JSON) as { version: string }).version).toBe(REGISTRY_VERSION);
   });
@@ -184,17 +197,20 @@ describe('registry file', () => {
     expect(allUnits().length).toBeLessThanOrEqual(120);
   });
 
-  it('changes no unit of release 2026.1: a later release adds units and names only (D-53)', () => {
-    const first = loadRegistry(readFileSync(FIRST_URL, 'utf8'));
-    expect(first.version).toBe('2026.1');
-    for (const { aliases, ...unit } of first.units) {
+  it.each([
+    ['2026.1', FIRST_URL],
+    ['2026.2', SECOND_URL],
+  ])('changes no unit of release %s: a later release adds units and names only (D-53)', (version, url) => {
+    const earlier = loadRegistry(readFileSync(url, 'utf8'));
+    expect(earlier.version).toBe(version);
+    for (const { aliases, ...unit } of earlier.units) {
       const { aliases: names, ...current } = getUnit(unit.code) as UnitDef;
       expect(current, unit.code).toEqual(unit);
       expect(names.slice(0, aliases.length), unit.code).toEqual(aliases);
     }
     // The units both have come in the order they had, so lists of them read alike.
-    const shared = allUnits().filter((u) => first.byCode.has(u.code));
-    expect(shared.map((u) => u.code)).toEqual(first.units.map((u) => u.code));
+    const shared = allUnits().filter((u) => earlier.byCode.has(u.code));
+    expect(shared.map((u) => u.code)).toEqual(earlier.units.map((u) => u.code));
   });
 });
 
@@ -415,9 +431,27 @@ describe('findUnit', () => {
     ['Vol.-%', '%'],
     // Milli is not mega.
     ['mJ/kg', undefined],
-  ])('knows %j only since release 2026.2: %s', (text, code) => {
+    // Release 2026.3 has the units of LNG certificates (D-54).
+    ['mbar', 'mbar'],
+    ['mbar(a)', 'mbar'],
+    ['hPa', 'mbar'],
+    ['mbar g', 'mbarg'],
+    ['mbarg', 'mbarg'],
+    ['mbar(g)', 'mbarg'],
+    ['MWh', 'MWh'],
+    ['MW·h', 'MWh'],
+    ['mWh', undefined],
+    ['MWh/t', 'MWh/t'],
+    ['MMBTU/kg', 'MMBtu/kg'],
+    ['GJ/kg', 'GJ/kg'],
+    ['Gcal', 'Gcal'],
+    ['kcal/kg', 'kcal/kg'],
+    ['TJ', 'TJ'],
+    ['cbm', 'm3'],
+    ['t/m³', 'g/cm3'],
+  ])('knows %j only since a later release than the first: %s', (text, code) => {
     expect(findUnit(text)?.code).toBe(code);
-    expect(findUnit(text, REGISTRY_VERSION as '2026.2')?.code).toBe(code);
+    expect(findUnit(text, REGISTRY_VERSION as '2026.3')?.code).toBe(code);
     expect(findUnit(text, FIRST_UNIT_NAMES)).toBeUndefined();
   });
 

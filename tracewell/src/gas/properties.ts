@@ -24,6 +24,17 @@ const FT3 = 0.028316846592;
 const BTU = 0.00105505585262;
 const LB = 0.45359237;
 
+/**
+ * What the total of a row's shares may be out by as doubles add it, in mol%: 92.51, 2.55, 1.28, 0.12
+ * and 3.54 add up to 100.00000000000001, and count as 100. It comes on top of a tolerance.
+ */
+export const TOTAL_ROUNDING = 1e-10;
+
+/** A metering temperature in K; 15.55 °C stands for 60 °F, 15 5/9 °C. */
+export function meteringKelvin(temperature: number): number {
+  return 273.15 + (temperature === 15.55 ? 140 / 9 : temperature);
+}
+
 /** What one row's composition gives: nothing, a total only, or every property. */
 export type GasRow =
   | { kind: 'empty' }
@@ -46,11 +57,14 @@ export class GasCalculator {
   private readonly amounts: Float64Array;
   private readonly burned: number;
   private readonly metered: number;
-  /** The metering temperature in K; 15.55 °C stands for 60 °F, 15 5/9 °C. */
+  /** The metering temperature in K. */
   private readonly kelvin: number;
   private readonly imperial: boolean;
 
-  /** `components` names the component of each column; every one is in the data. */
+  /**
+   * `components` names the component of each column; every one is in the data. `tolerance` is the
+   * most that a total may differ from 100, as doubles add it.
+   */
   constructor(
     components: readonly string[],
     combustionTemperature: number,
@@ -63,7 +77,7 @@ export class GasCalculator {
     this.burned = GAS_DATA.combustionTemperatures.indexOf(combustionTemperature);
     this.metered = GAS_DATA.meteringTemperatures.indexOf(meteringTemperature);
     this.imperial = meteringTemperature === 15.55;
-    this.kelvin = 273.15 + (this.imperial ? 140 / 9 : meteringTemperature);
+    this.kelvin = meteringKelvin(meteringTemperature);
   }
 
   /** The properties of one composition: the share of each column in mol%, or null for none. */

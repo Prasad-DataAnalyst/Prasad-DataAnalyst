@@ -15,7 +15,7 @@
   - Pointer targets of at least 24 by 24 CSS pixels in every state, applying the criterion's exceptions (2.5.8).
   - A focus ring of at least 2 pixels and 3:1 contrast at each tab stop, in both themes, whose element is not covered (2.4.7, 1.4.11, 2.4.11).
   - Panels docked and sized without dragging, a map area drawn with two clicks, and a chart's range typed or zoomed (2.5.7).
-  - No sideways scrolling and dialogs that fit at 320 CSS pixels (1.4.10).
+  - No sideways scrolling of the page, or of the 28 dialogs its menus open on one dataset, at 320 CSS pixels (1.4.10).
   - No text cut off with the criterion's text spacing applied (1.4.12).
   - The end of a job, and its pausing and going on, announced in a live region (4.1.3).
   - A keyboard-only import, check, cell edit and export (2.1.1).

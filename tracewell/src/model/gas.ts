@@ -6,6 +6,7 @@
  */
 import type { RowId } from './ids';
 import { members } from './literals';
+import type { LngDataInfo } from './lng';
 
 /**
  * What a gas step may calculate for each row: the total of its components, and by ISO 6976 the
@@ -144,6 +145,8 @@ export interface GasComponentList {
   basis: string;
   sources: string[];
   components: GasComponentInfo[];
+  /** The data of the density of LNG, which an LNG step may calculate (protocol 0.52, SAD decision D-54). */
+  lng: LngDataInfo;
 }
 
 /** What a gas step makes of the rows it reads (protocol 0.51, SAD decision D-53). */

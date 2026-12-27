@@ -105,7 +105,7 @@ describe('refusals', () => {
     expect(r.code).toBe('UNIT_GAUGE_ABSOLUTE');
     expect(r.message).toContain('atmospheric pressure');
     expect(r.fix).toBe(
-      'Choose a unit that is also absolute: Pa, kPa, MPa, bar, psi. If the values are really gauge readings, ' +
+      'Choose a unit that is also absolute: Pa, kPa, MPa, bar, mbar, psi. If the values are really gauge readings, ' +
         "change the column's unit to psig instead of converting.",
     );
     expect(refusal('barg', 'kPa').code).toBe('UNIT_GAUGE_ABSOLUTE');
@@ -143,7 +143,7 @@ describe('refusals', () => {
     expect(r.message).toBe(
       'kPa measures absolute pressure and m measures length, so one cannot be converted to the other.',
     );
-    expect(r.fix).toBe('Choose a unit of absolute pressure: Pa, MPa, bar, psia, psi.');
+    expect(r.fix).toBe('Choose a unit of absolute pressure: Pa, MPa, bar, mbar, psia, psi.');
   });
 
   it('degC → delta_degC gives UNIT_DIMENSION', () => {
@@ -196,7 +196,7 @@ describe('refusals', () => {
     expect(textOf(gauge.fix)).toEqual({
       template:
         "Choose a unit that is also absolute: {0}. If the values are really gauge readings, change the column's unit to {1} instead of converting.",
-      values: ['Pa, kPa, MPa, bar, psi', 'psig'],
+      values: ['Pa, kPa, MPa, bar, mbar, psi', 'psig'],
     });
     const dimension = checkConvertible('kPa', 'm');
     if (dimension.ok) throw new Error('kPa → m was expected to be refused');
@@ -206,7 +206,7 @@ describe('refusals', () => {
     });
     expect(textOf(dimension.fix)).toEqual({
       template: 'Choose a unit of {0}: {1}.',
-      values: [{ template: 'absolute pressure', values: [] }, 'Pa, MPa, bar, psia, psi'],
+      values: [{ template: 'absolute pressure', values: [] }, 'Pa, MPa, bar, mbar, psia, psi'],
     });
     const convention = checkConvertible('Nm3', 'Sm3');
     if (convention.ok) throw new Error('Nm3 → Sm3 was expected to be refused');
@@ -278,14 +278,14 @@ describe('calorific values and densities by volume (D-53)', () => {
       code: 'UNIT_DIMENSION',
       message:
         'MJ/kg measures calorific value by mass and MJ/m3 measures calorific value by volume, so one cannot be converted to the other.',
-      fix: 'Choose a unit of calorific value by mass: kJ/kg, GJ/t, kWh/kg, kWh/t, MMBtu/t, Btu/lb.',
+      fix: 'Choose a unit of calorific value by mass: kJ/kg, GJ/t, GJ/kg, kWh/kg, kWh/t, MWh/kg, MWh/t, MMBtu/t, MMBtu/kg, Btu/lb, kcal/kg.',
     });
   });
 });
 
 describe('checkConvertible and compatibleUnits', () => {
   it('lists the units of the same quantity and convention, in registry order', () => {
-    expect(compatibleUnits('psia').map((u) => u.code)).toEqual(['Pa', 'kPa', 'MPa', 'bar', 'psia', 'psi']);
+    expect(compatibleUnits('psia').map((u) => u.code)).toEqual(['Pa', 'kPa', 'MPa', 'bar', 'mbar', 'psia', 'psi']);
     expect(compatibleUnits('scf').map((u) => u.code)).toEqual(['scf', 'Mscf', 'MMscf', 'stb']);
     expect(compatibleUnits('nope')).toEqual([]);
     expect(compatibleUnits('psig')[0]).toEqual({
@@ -323,7 +323,7 @@ describe('conversionMethod', () => {
       toFactor: 1000,
       toOffset: 0,
       formula: 'y = x * 6894.757293168361 / 1000',
-      registryVersion: '2026.2',
+      registryVersion: '2026.3',
     });
     expect(m.source).toContain('psia: Pound-force per square inch');
     expect(m.source).toContain('NIST SP 811 (2008), Appendix B.8');
