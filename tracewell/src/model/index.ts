@@ -25,6 +25,7 @@ export type * from './methane';
 export type * from './reconciliation';
 export type * from './attribution';
 export { MAX_COMPARED_GROUPS, MAX_COMPARE_ROWS, MAX_DIFFERENCES, ROW_COUNT_COLUMN } from './compare';
+export { MAX_SPLIT_FACTORS, isProduct } from './products';
 export { MAX_REPORT_LISTED, MAX_REPORT_NOTES, MAX_REPORT_SERIES, MAX_REPORT_VALUES } from './report';
 export { COVERAGE_KINDS, isCoverageKind } from './rules';
 export { GAS_PROPERTIES, GAS_SHARE_UNITS, MAX_GAS_TOLERANCE, gasPropertyUnit, statedBasis } from './gas';

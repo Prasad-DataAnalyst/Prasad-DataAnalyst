@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use std::sync::OnceLock;
 
 /// The register, byte for byte; never edited once released (a change is a new version).
-pub const REGISTER_JSON: &str = include_str!("../../../src/engine/methods-2026.11.json");
+pub const REGISTER_JSON: &str = include_str!("../../../src/engine/methods-2026.12.json");
 
 /// The register as listMethods gives it: its file's version and SHA-256, and its methods in order.
 pub fn register() -> &'static Value {
@@ -32,6 +32,9 @@ pub fn register() -> &'static Value {
 mod tests {
     use super::*;
     use crate::attribution::{Part, bearing_of, nearest_of, plane_at};
+    use crate::compared_split::{
+        CheckedSplit, DifferenceSplit, SplitOf, check_split, pairs_in, split_row,
+    };
     use crate::compared_values::{Limits, Tally, agrees, percent_of};
     use crate::engine::health_score;
     use crate::geodesy::{
@@ -272,6 +275,61 @@ mod tests {
         })
     }
 
+    /// Rows split as the comparison splits them and added up. Each side of a row is the value and
+    /// then its factors, in the units named, by which the engine checks what they multiply to; or
+    /// plain numbers.
+    fn split_difference(input: &Value) -> Value {
+        let side = |key: &str| -> Vec<Vec<Option<f64>>> {
+            list(&input[key], key)
+                .iter()
+                .map(|row| list(row, "a row").iter().map(Value::as_f64).collect())
+                .collect()
+        };
+        let (lefts, rights) = (side("left"), side("right"));
+        let factors = lefts[0].len() - 1;
+        let places = DifferenceSplit {
+            of: 0,
+            by: (1..=factors).collect(),
+        };
+        let split = if input["units"].is_null() {
+            CheckedSplit { places, scale: 1.0 }
+        } else {
+            let units: Vec<(String, Option<&str>)> = list(&input["units"], "units")
+                .iter()
+                .enumerate()
+                .map(|(i, unit)| (format!("x{i}"), unit.as_str()))
+                .collect();
+            let columns: Vec<(&str, Option<&str>)> =
+                units.iter().map(|(name, u)| (name.as_str(), *u)).collect();
+            check_split(places, &pairs_in(&columns), false)
+                .map_err(|e| e.message)
+                .expect("factors that multiply to the value")
+        };
+        let mut all = SplitOf::new(factors);
+        for (left, right) in lefts.iter().zip(&rights) {
+            if let Some(row) = split_row(&split, left, right) {
+                all.add(row.as_ref());
+            }
+        }
+        let basis = input["basis"].as_str().expect("a basis is total or mean");
+        let t = all.result(basis).json();
+        let parts = |figure: &str| -> Vec<Value> {
+            let parts = t["parts"].as_array().expect("the parts are listed");
+            parts.iter().map(|p| p[figure].clone()).collect()
+        };
+        json!({
+            "rows": t["rows"],
+            "lacking": t["lacking"],
+            "difference": t["value"]["difference"],
+            "percent": t["value"]["percent"],
+            "product": t["product"]["difference"],
+            "parts": parts("difference"),
+            "percentages": parts("percent"),
+            "rest": t["rest"]["difference"],
+            "restPercent": t["rest"]["percent"],
+        })
+    }
+
     /// Runs a case's function on its input, giving every output the function has.
     fn run(function: &str, input: &Value) -> Value {
         match function {
@@ -388,6 +446,7 @@ mod tests {
                 "score": health_score(num(input, "rows") as u64, num(input, "affected") as u64)
             }),
             "compare_values" => compare_values(input),
+            "split_difference" => split_difference(input),
             other => panic!("the register names a function this engine does not run: {other}"),
         }
     }
@@ -437,7 +496,7 @@ mod tests {
     fn the_register_is_read_from_its_file_with_the_sha256_of_the_file() {
         let r = register();
         let file: Value = serde_json::from_str(REGISTER_JSON).unwrap();
-        assert_eq!(r["version"], "2026.11");
+        assert_eq!(r["version"], "2026.12");
         assert_eq!(r["sha256"], sha256_hex(REGISTER_JSON.as_bytes()));
         assert_eq!(r["basis"], file["basis"]);
         assert_eq!(r["methods"], file["methods"]);
@@ -460,8 +519,8 @@ mod tests {
                 cases += 1;
             }
         }
-        assert_eq!(cases, 43);
-        assert_eq!(functions.len(), 18, "{functions:?}");
+        assert_eq!(cases, 50);
+        assert_eq!(functions.len(), 19, "{functions:?}");
     }
 
     #[test]

@@ -42,11 +42,12 @@ import {
   type RunCondition,
 } from '@tw/model';
 import { timeMs } from '@tw/steps';
-import { TallyOf, agrees, percentOf } from './compared-values';
+import { SplitOf, checkSplit, splitRow } from './compared-split';
+import { TallyOf, agrees, checkPair, percentOf } from './compared-values';
 import { METHOD_REGISTER, listMethods, loadMethodRegister } from './methods';
 import { healthScore } from './queries';
 
-const FILE_TEXT = readFileSync(new URL('./methods-2026.11.json', import.meta.url), 'utf8');
+const FILE_TEXT = readFileSync(new URL('./methods-2026.12.json', import.meta.url), 'utf8');
 
 type Input = { readonly [k: string]: JsonValue };
 type Outputs = Record<string, number | number[] | null>;
@@ -219,12 +220,17 @@ function rowsOf(input: Input, key: string): [number | null, number | null][] {
   });
 }
 
+function basisOf(input: Input): 'total' | 'mean' {
+  const basis = input['basis'];
+  if (basis !== 'total' && basis !== 'mean') throw new Error('The input basis is not total or mean.');
+  return basis;
+}
+
 /** Values compared as the comparison compares them: each row with both, and all of them together. */
 function compareValues(input: Input): Outputs {
   const limit = (key: string) => (input[key] === null ? null : num(input, key));
   const limits = { amount: limit('amount'), percent: limit('percent') };
-  const basis = input['basis'];
-  if (basis !== 'total' && basis !== 'mean') throw new Error('The input basis is not total or mean.');
+  const basis = basisOf(input);
   const tallyOf = (rows: [number | null, number | null][]) => {
     const tally = new TallyOf();
     for (const [l, r] of rows) tally.add(l, r, l !== null && r !== null && agrees(l, r, limits), false);
@@ -246,6 +252,46 @@ function compareValues(input: Input): Outputs {
     onlyLeft: onlyLeft.rows,
     onlyRight: onlyRight.rows,
     moved: 'moved' in input ? Number(tallyOf(rowsOf(input, 'moved')).clearlyBetterThan(all)) : null,
+  };
+}
+
+/**
+ * Rows split as the comparison splits them and added up. Each side of a row is the value and then its
+ * factors, in the units named, by which the engine checks what they multiply to; or plain numbers.
+ */
+function splitDifference(input: Input): Outputs {
+  const side = (key: string) =>
+    asList(input[key], key).map((v) =>
+      asList(v, 'A row').map((x) => {
+        if (x !== null && typeof x !== 'number') throw new Error(`A row of ${key} has something else than numbers.`);
+        return x;
+      }),
+    );
+  const [lefts, rights] = [side('left'), side('right')];
+  const by = (lefts[0] ?? []).slice(1).map((_, i) => i + 1);
+  const pairs = (input['units'] === null ? [] : asList(input['units'], 'units')).map((unit, i) => {
+    if (typeof unit !== 'string') throw new Error('A unit is not named.');
+    const column = { id: `c${i}`, name: `x${i}`, type: 'number' as const, unit };
+    return checkPair({ left: column.name, right: column.name, tolerance: { percent: 0 } }, false, () => column);
+  });
+  const split = pairs.length === 0 ? { of: 0, by, scale: 1 } : checkSplit({ of: 0, by }, pairs, false);
+  const all = new SplitOf(by.length);
+  lefts.forEach((left, i) => {
+    const row = splitRow(split, left, rights[i] ?? []);
+    if (row !== undefined) all.add(row);
+  });
+  const { rows, lacking, value, product, parts, rest } = all.result(basisOf(input));
+  const every = (figures: (number | null)[]) => (figures.includes(null) ? null : (figures as number[]));
+  return {
+    rows,
+    lacking,
+    difference: value.difference,
+    percent: value.percent,
+    product: product.difference,
+    parts: every(parts.map((p) => p.difference)),
+    percentages: every(parts.map((p) => p.percent)),
+    rest: rest.difference,
+    restPercent: rest.percent,
   };
 }
 
@@ -329,6 +375,8 @@ function run(fn: MethodFunction, input: Input): Outputs {
       return { score: healthScore(num(input, 'rows'), num(input, 'affected')) };
     case 'compare_values':
       return compareValues(input);
+    case 'split_difference':
+      return splitDifference(input);
   }
 }
 
@@ -353,7 +401,7 @@ function check(c: FunctionCase, got: Outputs): void {
 
 describe('the register of calculation methods', () => {
   it('is read from its file, with the SHA-256 of the file as written', () => {
-    expect(METHOD_REGISTER.version).toBe('2026.11');
+    expect(METHOD_REGISTER.version).toBe('2026.12');
     expect(METHOD_REGISTER.sha256).toBe(createHash('sha256').update(FILE_TEXT, 'utf8').digest('hex'));
     expect(Object.isFrozen(METHOD_REGISTER.methods[0])).toBe(true);
     const listed = listMethods();

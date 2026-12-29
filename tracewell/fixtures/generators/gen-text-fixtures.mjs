@@ -1557,19 +1557,11 @@ const LNG_CARGOES = [
 ];
 
 /**
- * A register of the cargoes that an LNG terminal took in, under two title rows: what was measured of
- * each, and the density, the gross calorific value and the energy delivered that were stated for it.
- * They follow the revised Klosek-McKinley method of ISO 6578, ISO 6976:2016 at 15 °C and the general
- * formula of the GIIGNL handbook, with the displaced gas as pure methane at 15 °C, worked out here
- * apart from the engines from the tables of src/gas and rounded only as they are written. Four of
- * them are wrong as such values go wrong: 26-003 has the density of the LNG as it was loaded, 2.4 K
- * colder; 26-006 the calorific value at 25 °C; 26-010 leaves the displaced gas in; and 26-015 has
- * its energy in MWh. Four cargoes cannot be recalculated: 26-005 has no volume after unloading,
- * 26-007 two digits of its ethane exchanged, so that it adds up to 103.6 %, 26-009 is too warm for
- * the method, and 26-012 has its two volumes exchanged. Pentane that was not found and engine rooms
- * that burned no gas are left blank.
+ * How the energy of a cargo is worked out here, apart from the engines, from the tables of src/gas:
+ * the revised Klosek-McKinley density of ISO 6578, the calorific value of ISO 6976:2016, and the
+ * displaced gas as pure methane at 15 °C, as the general formula of the GIIGNL handbook takes them.
  */
-function lngCargoRegisterCsv() {
+function lngCalculator() {
   /** @param {string} file */
   const data = (file) => JSON.parse(readFileSync(join(ROOT, 'src', 'gas', file), 'utf8'));
   const gas = data('components-2026.1.json');
@@ -1606,16 +1598,43 @@ function lngCargoRegisterCsv() {
     mean(x, (i) => parts[i].grossCalorificValues[gas.combustionTemperatures.indexOf(t)]) / molarMass(x);
   /** MJ in a m³ of methane at 15 °C and 101.325 kPa, burned at 15 °C. */
   const methane = (values('methane').grossCalorificValues[1] * 101.325) / ((1 - 0.04452 ** 2) * 8.3144621 * 288.15);
+  /** MJ in the gas that takes the place of m³ of LNG, at t °C and p mbar @param {number} volume @param {string} t @param {string} p */
+  const displaced = (volume, t, p) => (volume * methane * 288.15 * Number(p)) / ((Number(t) + 273.15) * 1013.25);
+  return { density, gross, displaced };
+}
+
+/** The shares of a cargo's composition, in mol%: as written, and as numbers. @param {string} cargo @param {string} composition */
+function lngShares(cargo, composition) {
+  const shares = composition.split(' ').map((share) => (share === '-' ? '' : share));
+  const x = shares.map(Number);
+  if (Math.abs(x.reduce((a, b) => a + b, 0) - 100) > 1e-9) throw new Error(`${cargo} does not add up to 100 %.`);
+  return { shares, x };
+}
+
+const MJ_PER_MMBTU = 1055.05585262;
+const MJ_PER_MWH = 3600;
+
+/**
+ * A register of the cargoes that an LNG terminal took in, under two title rows: what was measured of
+ * each, and the density, the gross calorific value and the energy delivered that were stated for it.
+ * They follow the revised Klosek-McKinley method of ISO 6578, ISO 6976:2016 at 15 °C and the general
+ * formula of the GIIGNL handbook, with the displaced gas as pure methane at 15 °C, and are rounded
+ * only as they are written. Four of them are wrong as such values go wrong: 26-003 has the density of
+ * the LNG as it was loaded, 2.4 K colder; 26-006 the calorific value at 25 °C; 26-010 leaves the
+ * displaced gas in; and 26-015 has its energy in MWh. Four cargoes cannot be recalculated: 26-005 has
+ * no volume after unloading, 26-007 two digits of its ethane exchanged, so that it adds up to 103.6 %,
+ * 26-009 is too warm for the method, and 26-012 has its two volumes exchanged. Pentane that was not
+ * found and engine rooms that burned no gas are left blank.
+ */
+function lngCargoRegisterCsv() {
+  const { density, gross, displaced } = lngCalculator();
   const rows = LNG_CARGOES.map(([cargo, ship, day, before, after, t, tVapour, pVapour, engineRoom, composition]) => {
-    const shares = composition.split(' ').map((share) => (share === '-' ? '' : share));
-    const x = shares.map(Number);
-    if (Math.abs(x.reduce((a, b) => a + b, 0) - 100) > 1e-9) throw new Error(`${cargo} does not add up to 100 %.`);
+    const { shares, x } = lngShares(cargo, composition);
     const volume = Number(before) - Number(after);
     const kgPerM3 = density(x, Number(t) - (cargo === '26-003' ? 2.4 : 0));
     const mjPerKg = gross(x, cargo === '26-006' ? 25 : 15);
-    const displaced =
-      cargo === '26-010' ? 0 : (volume * methane * 288.15 * Number(pVapour)) / ((Number(tVapour) + 273.15) * 1013.25);
-    const mmbtu = (volume * kgPerM3 * mjPerKg - displaced) / 1055.05585262 - Number(engineRoom);
+    const gas = cargo === '26-010' ? 0 : displaced(volume, tVapour, pVapour);
+    const mmbtu = (volume * kgPerM3 * mjPerKg - gas) / MJ_PER_MMBTU - Number(engineRoom);
     const written = {
       before: cargo === '26-012' ? after : before,
       after: cargo === '26-012' ? before : cargo === '26-005' ? '' : after,
@@ -1638,6 +1657,85 @@ function lngCargoRegisterCsv() {
     'Gross calorific values at 15 °C, displaced gas taken as methane at 15 °C',
   ];
   return { name: 'csv_lng_cargo_register.csv', bytes: utf8(delimited([header, ...rows], { preamble })) };
+}
+
+/** The cargo that the terminal has and the ships' register does not, in the form of LNG_CARGOES. */
+const LNG_LATE_CARGO = /** @type {(typeof LNG_CARGOES)[number]} */ ([
+  '26-017',
+  'Fulmar',
+  '2026-04-30',
+  '170388.2',
+  '3170.6',
+  '-159.8',
+  '-136.8',
+  '1107',
+  '433',
+  '90.941 6.417 1.667 0.314 0.399 0.020 0.242',
+]);
+
+/**
+ * How far the terminal's figures of a cargo are from the ship's, in the order of LNG_CARGOES: its
+ * volume in m³, the temperature of its LNG in K, and its calorific value in MJ/kg. The ship Tern
+ * measures about 0.25 % less than the terminal at every call; the terminal had 26-013 1.2 K warmer,
+ * where the same mass takes some 618 m³ more.
+ * @type {[volume: number, temperature: number, calorific: number][]}
+ */
+const LNG_SHORE = [
+  [-41.7, 0.03, 0.004],
+  [63.5, -0.02, -0.003],
+  [-28.4, 0.02, 0.002],
+  [412.6, 0, -0.002],
+  [37.9, 0.01, 0.003],
+  [-55.1, 0.02, -0.002],
+  [419.3, -0.01, 0.003],
+  [22.6, -0.03, -0.004],
+  [-47.2, 0.02, 0.002],
+  [18.8, 0.01, 0.003],
+  [405.8, 0.02, -0.003],
+  [-19.5, -0.01, 0.001],
+  [624.5, 1.2, 0.002],
+  [-36.4, 0.01, -0.002],
+  [415.2, 0.01, 0.002],
+  [0, 0, 0],
+  [0, 0, 0],
+];
+
+/**
+ * The cargoes of lngCargoRegisterCsv as the terminal measured them in its own tanks and with its own
+ * chromatograph, as a European accounting system writes them: semicolons, decimal commas, days first,
+ * CRLF, energies in MWh, and the day each unloading was completed, the one after it began. The
+ * energies follow the same formula, of the terminal's own figures. It has no density for 26-014, does
+ * not have 26-016 yet, and has 26-017, which the other register lacks.
+ */
+function lngShoreRegisterCsv() {
+  const { density, gross, displaced } = lngCalculator();
+  const cargoes = [...LNG_CARGOES, LNG_LATE_CARGO];
+  const rows = cargoes.flatMap(([cargo, ship, day, before, after, t, tVapour, pVapour, engineRoom, composition], i) => {
+    if (cargo === '26-016') return [];
+    const [more = 0, warmer = 0, richer = 0] = LNG_SHORE[i] ?? [];
+    const { x } = lngShares(cargo, composition);
+    const volume = Number(before) - Number(after) + more;
+    const [kgPerM3, mjPerKg] = [density(x, Number(t) + warmer), gross(x, 15) + richer];
+    const mj = volume * kgPerM3 * mjPerKg - displaced(volume, tVapour, pVapour) - Number(engineRoom) * MJ_PER_MMBTU;
+    const [y, m, d] = addDays(day, 1).split('-');
+    const figures = [
+      fixed(volume, 1),
+      cargo === '26-014' ? '' : fixed(kgPerM3, 2),
+      fixed(mjPerKg, 3),
+      fixed(mj / MJ_PER_MWH, 0),
+    ];
+    return [[cargo, ship, `${d}.${m}.${y}`, ...figures.map((text) => text.replace('.', ','))]];
+  });
+  const header = [
+    ...['Cargo number', 'Vessel', 'Completed', 'Volume received (m3)'],
+    ...['Density (kg/m3)', 'GCV (MJ/kg)', 'Energy received (MWh)'],
+  ];
+  const preamble = [
+    'LNG received in the shore tanks, January to April 2026',
+    'Gross calorific values at 15 °C, energies in MWh',
+  ];
+  const text = delimited([header, ...rows], { delimiter: ';', eol: '\r\n', preamble });
+  return { name: 'csv_lng_shore_register.csv', bytes: utf8(text) };
 }
 
 /** Units written inside the cells, mixed within a column, and a numeric column with no unit at all. */
@@ -3120,6 +3218,7 @@ export function buildTextFixtures() {
     accountingGasDaysCsv(),
     gasChromatographHoursCsv(),
     lngCargoRegisterCsv(),
+    lngShoreRegisterCsv(),
     wellsWgs84(),
     legacyCrs27700(),
     invalidGeometries(),

@@ -1,30 +1,36 @@
 /**
  * The comparison view (FR-AUD-05, SAD decision D-19): two datasets, two stages of one dataset or two
  * periods side by side, every column both have or chosen values within a tolerance, such as the
- * volumes a historian's readings make against those accounting reported (decision D-51). The engine
- * counts every difference, lists the first ones and says why where the project knows; the view only
- * asks and shows. Comparing records nothing, so every role may.
+ * volumes a historian's readings make against those accounting reported (decision D-51), or an LNG
+ * cargo's figures as the ship and the terminal have them, whose energies' difference is split by what
+ * makes an energy (decision D-55). The engine counts every difference, lists the first ones and says
+ * why where the project knows; the view only asks and shows.
  */
 import { useState } from 'react';
-import type { ColumnPair, ColumnSchema, Comparison, DatasetSummary, TableSchema } from '@tw/model';
+import type { ColumnPair, ColumnSchema, DifferenceSplit, TableSchema, UnitInfo } from '@tw/model';
 import type { EngineClient } from '@tw/engine-api';
-import { useWorkbench, type CentreViewProps, useT } from '@tw/ui-shell';
+import { useT, type CentreViewProps } from '@tw/ui-shell';
 import { ComparisonResult } from './ComparisonResult';
 import {
   choices,
   compareRequest,
   firstStage,
+  initialChoices,
   initialCompare,
   isResampled,
   nextKey,
   nextValue,
   numberChoices,
   pairsOn,
-  type CompareForm,
+  splitName,
+  splitsOf,
+  type CompareChoices,
   type SideForm,
   type ValueForm,
 } from './compare-form';
-import { attempt, datasetFor, useEngineQuery, useProject } from './hooks';
+import { keepComparison, makeComparison } from './compare-job';
+import { datasetFor, useChangedSince, useEngineQuery, useProject } from './hooks';
+import { useViews } from './store';
 import { TID } from './testids';
 
 type SideName = 'left' | 'right';
@@ -250,6 +256,32 @@ function ValueRows(p: {
   );
 }
 
+/** Which value's difference to split by the others it is the product of, of those the pairs allow. */
+function SplitPicker(p: {
+  values: readonly ColumnPair[];
+  splits: readonly DifferenceSplit[];
+  value: string;
+  onChange(name: string): void;
+}): React.JSX.Element {
+  const t = useT();
+  const name = (i: number) => p.values[i]?.left ?? '';
+  return (
+    <label className="tw-field">
+      <span>{t('Where the difference comes from')}</span>
+      <select data-testid={TID.compareSplit} value={p.value} onChange={(e) => p.onChange(e.target.value)}>
+        {p.splits.map((s) => (
+          <option key={splitName(p.values, s)} value={splitName(p.values, s)}>
+            {t('{value} by {factors}', { value: name(s.of), factors: s.by.map(name).join(' × ') })}
+          </option>
+        ))}
+        <option value="">{t('Do not split a difference')}</option>
+      </select>
+    </label>
+  );
+}
+
+const NO_UNITS: readonly UnitInfo[] = [];
+
 function useSideSchema(engine: EngineClient, side: SideForm): TableSchema | null {
   const { datasetId, stage } = side;
   return useEngineQuery(
@@ -265,60 +297,45 @@ export function CompareView(p: CentreViewProps): React.JSX.Element {
   const { engine } = p;
   const project = useProject();
   const datasets = project?.datasets ?? [];
-  const summary = (id: string | null): DatasetSummary | undefined => datasets.find((d) => d.id === id);
-  const first = datasetFor(p.tab, project) ?? datasets[0]?.id ?? null;
-  const [left, setLeft] = useState<SideForm>({
-    datasetId: first,
-    stage: firstStage(summary(first)),
-    from: '',
-    to: '',
-  });
-  // Another dataset when there is one; otherwise the same dataset's working data against its output.
-  const other = datasets.find((d) => d.id !== first)?.id ?? null;
-  const [right, setRight] = useState<SideForm>({
-    datasetId: other ?? first,
-    stage: other !== null ? firstStage(summary(other)) : left.stage === 'output' ? 'working' : 'output',
-    from: '',
-    to: '',
-  });
-  const [what, setWhat] = useState<CompareForm['what']>('columns');
-  // Null until the analyst changes a pair: the pairs shown are then the ones suggested for the sides.
-  const [ownKeys, setKeys] = useState<ColumnPair[] | null>(null);
-  const [ownValues, setValues] = useState<ValueForm[] | null>(null);
-  const [totals, setTotals] = useState(false);
-  const [result, setResult] = useState<Comparison | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [proposed] = useState(() => initialChoices(datasets, datasetFor(p.tab, project)));
+  const kept = useViews((s) => s.comparisons[project?.id ?? ''] ?? null);
+  const made = kept?.made ?? null;
+  const busy = kept?.busy === true;
+  const chosen = kept?.chosen ?? proposed;
+  const { left, right, what, totals } = chosen;
+  const choose = (patch: Partial<CompareChoices>) => {
+    if (project !== null) keepComparison(project.id, { chosen: { ...chosen, ...patch } });
+  };
 
   const [leftSchema, rightSchema] = [useSideSchema(engine, left), useSideSchema(engine, right)];
   const schemas = leftSchema === null || rightSchema === null ? null : { left: leftSchema, right: rightSchema };
-  const isRows = (s: SideForm) => s.stage === 'working' || !isResampled(summary(s.datasetId));
+  const isRows = (s: SideForm) => s.stage === 'working' || !isResampled(datasets.find((d) => d.id === s.datasetId));
   const sameRows = left.datasetId === right.datasetId && isRows(left) && isRows(right);
   const start = schemas === null ? null : initialCompare(what, schemas.left, schemas.right, sameRows);
-  const kept = <T extends ColumnPair>(own: T[] | null, suggested: T[] | undefined): T[] =>
+  const pairs = <T extends ColumnPair>(own: T[] | null, suggested: T[] | undefined): T[] =>
     schemas === null ? [] : pairsOn(schemas.left, schemas.right, own ?? suggested ?? []);
-  const keys = kept(ownKeys, start?.keys);
-  const values = kept(ownValues, start?.values);
+  const keys = pairs(chosen.keys, start?.keys);
+  const values = pairs(chosen.values, start?.values);
+  const listed = useEngineQuery(engine, 'units:all', () => engine.listUnits(), []);
+  const units = listed.data ?? NO_UNITS;
+  const splits = what === 'columns' || totals || schemas === null ? [] : splitsOf(schemas.right, values, units);
+  const picked = splits.find((s) => splitName(values, s) === chosen.split) ?? splits[0] ?? null;
+  const split = chosen.split === '' ? null : picked;
+  // Without the units it is not known yet which split the pairs allow.
+  const request =
+    schemas === null || listed.loading ? null : compareRequest(left, right, { what, keys, values, totals, split });
+
+  const changed = useChangedSince(engine, made?.at ?? null);
+  const otherwise = made !== null && request !== null && JSON.stringify(request) !== JSON.stringify(made.asked);
 
   const setSide = (side: SideName, f: SideForm) => {
-    const before = side === 'left' ? left : right;
+    const before = chosen[side];
     // Another table has other columns: what suits them is suggested anew.
-    if (f.datasetId !== before.datasetId || f.stage !== before.stage) {
-      setKeys(null);
-      setValues(null);
-    }
-    (side === 'left' ? setLeft : setRight)(f);
-  };
-  const run = async () => {
-    const request = compareRequest(left, right, { what, keys, values, totals });
-    if (request === null) return;
-    setBusy(true);
-    const done = await attempt(async () => {
-      const h = await engine.compareDatasets(request);
-      useWorkbench.getState().trackJob(h, t('Compare'));
-      return engine.awaitJob<Comparison>(h);
+    const same = f.datasetId === before.datasetId && f.stage === before.stage;
+    choose({
+      ...(side === 'left' ? { left: f } : { right: f }),
+      ...(same ? {} : { keys: null, values: null, split: null }),
     });
-    setBusy(false);
-    if (done !== null) setResult(done);
   };
 
   return (
@@ -343,7 +360,7 @@ export function CompareView(p: CentreViewProps): React.JSX.Element {
                 name="tw-compare-what"
                 data-testid={TID.compareWhat('columns')}
                 checked={what === 'columns'}
-                onChange={() => setWhat('columns')}
+                onChange={() => choose({ what: 'columns' })}
               />{' '}
               {t('Every column both sides have, cell by cell')}
             </label>
@@ -353,20 +370,33 @@ export function CompareView(p: CentreViewProps): React.JSX.Element {
                 name="tw-compare-what"
                 data-testid={TID.compareWhat('values')}
                 checked={what === 'values'}
-                onChange={() => setWhat('values')}
+                onChange={() => choose({ what: 'values' })}
               />{' '}
               {t('Chosen values, within a tolerance')}
             </label>
           </div>
           {what === 'values' && schemas !== null && (
-            <ValueRows left={schemas.left} right={schemas.right} values={values} onChange={setValues} />
+            <ValueRows
+              left={schemas.left}
+              right={schemas.right}
+              values={values}
+              onChange={(own) => choose({ values: own })}
+            />
+          )}
+          {splits.length > 0 && (
+            <SplitPicker
+              values={values}
+              splits={splits}
+              value={split === null ? '' : splitName(values, split)}
+              onChange={(name) => choose({ split: name })}
+            />
           )}
           <label className="tw-radio">
             <input
               type="checkbox"
               data-testid={TID.compareTotals}
               checked={totals}
-              onChange={(e) => setTotals(e.target.checked)}
+              onChange={(e) => choose({ totals: e.target.checked })}
             />{' '}
             {what === 'values'
               ? t('Compare totals (the sums of the values per key)')
@@ -375,9 +405,19 @@ export function CompareView(p: CentreViewProps): React.JSX.Element {
         </fieldset>
         <fieldset className="tw-compare-side" data-testid={TID.compareKey}>
           <legend>{t('Match rows where')}</legend>
-          {schemas !== null && <KeyRows left={schemas.left} right={schemas.right} keys={keys} onChange={setKeys} />}
+          {schemas !== null && (
+            <KeyRows left={schemas.left} right={schemas.right} keys={keys} onChange={(own) => choose({ keys: own })} />
+          )}
           <p className="tw-hint">
             {t('With no key, rows of one dataset match as the same rows, and rows of two datasets by position.')}
+            {what === 'values' && (
+              <>
+                {' '}
+                {t(
+                  'The values are also added up by each key: add one that both sides write alike, such as the ship, to see whose differences they are.',
+                )}
+              </>
+            )}
           </p>
         </fieldset>
       </div>
@@ -386,13 +426,22 @@ export function CompareView(p: CentreViewProps): React.JSX.Element {
           type="button"
           className="tw-primary"
           data-testid={TID.compareRun}
-          disabled={busy || schemas === null}
-          onClick={() => void run()}
+          disabled={busy || request === null}
+          onClick={() => {
+            if (request !== null) void makeComparison(engine, request, chosen, t);
+          }}
         >
           {busy ? t('Comparing…') : t('Compare')}
         </button>
       </div>
-      {result !== null && <ComparisonResult result={result} />}
+      {made !== null && !busy && (changed || otherwise) && (
+        <p className="tw-hint tw-pad" role="note" data-testid={TID.compareStale}>
+          {changed
+            ? t('The project has changed since this comparison was made. Compare again to include the change.')
+            : t('This comparison was made with other settings. Compare again to use those above.')}
+        </p>
+      )}
+      {made !== null && <ComparisonResult result={made.result} units={units} />}
     </div>
   );
 }

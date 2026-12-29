@@ -181,6 +181,11 @@ describe('the columns the form proposes', () => {
       vapourEnergy: 'Vapour returned (MMBtu)',
       engineRoom: 'Gas consumed by engines (MMBtu)',
     });
+    // A terminal's register has what it received.
+    expect(proposed('Volume received (m3)', 'Energy received (MMBtu)')).toEqual({
+      transferred: 'Volume received (m3)',
+      statedEnergy: 'Energy received (MMBtu)',
+    });
     // Only the LNG's own temperature: which one a plain "Temperature" is, the user says.
     expect(proposed('Temperature (degC)', 'Energy (MMBtu)')).toEqual({ statedEnergy: 'Energy (MMBtu)' });
   });

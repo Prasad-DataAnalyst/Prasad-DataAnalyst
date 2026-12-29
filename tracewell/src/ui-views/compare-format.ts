@@ -1,11 +1,26 @@
 /**
- * How the comparison view writes what it compared (SAD decision D-51): the values of one table to the
- * same decimals, which show the largest of them to six significant digits and never short of its
- * whole number; a difference with its sign; and a share of the right's value to the hundredth of a
- * percent, all as the language in use writes numbers.
+ * How the comparison view writes what it compared (SAD decisions D-51 and D-55): the values of one
+ * table to the same decimals, which show the largest of them to six significant digits and never short
+ * of its whole number; a difference with its sign; and a share of the right's value to the hundredth of
+ * a percent, all as the language in use writes numbers. It also names the pairs compared.
  */
-import type { CellValue, ValueTally } from '@tw/model';
+import type { CellValue, ColumnPair, ComparedValue, SplitTally, ValueTally } from '@tw/model';
 import { currentLocale, formatCount, type Translate } from '@tw/ui-shell';
+
+/** The two columns of a pair, named once when both sides name them alike. */
+export function pairName(pair: ColumnPair, t: Translate): string {
+  return pair.left === pair.right ? pair.left : t('{left} against {right}', { left: pair.left, right: pair.right });
+}
+
+/** A key column of both sides, as the summary names it. */
+export const keyName = (key: ColumnPair): string => (key.left === key.right ? key.left : `${key.left} = ${key.right}`);
+
+/** What a pair's figures are: totals or means, in the unit compared in. */
+export function basisText(v: ComparedValue, t: Translate): string {
+  const unit = v.unit;
+  if (v.basis === 'total') return unit === null ? t('totals') : t('totals in {unit}', { unit });
+  return unit === null ? t('means') : t('means in {unit}', { unit });
+}
 
 /** The decimals that show the largest of some values to six significant digits; none for a whole number of six. */
 export function decimalsOf(values: readonly (number | null)[]): number {
@@ -33,11 +48,13 @@ export function valueFigure(v: number | null, decimals: number): string {
   return v === null ? '—' : figure(v, decimals, 'auto');
 }
 
+/** Whether a difference is what the last digits of two doubles differ by, next to the right's value. */
+const isDust = (difference: number, of: number | null) => Math.abs(difference) <= 1e-9 * Math.abs(of ?? 0);
+
 /** A difference with its sign. What the last digits of two doubles differ by is no difference. */
 export function differenceFigure(difference: number | null, of: number | null, decimals: number): string {
   if (difference === null) return '—';
-  const dust = Math.abs(difference) <= 1e-9 * Math.abs(of ?? 0);
-  return figure(dust ? 0 : difference, decimals, 'exceptZero');
+  return figure(isDust(difference, of) ? 0 : difference, decimals, 'exceptZero');
 }
 
 export function percentFigure(percent: number | null): string {
@@ -82,13 +99,29 @@ export interface Bar {
 
 /**
  * The bars of a table's differences in percent, on one scale: zero is in the middle and the largest
- * difference either way reaches the end. Null for a row without one.
+ * difference either way reaches the end. Null for one there is none of.
  */
-export function differenceBars(tallies: readonly ValueTally[]): (Bar | null)[] {
-  const largest = Math.max(0, ...tallies.map((x) => Math.abs(x.percent ?? 0)));
-  return tallies.map((x) => {
-    if (x.percent === null) return null;
-    const width = largest === 0 ? 0 : (Math.abs(x.percent) / largest) * 50;
-    return { from: x.percent < 0 ? 50 - width : 50, width };
+export function differenceBars(percents: readonly (number | null)[]): (Bar | null)[] {
+  const largest = Math.max(0, ...percents.map((x) => Math.abs(x ?? 0)));
+  return percents.map((percent) => {
+    if (percent === null) return null;
+    const width = largest === 0 ? 0 : (Math.abs(percent) / largest) * 50;
+    return { from: percent < 0 ? 50 - width : 50, width };
   });
+}
+
+/** What a split's difference is made of, in order: each factor's part, then the rest. */
+export const partsAndRest = (s: SplitTally): SplitTally['parts'] => [...s.parts, s.rest];
+
+/**
+ * Which of partsAndRest is the largest, as the summary says it (compared-split.ts): the first of
+ * equals, and -1 when there is none but what doubles are out by.
+ */
+export function largestPart(s: SplitTally): number {
+  let [at, size] = [-1, 0];
+  for (const [i, { difference }] of partsAndRest(s).entries()) {
+    if (difference === null || isDust(difference, s.value.right) || Math.abs(difference) <= size) continue;
+    [at, size] = [i, Math.abs(difference)];
+  }
+  return at;
 }

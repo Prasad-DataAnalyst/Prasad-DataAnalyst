@@ -1,14 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import type { ColumnRole, ColumnSchema, DatasetSummary, LogicalType, QuantityKind, TableSchema } from '@tw/model';
+import type {
+  ColumnRole,
+  ColumnSchema,
+  DatasetSummary,
+  LogicalType,
+  QuantityKind,
+  TableSchema,
+  UnitInfo,
+} from '@tw/model';
 import {
   choices,
   compareRequest,
   firstStage,
+  initialChoices,
   initialCompare,
   nextKey,
   nextValue,
   numberChoices,
   pairsOn,
+  splitName,
+  splitsOf,
   suggestedKeys,
   type CompareForm,
   type SideForm,
@@ -25,6 +36,7 @@ const table = (name: string, columns: Spec[]): TableSchema =>
         ({
           id: `${name}-${i}`,
           name: column,
+          sourceHeader: [column],
           type: { value: type },
           role: { value: role },
           unit: { value: unit ?? null },
@@ -48,6 +60,33 @@ const accounting = table('accounting', [
   ['Hours on', 'number', 'measure', 'h', 'time'],
   ['Shape', 'geometry', 'geometry'],
 ]);
+
+// Two parties' registers of LNG cargoes, the ship's with a volume calculated from its two gaugings.
+const ship = table('ship', [
+  ['Cargo', 'string', 'id'],
+  ['Ship', 'string', 'text'],
+  ['Unloaded', 'date', 'time'],
+  ['Before unloading', 'number', 'measure', 'm3', 'volume'],
+  ['After unloading', 'number', 'measure', 'm3', 'volume'],
+  ['Density', 'number', 'measure', 'kg/m3', 'density'],
+  ['GCV', 'number', 'measure', 'MJ/kg', 'calorific_mass'],
+  ['Energy delivered', 'integer', 'measure', 'MMBtu', 'energy'],
+  ['Calculated energy', 'number', 'measure', 'MMBtu', 'energy'],
+  ['Calculated volume', 'number', 'measure', 'm3', 'volume'],
+]);
+const shore = table('shore', [
+  ['Cargo number', 'string', 'id'],
+  ['Vessel', 'string', 'text'],
+  ['Completed', 'date', 'time'],
+  ['Volume received', 'number', 'measure', 'm3', 'volume'],
+  ['Density', 'number', 'measure', 'g/cm3', 'density'],
+  ['GCV', 'number', 'measure', 'kWh/kg', 'calorific_mass'],
+  ['Energy received', 'integer', 'measure', 'MWh', 'energy'],
+]);
+const without = (t: TableSchema, ...names: string[]): TableSchema => ({
+  ...t,
+  columns: t.columns.filter((c) => !names.includes(c.name)),
+});
 
 describe('the pairs a comparison suggests', () => {
   it('matches the ID columns of one name and the time columns, whatever their names', () => {
@@ -130,11 +169,61 @@ describe('the pairs a comparison suggests', () => {
     });
   });
 
+  it("starts two parties' LNG cargoes with the energy and what makes it, by the cargo's number alone", () => {
+    expect(initialCompare('values', ship, shore, false)).toEqual({
+      keys: [{ left: 'Cargo', right: 'Cargo number' }],
+      values: [
+        { left: 'Calculated volume', right: 'Volume received', percent: '', amount: '' },
+        { left: 'Density', right: 'Density', percent: '', amount: '' },
+        { left: 'GCV', right: 'GCV', percent: '', amount: '' },
+        { left: 'Energy delivered', right: 'Energy received', percent: '', amount: '' },
+      ],
+    });
+    // The ship is the next key to add, before the day, which the two have a day apart.
+    const cargo = suggestedKeys(ship, shore, true);
+    expect(nextKey(ship, shore, cargo)).toEqual({ left: 'Ship', right: 'Vessel' });
+    expect(nextKey(ship, shore, [...cargo, { left: 'Ship', right: 'Vessel' }])).toEqual({
+      left: 'Unloaded',
+      right: 'Completed',
+    });
+    // Without a number on both sides the days are all there is to go by.
+    expect(suggestedKeys(without(ship, 'Cargo'), shore, true)).toEqual([{ left: 'Unloaded', right: 'Completed' }]);
+    // Of cargoes that lack one of the four, one pair is suggested, as of any other tables; so of the same rows.
+    for (const lacks of ['Calculated volume', 'Density', 'GCV', 'Energy delivered']) {
+      expect(initialCompare('values', without(ship, lacks), shore, false).values, lacks).toHaveLength(1);
+    }
+    expect(initialCompare('values', ship, ship, true).values).toHaveLength(1);
+  });
+
   it('starts at the output of a dataset that is resampled', () => {
     const dataset = (...kinds: string[]) => ({ steps: kinds.map((kind) => ({ kind })) }) as DatasetSummary;
     expect(firstStage(dataset('filter', 'resample'))).toBe('output');
     expect(firstStage(dataset('filter'))).toBe('working');
     expect(firstStage(undefined)).toBe('working');
+  });
+
+  it('opens with a dataset against another, or else with its working data against its output', () => {
+    const dataset = (id: string, ...kinds: string[]) =>
+      ({ id, steps: kinds.map((kind) => ({ kind })) }) as DatasetSummary;
+    const sides = (datasets: DatasetSummary[], first: string | null) => {
+      const { left, right } = initialChoices(datasets, first);
+      return [left, right].map((s) => `${s.datasetId ?? 'none'} ${s.stage}`);
+    };
+    const [cargoes, hours] = [dataset('d1', 'filter'), dataset('d2', 'resample')];
+    expect(sides([cargoes, hours], 'd1')).toEqual(['d1 working', 'd2 output']);
+    expect(sides([cargoes, hours], 'd2')).toEqual(['d2 output', 'd1 working']);
+    expect(sides([cargoes], 'd1')).toEqual(['d1 working', 'd1 output']);
+    expect(sides([hours], 'd2')).toEqual(['d2 output', 'd2 working']);
+    expect(sides([], null)).toEqual(['none working', 'none output']);
+    // Every row of both, cell by cell, with whatever pairs suit them.
+    expect(initialChoices([cargoes], 'd1')).toMatchObject({
+      left: { from: '', to: '' },
+      what: 'columns',
+      keys: null,
+      values: null,
+      totals: false,
+      split: null,
+    });
   });
 
   it('names each column once, as the engine finds it, and drops pairs a side no longer has', () => {
@@ -155,6 +244,64 @@ describe('the pairs a comparison suggests', () => {
   });
 });
 
+describe('the splits the pairs allow', () => {
+  const units: UnitInfo[] = (
+    [
+      ['m3', 'volume', null],
+      ['g/cm3', 'density', null],
+      ['kWh/kg', 'calorific_mass', null],
+      ['MWh', 'energy', null],
+      ['t', 'mass', null],
+      ['Sm3', 'std_volume', 'std-15C-101.325kPa'],
+      ['Nm3', 'std_volume', 'std-0C-101.325kPa'],
+      ['MJ/Sm3', 'calorific_std_volume', 'std-15C-101.325kPa'],
+    ] as const
+  ).map(([code, quantity, convention]) => ({ code, label: code, quantity, convention }));
+  const pairs = (...names: string[]) => names.map((n) => ({ left: n, right: n }));
+  const { values } = initialCompare('values', ship, shore, false);
+
+  it('are those whose units multiply to the value, by the right side, of the most factors first', () => {
+    expect(splitsOf(shore, values, units)).toEqual([{ of: 3, by: [0, 1, 2] }]);
+    const weighed = table('weighed', [
+      ['Mass', 'number', 'measure', 't', 'mass'],
+      ['Volume', 'number', 'measure', 'm3', 'volume'],
+      ['Energy', 'number', 'measure', 'MWh', 'energy'],
+      ['Density', 'number', 'measure', 'g/cm3', 'density'],
+      ['GCV', 'number', 'measure', 'kWh/kg', 'calorific_mass'],
+    ]);
+    const all = pairs('Mass', 'Volume', 'Energy', 'Density', 'GCV');
+    expect(splitsOf(weighed, all, units)).toEqual([
+      { of: 2, by: [1, 3, 4] },
+      { of: 0, by: [1, 3] },
+      { of: 2, by: [0, 4] },
+    ]);
+    // Each is kept by the names of its columns, wherever its pairs are.
+    const [first] = splitsOf(weighed, all, units);
+    const fewer = pairs('Energy', 'GCV', 'Density', 'Volume');
+    const [again] = splitsOf(weighed, fewer, units);
+    expect(again).toEqual({ of: 0, by: [1, 2, 3] });
+    if (first === undefined || again === undefined) throw new Error('No split was found.');
+    expect(splitName(all, first)).toBe('[["Energy","Energy"],["Volume","Volume"],["Density","Density"],["GCV","GCV"]]');
+    expect(splitName(fewer, again)).not.toBe(splitName(all, first));
+    expect(splitsOf(weighed, pairs('Mass', 'Volume', 'Energy'), units)).toEqual([]);
+  });
+
+  it('never mix standard conditions, and need the unit of each value', () => {
+    const gas = table('gas', [
+      ['Gas', 'number', 'measure', 'Sm3', 'std_volume'],
+      ['Gas at 0 °C', 'number', 'measure', 'Nm3', 'std_volume'],
+      ['GCV', 'number', 'measure', 'MJ/Sm3', 'calorific_std_volume'],
+      ['Energy', 'number', 'measure', 'MWh', 'energy'],
+      ['Plain', 'number', 'measure'],
+    ]);
+    expect(splitsOf(gas, pairs('Gas', 'Gas at 0 °C', 'GCV', 'Energy', 'Plain'), units)).toEqual([
+      { of: 3, by: [0, 2] },
+    ]);
+    expect(splitsOf(shore, values, [])).toEqual([]);
+    expect(splitsOf(without(shore, 'GCV'), values, units)).toEqual([]);
+  });
+});
+
 describe('the request the form makes', () => {
   const side = (o: Partial<SideForm>): SideForm => ({ datasetId: 'd1', stage: 'working', from: '', to: '', ...o });
   const form: CompareForm = {
@@ -162,6 +309,7 @@ describe('the request the form makes', () => {
     keys: [{ left: 'Period', right: 'Gas day' }],
     values: [{ left: 'Flow', right: 'Volume', percent: ' 1.5 ', amount: '' }],
     totals: false,
+    split: null,
   };
 
   it('sends the days of a period as the instants they start and end at', () => {
@@ -181,6 +329,18 @@ describe('the request the form makes', () => {
       totals: false,
       values: [{ left: 'Flow', right: 'Volume', tolerance: { percent: 1.5 } }],
     });
+  });
+
+  it('names the split by the places of the pairs, and none of totals or cell by cell', () => {
+    const split = { of: 3, by: [0, 1, 2] };
+    const four = {
+      ...form,
+      values: ['V', 'D', 'H', 'E'].map((n) => ({ left: n, right: n, percent: '1', amount: '' })),
+    };
+    expect(compareRequest(side({}), side({}), { ...four, split })?.split).toEqual(split);
+    expect(compareRequest(side({}), side({}), four)).not.toHaveProperty('split');
+    expect(compareRequest(side({}), side({}), { ...four, split, totals: true })).not.toHaveProperty('split');
+    expect(compareRequest(side({}), side({}), { ...four, split, what: 'columns' })).not.toHaveProperty('split');
   });
 
   it('leaves out limits not typed, sends one that is no number as typed, and no values cell by cell', () => {

@@ -425,6 +425,67 @@ test('WCAG 2.2 AA: values compared within a tolerance, in both themes and in a n
   );
 });
 
+test('WCAG 2.2 AA: where the difference of an energy comes from, in both themes and down to 320 pixels', async ({
+  app,
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await app.open();
+  const cargoes = (rows: string[]) =>
+    ['Cargo,Ship,Volume (m3),Density (kg/m3),GCV (MJ/kg),Energy (MWh)', ...rows].join('\n');
+  await app.importText(
+    'ship.csv',
+    cargoes([
+      'C-01,Tern,170000,450.1,54.60,1160500',
+      'C-02,Skua,165200,452.0,54.55,1131480',
+      'C-03,Tern,168300,448.9,54.71,1148130',
+      'C-04,Skua,171050,,54.62,1168300',
+      'C-05,Tern,169400,451.2,54.58,1158800',
+    ]),
+  );
+  await app.importText(
+    'shore.csv',
+    cargoes([
+      'C-01,Tern,170430,450.1,54.60,1163430',
+      'C-02,Skua,165180,452.1,54.55,1131590',
+      'C-03,Tern,168720,448.9,54.71,1151010',
+      'C-04,Skua,171010,450.6,54.62,1168960',
+      'C-05,Tern,169830,451.2,54.58,1156700',
+    ]),
+  );
+  await menu(page, 'Review', 'Compare…');
+  const view = page.getByTestId('tw-compare-view');
+  await view.getByTestId('tw-compare-left-dataset').selectOption({ label: 'ship' });
+  await view.getByTestId('tw-compare-right-dataset').selectOption({ label: 'shore' });
+  await view.getByTestId('tw-compare-what-values').check();
+  await view.getByTestId('tw-compare-add-key').click();
+  for (const i of [0, 1, 2, 3]) await view.getByTestId(`tw-compare-tolerance-${i}-percent`).fill('0.1');
+  await expectConformant(page, 'compare: the values an energy is made of, with their split');
+  await view.getByTestId('tw-compare-run').click();
+  await expect(view.getByTestId('tw-compare-split-all')).toContainText('4 rows split');
+  await expectConformant(page, 'compare: where the difference comes from');
+  await view.getByTestId('tw-compare-totals').check();
+  await expect(view.getByTestId('tw-compare-stale')).toBeVisible();
+  await menu(page, 'View', 'Light/Dark theme');
+  await expect(page.locator('.tw-app')).toHaveAttribute('data-theme', 'dark');
+  await expectConformant(page, 'dark: where the difference comes from, made with other settings');
+
+  // In a narrow window the tables scroll, which the keyboard does too; the view itself does not.
+  await page.setViewportSize({ width: 900, height: 700 });
+  await expectConformant(page, 'dark, narrow: where the difference comes from');
+  const table = view.getByRole('region', { name: 'Table of what the difference comes from, by Ship' });
+  await table.focus();
+  await page.keyboard.press('ArrowRight');
+  expect(await focusProblem(page), 'dark: the table of the parts').toBeNull();
+  await expect.poll(() => table.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+  for (const width of [900, 320]) {
+    await page.setViewportSize({ width, height: 700 });
+    await expect
+      .poll(() => view.evaluate((el) => el.scrollWidth - el.clientWidth), `the view scrolls sideways at ${width}`)
+      .toBeLessThanOrEqual(0);
+  }
+});
+
 test('WCAG 2.2 AA: daily and monthly reports, in both themes and in a narrow window', async ({ app, page }) => {
   test.setTimeout(240_000);
   await app.open();

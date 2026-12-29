@@ -1,0 +1,18 @@
+{
+  "file": "csv_lng_shore_register.csv",
+  "format": "csv",
+  "detections": {"encoding": "utf-8", "delimiter": ";", "decimalSeparator": ",", "skipLines": 2, "headerRows": 1},
+  "confidence": {"encoding": "high", "delimiter": "high", "decimalSeparator": "high", "skipLines": "high", "headerRows": "high"},
+  "rowCount": 16,
+  "columns": [
+    {"name": "Cargo number", "type": "string", "unit": null, "role": "id", "assumed": ["role"]},
+    {"name": "Vessel", "type": "string", "unit": null, "role": "text"},
+    {"name": "Completed", "type": "date", "unit": null, "role": "time"},
+    {"name": "Volume received", "type": "number", "unit": "m3", "role": "measure"},
+    {"name": "Density", "type": "number", "unit": "kg/m3", "role": "measure"},
+    {"name": "GCV", "type": "number", "unit": "MJ/kg", "role": "measure"},
+    {"name": "Energy received", "type": "integer", "unit": "MWh", "role": "measure"}
+  ],
+  "issues": {"TW-DQ-001": 1, "TW-IMP-005": 1},
+  "notes": []
+}

@@ -1,13 +1,16 @@
 /**
  * State the views share that is not project state: the dialog a command asked for, a pending
  * "go to row", files waiting in the import preview, the latest export job per destination, each
- * dataset's daily or monthly report, the latest reconciliation and the site whose rows it shows, the
- * latest attribution and the measurement picked in it, and the changes Redo can make again.
+ * dataset's daily or monthly report, the comparison in the Compare tab, the latest reconciliation and
+ * the site whose rows it shows, the latest attribution and the measurement picked in it, and the
+ * changes Redo can make again.
  * A small external store read with useSyncExternalStore, so this module depends on React alone.
  */
 import { useSyncExternalStore } from 'react';
 import type {
   ColumnId,
+  CompareRequest,
+  Comparison,
   DatasetId,
   EngineErrorData,
   ExportProfileId,
@@ -22,6 +25,7 @@ import type {
   ReportSettings,
   RowId,
 } from '@tw/model';
+import type { CompareChoices } from './compare-form';
 import type { RedoStack } from './redo';
 import type { ReportForm } from './report-form';
 
@@ -68,6 +72,16 @@ export interface KeptReport {
   error: EngineErrorData | null;
 }
 
+/** What the Compare tab of a project holds, kept while the tab is open (SAD decision D-55). */
+export interface KeptComparison {
+  /** What the analyst chose; null while it is what the tab opened with. */
+  chosen: CompareChoices | null;
+  /** Whether a comparison is being worked out. */
+  busy: boolean;
+  /** The latest comparison, what it was asked for with and the head of the log it was made at. */
+  made: { result: Comparison; asked: CompareRequest; at: ProjectSummary['auditHead'] } | null;
+}
+
 export interface ViewsState {
   dialog: DialogRequest | null;
   goto: { datasetId: DatasetId; rowId: RowId; columnId?: ColumnId; nonce: number } | null;
@@ -75,6 +89,8 @@ export interface ViewsState {
   exports: Record<string, JobHandle>;
   /** Each dataset's daily or monthly report, by `datasetKey`. */
   reports: Record<string, KeptReport>;
+  /** What the Compare tab holds, by project. */
+  comparisons: Record<ProjectId, KeptComparison>;
   /** Moves on when Edit › Edit cell asks the grid to edit its active cell. */
   editNonce: number;
   /** The changes undone in this session that Edit › Redo can make again (decision D-28). */
@@ -125,6 +141,7 @@ export const views = createStore<ViewsState>({
   goto: null,
   exports: {},
   reports: {},
+  comparisons: {},
   editNonce: 0,
   redo: null,
   reconcile: null,

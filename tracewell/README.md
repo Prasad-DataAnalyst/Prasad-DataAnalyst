@@ -329,6 +329,17 @@ difference and its percentage, for all rows, by meter and by day. A difference s
 historian has a value for only part of the day. When the two sides agree clearly better with the
 days moved by one, the summary says so: one of them may name each day by the date it ends on.
 
+And it says where a difference comes from (SAD decision D-55), such as that between an LNG cargo's
+energy as the ship and as the terminal measured it. Put the figures to check, such as the ship's, on
+the left. When both registers have a volume, a density, a calorific value and an energy, the form
+pairs them, whatever each names them, and splits the difference of the energy by the other three:
+how much of it each makes, and how much lies beyond them, such as displaced gas that one side left
+in or an energy in another unit. Add the ship as a key to see it for each ship, because one that
+measures a little less every time need not show in the total. The tab keeps its form and its figures
+while you correct a slip in the grid, and then asks you to compare again. Energies or calorific
+values known to be at two combustion reference temperatures are refused. It is an independent check,
+not a custody-transfer system, and an LNG metering expert has not reviewed the method yet.
+
 Reports › Daily or monthly report… makes the report a production engineer sends on (SAD decision
 D-52): what each well came to on a day, the change from the day before and the month to date, or a
 whole month. It reads a dataset with one row for each well and day, so resample readings by the day

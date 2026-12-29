@@ -35,7 +35,7 @@ use std::time::Instant;
 
 pub const ENGINE_NAME: &str = "tracewell-native";
 /// The protocol this engine speaks (engine-api/protocol.ts); the parity suite holds the two equal.
-pub const PROTOCOL_VERSION: &str = "0.52.0";
+pub const PROTOCOL_VERSION: &str = "0.53.0";
 
 /// The most features one answer to getPlaces gives, and how many it gives when not asked.
 const PLACES_MAX: u64 = 100_000;
@@ -5448,7 +5448,7 @@ fn require_step_kind(s: &Value) -> Result<()> {
 }
 
 /// The conventions a dataset works to (conventionsOf): its contract's, or else the project's.
-fn conventions_of<'a>(p: &'a Project, d: &Dataset) -> &'a Value {
+pub(crate) fn conventions_of<'a>(p: &'a Project, d: &Dataset) -> &'a Value {
     crate::conventions::effective(&p.conventions, &p.contracts, d.contract.as_deref())
 }
 

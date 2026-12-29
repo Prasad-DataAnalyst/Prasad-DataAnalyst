@@ -1,14 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import type { ValueTally } from '@tw/model';
+import type { ComparedValue, SplitTally, ValueTally } from '@tw/model';
 import { t } from '@tw/ui-shell';
 import {
   agreeText,
+  basisText,
   cellText,
   decimalsOf,
   decimalsOfTallies,
   differenceBars,
   differenceFigure,
+  keyName,
+  largestPart,
   oneSided,
+  pairName,
+  partsAndRest,
   percentFigure,
   valueFigure,
 } from './compare-format';
@@ -79,6 +84,20 @@ describe('the figures of a comparison', () => {
     expect(oneSided({ rows: 0, total: null }, 1, t)).toBe('—');
   });
 
+  it('names a pair, a key and what the figures are', () => {
+    expect(pairName({ left: 'Flow', right: 'Volume' }, t)).toBe('Flow against Volume');
+    expect(pairName({ left: 'GCV', right: 'GCV' }, t)).toBe('GCV');
+    expect(keyName({ left: 'Cargo', right: 'Cargo number' })).toBe('Cargo = Cargo number');
+    expect(keyName({ left: 'Meter', right: 'Meter' })).toBe('Meter');
+    const of = (basis: ComparedValue['basis'], unit: string | null) => basisText({ basis, unit } as ComparedValue, t);
+    expect([of('total', 'MWh'), of('mean', 'kg/m3'), of('total', null), of('mean', null)]).toEqual([
+      'totals in MWh',
+      'means in kg/m3',
+      'totals',
+      'means',
+    ]);
+  });
+
   it('names a cell', () => {
     expect(cellText({ date: '2026-03-28' })).toBe('2026-03-28');
     expect(cellText({ datetime: '2026-03-28T05:00:00.000Z' })).toBe('2026-03-28 05:00:00 UTC');
@@ -89,9 +108,34 @@ describe('the figures of a comparison', () => {
 
 describe('the bars of the differences', () => {
   it('start in the middle, either way, and the largest reaches the end', () => {
-    const bars = differenceBars([-20, 10, 0, null].map((percent) => tally({ percent })));
+    const bars = differenceBars([-20, 10, 0, null]);
     expect(bars).toEqual([{ from: 0, width: 50 }, { from: 50, width: 25 }, { from: 50, width: 0 }, null]);
-    expect(differenceBars([tally({ percent: 0 })])).toEqual([{ from: 50, width: 0 }]);
+    expect(differenceBars([0])).toEqual([{ from: 50, width: 0 }]);
     expect(differenceBars([])).toEqual([]);
+  });
+});
+
+describe('what a split difference is made of', () => {
+  const figure = (difference: number | null) => ({ left: null, right: null, difference, percent: null });
+  const split = (right: number, parts: (number | null)[], rest: number | null): SplitTally => ({
+    rows: 1,
+    lacking: 0,
+    value: { ...figure(0), right },
+    product: figure(0),
+    parts: parts.map(figure),
+    rest: figure(rest),
+  });
+
+  it('is its largest part, or what lies beyond the factors, whichever way each goes', () => {
+    expect(partsAndRest(split(1, [2, -3], 1)).map((p) => p.difference)).toEqual([2, -3, 1]);
+    expect(largestPart(split(1000, [2, -3], 1))).toBe(1);
+    expect(largestPart(split(1000, [2, -3], 4))).toBe(2);
+    expect(largestPart(split(1000, [-2, 2], 0))).toBe(0);
+  });
+
+  it('is nothing where the parts are what doubles are out by, or could not be added up', () => {
+    expect(largestPart(split(1000, [1e-7, 0], -1e-9))).toBe(-1);
+    expect(largestPart(split(1000, [null, null], null))).toBe(-1);
+    expect(largestPart(split(0, [0, 1e-12], 0))).toBe(1);
   });
 });

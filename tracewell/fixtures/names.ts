@@ -26,6 +26,7 @@ export type FixtureName =
   | 'csv_accounting_gas_days.csv'
   | 'csv_gas_chromatograph_hours.csv'
   | 'csv_lng_cargo_register.csv'
+  | 'csv_lng_shore_register.csv'
   | 'xlsx_merged_two_row_header_units.xlsx'
   | 'xlsx_text_and_serial_dates.xlsx'
   | 'xlsx_two_tables_one_sheet.xlsx'
@@ -78,6 +79,7 @@ export const FIXTURE_NAMES: readonly FixtureName[] = Object.freeze([
   'csv_accounting_gas_days.csv',
   'csv_gas_chromatograph_hours.csv',
   'csv_lng_cargo_register.csv',
+  'csv_lng_shore_register.csv',
   'xlsx_merged_two_row_header_units.xlsx',
   'xlsx_text_and_serial_dates.xlsx',
   'xlsx_two_tables_one_sheet.xlsx',

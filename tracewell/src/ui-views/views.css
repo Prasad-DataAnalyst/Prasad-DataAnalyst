@@ -1690,7 +1690,7 @@ li.tw-health-poor strong {
 }
 .tw-compare-sides {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr));
   gap: 8px;
 }
 .tw-compare-side {
@@ -1701,10 +1701,11 @@ li.tw-health-poor strong {
 }
 .tw-compare-period {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 .tw-compare-period .tw-field {
-  flex: 1 1 0;
+  flex: 1 1 8em;
   min-width: 0;
 }
 .tw-app .tw-compare-period input {
@@ -1715,7 +1716,11 @@ li.tw-health-poor strong {
   align-items: flex-start;
 }
 .tw-app .tw-compare-limit {
-  width: 6em;
+  width: 4.5em;
+}
+/* A pair of values keeps to one line in the middle of the default layout. */
+.tw-app .tw-compare-side .tw-condition select {
+  max-width: min(16em, 100%);
 }
 .tw-compare-result {
   padding: 0 var(--tw-pad) 12px;
@@ -1726,7 +1731,11 @@ li.tw-health-poor strong {
 }
 .tw-compare-pick {
   display: inline-flex;
+  max-width: 100%;
   margin-top: 8px;
+}
+.tw-app .tw-compare-pick select {
+  max-width: 100%;
 }
 .tw-compare-result td.tw-num,
 .tw-compare-name {
@@ -1739,6 +1748,13 @@ li.tw-health-poor strong {
 .tw-compare-pair {
   min-width: 11em;
 }
+.tw-compare-why {
+  min-width: 17em;
+}
+.tw-compare-result .tw-compare-part {
+  padding-inline-start: 22px;
+  font-weight: 400;
+}
 .tw-compare-note {
   display: block;
   color: var(--tw-text-muted);
@@ -1746,7 +1762,8 @@ li.tw-health-poor strong {
   font-weight: 400;
 }
 /* A group's difference as a bar from the middle of one scale, beside the percentage it draws: the
-   groups with values beyond the tolerance stand out from those that agree. */
+   groups with values beyond the tolerance stand out from those that agree, and so does the largest
+   part of a difference that is split. */
 .tw-compare-percent {
   display: inline-flex;
   align-items: center;
@@ -1760,10 +1777,17 @@ li.tw-health-poor strong {
   height: 14px;
   overflow: visible;
 }
+.tw-compare-parts .tw-compare-bar {
+  width: 52px;
+}
+.tw-compare-parts .tw-compare-percent {
+  gap: 4px;
+}
 .tw-compare-bar rect {
   fill: var(--tw-control-border);
 }
-[data-beyond] > td .tw-compare-bar rect {
+[data-beyond] > td .tw-compare-bar rect,
+td[data-beyond] .tw-compare-bar rect {
   fill: var(--tw-series-1);
 }
 .tw-compare-bar line {
@@ -1774,7 +1798,8 @@ li.tw-health-poor strong {
   .tw-compare-bar rect {
     fill: GrayText;
   }
-  [data-beyond] > td .tw-compare-bar rect {
+  [data-beyond] > td .tw-compare-bar rect,
+  td[data-beyond] .tw-compare-bar rect {
     fill: CanvasText;
   }
   .tw-compare-bar line {

@@ -7,7 +7,6 @@ import { describe, expect, it } from 'vitest';
 import type { EngineError, LogicalType, ValuePair } from '@tw/model';
 import { addDays, periodLengths } from '@tw/steps';
 import {
-  GroupTallies,
   TallyOf,
   agrees,
   checkPair,
@@ -149,27 +148,6 @@ describe('the figures of the rows together', () => {
     expect(tally([[10, 10], [20, 20], [30, 30]], 1).clearlyBetterThan(near)).toBe(false); // prettier-ignore
     // Nothing was matched as the rows are, and everything agrees when they are moved.
     expect(later.clearlyBetterThan(new TallyOf())).toBe(true);
-  });
-
-  it('gives a key column its values in order, texts as they first come, and counts them all', () => {
-    const days = new GroupTallies(
-      [{ date: '2026-03-28' }, null, { date: '2026-03-27' }, { date: '2026-03-28' }],
-      true,
-      1,
-      2,
-    );
-    days.add({ date: '2026-03-27' }, 0, 1, 2, false, false);
-    days.add(null, 0, 5, 5, true, false);
-    const byDay = days.result({ left: 'Period', right: 'gas_day' }, ['total']);
-    expect(byDay).toMatchObject({ key: { left: 'Period', right: 'gas_day' }, count: 3 });
-    expect(byDay.groups.map((g) => [g.value, g.values[0]?.compared])).toEqual([
-      [{ date: '2026-03-27' }, 1],
-      [{ date: '2026-03-28' }, 0],
-    ]);
-    const wells = new GroupTallies([10, 9, null, 100], true, 1, 10).result({ left: 'w', right: 'w' }, ['mean']);
-    expect(wells.groups.map((g) => g.value)).toEqual([9, 10, 100, null]);
-    const meters = new GroupTallies(['FT-2', 'FT-1', 'FT-2'], false, 1, 10).result({ left: 'm', right: 'm' }, ['mean']);
-    expect(meters.groups.map((g) => g.value)).toEqual(['FT-2', 'FT-1']);
   });
 });
 

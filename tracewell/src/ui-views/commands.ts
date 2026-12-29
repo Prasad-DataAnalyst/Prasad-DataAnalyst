@@ -7,6 +7,7 @@ import { activeDataset, msg, roleOf, t, type Command, type CommandContext, type 
 import { canRedo, heldRedo, newestSeq, redoAction } from './redo';
 import { startAttribute } from './AttributionView';
 import { startReconcile } from './ReconciliationView';
+import { openComparison } from './compare-job';
 import { openReport } from './report-job';
 import { addPendingImport, openDialog, views } from './store';
 
@@ -167,15 +168,7 @@ export function defaultCommands(): Command[] {
       label: msg('Compare…'),
       menu: 'review',
       enabled: anyData,
-      run: (ctx) => {
-        const id = activeDataset(ctx.store);
-        ctx.store.openTab({
-          id: 'compare',
-          kind: 'compare',
-          title: t('Compare'),
-          ...(id === null ? {} : { datasetId: id }),
-        });
-      },
+      run: (ctx) => openComparison(activeDataset(ctx.store), t),
     },
     {
       id: 'review.signoff',

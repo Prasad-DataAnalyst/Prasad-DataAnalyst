@@ -8,15 +8,13 @@
 //! regulator takes a volume's change from the one first reported (AER Directive 017, September
 //! 2026, sections 4.3.3.3 and 11.2.1.1).
 
-use crate::canonical::{canonical_cell, canonical_number};
+use crate::canonical::canonical_number;
 use crate::error::{EngineError, Result, Text, message_of};
 use crate::resample::Periods;
 use crate::steps::{Method, conversion_method};
 use crate::tx;
 use crate::units::{get_unit, rate_parts};
 use serde_json::{Value, json};
-use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
 
 /// A side's name as a part of a message, translated in its turn (SIDE_TEXT).
 pub fn side_text(side: &str) -> Text {
@@ -170,94 +168,6 @@ impl Tally {
     /// The partly covered rows among those compared, and the rows with a value on one side only.
     pub fn apart_from_compared(&self) -> (u64, u64, u64) {
         (self.partial, self.only_left.rows, self.only_right.rows)
-    }
-}
-
-/// The order a key column's values are given in (inOrder): numbers by value, dates and times by
-/// their text; rows without one last.
-fn in_order(a: &Value, b: &Value) -> Ordering {
-    match (a.is_null(), b.is_null()) {
-        (true, true) => return Ordering::Equal,
-        (true, false) => return Ordering::Greater,
-        (false, true) => return Ordering::Less,
-        _ => {}
-    }
-    if let (Some(x), Some(y)) = (a.as_f64(), b.as_f64()) {
-        return x.partial_cmp(&y).unwrap_or(Ordering::Equal);
-    }
-    canonical_cell(a).cmp(&canonical_cell(b))
-}
-
-/// The tallies of a key column's values, such as of each day or each meter (GroupTallies).
-pub struct GroupTallies {
-    count: usize,
-    places: HashMap<String, usize>,
-    groups: Vec<(Value, Vec<Tally>)>,
-}
-
-impl GroupTallies {
-    /// `values` are the column's on every row, `sorted` when they are dates, times or numbers.
-    pub fn new<'a>(
-        values: impl Iterator<Item = &'a Value>,
-        sorted: bool,
-        pairs: usize,
-        most: usize,
-    ) -> GroupTallies {
-        let mut seen: HashSet<String> = HashSet::new();
-        let mut found: Vec<&Value> = Vec::new();
-        for v in values {
-            if seen.insert(canonical_cell(v)) {
-                found.push(v);
-            }
-        }
-        let count = found.len();
-        if sorted {
-            found.sort_by(|a, b| in_order(a, b));
-        }
-        found.truncate(most);
-        GroupTallies {
-            count,
-            places: found
-                .iter()
-                .enumerate()
-                .map(|(i, v)| (canonical_cell(v), i))
-                .collect(),
-            groups: found
-                .into_iter()
-                .map(|v| (v.clone(), vec![Tally::default(); pairs]))
-                .collect(),
-        }
-    }
-
-    pub fn add(
-        &mut self,
-        value: &Value,
-        pair: usize,
-        left: Option<f64>,
-        right: Option<f64>,
-        agree: bool,
-        partial: bool,
-    ) {
-        if let Some(&at) = self.places.get(&canonical_cell(value)) {
-            self.groups[at].1[pair].add(left, right, agree, partial);
-        }
-    }
-
-    pub fn result(&self, key: &ColumnPair, bases: &[&str]) -> Value {
-        json!({
-            "key": key.json(),
-            "count": self.count,
-            "groups": self
-                .groups
-                .iter()
-                .map(|(value, tallies)| {
-                    json!({
-                        "value": value,
-                        "values": tallies.iter().zip(bases).map(|(t, b)| t.result(b)).collect::<Vec<_>>(),
-                    })
-                })
-                .collect::<Vec<_>>(),
-        })
     }
 }
 
@@ -739,37 +649,6 @@ mod tests {
         assert!(!now.clearly_better_than(&later));
         assert!(later.clearly_better_than(&Tally::default()));
         assert!(!later.clearly_better_than(&tally(&[(10.0, 11.0), (20.0, 21.0)])));
-    }
-
-    #[test]
-    fn a_key_column_gives_its_values_in_order_with_rows_without_one_last() {
-        let values = [
-            json!({ "date": "2026-03-28" }),
-            Value::Null,
-            json!({ "date": "2026-03-27" }),
-            json!({ "date": "2026-03-28" }),
-        ];
-        let mut days = GroupTallies::new(values.iter(), true, 1, 2);
-        days.add(&values[2], 0, Some(1.0), Some(2.0), false, false);
-        days.add(&Value::Null, 0, Some(5.0), Some(5.0), true, false);
-        let key = ColumnPair {
-            left: "Period".into(),
-            right: "gas_day".into(),
-        };
-        let r = days.result(&key, &["total"]);
-        assert_eq!(r["count"], json!(3));
-        assert_eq!(r["groups"][0]["value"], values[2]);
-        assert_eq!(r["groups"][0]["values"][0]["compared"], json!(1));
-        assert_eq!(r["groups"].as_array().map(Vec::len), Some(2));
-        let numbers = [json!(10.0), json!(9.0), Value::Null, json!(100.0)];
-        let r = GroupTallies::new(numbers.iter(), true, 0, 10).result(&key, &[]);
-        let order: Vec<&Value> = r["groups"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|g| &g["value"])
-            .collect();
-        assert_eq!(order, [&numbers[1], &numbers[0], &numbers[3], &Value::Null]);
     }
 
     #[test]

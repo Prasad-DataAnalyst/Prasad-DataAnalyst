@@ -70,7 +70,7 @@ import type {
 } from '@tw/model';
 
 /** Semantic version of this protocol; a major mismatch between UI and engine is refused (SAD section 4.2). */
-export const PROTOCOL_VERSION = '0.52.0';
+export const PROTOCOL_VERSION = '0.53.0';
 
 /** What an engine is and can do; the UI adapts to the capabilities rather than assuming them. */
 export interface EngineInfo {
@@ -221,7 +221,8 @@ export interface EngineApi {
   listGasComponents(): Promise<GasComponentList>;
   /**
    * Compares two datasets, two stages of one or two periods (FR-AUD-05); nothing is recorded.
-   * Result: Comparison. Protocol 0.13.
+   * Result: Comparison. Protocol 0.13. `split`, which says where one value's difference comes from
+   * (D-55), is protocol 0.53.
    */
   compareDatasets(req: CompareRequest): Promise<JobHandle>;
   /**

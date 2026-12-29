@@ -63,6 +63,7 @@ import {
   type MappingTemplate,
   type ProjectManifest,
   type Decision,
+  type CompareSide,
   type Comparison,
   type CompareRequest,
   type Recipe,
@@ -109,6 +110,16 @@ import { PACK, publisherKey, signPack } from './rulepack-signing';
 import { beforeD47 } from './releases';
 import { checkDatasetCase, runDatasetCase } from './methods';
 import { basisDrawn, DRAWN_SERIES, draws, drawnDays, refusedOfTanks, TANKS } from './report-cases';
+import {
+  SHIP_CARGOES,
+  SHORE_CARGOES,
+  SPLIT_ODDITIES,
+  cargoRequest,
+  drawnSplit,
+  meterLines,
+  meterRequest,
+  refusedSplits,
+} from './split-cases';
 import { NATIVE_BINARY, nativeBuilt, startNative, stopNative, type NativeProcess } from './native-process';
 
 async function allRows(engine: EngineClient, datasetId: string): Promise<RowWindow['rows']> {
@@ -8367,6 +8378,213 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       // The drawing reaches every kind of row.
       const reasons = ['missing', 'impossible', 'direction', 'outside', 'limits'];
       const kinds = [...reasons, 'calculated', 'blanks', 'noEngineRoom', 'stated'];
+      expect(kinds.filter((k) => (seen.get(k) ?? 0) < 3)).toEqual([]);
+    } finally {
+      close();
+    }
+  }, 120_000);
+
+  it('says where a difference comes from as the TypeScript engine does', async () => {
+    const { nat, lite, both, importing, columns, step, decide, close } = await sideBySide();
+    const comparing = (what: string, req: unknown) =>
+      both(what, async (e) => e.awaitJob<Comparison>(await e.compareDatasets(req as CompareRequest)));
+    const working = (ds: DatasetSummary) => ({ datasetId: ds.id, stage: 'working' as const });
+    try {
+      for (const e of [nat, lite]) await e.newProject({ name: 'Ship and shore', profile: { ...PROFILE } });
+      const ship = await importing('the ship', 'ship.csv', `${SHIP_CARGOES.join('\n')}\n`);
+      const shore = await importing('the shore', 'shore.csv', `${SHORE_CARGOES.join('\n')}\n`);
+      const cargoes = cargoRequest(working(ship), working(shore));
+      const r = await comparing('the energy of each cargo', cargoes);
+      expect(r.split?.all).toMatchObject({ rows: 3, lacking: 2 });
+      expect(r.differences.filter((d) => d.split !== null)).toHaveLength(2);
+      const values = cargoes.values ?? [];
+      await comparing('the sides exchanged', {
+        left: cargoes.right,
+        right: cargoes.left,
+        key: [{ left: 'Cargo number', right: 'Cargo' }],
+        values: values.map((v) => ({ ...v, left: v.right, right: v.left })),
+        split: { of: 3, by: [2, 0, 1] },
+      });
+      await comparing('by position', { ...cargoes, key: [] });
+      await comparing('a side against itself', {
+        ...cargoes,
+        right: cargoes.left,
+        key: ['Cargo'],
+        values: values.map((v) => ({ ...v, right: v.left })),
+      });
+      const meters = await importing('two meters', 'meters.csv', `${meterLines(2).join('\n')}\n`);
+      const others = await importing('the meters again', 'others.csv', `${meterLines(0).join('\n')}\n`);
+      const alike = await comparing('one mass flow by two volumes', meterRequest(working(meters), working(others)));
+      expect(alike.summary.at(-1)).toMatch(/the parts cancel\.$/);
+      const odd = await importing('a volume by its rate and its hours', 'odd.csv', `${SPLIT_ODDITIES.join('\n')}\n`);
+      await comparing('two factors that differ in nothing', {
+        left: working(odd),
+        right: working(odd),
+        key: ['Row'],
+        values: ['Hours', 'Volume', 'Rate'].map((n) => ({ left: n, right: n, tolerance: { amount: 0 } })),
+        split: { of: 1, by: [2, 0] },
+      });
+      for (const c of refusedSplits(cargoes, working(odd))) {
+        const said = await comparing(`refuses ${c.what}`, c.request);
+        expect(said, c.what).toMatchObject({ message: c.message, fix: c.fix });
+      }
+
+      // Energies and calorific values at the reference temperature of a step, of a contract or of the project.
+      const analyses = (methane: number) =>
+        [
+          'Day,Methane (mol%),Ethane (mol%),Gas (Sm3),Energy (GJ),Power (MWh)',
+          `2026-06-01,${methane},${100 - methane},1000,38.2,3`,
+          `2026-06-02,${methane - 1},${101 - methane},1000,38.4,4`,
+          '',
+        ].join('\n');
+      const mine = await importing('one analysis', 'mine.csv', analyses(95));
+      const theirs = await importing('another', 'theirs.csv', analyses(94.9));
+      const pairs = (...names: string[]) =>
+        names.map((n) => {
+          const [left = n, right = n] = n.split(' = ');
+          return { left, right, tolerance: { percent: 1 } };
+        });
+      const sides = { left: working(mine), right: working(theirs), key: [] };
+      const same = { ...sides, right: sides.left };
+      await comparing('energies that may be electricity', { ...sides, values: pairs('Energy', 'Power', 'Gas') });
+      const gas = async (ds: DatasetSummary, combustionTemperature: number) => {
+        const id = await columns(ds.id);
+        await step(`a calorific value at ${combustionTemperature}`, ds.id, {
+          kind: 'gas_properties',
+          components: [
+            { component: 'methane', column: id('Methane') },
+            { component: 'ethane', column: id('Ethane') },
+          ],
+          tolerance: 0.5,
+          combustionTemperature,
+          meteringTemperature: 15,
+          columns: [{ property: 'gross_volume', name: 'GCV' }],
+        });
+      };
+      await gas(mine, 25);
+      await comparing('one at its step’s temperature', { ...same, values: pairs('Energy', 'GCV', 'Gas') });
+      await gas(theirs, 15.55);
+      const refusedAt = async (what: string, request: unknown, sides: string) => {
+        expect(await comparing(what, request), what).toMatchObject({
+          message: expect.stringContaining(`at a combustion reference temperature of ${sides}`),
+        });
+      };
+      const apart = '25 °C on the left and of 15.55 °C (60 °F) on the right';
+      await refusedAt('two temperatures', { ...sides, values: pairs('Gas', 'GCV') }, apart);
+      const id = await columns(mine.id);
+      await step('one converted', mine.id, {
+        kind: 'convert_unit',
+        columnId: id('GCV'),
+        toUnit: 'kWh/Sm3',
+        mode: 'replace',
+      });
+      const converted = (await lite.getSchema(mine.id)).columns.find((c) => c.unit.value === 'kWh/Sm3');
+      const inKWh = `${converted?.name} = GCV`;
+      await refusedAt('a converted column', { ...sides, values: pairs(inKWh) }, apart);
+      await step('by month', mine.id, {
+        kind: 'resample',
+        time: id('Day'),
+        interval: 'month',
+        by: [],
+        aggregations: [
+          { column: converted?.id ?? '', method: 'mean' },
+          { column: id('Energy'), method: 'sum' },
+        ],
+        gaps: 'mark',
+      });
+      const monthly = { datasetId: mine.id, stage: 'output' as const };
+      const months = pairs('Energy (sum) = Energy', `${converted?.name} (mean) = GCV`);
+      await refusedAt('a resampled column', { ...sides, left: monthly, values: months }, apart);
+      await comparing('an output against its rows', {
+        ...sides,
+        left: monthly,
+        right: working(mine),
+        values: pairs('Energy (sum) = Energy', `${converted?.name} (mean) = ${converted?.name}`),
+      });
+
+      const conventions = (combustionTemperature: number) => ({ ...NO_CONVENTIONS, combustionTemperature });
+      const stated = await importing(
+        'stated values',
+        'stated.csv',
+        'Day,Heat (kWh/Sm3)\n2026-06-01,10.7\n2026-06-02,10.6\n',
+      );
+      await comparing('stated on neither side', {
+        left: working(stated),
+        right: working(stated),
+        key: ['Day'],
+        values: pairs('Heat'),
+      });
+      const known = {
+        left: working(mine),
+        right: working(stated),
+        key: ['Day'],
+        values: pairs(`${converted?.name} = Heat`),
+      };
+      await comparing('stated on the left', known);
+      const back = { left: known.right, right: known.left, key: ['Day'], values: pairs(`Heat = ${converted?.name}`) };
+      await comparing('stated on the right', back);
+      await decide('a contract at 25 °C', {
+        kind: 'set_contract',
+        name: 'Sales, 25 °C',
+        conventions: conventions(25),
+        reason: 'Signed',
+      });
+      await decide('its gas', {
+        kind: 'assign_contract',
+        datasetId: stated.id,
+        contract: 'Sales, 25 °C',
+        reason: 'Its',
+      });
+      await comparing('stated on both sides', back);
+      await decide('another contract', {
+        kind: 'set_contract',
+        name: 'Transport',
+        conventions: conventions(0),
+        reason: 'Signed',
+      });
+      await decide('under it', { kind: 'assign_contract', datasetId: stated.id, contract: 'Transport', reason: 'Its' });
+      await refusedAt('two contracts', back, '0 °C on the left and of 25 °C on the right');
+      const day = (await columns(stated.id))('Day');
+      const from = await columns(theirs.id);
+      await step('a joined column', stated.id, {
+        kind: 'join',
+        datasetId: theirs.id,
+        keys: [{ left: day, right: from('Day') }],
+        columns: [{ column: from('GCV'), name: 'Theirs' }],
+      });
+      const joined = { left: working(stated), right: working(stated), key: ['Day'], values: pairs('Heat', 'Theirs') };
+      expect((await comparing('a joined column', joined)).summary.at(-1)).toMatch(/^Theirs: neither side states/);
+    } finally {
+      close();
+    }
+  }, 120_000);
+
+  it('splits the differences of generated values as the TypeScript engine does', async () => {
+    const { nat, lite, both, importing, close } = await sideBySide();
+    const seen = new Map<string, number>();
+    const count = (what: string) => seen.set(what, (seen.get(what) ?? 0) + 1);
+    try {
+      for (const e of [nat, lite]) await e.newProject({ name: 'Generated', profile: { ...PROFILE } });
+      const units = await lite.listUnits();
+      for (let seed = 1; seed <= 150; seed++) {
+        const drawn = drawnSplit(draws(seed), units);
+        const [left, right] = [
+          await importing(`${seed}: left`, `left-${seed}.csv`, drawn.left),
+          await importing(`${seed}: right`, `right-${seed}.csv`, drawn.right),
+        ].map((ds) => ({ datasetId: ds.id, stage: 'working' as const }));
+        const request = drawn.request(left as CompareSide, right as CompareSide);
+        const r = await both(`${seed}: split`, async (e) => e.awaitJob<Comparison>(await e.compareDatasets(request)));
+        if (r.split === undefined) count('refused');
+        else {
+          count(`${r.split?.by.length} factors`);
+          if ((r.split?.all.lacking ?? 0) > 0) count('lacking');
+          if (r.split?.all.rows === 0) count('none split');
+          if (JSON.stringify(r.split?.all.parts).includes('null')) count('too large');
+          if (r.differences.some((d) => d.split !== null)) count('listed');
+        }
+      }
+      // The drawing reaches every kind of split.
+      const kinds = ['2 factors', '3 factors', '4 factors', 'lacking', 'too large', 'listed', 'refused'];
       expect(kinds.filter((k) => (seen.get(k) ?? 0) < 3)).toEqual([]);
     } finally {
       close();

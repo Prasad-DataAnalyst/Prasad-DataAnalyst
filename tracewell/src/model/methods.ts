@@ -49,6 +49,7 @@ export const METHOD_FUNCTIONS = [
   'tangent_plane',
   'health_score',
   'compare_values',
+  'split_difference',
 ] as const;
 export type MethodFunction = (typeof METHOD_FUNCTIONS)[number];
 

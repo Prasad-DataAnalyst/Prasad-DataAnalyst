@@ -11,12 +11,9 @@
  */
 import {
   EngineError,
-  canonicalCell,
   canonicalNumber,
   tx,
-  type CellValue,
   type ColumnPair,
-  type ComparedGroups,
   type LogicalType,
   type Msg,
   type QuantityKind,
@@ -135,60 +132,6 @@ export class TallyOf {
     return (
       this.agree * now.compared > now.agree * this.compared && 2 * this.apart * now.compared < now.apart * this.compared
     );
-  }
-}
-
-/** The order a key column's values are given in: numbers by value, dates and times by their text; rows without one last. */
-function inOrder(a: CellValue, b: CellValue): number {
-  if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;
-  if (typeof a === 'number' && typeof b === 'number') return a - b;
-  const [x, y] = [canonicalCell(a), canonicalCell(b)];
-  return x < y ? -1 : x > y ? 1 : 0;
-}
-
-/** The tallies of a key column's values, such as of each day or each meter. */
-export class GroupTallies {
-  private readonly count: number;
-  private readonly places = new Map<string, number>();
-  private readonly groups: { value: CellValue; tallies: TallyOf[] }[] = [];
-
-  /** `values` are the column's on every row, `sorted` when they are dates, times or numbers. */
-  constructor(values: Iterable<CellValue>, sorted: boolean, pairs: number, most: number) {
-    const distinct = new Map<string, CellValue>();
-    for (const v of values) {
-      const text = canonicalCell(v);
-      if (!distinct.has(text)) distinct.set(text, v);
-    }
-    this.count = distinct.size;
-    const found = [...distinct];
-    if (sorted) found.sort(([, a], [, b]) => inOrder(a, b));
-    for (const [text, value] of found.slice(0, most)) {
-      this.places.set(text, this.groups.length);
-      this.groups.push({ value, tallies: Array.from({ length: pairs }, () => new TallyOf()) });
-    }
-  }
-
-  add(
-    value: CellValue,
-    pair: number,
-    left: number | null,
-    right: number | null,
-    agree: boolean,
-    partial: boolean,
-  ): void {
-    const at = this.places.get(canonicalCell(value));
-    if (at !== undefined) this.groups[at]?.tallies[pair]?.add(left, right, agree, partial);
-  }
-
-  result(key: ColumnPair, bases: readonly ('total' | 'mean')[]): ComparedGroups {
-    return {
-      key,
-      count: this.count,
-      groups: this.groups.map((g) => ({
-        value: g.value,
-        values: g.tallies.map((t, i) => t.result(bases[i] ?? 'mean')),
-      })),
-    };
   }
 }
 

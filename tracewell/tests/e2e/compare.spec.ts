@@ -1,8 +1,10 @@
 /**
- * Review › Compare… (FR-AUD-05, SAD decisions D-19 and D-51): two versions of one file by position
- * and as totals per well; and the volumes a historian's flow readings make per gas day against the
- * ones accounting reported, each meter and day within a tolerance.
+ * Review › Compare… (FR-AUD-05, SAD decisions D-19, D-51 and D-55): two versions of one file by
+ * position and as totals per well; the volumes a historian's flow readings make per gas day against
+ * the ones accounting reported, each meter and day within a tolerance; and LNG cargoes as the ship and
+ * the terminal have them, with where the energies' difference comes from.
  */
+import type { Locator } from '@playwright/test';
 import { expect, test } from './fixtures';
 
 test('two imports of one file compared by position, then as totals per well, with the edit explained', async ({
@@ -166,4 +168,187 @@ test("a historian's flow as volumes per gas day against the volumes accounting r
   await expect(summary).toContainText("1 of 2 agree within 5% of the right's value or 20 Mscf, whichever is larger.");
   await expect(differences).toHaveCount(1);
   await expect(differences).toContainText('FT-102');
+});
+
+test('LNG cargoes as the ship and the terminal have them, and what makes their energies differ', async ({
+  app,
+  page,
+}) => {
+  await app.open();
+  await app.importFixture('csv_lng_cargo_register.csv');
+  // The register has the volumes on board; what each cargo gave is worked out from them.
+  await app.menu('Data', 'LNG energy…');
+  const dialog = page.getByTestId('tw-lng-dialog');
+  await dialog.getByTestId('tw-lng-transfer').selectOption('unloading');
+  await dialog.getByTestId('tw-gas-temperature-combustion').selectOption('15');
+  await dialog.getByTestId('tw-lng-gas').selectOption('methane');
+  await dialog.getByTestId('tw-gas-temperature-metering').selectOption('15');
+  await dialog.getByTestId('tw-lng-energy-unit').selectOption('MMBtu');
+  await dialog.getByRole('checkbox', { name: 'Volume transferred' }).check();
+  await dialog.getByTestId('tw-dialog-apply').click();
+  await app.giveReason('The volume each cargo gave');
+  await expect(dialog).toBeHidden();
+  await app.importFixture('csv_lng_shore_register.csv');
+
+  await app.menu('Review', 'Compare…');
+  const view = page.getByTestId('tw-compare-view');
+  await view.getByTestId('tw-compare-left-dataset').selectOption('d1');
+  await view.getByTestId('tw-compare-right-dataset').selectOption('d2');
+  await view.getByTestId('tw-compare-what-values').check();
+
+  // The cargoes match by their numbers; the energy is compared with all that it is worked out from.
+  await expect(view.getByTestId('tw-compare-key-0-left')).toHaveValue('Cargo');
+  await expect(view.getByTestId('tw-compare-key-0-right')).toHaveValue('Cargo number');
+  await expect(view.getByTestId('tw-compare-key-1-left')).toHaveCount(0);
+  const pairs = [
+    ['Calculated volume', 'Volume received', '0.2'],
+    ['Density', 'Density', '0.1'],
+    ['GCV', 'GCV', '0.05'],
+    ['Energy delivered', 'Energy received', '0.2'],
+  ] as const;
+  for (const [i, [left, right, percent]] of pairs.entries()) {
+    await expect(view.getByTestId(`tw-compare-value-${i}-left`)).toHaveValue(left);
+    await expect(view.getByTestId(`tw-compare-value-${i}-right`)).toHaveValue(right);
+    await view.getByTestId(`tw-compare-tolerance-${i}-percent`).fill(percent);
+  }
+  const split = view.getByTestId('tw-compare-split');
+  await expect(split.locator('option')).toHaveText([
+    'Energy delivered by Calculated volume × Density × GCV',
+    'Do not split a difference',
+  ]);
+  await view.getByTestId('tw-compare-run').click();
+
+  // Worked out from the two files alone, by exact fractions, apart from Tracewell.
+  const summary = view.getByTestId('tw-compare-summary').locator('li');
+  await expect(summary.filter({ hasText: / agree within / })).toHaveText([
+    "Calculated volume against Volume received: 8 of 13 agree within 0.2% of the right's value.",
+    "Density: 12 of 14 agree within 0.1% of the right's value.",
+    "GCV: 14 of 15 agree within 0.05% of the right's value.",
+    "Energy delivered against Energy received: 9 of 15 agree within 0.2% of the right's value.",
+  ]);
+  const energies = 'Energy delivered against Energy received';
+  await expect(summary.filter({ hasText: energies })).toHaveText([
+    `${energies}: 9 of 15 agree within 0.2% of the right's value.`,
+    `${energies}: 1 have a value only on the left, and 1 only on the right.`,
+    `${energies}: neither side states the combustion reference temperature; 15 °C instead of 25 °C alone gives about 0.1% more.`,
+    `${energies}: the difference is split by the factors Calculated volume × Density × GCV on 12 rows; 3 more lack one of them on a side.`,
+    `${energies}: the largest part of the difference lies beyond these factors.`,
+  ]);
+  const cells = (row: Locator) => row.locator('th, td');
+  const whole = view.getByTestId('tw-compare-split-all').locator('tbody tr');
+  await expect(cells(whole.nth(4))).toHaveText(['Beyond these factors', '-833,614', '-48,946', '-784,668', '-5.94%']);
+  const by = (key: number, name: string) =>
+    cells(
+      view
+        .getByTestId(`tw-compare-split-groups-${key}`)
+        .locator('tbody tr')
+        .filter({ has: page.getByRole('rowheader', { name }) }),
+    );
+  await expect(view.getByTestId('tw-compare-split-groups-0').locator('tbody tr')).toHaveCount(17);
+  await expect(by(0, '26-015')).toHaveText([
+    '26-015',
+    '-70.77%-791,760',
+    '-0.25%-2,822',
+    '0.00%+25',
+    '0.00%-41',
+    '-70.51%-788,922',
+  ]);
+
+  // That cargo's energy is far too small, by neither its volume nor its quality: it was written in MWh.
+  // The comparison is still there once the cell is corrected, says it is out of date, and is made again.
+  await page.getByRole('tab', { name: 'csv_lng_cargo_register', exact: true }).click();
+  await app.editCell(14, 'Energy delivered', '3807995', 'Was in MWh');
+  await page.getByRole('tab', { name: 'Compare', exact: true }).click();
+  const stale = view.getByTestId('tw-compare-stale');
+  await expect(stale).toHaveText(
+    'The project has changed since this comparison was made. Compare again to include the change.',
+  );
+  await expect(by(0, '26-015').nth(1)).toContainText('-70.77%');
+  await expect(view.getByTestId('tw-compare-tolerance-3-percent')).toHaveValue('0.2');
+  await view.getByTestId('tw-compare-add-key').click();
+  await expect(view.getByTestId('tw-compare-key-1-left')).toHaveValue('Ship');
+  await expect(view.getByTestId('tw-compare-key-1-right')).toHaveValue('Vessel');
+  await view.getByTestId('tw-compare-run').click();
+  await expect(summary.last()).toHaveText(
+    `${energies}: the largest part of the difference comes from Calculated volume.`,
+  );
+  await expect(stale).toBeHidden();
+  await expect(cells(whole.nth(0))).toHaveText([
+    'Calculated volume × Density × GCV',
+    '13,262,668',
+    '13,267,376',
+    '-4,708',
+    '-0.04%',
+  ]);
+  await expect(cells(whole.nth(1))).toHaveText(['from Calculated volume', '', '', '-15,046', '-0.11%']);
+  await expect(cells(whole.nth(2))).toHaveText(['from Density', '', '', '+11,591', '+0.09%']);
+  await expect(cells(whole.nth(3))).toHaveText(['from GCV', '', '', '-1,252', '-0.01%']);
+  await expect(cells(whole.nth(4))).toHaveText(['Beyond these factors', '-44,672', '-48,946', '+4,274', '+0.03%']);
+  await expect(cells(whole.nth(5))).toHaveText([
+    `${energies}totals in MWh, 12 rows split`,
+    '13,217,996',
+    '13,218,430',
+    '-434',
+    '0.00%',
+  ]);
+
+  // The whole hides one ship, which measures a quarter of a percent less than the terminal each time.
+  await expect(by(1, 'Tern')).toHaveText([
+    'Tern',
+    '-0.25%-11,120',
+    '-0.25%-11,231',
+    '0.00%+75',
+    '0.00%-0.16',
+    '0.00%+37',
+  ]);
+  await expect(by(1, 'Fulmar')).toHaveText([
+    'Fulmar1 row lacks a factor',
+    '+0.02%+595',
+    '-0.11%-3,674',
+    '+0.13%+4,392',
+    '0.00%-168',
+    '0.00%+45',
+  ]);
+  // One energy was worked out at the density of the day the LNG was loaded, and one has the gas left in.
+  await expect(by(0, '26-003').nth(1)).toContainText('+0.75%');
+  await expect(by(0, '26-003').nth(3)).toContainText('+0.74%');
+  await expect(by(0, '26-010').nth(1)).toContainText('+0.36%');
+  await expect(by(0, '26-010').nth(5)).toContainText('+0.37%');
+  // Its volume was measured warmer there: more of it at a lower density, and the energy agrees.
+  await expect(by(0, '26-013')).toHaveText([
+    '26-013',
+    '-0.01%-62',
+    '-0.37%-4,283',
+    '+0.37%+4,240',
+    '0.00%-42',
+    '0.00%+23',
+  ]);
+  // The parts a cargo's difference mostly is, where it is beyond the tolerance, stand out.
+  await expect(view.getByTestId('tw-compare-split-groups-0').locator('strong')).toHaveText([
+    '+0.74%',
+    '-0.25%',
+    '-0.25%',
+    '+0.37%',
+    '-0.25%',
+    '-0.25%',
+  ]);
+  const listed = view.getByTestId('tw-compare-differences').locator('tbody tr');
+  await expect(listed.filter({ hasText: '26-010' })).toContainText(
+    'Calculated volume -0.01% · Density 0.00% · GCV -0.01% · beyond them +0.37%',
+  );
+
+  // Without a split the energies are only compared; the figures made before stay until then.
+  await split.selectOption({ label: 'Do not split a difference' });
+  await expect(stale).toHaveText('This comparison was made with other settings. Compare again to use those above.');
+  await view.getByTestId('tw-compare-run').click();
+  await expect(stale).toBeHidden();
+  await expect(view.getByTestId('tw-compare-split-all')).toHaveCount(0);
+  await expect(view.getByTestId('tw-compare-values').locator('tbody tr')).toHaveCount(4);
+
+  // A tab opened anew starts with what suits the two datasets.
+  await page.getByRole('tab', { name: 'Compare', exact: true }).press('Delete');
+  await expect(view).toHaveCount(0);
+  await app.menu('Review', 'Compare…');
+  await expect(view.getByTestId('tw-compare-what-columns')).toBeChecked();
+  await expect(view.getByTestId('tw-compare-summary')).toHaveCount(0);
 });

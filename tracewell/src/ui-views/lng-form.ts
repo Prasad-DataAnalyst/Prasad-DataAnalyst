@@ -82,7 +82,7 @@ export const LNG_USES: Readonly<Record<LngUse, Use>> = {
     label: msg('Volume transferred'),
     quantities: ['volume'],
     unit: 'm3',
-    named: /transfer|deliver|load|discharg|net|volume/,
+    named: /transfer|deliver|receiv|load|discharg|net|volume/,
   },
   vapourTemperature: {
     label: msg('Temperature of the displaced gas'),
@@ -124,7 +124,7 @@ export const LNG_USES: Readonly<Record<LngUse, Use>> = {
     label: msg('Stated energy'),
     quantities: ['energy'],
     unit: 'MMBtu',
-    named: /stated|certif|report|invoice|bill|deliver|transfer|load|discharg|quantity|qty|^energy$/,
+    named: /stated|certif|report|invoice|bill|deliver|receiv|transfer|load|discharg|quantity|qty|^energy$/,
   },
   density: { label: msg('Density'), quantities: ['density'], unit: 'kg/m3', named: /(?:)/ },
   grossMass: {

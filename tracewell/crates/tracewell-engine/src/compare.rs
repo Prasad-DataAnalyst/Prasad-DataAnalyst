@@ -1,16 +1,19 @@
 //! Comparisons (FR-AUD-05, SAD decision D-19), as engine/compare.ts makes them: two datasets, two
 //! stages of one dataset or two periods side by side, column by column or, within a tolerance, by
-//! pairs of number columns (decision D-51; compared_values.rs has the arithmetic), with the same
-//! rules in the same order, so both engines give the same answer, text included.
+//! pairs of number columns (decision D-51; compared_values.rs has the arithmetic), one of whose
+//! differences may be split by the others it is the product of (D-55; compared_split.rs), with the
+//! same rules in the same order, so both engines give the same answer, text included.
 
 use crate::canonical::{canonical_cell, canonical_json, canonical_number, stringify};
 use crate::checks::type_text;
+use crate::compared_basis::{Basis, combustion_lines};
+use crate::compared_groups::GroupTallies;
+use crate::compared_split::{SplitOf, SplitRow, check_split, read_split, split_row, split_summary};
 use crate::compared_values::{
-    CheckedPair, ColumnPair, GroupTallies, Readings, ReadingsAt, SideColumn, Tally, agrees,
-    check_pair, finite, is_partial, percent_of, read_values, reading_reasons, side_text, together,
-    tolerance_text,
+    CheckedPair, ColumnPair, Readings, ReadingsAt, SideColumn, Tally, agrees, check_pair, finite,
+    is_partial, percent_of, read_values, reading_reasons, side_text, together, tolerance_text,
 };
-use crate::engine::{Dataset, Engine};
+use crate::engine::{Dataset, Engine, conventions_of};
 use crate::error::{EngineError, Result, Text};
 use crate::import::quote_ident;
 use crate::parse::Kind;
@@ -733,6 +736,7 @@ struct Difference<'a> {
     pair: Option<usize>,
     difference: Option<f64>,
     percent: Option<f64>,
+    split: Option<Value>,
 }
 
 impl<'a> Difference<'a> {
@@ -748,6 +752,7 @@ impl<'a> Difference<'a> {
             pair: None,
             difference: None,
             percent: None,
+            split: None,
         }
     }
 }
@@ -770,15 +775,18 @@ impl Listed {
             "pair": d.pair,
             "difference": d.difference,
             "percent": d.percent,
+            "split": d.split,
             "why": why.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(),
             "whyText": why.iter().map(Text::json).collect::<Vec<_>>(),
         }));
     }
 }
 
-/// The tallies of the pairs of values: all rows together, and by each key column.
+/// The tallies of the pairs of values, and of the split of one: all rows together, and by each key
+/// column.
 struct Tallies {
     all: Vec<Tally>,
+    split: Option<SplitOf>,
     groups: Vec<GroupTallies>,
 }
 
@@ -788,6 +796,16 @@ impl Tallies {
         self.all[i].add(a, b, agree, partial);
         for (k, g) in self.groups.iter_mut().enumerate() {
             g.add(&e.key[k], i, a, b, agree, partial);
+        }
+    }
+
+    /// A matched row split, or None for one that lacks a factor on a side.
+    fn add_split(&mut self, e: &Entry, row: Option<&SplitRow>) {
+        if let Some(split) = &mut self.split {
+            split.add(row);
+        }
+        for (k, g) in self.groups.iter_mut().enumerate() {
+            g.add_split(&e.key[k], row);
         }
     }
 }
@@ -806,6 +824,7 @@ pub fn compare(engine: &Engine, req: &Value, cancel: &AtomicBool) -> Result<Valu
         }
     };
     let wanted = read_values(req.get("values"))?;
+    let asked = read_split(req.get("split"), wanted.as_ref().map_or(0, Vec::len))?;
     let left = read_side(engine, "left", &req["left"], cancel)?;
     let right = read_side(engine, "right", &req["right"], cancel)?;
     let keys = key_columns(&key, &left, &right)?;
@@ -822,6 +841,14 @@ pub fn compare(engine: &Engine, req: &Value, cancel: &AtomicBool) -> Result<Valu
             )
         })
         .collect::<Result<_>>()?;
+    let project = engine.project()?;
+    let burned = combustion_lines(
+        &Basis::of(left.d, left.stage, conventions_of(project, left.d))?,
+        &Basis::of(right.d, right.stage, conventions_of(project, right.d))?,
+        &pairs,
+    )?;
+    let split = asked.map(|s| check_split(s, &pairs, totals)).transpose()?;
+    let factors = split.as_ref().map(|s| s.places.by.len());
     let check_cancelled = || {
         if cancel.load(Ordering::Relaxed) {
             Err(cancelled())
@@ -985,6 +1012,7 @@ pub fn compare(engine: &Engine, req: &Value, cancel: &AtomicBool) -> Result<Valu
 
     let mut tallies = Tallies {
         all: vec![Tally::default(); pairs.len()],
+        split: factors.map(SplitOf::new),
         groups: if by_pairs {
             keys.iter()
                 .enumerate()
@@ -993,6 +1021,7 @@ pub fn compare(engine: &Engine, req: &Value, cancel: &AtomicBool) -> Result<Valu
                         lefts.iter().chain(&rights).map(|e| &e.key[i]),
                         matches!(family_of(&k.left.typ), "number" | "date"),
                         pairs.len(),
+                        factors,
                         MAX_COMPARED_GROUPS,
                     )
                 })
@@ -1057,6 +1086,13 @@ pub fn compare(engine: &Engine, req: &Value, cancel: &AtomicBool) -> Result<Valu
         matched += 1;
         let other = &rights[j];
         let rows = [e.row, other.row];
+        let row = split.as_ref().and_then(|s| {
+            let numbers = |e: &Entry| e.values.iter().map(Value::as_f64).collect::<Vec<_>>();
+            split_row(s, &numbers(e), &numbers(other))
+        });
+        if let Some(row) = &row {
+            tallies.add_split(e, row.as_ref());
+        }
         for (n, c) in compared.iter().enumerate() {
             let (a, b) = (&e.values[n], &other.values[n]);
             let changed = Difference {
@@ -1095,6 +1131,11 @@ pub fn compare(engine: &Engine, req: &Value, cancel: &AtomicBool) -> Result<Valu
                 pair: Some(n),
                 difference: both.and_then(|(a, b)| finite(a - b)),
                 percent: both.and_then(|(a, b)| percent_of(a - b, b)),
+                split: row
+                    .iter()
+                    .flatten()
+                    .find(|_| split.as_ref().is_some_and(|s| s.places.of == n))
+                    .map(SplitRow::json),
                 ..changed
             };
             listed.add(d, || {
@@ -1273,6 +1314,7 @@ pub fn compare(engine: &Engine, req: &Value, cancel: &AtomicBool) -> Result<Valu
                 )
             });
         }
+        summary.extend(burned[i].clone());
         values.push(json!({
             "left": p.left.name,
             "right": p.right.name,
@@ -1283,6 +1325,15 @@ pub fn compare(engine: &Engine, req: &Value, cancel: &AtomicBool) -> Result<Valu
             "all": t.result(p.basis),
             "dayShift": shift.map(|(by, compared, agree)| json!({ "days": by, "compared": compared, "agree": agree })),
         }));
+    }
+    // The split is of its value's basis: totals of amounts, and means of any other.
+    let split_basis = split.as_ref().map_or("total", |s| pairs[s.places.of].basis);
+    let split_all = split
+        .as_ref()
+        .zip(tallies.split.as_ref())
+        .map(|(s, all)| (&s.places, all.result(split_basis)));
+    if let Some((places, all)) = &split_all {
+        summary.extend(split_summary(places, all, &pairs));
     }
     let truncated = listed.count > MAX_DIFFERENCES;
     if truncated {
@@ -1302,7 +1353,8 @@ pub fn compare(engine: &Engine, req: &Value, cancel: &AtomicBool) -> Result<Valu
         "onlyRight": only_right,
         "changedCells": changed_cells,
         "values": values,
-        "groups": tallies.groups.iter().zip(&key).map(|(g, k)| g.result(k, &bases)).collect::<Vec<_>>(),
+        "groups": tallies.groups.iter().zip(&key).map(|(g, k)| g.result(k, &bases, split_basis)).collect::<Vec<_>>(),
+        "split": split_all.map(|(s, all)| json!({ "of": s.of, "by": s.by, "all": all.json() })),
         "differences": listed.differences,
         "differenceCount": listed.count,
         "truncated": truncated,

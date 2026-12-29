@@ -73,6 +73,7 @@ defineConformance('compare: two imports of one file, by position, by key and as 
       pair: null,
       difference: null,
       percent: null,
+      split: null,
       why: [`Edited on the right in entry ${edit?.seq} by Prasad: "Gauge re-read on site".`],
       whyText: [
         {
@@ -82,7 +83,7 @@ defineConformance('compare: two imports of one file, by position, by key and as 
       ],
     },
   ]);
-  expect(byPosition).toMatchObject({ differenceCount: 1, values: [], groups: [] });
+  expect(byPosition).toMatchObject({ differenceCount: 1, values: [], groups: [], split: null });
   expect(byPosition.summaryText).toEqual([
     { template: 'Rows matched by position.', values: [] },
     {
@@ -401,7 +402,11 @@ defineConformance('compare: volumes a historian makes against the ones accountin
     {
       key: { left: 'Meter', right: 'Meter' },
       count: 2,
-      groups: ['FT-101', 'FT-102'].map((m) => ({ value: m, values: [tallyOf(GAS_DAYS.filter((d) => d[1] === m))] })),
+      groups: ['FT-101', 'FT-102'].map((m) => ({
+        value: m,
+        values: [tallyOf(GAS_DAYS.filter((d) => d[1] === m))],
+        split: null,
+      })),
     },
     {
       key: { left: 'Period', right: 'Gas day' },
@@ -409,6 +414,7 @@ defineConformance('compare: volumes a historian makes against the ones accountin
       groups: days.map((date) => ({
         value: { date },
         values: [tallyOf(GAS_DAYS.filter((d) => d[0] === date))],
+        split: null,
       })),
     },
   ]);
@@ -502,6 +508,7 @@ defineConformance('compare: volumes a historian makes against the ones accountin
       pair: 0,
       difference: expect.closeTo((per[1]?.left ?? 0) - (per[1]?.right ?? 0), 4),
       percent: expect.closeTo((((per[1]?.left ?? 0) - (per[1]?.right ?? 0)) * 100) / (per[1]?.right ?? 1), 6),
+      split: null,
       why: [],
       whyText: [],
     },

@@ -1,48 +1,31 @@
 /**
- * What a comparison found (FR-AUD-05, SAD decisions D-19 and D-51): the summary, the columns or the
- * values compared, the values by each key column, such as by day and by meter, and the differences.
+ * What a comparison found (FR-AUD-05, SAD decisions D-19, D-51 and D-55): the summary, the columns or
+ * the values compared, where the difference of one comes from, both by each key column, such as by day
+ * and by meter, and the differences.
  */
 import { useState } from 'react';
-import type {
-  ColumnPair,
-  ComparedGroups,
-  ComparedValue,
-  Comparison,
-  ComparisonDifference,
-  ValueTally,
-} from '@tw/model';
+import type { ComparedGroups, ComparedValue, Comparison, ComparisonDifference, UnitInfo, ValueTally } from '@tw/model';
 import { engineText, formatCount, useT, type Translate } from '@tw/ui-shell';
 import { Scroller, TYPE_TEXT } from './common';
 import {
   agreeText,
+  basisText,
   cellText,
   decimalsOf,
   decimalsOfTallies,
   differenceBars,
   differenceFigure,
+  keyName,
   oneSided,
+  pairName,
   percentFigure,
   valueFigure,
   type Bar,
 } from './compare-format';
+import { PercentBar, SplitGroupTable, SplitTable, splitText } from './SplitResult';
 import { TID } from './testids';
 
-/** The two columns of a pair, named once when both sides name them alike. */
-function pairName(pair: ColumnPair, t: Translate): string {
-  return pair.left === pair.right ? pair.left : t('{left} against {right}', { left: pair.left, right: pair.right });
-}
-
-/** A key column of both sides, as the summary names it. */
-const keyName = (key: ColumnPair) => (key.left === key.right ? key.left : `${key.left} = ${key.right}`);
-
-/** What a pair's figures are: totals or means, in the unit compared in. */
-function basisText(v: ComparedValue, t: Translate): string {
-  const unit = v.unit;
-  if (v.basis === 'total') return unit === null ? t('totals') : t('totals in {unit}', { unit });
-  return unit === null ? t('means') : t('means in {unit}', { unit });
-}
-
-export function ComparisonResult(p: { result: Comparison }): React.JSX.Element {
+export function ComparisonResult(p: { result: Comparison; units: readonly UnitInfo[] }): React.JSX.Element {
   const t = useT();
   const r = p.result;
   const side = (s: Comparison['left']) => {
@@ -68,7 +51,7 @@ export function ComparisonResult(p: { result: Comparison }): React.JSX.Element {
           <li key={i}>{engineText(line, r.summaryText[i], t)}</li>
         ))}
       </ul>
-      {r.values.length > 0 ? <ValuesCompared result={r} /> : <ColumnsCompared result={r} />}
+      {r.values.length > 0 ? <ValuesCompared result={r} units={p.units} /> : <ColumnsCompared result={r} />}
       <Differences result={r} />
     </section>
   );
@@ -152,15 +135,7 @@ function TallyCells(p: { tally: ValueTally; decimals: number; bar?: Bar | null }
       <td className="tw-num">{valueFigure(tally.right, decimals)}</td>
       <td className="tw-num">{differenceFigure(tally.difference, tally.right, decimals)}</td>
       <td className="tw-num">
-        <span className="tw-compare-percent">
-          {bar !== undefined && (
-            <svg className="tw-compare-bar" aria-hidden="true" focusable="false">
-              {bar !== null && <rect x={`${bar.from}%`} y={3} width={`${bar.width}%`} height={8} rx={2} />}
-              <line x1="50%" x2="50%" y1={0} y2={14} />
-            </svg>
-          )}
-          <span>{percentFigure(tally.percent)}</span>
-        </span>
+        {bar === undefined ? percentFigure(tally.percent) : <PercentBar percent={tally.percent} bar={bar} />}
       </td>
       <td className="tw-num">{oneSided(tally.onlyLeft, decimals, t)}</td>
       <td className="tw-num">{oneSided(tally.onlyRight, decimals, t)}</td>
@@ -168,12 +143,15 @@ function TallyCells(p: { tally: ValueTally; decimals: number; bar?: Bar | null }
   );
 }
 
-function ValuesCompared(p: { result: Comparison }): React.JSX.Element {
+function ValuesCompared(p: { result: Comparison; units: readonly UnitInfo[] }): React.JSX.Element {
   const t = useT();
-  const { values, groups } = p.result;
-  const [picked, setPicked] = useState(0);
-  // A later comparison may have fewer values than the one picked in.
-  const pair = values[picked] === undefined ? 0 : picked;
+  const { values, groups, split } = p.result;
+  const splitOf = split === null ? undefined : values[split.of];
+  // Null until one is picked: then where the difference comes from, or else the first value.
+  const [picked, setPicked] = useState<number | 'split' | null>(null);
+  const shown = picked ?? 'split';
+  // A later comparison may have fewer values than the one picked in, or no split.
+  const pair = shown === 'split' ? (splitOf === undefined ? 0 : shown) : values[shown] === undefined ? 0 : shown;
   return (
     <>
       <h3 className="tw-prop-subtitle">{t('Values')}</h3>
@@ -198,6 +176,7 @@ function ValuesCompared(p: { result: Comparison }): React.JSX.Element {
           </tbody>
         </table>
       </Scroller>
+      <SplitTable result={p.result} units={p.units} />
       {groups.length > 0 && values.length > 1 && (
         <label className="tw-field tw-compare-pick">
           <span>{t('Show by key')}</span>
@@ -205,9 +184,14 @@ function ValuesCompared(p: { result: Comparison }): React.JSX.Element {
             data-testid={TID.compareGroupValue}
             value={pair}
             onChange={(e) => {
-              setPicked(Number(e.target.value));
+              setPicked(e.target.value === 'split' ? 'split' : Number(e.target.value));
             }}
           >
+            {splitOf !== undefined && (
+              <option value="split">
+                {t('Where the difference of {value} comes from', { value: pairName(splitOf, t) })}
+              </option>
+            )}
             {values.map((v, i) => (
               <option key={i} value={i}>
                 {pairName(v, t)}
@@ -216,9 +200,13 @@ function ValuesCompared(p: { result: Comparison }): React.JSX.Element {
           </select>
         </label>
       )}
-      {groups.map((g, i) => (
-        <GroupTable key={i} groups={g} index={i} value={values[pair]} pair={pair} only={values.length === 1} />
-      ))}
+      {groups.map((g, i) =>
+        pair === 'split' ? (
+          <SplitGroupTable key={i} result={p.result} groups={g} index={i} />
+        ) : (
+          <GroupTable key={i} groups={g} index={i} value={values[pair]} pair={pair} only={values.length === 1} />
+        ),
+      )}
     </>
   );
 }
@@ -240,7 +228,7 @@ function GroupTable(p: {
     return tally === undefined ? [] : [{ of: x.value, tally }];
   });
   const tallies = rows.map((x) => x.tally);
-  const [bars, decimals] = [differenceBars(tallies), decimalsOfTallies(tallies)];
+  const [bars, decimals] = [differenceBars(tallies.map((x) => x.percent)), decimalsOfTallies(tallies)];
   const title = p.only
     ? t('By {column}', { column: keyName(g.key) })
     : t('{value} by {column}', { value: pairName(value, t), column: keyName(g.key) });
@@ -367,7 +355,7 @@ function Differences(p: { result: Comparison }): React.JSX.Element {
                   </td>
                 ))}
                 <td className="tw-compare-name">{kindText(d, t)}</td>
-                {r.values.length !== 1 && <td>{column(d)}</td>}
+                {r.values.length !== 1 && <td className={byValue ? 'tw-compare-pair' : undefined}>{column(d)}</td>}
                 {byValue ? (
                   figures(d).map((figure, n) => (
                     <td key={n} className="tw-num">
@@ -380,7 +368,10 @@ function Differences(p: { result: Comparison }): React.JSX.Element {
                     <td>{cellText(d.right)}</td>
                   </>
                 )}
-                <td>{d.why.map((w, n) => engineText(w, d.whyText[n], t)).join(' ')}</td>
+                <td className={d.split === null ? undefined : 'tw-compare-why'}>
+                  {d.split !== null && <div>{splitText(d, r)}</div>}
+                  {d.why.map((w, n) => engineText(w, d.whyText[n], t)).join(' ')}
+                </td>
               </tr>
             ))}
           </tbody>

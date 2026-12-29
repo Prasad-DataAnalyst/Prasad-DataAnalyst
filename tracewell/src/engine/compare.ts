@@ -1,7 +1,8 @@
 /**
  * Comparisons (FR-AUD-05, SAD decision D-19): two datasets, two stages of one dataset or two periods
  * side by side, column by column or, within a tolerance, by pairs of number columns (decision D-51;
- * compared-values.ts has the arithmetic). The native engine (compare.rs) follows the same rules in
+ * compared-values.ts has the arithmetic), one of whose differences may be split by the others it is
+ * the product of (D-55; compared-split.ts). The native engine (compare.rs) follows the same rules in
  * the same order, so both give the same answer, text included.
  */
 import {
@@ -32,8 +33,10 @@ import {
 } from '@tw/model';
 import { addDays } from '@tw/steps';
 import type { View } from '@tw/table';
+import { combustionLines } from './compared-basis';
+import { GroupTallies } from './compared-groups';
+import { SplitOf, checkSplit, readSplit, restOf, splitRow, splitSummary, type SplitRow } from './compared-split';
 import {
-  GroupTallies,
   SIDE_TEXT,
   TallyOf,
   agrees,
@@ -371,12 +374,15 @@ export function compareDatasets(state: ProjectState, req: CompareRequest, ctx?: 
   }
   const totals = r.totals === true;
   const wanted = readValues(r.values);
+  const asked = readSplit(r.split, wanted?.length ?? 0);
   const left = readSide(state, 'left', r.left);
   const right = readSide(state, 'right', r.right);
   const keys = keyColumns(key, left, right);
   const pairs = (wanted ?? []).map((p) =>
     checkPair(p, totals, (side, name) => (side === 'left' ? left : right).byName.get(name)),
   );
+  const burned = combustionLines(state, left, right, pairs);
+  const split = asked === null ? null : checkSplit(asked, pairs, totals);
   ctx?.checkCancelled();
 
   // The columns: the left's in order, then those only the right has; for totals the key, the row
@@ -460,18 +466,25 @@ export function compareDatasets(state: ProjectState, req: CompareRequest, ctx?: 
   ctx?.checkCancelled();
 
   const all = pairs.map(() => new TallyOf());
+  const factors = split?.by.length ?? null;
+  const splitAll = factors === null ? null : new SplitOf(factors);
   const groups = (wanted === null ? [] : keys).map(
     (k, i) =>
       new GroupTallies(
         [...lefts, ...rights].map((e) => e.key[i] ?? null),
         ['number', 'date'].includes(familyOf(k.left.type)),
         pairs.length,
+        factors,
         MAX_COMPARED_GROUPS,
       ),
   );
   const add = (e: Entry, i: number, a: number | null, b: number | null, agree: boolean, partial: boolean) => {
     all[i]?.add(a, b, agree, partial);
     groups.forEach((g, k) => g.add(e.key[k] ?? null, i, a, b, agree, partial));
+  };
+  const addSplit = (e: Entry, row: SplitRow | null) => {
+    splitAll?.add(row);
+    groups.forEach((g, k) => g.addSplit(e.key[k] ?? null, row));
   };
 
   const differences: ComparisonDifference[] = [];
@@ -483,14 +496,20 @@ export function compareDatasets(state: ProjectState, req: CompareRequest, ctx?: 
     listed += 1;
     if (differences.length >= MAX_DIFFERENCES) return;
     const reasons = why();
+    const { kind, key, leftRow, rightRow, ...rest } = d;
     differences.push({
+      kind,
+      key,
+      leftRow,
+      rightRow,
       column: null,
       left: null,
       right: null,
       pair: null,
       difference: null,
       percent: null,
-      ...d,
+      split: null,
+      ...rest,
       why: reasons.map((w) => w.text),
       whyText: reasons.map(textOf),
     });
@@ -541,6 +560,8 @@ export function compareDatasets(state: ProjectState, req: CompareRequest, ctx?: 
     }
     const [mine, theirs] = [asNumbers(e.values()), asNumbers(other.values())];
     const [behindMine, behindTheirs] = [e.readings(), other.readings()];
+    const row = split === null ? undefined : splitRow(split, mine, theirs);
+    if (row !== undefined) addSplit(e, row);
     compared.forEach((c, n) => {
       const [a, b] = [mine[n] ?? null, theirs[n] ?? null];
       const [p, q] = [behindMine[n] ?? null, behindTheirs[n] ?? null];
@@ -558,6 +579,10 @@ export function compareDatasets(state: ProjectState, req: CompareRequest, ctx?: 
           right: b,
           difference: both ? finite(a - b) : null,
           percent: both ? percentOf(a - b, b) : null,
+          split:
+            n === split?.of && row !== undefined && row !== null
+              ? { parts: row.parts.map(finite), rest: finite(restOf(row)) }
+              : null,
         },
         () => [...edits(c), ...readingReasons('left', p), ...readingReasons('right', q)],
       );
@@ -611,6 +636,9 @@ export function compareDatasets(state: ProjectState, req: CompareRequest, ctx?: 
     dayShift: shiftOf(i),
   }));
 
+  const splitBasis = split === null ? 'total' : (pairs[split.of] as (typeof pairs)[number]).basis;
+  const splitTally = splitAll?.result(splitBasis) ?? null;
+
   const named = keyText(key);
   const summary: Msg[] = [
     totals
@@ -643,7 +671,7 @@ export function compareDatasets(state: ProjectState, req: CompareRequest, ctx?: 
       }
     }
   }
-  for (const v of values) {
+  for (const [i, v] of values.entries()) {
     const pair = pairText(v);
     const { compared: n, agree, partial, onlyLeft: l, onlyRight: o } = v.all;
     summary.push(
@@ -664,7 +692,10 @@ export function compareDatasets(state: ProjectState, req: CompareRequest, ctx?: 
           : tx`${pair}: with the left's days moved one day earlier, ${better} of ${of} agree. One side may name a day by the date it ends on.`,
       );
     }
+    const temperature = burned[i];
+    if (temperature !== null && temperature !== undefined) summary.push(temperature);
   }
+  if (split !== null && splitTally !== null) summary.push(...splitSummary(split, splitTally, values));
   if (listed > MAX_DIFFERENCES) summary.push(tx`The first ${MAX_DIFFERENCES} differences are listed.`);
 
   return {
@@ -683,8 +714,10 @@ export function compareDatasets(state: ProjectState, req: CompareRequest, ctx?: 
       g.result(
         key[i] as ColumnPair,
         pairs.map((p) => p.basis),
+        splitBasis,
       ),
     ),
+    split: split === null || splitTally === null ? null : { of: split.of, by: split.by, all: splitTally },
     differences,
     differenceCount: listed,
     truncated: listed > MAX_DIFFERENCES,
