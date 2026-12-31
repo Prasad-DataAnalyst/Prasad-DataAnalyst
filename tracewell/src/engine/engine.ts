@@ -44,10 +44,7 @@ import {
   type SeriesWindow,
   type CrsInfo,
   type GasComponentList,
-  type GasSummary,
   type MethodRegister,
-  type LngSummary,
-  type LocalTimeSummary,
   type TimeZoneList,
   type ChainReport,
   type CheckSummary,
@@ -132,6 +129,7 @@ import { originalPath, suggestedFileName } from '@tw/project';
 import { BUILTIN_RELEASES, LATEST_RELEASES, OGMP_COVERAGE, verifyRulePackFile } from '@tw/rules';
 import {
   asRecorded,
+  boilOffOf,
   conversionFor,
   crsTransformationOf,
   describeStep,
@@ -279,6 +277,26 @@ function roundTrip<T>(value: T): T {
 
 function asJson(value: unknown): JsonValue {
   return value as JsonValue;
+}
+
+/** What a step found in the rows it reads across or calculates from, by its member of the result. */
+type StepFindings = Pick<StepResult, 'localTime' | 'gas' | 'lng' | 'boilOff'>;
+
+/**
+ * The releases of the data a step was worked out with, as the audit log records them: the time-zone
+ * registry for local times and for a resample whose days are counted in a zone (D-43, D-44), and the
+ * data of ISO 6976 and of the density method for a gas's properties and the energy of LNG (D-53,
+ * D-54).
+ */
+function dataBehind(input: StepInput, { gas, lng }: StepFindings): object {
+  if (input.kind === 'local_time' || (input.kind === 'resample' && input.zone !== undefined)) {
+    return { zoneRegistry: { version: zoneRegistry().version, sha256: sha256Hex(ZONES_JSON) } };
+  }
+  const calorific = gas !== undefined || (lng !== undefined && lng.calorific !== null);
+  return {
+    ...(calorific ? { gasData: { ...GAS_DATA_RELEASE } } : {}),
+    ...(lng === undefined || lng.density === null ? {} : { lngData: { ...LNG_DATA_RELEASE } }),
+  };
 }
 
 function userActor(p: UserProfile): Actor {
@@ -1217,20 +1235,13 @@ export class LocalEngine implements EngineImpl {
         const state = this.writable();
         const ds = datasetOf(state, datasetId);
         ctx.checkCancelled();
-        const { input, step, entry, description, method, localTime, gas, lng } = await this.commitStep(
-          state,
-          ds,
-          s,
-          text,
-        );
+        const { input, step, entry, description, method, found } = await this.commitStep(state, ds, s, text);
         const result: StepResult = {
           step: structuredClone(step),
           audit: structuredClone(entry),
           description: description.text,
           descriptionText: textOf(description),
-          ...(localTime === undefined ? {} : { localTime }),
-          ...(gas === undefined ? {} : { gas }),
-          ...(lng === undefined ? {} : { lng }),
+          ...found,
           outputRows: outputView(ds).rowCount,
         };
         if (method !== undefined && input.kind === 'convert_unit') {
@@ -1262,11 +1273,9 @@ export class LocalEngine implements EngineImpl {
     entry: AuditEntry;
     description: Msg;
     method: ConversionMethod | undefined;
-    localTime: LocalTimeSummary | undefined;
-    gas: GasSummary | undefined;
-    lng: LngSummary | undefined;
+    found: StepFindings;
   }> {
-    const { input, schema, localTime, gas, lng } = this.validStep(state, ds, s);
+    const { input, schema, found } = this.validStep(state, ds, s);
     const stepId = `s${state.nextStep}`;
     const method = input.kind === 'convert_unit' ? conversionFor(input, schema) : undefined;
     const description = describeStep(input, schema, { ...ds, other: (id) => joinSource(state, id) });
@@ -1282,39 +1291,18 @@ export class LocalEngine implements EngineImpl {
       new: asJson(input),
       reason,
       ...(method === undefined ? {} : { method }),
-      // The audit log stays English: its entries are evidence, not interface text. A reading of
-      // local times records what it found, and the time-zone registry it read (D-43); a resample
-      // whose days are counted in a zone, the registry it counted them by (D-44); gas properties and
-      // LNG energies, what they made of the rows and the data they were calculated from (D-53, D-54).
-      payload:
-        transformation !== undefined
-          ? asJson({ description: description.text, transformation })
-          : gas !== undefined
-            ? asJson({ description: description.text, gas, gasData: { ...GAS_DATA_RELEASE } })
-            : lng !== undefined
-              ? asJson({
-                  description: description.text,
-                  lng,
-                  ...(lng.calorific === null ? {} : { gasData: { ...GAS_DATA_RELEASE } }),
-                  ...(lng.density === null ? {} : { lngData: { ...LNG_DATA_RELEASE } }),
-                })
-              : localTime !== undefined
-                ? asJson({
-                    description: description.text,
-                    localTime,
-                    zoneRegistry: { version: localTime.registryVersion, sha256: sha256Hex(ZONES_JSON) },
-                  })
-                : input.kind === 'resample' && input.zone !== undefined
-                  ? asJson({
-                      description: description.text,
-                      zoneRegistry: { version: zoneRegistry().version, sha256: sha256Hex(ZONES_JSON) },
-                    })
-                  : { description: description.text },
+      // The audit log stays English: its entries are evidence, not interface text.
+      payload: asJson({
+        description: description.text,
+        ...(transformation === undefined ? {} : { transformation }),
+        ...found,
+        ...dataBehind(input, found),
+      }),
     });
     const step = ds.steps.find((x) => x.id === stepId);
     if (step === undefined)
       throw new EngineError('INTERNAL', tx`Step ${stepId} was not applied.`, tx`Apply the step again.`);
-    return { input, step, entry, description, method, localTime, gas, lng };
+    return { input, step, entry, description, method, found };
   }
 
   async removeStep(datasetId: DatasetId, stepId: StepId, reason: string): Promise<AuditEntry> {
@@ -1749,9 +1737,7 @@ export class LocalEngine implements EngineImpl {
   ): {
     input: StepInput;
     schema: TableSchema;
-    localTime: LocalTimeSummary | undefined;
-    gas: GasSummary | undefined;
-    lng: LngSummary | undefined;
+    found: StepFindings;
   } {
     const kind = (s as { kind?: unknown } | undefined)?.kind;
     if (
@@ -1762,13 +1748,14 @@ export class LocalEngine implements EngineImpl {
       kind !== 'local_time' &&
       kind !== 'gas_properties' &&
       kind !== 'lng_energy' &&
+      kind !== 'boil_off' &&
       kind !== 'filter' &&
       kind !== 'select_columns' &&
       kind !== 'resample'
     ) {
       throw invalid(
         tx`The step kind ${String(kind)} does not exist.`,
-        tx`Choose a unit conversion, a coordinate transformation, a calculated column, a join, a reading of local times, a gas's properties, the energy of LNG, a filter, a column selection or a resample.`,
+        tx`Choose a unit conversion, a coordinate transformation, a calculated column, a join, a reading of local times, a gas's properties, the energy of LNG, the boil-off of LNG, a filter, a column selection or a resample.`,
       );
     }
     requireNothingAfterResample(ds.steps);
@@ -1780,13 +1767,15 @@ export class LocalEngine implements EngineImpl {
     const valid = validateStep(input, schema, st);
     if (!valid.ok) throw EngineError.from(valid.error);
     requireNextStepBuilds(ds.dataset, st, input);
+    const found: StepFindings = {};
     // Local times the zone's clocks skipped, or outside the years it can read, are refused.
-    const localTime = input.kind === 'local_time' ? localTimeOf(ds.dataset, st, input) : undefined;
-    // So is a composition that adds up to 100 % in no row.
-    const gas = input.kind === 'gas_properties' ? gasOf(ds.dataset, st, input) : undefined;
-    // And an LNG step that would give no row an energy.
-    const lng = input.kind === 'lng_energy' ? lngOf(ds.dataset, st, input) : undefined;
-    return { input, schema, localTime, gas, lng };
+    if (input.kind === 'local_time') found.localTime = localTimeOf(ds.dataset, st, input);
+    // So is a composition that adds up to 100 % in no row, an LNG step that would give no row an
+    // energy, and a boil-off step that would give none all its values.
+    if (input.kind === 'gas_properties') found.gas = gasOf(ds.dataset, st, input);
+    if (input.kind === 'lng_energy') found.lng = lngOf(ds.dataset, st, input);
+    if (input.kind === 'boil_off') found.boilOff = boilOffOf(ds.dataset, st, input);
+    return { input, schema, found };
   }
 
   private exportInput(

@@ -146,6 +146,11 @@ describe('stageStates', () => {
         energyUnit: 'MMBtu',
         columns: [{ output: 'delivered_energy', name: 'Energy' }],
       },
+      boil_off: {
+        kind: 'boil_off',
+        readings: { quantity: 'c1', time: 'c0', by: [] },
+        columns: [{ output: 'per_day', name: 'Boil-off per day' }],
+      },
       filter: { kind: 'filter', predicate: { column: 'c0', op: 'not_null' } },
       select_columns: { kind: 'select_columns', columnIds: ['c0'] },
       resample: { kind: 'resample', time: 'c0', interval: 'day', by: [], aggregations: [], gaps: 'mark' },

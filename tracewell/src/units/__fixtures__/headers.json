@@ -410,7 +410,23 @@
       "confidence": "high",
       "method": "header-brackets"
     },
-    { "header": "Temp degrees C", "name": "Temp", "unit": "degC", "confidence": "medium", "method": "header-suffix" }
+    { "header": "Temp degrees C", "name": "Temp", "unit": "degC", "confidence": "medium", "method": "header-suffix" },
+    {
+      "header": "Boil-off rate (%/day)",
+      "name": "Boil-off rate",
+      "unit": "%/d",
+      "confidence": "high",
+      "method": "header-brackets"
+    },
+    {
+      "header": "BOR [% per day]",
+      "name": "BOR",
+      "unit": "%/d",
+      "confidence": "high",
+      "method": "header-brackets"
+    },
+    { "header": "BOR %/d", "name": "BOR", "unit": "%/d", "confidence": "medium", "method": "header-suffix" },
+    { "header": "bor_pct_day", "name": "bor", "unit": "%/d", "confidence": "medium", "method": "header-suffix" }
   ],
   "cells": [
     { "text": "12.5 psi", "value": "12.5", "unit": "psi" },

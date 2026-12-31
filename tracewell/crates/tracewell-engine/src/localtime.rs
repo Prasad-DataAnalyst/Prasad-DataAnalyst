@@ -16,7 +16,7 @@ use crate::checks::type_text;
 use crate::error::{EngineError, Result, Text};
 use crate::import::{quote_ident, quote_text};
 use crate::join::js_text;
-use crate::steps::{Derived, StageColumn};
+use crate::steps::{Below, Derived, StageColumn};
 use crate::time::iso_from_millis;
 use crate::tx;
 use crate::zones::{Reading, TimeZone, find_zone, registry};
@@ -260,15 +260,14 @@ pub fn derived(step: &Value, plan: &Plan) -> (StageColumn, Derived) {
             source,
             reads,
             sql: String::new(),
-            local_time: Some(read),
-            together: None,
+            below: Below::LocalTime(read),
         },
     )
 }
 
 /// A series column as the series are told apart: its canonical cell (canonicalCell), which for a
 /// geometry is its canonical JSON.
-fn series_expr(c: &StageColumn) -> String {
+pub fn series_expr(c: &StageColumn) -> String {
     let q = quote_ident(c.id());
     if c.typ() == "geometry" {
         format!("tw_geo_canonical({q})")
@@ -745,7 +744,10 @@ mod tests {
         let step = json!({ "id": "s1", "kind": "local_time", "columnId": "c1", "zone": "Europe/London", "by": by });
         let p = plan(&step, &cols()).unwrap();
         let (_, d) = derived(&step, &p);
-        let read = d.local_time.clone().unwrap();
+        let Below::LocalTime(read) = &d.below else {
+            panic!("it reads local times");
+        };
+        let read = read.clone();
         let excluded_rel = (!excluded.is_empty()).then_some("gone");
         let sql = format!(
             "SELECT \"c1~utc\" FROM ({}) ORDER BY __rid",

@@ -30,6 +30,7 @@ const QUANTITIES: QuantityKind[] = [
   'std_volume_rate',
   'energy_rate',
   'fraction',
+  'fraction_rate',
   'velocity',
   'dimensionless',
 ];
@@ -83,6 +84,8 @@ describe('physicalBounds', () => {
     expect(physicalBounds('pressure_diff', 'inH2O')).toBeNull();
     expect(physicalBounds('power', 'kW')).toBeNull();
     expect(physicalBounds('velocity', 'm/s')).toBeNull();
+    // A stock that grows has lost a negative share of itself.
+    expect(physicalBounds('fraction_rate', '%/d')).toBeNull();
   });
 
   it('accepts a unit of the same dimension, and nothing else', () => {
@@ -123,7 +126,7 @@ describe('defaultTargetUnit', () => {
   });
 
   it('gives null where the unit system does not matter', () => {
-    for (const q of ['time', 'fraction', 'dimensionless'] as const) {
+    for (const q of ['time', 'fraction', 'fraction_rate', 'dimensionless'] as const) {
       expect(defaultTargetUnit(q, 'SI')).toBeNull();
       expect(defaultTargetUnit(q, 'Oilfield')).toBeNull();
     }
@@ -149,14 +152,17 @@ describe('defaultTargetUnit', () => {
 });
 
 describe('loadQuantities', () => {
-  const text = readFileSync(new URL('./quantities-2026.2.json', import.meta.url), 'utf8');
+  const text = readFileSync(new URL('./quantities-2026.3.json', import.meta.url), 'utf8');
 
-  it('changes no quantity of release 2026.1: a later release only adds (D-53)', () => {
+  it.each([
+    ['2026.1', new URL('./quantities-2026.1.json', import.meta.url)],
+    ['2026.2', new URL('./quantities-2026.2.json', import.meta.url)],
+  ])('changes no quantity of release %s: a later release only adds (D-53)', (version, url) => {
     type Table = { version: string; source: string; quantities: Record<string, unknown> };
-    const first = JSON.parse(readFileSync(new URL('./quantities-2026.1.json', import.meta.url), 'utf8')) as Table;
+    const earlier = JSON.parse(readFileSync(url, 'utf8')) as Table;
     const current = JSON.parse(text) as Table;
-    expect([first.version, current.version]).toEqual(['2026.1', '2026.2']);
-    for (const [q, spec] of Object.entries(first.quantities)) expect(current.quantities[q], q).toEqual(spec);
+    expect([earlier.version, current.version]).toEqual([version, '2026.3']);
+    for (const [q, spec] of Object.entries(earlier.quantities)) expect(current.quantities[q], q).toEqual(spec);
   });
 
   it('reads the shipped table, which the native engine reads too', () => {

@@ -182,6 +182,7 @@ const DIALOGS: [string, string][] = [
   ['Data', 'Calculate column…'],
   ['Data', 'Gas properties…'],
   ['Data', 'LNG energy…'],
+  ['Data', 'Boil-off…'],
   ['Data', 'Filter…'],
   ['Data', 'Columns…'],
   ['Data', 'Resample…'],
@@ -615,6 +616,51 @@ test('WCAG 2.2 AA: LNG energy, with what its rows come to, in both themes and in
   await choose('equilibrium', '0');
   await expectConformant(page, 'dark, narrow: LNG energy');
   await expectNothingSideways(dialog);
+  await page.setViewportSize({ width: 320, height: 700 });
+  await expectNothingSideways(dialog);
+});
+
+test('WCAG 2.2 AA: boil-off, with what its rows come to, in both themes and in a narrow window', async ({
+  app,
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await app.open();
+  await app.importFixture('csv_lng_noon_reports.csv');
+  await menu(page, 'Data', 'Boil-off…');
+  const dialog = page.getByTestId('tw-boil-off-dialog');
+  const notes = dialog.getByTestId('tw-boil-off-notes');
+  const field = (of: string) => dialog.getByTestId(`tw-boil-off-${of}`);
+  const shareOfCapacity = async () => {
+    await field('base').selectOption('typed');
+    await field('typed-base').fill('174000');
+    await expect(notes).toContainText('Values for 34 of 39 rows.');
+  };
+  await expect(notes).toHaveText('Choose what the boil-off rate is a share of, as the contract says.');
+  await expectConformant(page, 'boil-off: what the rate is a share of still to choose');
+  await shareOfCapacity();
+  await expectConformant(page, 'boil-off: the preview, with the slips in the reports');
+  await field('typed-base').fill('0');
+  await expect(notes.getByRole('alert')).toBeVisible();
+  await expectConformant(page, 'boil-off: a share of nothing refused');
+  await field('typed-base').fill('174000');
+  await expect(notes).toContainText('Values for 34 of 39 rows.');
+  await dialog.locator('select').first().focus();
+  await expectFocusVisible(page, 'boil-off', 'dialog');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+
+  // In a narrow window nothing of the dialog is lost to the side, whichever way the rows are read.
+  await menu(page, 'View', 'Light/Dark theme');
+  await expect(page.locator('.tw-app')).toHaveAttribute('data-theme', 'dark');
+  await page.setViewportSize({ width: 640, height: 700 });
+  await menu(page, 'Data', 'Boil-off…');
+  await shareOfCapacity();
+  await expectConformant(page, 'dark, narrow: boil-off');
+  await expectNothingSideways(dialog);
+  await field('layout').selectOption('passages');
+  await expect(notes).toHaveText('Choose the columns of the quantities before and after the passage.');
+  await expectConformant(page, 'dark, narrow: boil-off of passages');
   await page.setViewportSize({ width: 320, height: 700 });
   await expectNothingSideways(dialog);
 });

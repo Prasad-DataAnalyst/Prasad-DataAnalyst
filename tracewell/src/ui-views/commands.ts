@@ -577,6 +577,16 @@ export function defaultCommands(): Command[] {
       },
     },
     {
+      id: 'data.boilOff',
+      label: msg('Boil-off…'),
+      menu: 'data',
+      enabled: hasData,
+      run: (ctx) => {
+        const id = activeDataset(ctx.store);
+        if (id !== null) openDialog({ kind: 'boilOff', datasetId: id });
+      },
+    },
+    {
       id: 'data.join',
       label: msg('Join columns…'),
       menu: 'data',

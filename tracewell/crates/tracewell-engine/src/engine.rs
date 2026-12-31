@@ -35,7 +35,7 @@ use std::time::Instant;
 
 pub const ENGINE_NAME: &str = "tracewell-native";
 /// The protocol this engine speaks (engine-api/protocol.ts); the parity suite holds the two equal.
-pub const PROTOCOL_VERSION: &str = "0.53.0";
+pub const PROTOCOL_VERSION: &str = "0.54.0";
 
 /// The most features one answer to getPlaces gives, and how many it gives when not asked.
 const PLACES_MAX: u64 = 100_000;
@@ -202,10 +202,11 @@ impl Dataset {
         self.steps.iter().any(|s| s["kind"] == "resample")
     }
 
-    /// Whether reading the working view in row order needs ORDER BY: it joins cell edits, or it
-    /// reads local times series by series.
+    /// Whether reading the working view in row order needs ORDER BY: it joins cell edits, or a step
+    /// reads across rows, series by series.
     fn working_ordered(&self) -> bool {
-        !self.edits.is_empty() || self.steps.iter().any(|s| s["kind"] == "local_time")
+        let across = |s: &Value| s["kind"] == "local_time" || s["kind"] == "boil_off";
+        !self.edits.is_empty() || self.steps.iter().any(across)
     }
 
     /// Whether reading the output view in row order needs ORDER BY: the working view does, or it
@@ -2424,18 +2425,33 @@ fn working_before(d: &Dataset, stages: &Stages) -> Result<String> {
 }
 
 /// What a step finds in the rows it reads, as its preview, its result and its entry state it: a
-/// reading of local times (localTimeOf), a gas's properties (gasOf) or the energy of LNG (lngOf);
-/// nothing for another step.
+/// reading of local times (localTimeOf), a gas's properties (gasOf), the energy of LNG (lngOf) or
+/// its boil-off (boilOffOf); nothing for another step.
 #[derive(Default)]
 struct Found {
     local_time: Option<Value>,
     gas: Option<Value>,
     lng: Option<Value>,
+    boil_off: Option<Value>,
+}
+
+impl Found {
+    /// What was found, by its member of a preview, a result or an entry (StepFindings).
+    fn members(&self) -> impl Iterator<Item = (&'static str, &Value)> {
+        [
+            ("localTime", &self.local_time),
+            ("gas", &self.gas),
+            ("lng", &self.lng),
+            ("boilOff", &self.boil_off),
+        ]
+        .into_iter()
+        .filter_map(|(name, found)| Some((name, found.as_ref()?)))
+    }
 }
 
 /// What a new step would find in the rows of `view`, a relation of the working view so far with
 /// the columns `cols`. Refuses times the zone's clocks skipped or outside the years it can read,
-/// a composition that adds up to 100 % in no row, and an energy that no row has.
+/// a composition that adds up to 100 % in no row, and an energy or a boil-off that no row has.
 fn found_in(conn: &Connection, view: &str, s: &Value, cols: &[StageColumn]) -> Result<Found> {
     let mut found = Found::default();
     match s["kind"].as_str() {
@@ -2447,6 +2463,9 @@ fn found_in(conn: &Connection, view: &str, s: &Value, cols: &[StageColumn]) -> R
         }
         Some("lng_energy") => {
             found.lng = Some(crate::lng_step::summary_of(conn, view, s, cols)?);
+        }
+        Some("boil_off") => {
+            found.boil_off = Some(crate::boil_off_step::summary_of(conn, view, s, cols)?);
         }
         _ => {}
     }
@@ -5417,7 +5436,7 @@ fn require_role_columns(d: &Dataset, steps: &[Value], what: &str) -> Result<()> 
     Ok(())
 }
 
-const STEP_KINDS: [&str; 10] = [
+const STEP_KINDS: [&str; 11] = [
     "convert_unit",
     "transform_crs",
     "calculate",
@@ -5425,6 +5444,7 @@ const STEP_KINDS: [&str; 10] = [
     "local_time",
     "gas_properties",
     "lng_energy",
+    "boil_off",
     "filter",
     "select_columns",
     "resample",
@@ -5442,7 +5462,7 @@ fn require_step_kind(s: &Value) -> Result<()> {
                 .map_or_else(|| "undefined".to_string(), String::from)
         ),
         tx!(
-            "Choose a unit conversion, a coordinate transformation, a calculated column, a join, a reading of local times, a gas's properties, the energy of LNG, a filter, a column selection or a resample."
+            "Choose a unit conversion, a coordinate transformation, a calculated column, a join, a reading of local times, a gas's properties, the energy of LNG, the boil-off of LNG, a filter, a column selection or a resample."
         ),
     ))
 }
@@ -5787,6 +5807,10 @@ impl Engine {
                 let (first, id) = crate::lng_step::first_of(s);
                 (None, first, id)
             }
+            Some("boil_off") => {
+                let (first, id) = crate::boil_off_step::first_of(s);
+                (None, first, id)
+            }
             Some("transform_crs") => {
                 let plan = crate::steps::crs_plan(s, &stages.working, &stages.places)?;
                 let source = match (plan.geometry, plan.pair) {
@@ -5825,21 +5849,22 @@ impl Engine {
         let shown = d.visible_rows().min(20);
         let mut sample = Vec::new();
         if shown > 0 {
-            // A reading of local times reads every row of a series, so its column is worked out
-            // over the whole view before the rows shown are picked; any other, row by row.
+            // A step that reads across rows, as a reading of local times does, needs every row of a
+            // series, so its column is worked out over the whole view before the rows shown are
+            // picked; any other, row by row.
             let view = quote_ident(&d.view);
-            let sql = if der.local_time.is_some() || der.together.is_some() {
+            let sql = if matches!(der.below, crate::steps::Below::Nothing) {
+                format!(
+                    "SELECT __rid, {}, {} FROM {view} __b WHERE __rid >= ? AND __rid < ? ORDER BY __rid",
+                    quote_ident(&source),
+                    der.sql
+                )
+            } else {
                 format!(
                     "SELECT __rid, {}, {} FROM ({}) __b WHERE __rid >= ? AND __rid < ? ORDER BY __rid",
                     quote_ident(&source),
                     quote_ident(&id),
                     der.layer(&format!("SELECT * FROM {view}"), None)
-                )
-            } else {
-                format!(
-                    "SELECT __rid, {}, {} FROM {view} __b WHERE __rid >= ? AND __rid < ? ORDER BY __rid",
-                    quote_ident(&source),
-                    der.sql
                 )
             };
             let mut stmt = self.conn.prepare(&sql)?;
@@ -5862,14 +5887,8 @@ impl Engine {
         description.put(&mut out, "description");
         out["sample"] = json!(sample);
         out["resultingRows"] = json!(resulting);
-        if let Some(times) = found.local_time {
-            out["localTime"] = times;
-        }
-        if let Some(gas) = found.gas {
-            out["gas"] = gas;
-        }
-        if let Some(lng) = found.lng {
-            out["lng"] = lng;
+        for (name, made) in found.members() {
+            out[name] = made.clone();
         }
         if let Some(join) = joins.get(&next_id).filter(|_| s["kind"] == "join") {
             // The rows here whose keys find no row there: a missing key finds none.
@@ -6918,29 +6937,25 @@ fn commit_step(
     if let Some(m) = &method {
         entry.insert("method".into(), m.to_json());
     }
-    // The audit log stays English: its entries are evidence, not interface text. A reading of
-    // local times records what it found, and the time-zone registry it read (D-43); a resample
-    // whose days are counted in a zone, the registry it counted them by (D-44); gas properties and
-    // LNG energies, what they made of the rows and the data they were calculated from (D-53, D-54).
+    // The audit log stays English: its entries are evidence, not interface text. It records what a
+    // step found, and the releases of the data it was worked out with (dataBehind): the time-zone
+    // registry for local times and for a resample whose days are counted in a zone (D-43, D-44), and
+    // the data of ISO 6976 and of the density method for a gas's properties and the energy of LNG
+    // (D-53, D-54).
     let mut payload = json!({ "description": description.text });
     if let Some(t) = transformation {
         payload["transformation"] = t;
     }
-    if let Some(times) = &found.local_time {
-        payload["localTime"] = times.clone();
+    for (name, made) in found.members() {
+        payload[name] = made.clone();
     }
-    if let Some(gas) = &found.gas {
-        payload["gas"] = gas.clone();
+    let has =
+        |found: &Option<Value>, what: &str| found.as_ref().is_some_and(|f| !f[what].is_null());
+    if found.gas.is_some() || has(&found.lng, "calorific") {
         payload["gasData"] = crate::gas::data_release();
     }
-    if let Some(lng) = &found.lng {
-        payload["lng"] = lng.clone();
-        if !lng["calorific"].is_null() {
-            payload["gasData"] = crate::gas::data_release();
-        }
-        if !lng["density"].is_null() {
-            payload["lngData"] = crate::lng::data_release();
-        }
+    if has(&found.lng, "density") {
+        payload["lngData"] = crate::lng::data_release();
     }
     if found.local_time.is_some() || (input["kind"] == "resample" && input.get("zone").is_some()) {
         payload["zoneRegistry"] = json!({
@@ -7404,14 +7419,8 @@ pub fn apply_step(
             let d = dataset_mut(p, &dataset_id)?;
             let mut result = json!({ "step": step, "audit": entry });
             description.put(&mut result, "description");
-            if let Some(times) = found.local_time {
-                result["localTime"] = times;
-            }
-            if let Some(gas) = found.gas {
-                result["gas"] = gas;
-            }
-            if let Some(lng) = found.lng {
-                result["lng"] = lng;
+            for (name, made) in found.members() {
+                result[name] = made.clone();
             }
             result["outputRows"] = json!(d.output_rows);
             if let Some(m) = method {

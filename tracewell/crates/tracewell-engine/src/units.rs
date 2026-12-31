@@ -1,5 +1,5 @@
 //! Units, read from the same files as the TypeScript engine (src/units): the cited registry
-//! (registry-2026.3.json) and the quantity table (quantities-2026.2.json). Lookup and the
+//! (registry-2026.4.json) and the quantity table (quantities-2026.3.json). Lookup and the
 //! value-then-unit split are ports of names.ts, registry.ts and header.ts, so a text names the
 //! same unit in both engines.
 
@@ -8,8 +8,8 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 use unicode_normalization::UnicodeNormalization;
 
-pub const REGISTRY_JSON: &str = include_str!("../../../src/units/registry-2026.3.json");
-pub const QUANTITIES_JSON: &str = include_str!("../../../src/units/quantities-2026.2.json");
+pub const REGISTRY_JSON: &str = include_str!("../../../src/units/registry-2026.4.json");
+pub const QUANTITIES_JSON: &str = include_str!("../../../src/units/quantities-2026.3.json");
 const FIRST_REGISTRY_JSON: &str = include_str!("../../../src/units/registry-2026.1.json");
 
 /// A release of the registry whose unit names a text is read by (UnitNames, SAD decision D-53). A
@@ -349,6 +349,11 @@ pub fn physical_bounds(q: &str, unit: &str) -> Option<Bounds> {
         max: b.max.map(to_unit),
         source: b.source.clone(),
     })
+}
+
+/// Whether the quantity table has this quantity, as every release of a rule-pack may name it.
+pub fn is_quantity(kind: &str) -> bool {
+    registry().labels.contains_key(kind)
 }
 
 /// The unit with exactly this code (getUnit); aliases are not accepted here.
@@ -934,6 +939,7 @@ mod tests {
         assert_eq!(parts("bbl/d"), Some(("bbl".into(), 86_400_000.0)));
         assert_eq!(parts("kg/s"), Some(("kg".into(), 1000.0)));
         assert_eq!(parts("Nm3/h"), Some(("Nm3".into(), 3_600_000.0)));
+        assert_eq!(parts("%/d"), Some(("%".into(), 86_400_000.0)));
         for code in ["bbl", "psia", "d", "kg/m3", "nope", "bbl/d/d", ""] {
             assert!(rate_parts(code).is_none(), "{code}");
         }
@@ -974,6 +980,7 @@ mod tests {
             ("MWh", "MWh"),
             ("MMBTU/kg", "MMBtu/kg"),
             ("cbm", "m3"),
+            ("% per day", "%/d"),
         ] {
             let code_by = |names| find_unit(text, names).map(|u| u.code.as_str());
             assert_eq!(code_by(UnitNames::Current), Some(code), "{text}");

@@ -323,7 +323,7 @@ describe('conversionMethod', () => {
       toFactor: 1000,
       toOffset: 0,
       formula: 'y = x * 6894.757293168361 / 1000',
-      registryVersion: '2026.3',
+      registryVersion: '2026.4',
     });
     expect(m.source).toContain('psia: Pound-force per square inch');
     expect(m.source).toContain('NIST SP 811 (2008), Appendix B.8');

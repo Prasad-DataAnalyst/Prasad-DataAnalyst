@@ -929,6 +929,7 @@ fn changed_readings(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::steps::Below;
 
     fn settings(monthly: bool, of: Option<&str>) -> Settings {
         Settings {
@@ -1010,8 +1011,7 @@ mod tests {
             source: String::new(),
             reads: reads.iter().map(|r| r.to_string()).collect(),
             sql: String::new(),
-            local_time: None,
-            together: None,
+            below: Below::Nothing,
         };
         // c1 is converted in place, then doubled beside it with c2, and converted once more.
         let steps = [

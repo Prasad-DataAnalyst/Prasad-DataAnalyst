@@ -78,6 +78,7 @@ import {
   useReasonPrompt,
 } from './common';
 import { OP_LABELS, buildPredicate, opsFor, type FilterCondition, type FilterFormState } from './filter-form';
+import { BoilOffDialog } from './BoilOffDialog';
 import { GasPropertiesDialog } from './GasDialog';
 import { LngEnergyDialog } from './LngDialog';
 import {
@@ -166,6 +167,8 @@ export function DialogHost(p: { engine: EngineClient }): React.JSX.Element | nul
       return <GasPropertiesDialog engine={p.engine} datasetId={d.datasetId} onClose={closeDialog} />;
     case 'lngEnergy':
       return <LngEnergyDialog engine={p.engine} datasetId={d.datasetId} onClose={closeDialog} />;
+    case 'boilOff':
+      return <BoilOffDialog engine={p.engine} datasetId={d.datasetId} onClose={closeDialog} />;
     case 'join':
       return <JoinDialog engine={p.engine} datasetId={d.datasetId} onClose={closeDialog} />;
     case 'override':

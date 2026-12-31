@@ -66,6 +66,7 @@ fn step_columns(s: &Value) -> Vec<String> {
         }
         Some("gas_properties") => out.extend(crate::gas_step::columns(s)),
         Some("lng_energy") => out.extend(crate::lng_step::columns(s)),
+        Some("boil_off") => out.extend(crate::boil_off_step::columns(s)),
         Some("resample") => {
             out.extend(s["time"].as_str().map(String::from));
             out.extend(
@@ -140,6 +141,7 @@ pub fn map_step_columns(s: &Value, f: &dyn Fn(&str) -> String) -> Value {
                 .collect();
         }
         Some("lng_energy") => out = crate::lng_step::map_columns(s, f),
+        Some("boil_off") => out = crate::boil_off_step::map_columns(s, f),
         Some("gas_properties") => {
             out["components"] = s["components"]
                 .as_array()
@@ -558,6 +560,23 @@ fn step_in_order(s: Value) -> Value {
             }
             list(s, "columns", &["output", "name"])
         }
+        "boil_off" => {
+            const MEMBERS: &[&str] = &[
+                "kind",
+                "readings",
+                "duration",
+                "added",
+                "removed",
+                "base",
+                "guarantee",
+                "columns",
+            ];
+            const READINGS: &[&str] =
+                &["quantity", "time", "by", "before", "after", "start", "end"];
+            let s = part(in_order(s, MEMBERS), "readings", &|r| in_order(r, READINGS));
+            let s = part(s, "guarantee", &|g| in_order(g, &["limit", "uncounted"]));
+            list(s, "columns", &["output", "name"])
+        }
         "filter" => part(
             in_order(s, &["kind", "predicate", "label"]),
             "predicate",
@@ -746,11 +765,11 @@ pub fn plan(
                 .and_then(|stages| {
                     // Times the zone's clocks skipped, or outside the years it can read, would
                     // refuse the reading when it is applied, so the plan names them first; as it
-                    // does a composition that adds up to 100 % in no row, and an energy that no
-                    // row has.
+                    // does a composition that adds up to 100 % in no row, and an energy or a
+                    // boil-off that no row has.
                     if matches!(
                         input["kind"].as_str(),
-                        Some("local_time" | "gas_properties" | "lng_energy")
+                        Some("local_time" | "gas_properties" | "lng_energy" | "boil_off")
                     ) {
                         (checks.rows)(&so_far, &joins, &input)?;
                     }
@@ -986,6 +1005,20 @@ mod tests {
                     r#""vapour":{"temperature":"c5","pressure":"c6","gas":"methane","meteringTemperature":15},"#,
                     r#""engineRoom":"c7","stated":{"density":"c8","energy":"c9"},"energyUnit":"GJ","#,
                     r#""columns":[{"output":"delivered_energy","name":"Energy"}]}"#
+                ),
+            ),
+            (
+                json!({
+                    "columns": [{ "name": "Boil-off", "output": "boil_off" }],
+                    "guarantee": { "uncounted": "c6", "limit": { "share": 0.15 } }, "base": { "reading": "first" },
+                    "removed": "c5", "added": "c4", "duration": "c3",
+                    "readings": { "by": ["c0"], "time": "c1", "quantity": "c2" }, "kind": "boil_off"
+                }),
+                concat!(
+                    r#"{"kind":"boil_off","readings":{"quantity":"c2","time":"c1","by":["c0"]},"#,
+                    r#""duration":"c3","added":"c4","removed":"c5","base":{"reading":"first"},"#,
+                    r#""guarantee":{"limit":{"share":0.15},"uncounted":"c6"},"#,
+                    r#""columns":[{"output":"boil_off","name":"Boil-off"}]}"#
                 ),
             ),
             (

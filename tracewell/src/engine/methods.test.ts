@@ -47,7 +47,7 @@ import { TallyOf, agrees, checkPair, percentOf } from './compared-values';
 import { METHOD_REGISTER, listMethods, loadMethodRegister } from './methods';
 import { healthScore } from './queries';
 
-const FILE_TEXT = readFileSync(new URL('./methods-2026.12.json', import.meta.url), 'utf8');
+const FILE_TEXT = readFileSync(new URL('./methods-2026.13.json', import.meta.url), 'utf8');
 
 type Input = { readonly [k: string]: JsonValue };
 type Outputs = Record<string, number | number[] | null>;
@@ -401,7 +401,7 @@ function check(c: FunctionCase, got: Outputs): void {
 
 describe('the register of calculation methods', () => {
   it('is read from its file, with the SHA-256 of the file as written', () => {
-    expect(METHOD_REGISTER.version).toBe('2026.12');
+    expect(METHOD_REGISTER.version).toBe('2026.13');
     expect(METHOD_REGISTER.sha256).toBe(createHash('sha256').update(FILE_TEXT, 'utf8').digest('hex'));
     expect(Object.isFrozen(METHOD_REGISTER.methods[0])).toBe(true);
     const listed = listMethods();

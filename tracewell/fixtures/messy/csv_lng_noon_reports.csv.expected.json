@@ -1,0 +1,23 @@
+{
+  "file": "csv_lng_noon_reports.csv",
+  "format": "csv",
+  "detections": {"encoding": "utf-8", "delimiter": ",", "decimalSeparator": ".", "skipLines": 2, "headerRows": 1},
+  "confidence": {"encoding": "high", "delimiter": "high", "decimalSeparator": "high", "skipLines": "high", "headerRows": "high"},
+  "rowCount": 39,
+  "columns": [
+    {"name": "Voyage", "type": "string", "unit": null, "role": "text"},
+    {"name": "Leg", "type": "string", "unit": null, "role": "text"},
+    {"name": "Report", "type": "string", "unit": null, "role": "text"},
+    {"name": "Ship time", "type": "datetime", "unit": null, "role": "time", "assumed": ["timezone"]},
+    {"name": "UTC", "type": "datetime", "unit": null, "role": "time"},
+    {"name": "Since last report", "type": "integer", "unit": "h", "role": "measure"},
+    {"name": "LNG on board", "type": "integer", "unit": "m3", "role": "measure", "assumed": ["type"]},
+    {"name": "LNG discharged", "type": "integer", "unit": "m3", "role": "measure"},
+    {"name": "Off-hire", "type": "integer", "unit": "h", "role": "measure"},
+    {"name": "BOR", "type": "number", "unit": "%/d", "role": "measure"},
+    {"name": "Guaranteed", "type": "number", "unit": "%/d", "role": "measure"},
+    {"name": "VLSFO on board", "type": "number", "unit": "t", "role": "measure"}
+  ],
+  "issues": {"TW-DQ-001": 44, "TW-DQ-002": 2, "TW-DQ-004": 1, "TW-IMP-005": 1, "TW-TIME-001": 2, "TW-TIME-002": 1, "TW-TIME-004": 1, "TW-TIME-006": 72, "TW-TIME-007": 5},
+  "notes": []
+}

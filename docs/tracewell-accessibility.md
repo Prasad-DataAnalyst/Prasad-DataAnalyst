@@ -4,7 +4,7 @@
 | ---------------------- | --------------------------------------------------------------------------------------- |
 | **Product**            | Tracewell Data Workbench 0.1.0, Lite and Desktop editions (one interface for both)     |
 | **Document**           | Accessibility conformance report against WCAG 2.2, Levels A and AA (UI-05, NFR-12)     |
-| **Date**               | 4 December 2026; last changed 29 December 2026                                          |
+| **Date**               | 4 December 2026; last changed 31 December 2026                                          |
 | **Author and owner**   | Prasad (Prasad-DataAnalyst)                                                             |
 | **Companion documents** | `docs/tracewell-architecture.md` (SAD, decision D-26), `docs/tracewell-product-spec.md` |
 
@@ -15,7 +15,7 @@
   - Pointer targets of at least 24 by 24 CSS pixels in every state, applying the criterion's exceptions (2.5.8).
   - A focus ring of at least 2 pixels and 3:1 contrast at each tab stop, in both themes, whose element is not covered (2.4.7, 1.4.11, 2.4.11).
   - Panels docked and sized without dragging, a map area drawn with two clicks, and a chart's range typed or zoomed (2.5.7).
-  - No sideways scrolling of the page, of the 28 dialogs its menus open on one dataset, or of the comparison's form and answer, at 320 CSS pixels (1.4.10).
+  - No sideways scrolling of the page, of the 29 dialogs its menus open on one dataset, of the boil-off form with what its rows come to, or of the comparison's form and answer, at 320 CSS pixels (1.4.10).
   - No text cut off with the criterion's text spacing applied (1.4.12).
   - The end of a job, and its pausing and going on, announced in a live region (4.1.3).
   - A keyboard-only import, check, cell edit and export (2.1.1).

@@ -61,7 +61,7 @@ describe('the interface messages', () => {
 
   it('include the quantities’ names, which the engines’ unit messages hold as parts', () => {
     const tables = readdirSync(`${ROOT}src/units`).filter((f) => /^quantities-.*\.json$/.test(f));
-    expect(tables).toEqual(['quantities-2026.1.json', 'quantities-2026.2.json']);
+    expect(tables).toEqual(['quantities-2026.1.json', 'quantities-2026.2.json', 'quantities-2026.3.json']);
     for (const file of tables) {
       const table = JSON.parse(readFileSync(`${ROOT}src/units/${file}`, 'utf8')) as {
         quantities: Record<string, { label: string }>;
@@ -70,7 +70,8 @@ describe('the interface messages', () => {
       expect(labels.filter((l) => !messages.has(l))).toEqual([]);
     }
     expect(messages.get('standard volume flow rate')).toEqual(tables.map((f) => `src/units/${f}`));
-    expect(messages.get('calorific value by mass')).toEqual(['src/units/quantities-2026.2.json']);
+    expect(messages.get('calorific value by mass')).toEqual(tables.slice(1).map((f) => `src/units/${f}`));
+    expect(messages.get('fraction per unit of time')).toEqual(['src/units/quantities-2026.3.json']);
   });
 
   it('include the names and notes of the built-in methane technology library, which the dialog shows', () => {

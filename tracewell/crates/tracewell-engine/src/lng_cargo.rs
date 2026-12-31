@@ -5,7 +5,8 @@
 //! operations run in the order lng.ts writes them, so both engines give the same bits. The views
 //! and the counts of rows call it from SQL, as tw_lng.
 
-use crate::error::{Result, Text};
+use crate::columns::Use;
+use crate::error::Result;
 use crate::gas::{cell, list_of, lists, numbers, to_percent};
 use crate::lng::{Calculator, Lng, LngRow, VapourCalculator};
 use crate::steps::{Method, conversion_method};
@@ -56,15 +57,6 @@ pub const ROLES: [Role; 15] = [
     Role::StatedGrossMass,
     Role::StatedEnergy,
 ];
-
-/// How a message names what a column is read for, its quantity, the unit it is taken to, and one
-/// it may be in (Use).
-pub struct Use {
-    pub what: Text,
-    pub quantity: &'static str,
-    pub unit: &'static str,
-    pub example: &'static str,
-}
 
 impl Role {
     pub fn reads(self) -> Use {

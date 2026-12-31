@@ -18,7 +18,7 @@ use crate::gas::{BLANKS, KIND, PROPERTIES, SHARE_UNITS, TOTAL_ROUNDING, data};
 use crate::import::quote_ident;
 use crate::parse::Kind;
 use crate::resample::js_json;
-use crate::steps::{Derived, StageColumn, derived_id, double, user_detection_of};
+use crate::steps::{Below, Derived, StageColumn, derived_id, double, user_detection_of};
 use crate::tx;
 use crate::units::{get_unit, js_trim};
 use duckdb::Connection;
@@ -651,8 +651,14 @@ pub fn derived(step: &Value, plan: &Plan) -> Vec<(StageColumn, Derived)> {
                     source: first.id().to_string(),
                     reads: reads.clone(),
                     sql: read(&all, place_of(property)),
-                    local_time: None,
-                    together: (i == 0).then(|| (all.clone(), asked(plan))),
+                    below: if i == 0 {
+                        Below::Together {
+                            all: all.clone(),
+                            sql: asked(plan),
+                        }
+                    } else {
+                        Below::Nothing
+                    },
                 },
             )
         })

@@ -116,6 +116,32 @@ function withIds(step: Step, id: (name: JsonValue | undefined) => string): StepI
         ...(engineRoom === undefined ? {} : { engineRoom: id(engineRoom) }),
       } as unknown as StepInput;
     }
+    case 'boil_off': {
+      // The readings and the others are columns; what a rate or a guarantee is taken from may be typed.
+      const { readings, base, guarantee, columns, kind, ...others } = step;
+      const named = (o: Step): Step =>
+        Object.fromEntries(Object.entries(o).map(([k, v]) => [k, Array.isArray(v) ? v.map(id) : id(v)]));
+      const given = (v: JsonValue | undefined, what: string): Step => {
+        const o = asStep(v, what);
+        return 'column' in o ? named(o) : o;
+      };
+      const { limit, uncounted } = guarantee === undefined ? {} : asStep(guarantee, 'The guarantee');
+      return {
+        kind,
+        readings: named(asStep(readings, 'The readings')),
+        ...named(others),
+        ...(base === undefined ? {} : { base: given(base, 'What the rate is a share of') }),
+        ...(guarantee === undefined
+          ? {}
+          : {
+              guarantee: {
+                limit: given(limit, 'What is guaranteed'),
+                ...(uncounted === undefined ? {} : { uncounted: id(uncounted) }),
+              },
+            }),
+        columns,
+      } as unknown as StepInput;
+    }
     default:
       throw new Error(`The cases do not name the columns of a ${String(step['kind'])} step.`);
   }

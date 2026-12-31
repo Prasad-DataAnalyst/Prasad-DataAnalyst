@@ -44,6 +44,7 @@ export type QuantityKind =
   | 'std_volume_rate'
   | 'energy_rate'
   | 'fraction'
+  | 'fraction_rate'
   | 'velocity'
   | 'dimensionless';
 

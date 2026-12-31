@@ -1,10 +1,10 @@
 /**
  * Per-quantity knowledge: which quantities convert into each other, the physical bounds that rule
  * TW-DQ-005 checks, and the default target units of the SI and Oilfield unit systems. The table is
- * one JSON file, quantities-2026.2.json, so both engines check the same bounds.
+ * one JSON file, quantities-2026.3.json, so both engines check the same bounds.
  */
 import { EngineError, type Msg, type QuantityKind, type UnitDef, tx } from '@tw/model';
-import quantitiesText from './quantities-2026.2.json?raw';
+import quantitiesText from './quantities-2026.3.json?raw';
 import { getUnit } from './registry';
 
 export type UnitSystem = 'SI' | 'Oilfield';
@@ -57,6 +57,7 @@ const QUANTITY_KINDS: readonly QuantityKind[] = [
   'std_volume_rate',
   'energy_rate',
   'fraction',
+  'fraction_rate',
   'velocity',
   'dimensionless',
 ];

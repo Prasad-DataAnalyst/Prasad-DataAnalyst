@@ -177,6 +177,19 @@ describe('ts_duplicate', () => {
   it('groups by time alone without an id', () => {
     expect(rowsOf(run('ts_duplicate', [DATE], [[day(1)], [day(1)], [day(2)]]))).toEqual([0, 1]);
   });
+  it('says what the times were compared within: one id, or the whole dataset', () => {
+    const said = (kind: CheckKind, cols: Col[], rows: Cell[][]) => run(kind, cols, rows).map((x) => x.message);
+    const twice = [['A', day(1)] as Cell[], ['A', day(1)] as Cell[]];
+    expect(said('ts_duplicate', [ID, DATE], twice)).toEqual(['2 rows repeat a timestamp for the same well_id.']);
+    expect(said('ts_duplicate', [DATE], [[day(1)], [day(1)]])).toEqual(['2 rows repeat a timestamp in the dataset.']);
+    expect(said('ts_order', [DATE], [[day(2)], [day(1)], [day(3)], [day(2)]])).toEqual([
+      '2 rows are earlier than the row before them in the dataset.',
+    ]);
+    const gaps = [1, 2, 3, 4, 9, 10, 20].map((d) => [day(d)]);
+    expect(said('ts_gap', [DATE], gaps)).toEqual([
+      '2 rows follow a gap longer than 3 times the usual step in the dataset.',
+    ]);
+  });
 });
 
 describe('ts_order', () => {

@@ -17,6 +17,7 @@ import {
   type StandardConditions,
   type TonneEnergyUnit,
 } from './conventions';
+import { BOIL_OFF_OUTPUTS } from './boil-off';
 import { GAS_PROPERTIES, GAS_SHARE_UNITS, MAX_GAS_TOLERANCE } from './gas';
 import type { AttributionSettings } from './attribution';
 import type { Confidence } from './detection';
@@ -145,6 +146,7 @@ const QUANTITY_KINDS = members<QuantityKind>()([
   'std_volume_rate',
   'energy_rate',
   'fraction',
+  'fraction_rate',
   'velocity',
   'dimensionless',
 ]);
@@ -780,6 +782,43 @@ const lngEnergyStep = z.strictObject({
     .refine((cs) => duplicates(cs.map((c) => c.output)).length === 0, 'Each value can be calculated only once.'),
 });
 
+const boilOffStep = z.strictObject({
+  kind: z.literal('boil_off'),
+  readings: z.union([
+    z.strictObject({ quantity: columnId, time: columnId, by: z.array(columnId) }),
+    z.strictObject({
+      before: columnId,
+      after: columnId,
+      start: columnId.exactOptional(),
+      end: columnId.exactOptional(),
+    }),
+  ]),
+  duration: columnId.exactOptional(),
+  added: columnId.exactOptional(),
+  removed: columnId.exactOptional(),
+  base: z
+    .union([
+      z.strictObject({ value: z.number().positive() }),
+      z.strictObject({ column: columnId }),
+      z.strictObject({ reading: z.literal('first') }),
+    ])
+    .exactOptional(),
+  guarantee: z
+    .strictObject({
+      limit: z.union([
+        z.strictObject({ share: z.number().min(0) }),
+        z.strictObject({ amount: z.number().min(0) }),
+        z.strictObject({ column: columnId }),
+      ]),
+      uncounted: columnId.exactOptional(),
+    })
+    .exactOptional(),
+  columns: z
+    .array(z.strictObject({ output: z.enum(BOIL_OFF_OUTPUTS), name: nonEmpty }))
+    .min(1)
+    .refine((cs) => duplicates(cs.map((c) => c.output)).length === 0, 'Each value can be calculated only once.'),
+});
+
 const resampleStep = z.strictObject({
   kind: z.literal('resample'),
   time: columnId,
@@ -800,6 +839,7 @@ const stepInput = z.discriminatedUnion('kind', [
   localTimeStep,
   gasPropertiesStep,
   lngEnergyStep,
+  boilOffStep,
   filterStep,
   selectColumnsStep,
   resampleStep,
@@ -814,6 +854,7 @@ const step = z.discriminatedUnion('kind', [
   localTimeStep.extend(stepIdentity),
   gasPropertiesStep.extend(stepIdentity),
   lngEnergyStep.extend(stepIdentity),
+  boilOffStep.extend(stepIdentity),
   filterStep.extend(stepIdentity),
   selectColumnsStep.extend(stepIdentity),
   resampleStep.extend(stepIdentity),

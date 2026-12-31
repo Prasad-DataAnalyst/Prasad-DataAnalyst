@@ -764,7 +764,7 @@ pub fn derived_id(column: &str, to_unit: &str) -> String {
     out
 }
 
-fn find_column<'a>(cols: &'a [StageColumn], id: &str) -> Result<&'a StageColumn> {
+pub fn find_column<'a>(cols: &'a [StageColumn], id: &str) -> Result<&'a StageColumn> {
     cols.iter().find(|c| c.id() == id).ok_or_else(|| {
         EngineError::not_found(
             tx!("There is no column {} at this step.", id),
@@ -918,8 +918,7 @@ fn crs_columns(step: &Value, plan: &CrsPlan) -> Vec<(StageColumn, Derived)> {
         source: c.id().to_string(),
         reads,
         sql,
-        local_time: None,
-        together: None,
+        below: Below::Nothing,
     };
     let from_step = |c: &StageColumn| json!({ "column": c.id(), "step": step["id"] });
     if let Some(g) = &plan.geometry {
@@ -1012,27 +1011,42 @@ pub struct Derived {
     /// Every column its values are computed from.
     pub reads: Vec<String>,
     pub sql: String,
-    /// For a reading of local times, which reads the rows of each series in order rather than
-    /// each row alone: what it reads, for localtime.rs to work it out in layers of its own.
-    pub local_time: Option<crate::localtime::Read>,
+    pub below: Below,
+}
+
+/// What the views work out for a column in layers of their own below it, before its own SQL is
+/// read.
+pub enum Below {
+    /// Nothing: its SQL reads each row alone.
+    Nothing,
+    /// A reading of local times reads the rows of each series in order: what it reads, for
+    /// localtime.rs to work the column out with no SQL of its own.
+    LocalTime(crate::localtime::Read),
     /// For the first of several columns worked out at once, such as a gas's properties: a hidden
-    /// column that holds them all and the SQL that works it out, in a layer of its own below the
-    /// columns, which read their places in it.
-    pub together: Option<(String, String)>,
+    /// column that holds them all and the SQL that works it out from each row. The columns read
+    /// their places in it.
+    Together { all: String, sql: String },
+    /// For the first column of a boil-off step, which reads the rows of each series in order: what
+    /// it reads, for boil_off_step.rs to work out a hidden column that holds them all.
+    BoilOff(crate::boil_off_step::Read),
 }
 
 impl Derived {
     /// The SQL that adds the column to `below`, naming the rows it reads `__b`. `excluded` is a
-    /// relation of the row IDs (`rid`) the view leaves out, when `below` still has them: a reading
-    /// of local times does not read them.
+    /// relation of the row IDs (`rid`) the view leaves out, when `below` still has them: a step
+    /// that reads across rows does not read them.
     pub fn layer(&self, below: &str, excluded: Option<&str>) -> String {
         let add = |sql: &str, id: &str, below: &str| {
             format!("SELECT *, {sql} AS {} FROM ({below}) __b", quote_ident(id))
         };
-        match (&self.local_time, &self.together) {
-            (Some(read), _) => crate::localtime::layer(below, read, &self.id, excluded),
-            (None, Some((all, sql))) => add(&self.sql, &self.id, &add(sql, all, below)),
-            (None, None) => add(&self.sql, &self.id, below),
+        match &self.below {
+            Below::Nothing => add(&self.sql, &self.id, below),
+            Below::LocalTime(read) => crate::localtime::layer(below, read, &self.id, excluded),
+            Below::Together { all, sql } => add(&self.sql, &self.id, &add(sql, all, below)),
+            Below::BoilOff(read) => {
+                let below = crate::boil_off_step::layer(below, read, excluded);
+                add(&self.sql, &self.id, &below)
+            }
         }
     }
 }
@@ -1117,6 +1131,7 @@ pub fn is_working_step(step: &Value) -> bool {
                 | "local_time"
                 | "gas_properties"
                 | "lng_energy"
+                | "boil_off"
         )
     )
 }
@@ -1197,8 +1212,7 @@ pub fn build(
                     source: lefts.first().cloned().unwrap_or_default(),
                     reads: lefts.clone(),
                     sql,
-                    local_time: None,
-                    together: None,
+                    below: Below::Nothing,
                 });
                 every.push(column);
                 order.insert(at + i, id);
@@ -1220,24 +1234,32 @@ pub fn build(
                 source: reads.first().cloned().unwrap_or_default(),
                 reads,
                 sql: crate::calculate::sql(&step["expression"]),
-                local_time: None,
-                together: None,
+                below: Below::Nothing,
             });
             every.push(column);
             order.insert(at.map_or(0, |a| a + 1), id);
             working = visible(&order, &hidden, &every);
             continue;
         }
-        if step["kind"] == "gas_properties" || step["kind"] == "lng_energy" {
-            let (reads, added) = if step["kind"] == "gas_properties" {
+        let several = match step["kind"].as_str() {
+            Some("gas_properties") => {
                 let plan = crate::gas_step::plan(step, &working)?;
                 let added = crate::gas_step::derived(step, &plan);
-                (crate::gas_step::columns(step), added)
-            } else {
+                Some((crate::gas_step::columns(step), added))
+            }
+            Some("lng_energy") => {
                 let plan = crate::lng_step::plan(step, &working)?;
                 let added = crate::lng_step::derived(step, &plan);
-                (crate::lng_step::columns(step), added)
-            };
+                Some((crate::lng_step::columns(step), added))
+            }
+            Some("boil_off") => {
+                let plan = crate::boil_off_step::plan(step, &working)?;
+                let added = crate::boil_off_step::derived(step, &plan);
+                Some((crate::boil_off_step::columns(step), added))
+            }
+            _ => None,
+        };
+        if let Some((reads, added)) = several {
             // After the last column it reads, in the order the step lists them.
             let at = reads
                 .iter()
@@ -1323,8 +1345,7 @@ pub fn build(
             source: column.clone(),
             reads: vec![column.clone()],
             sql: method.sql(&quote_ident(&column)),
-            local_time: None,
-            together: None,
+            below: Below::Nothing,
         });
         let at = order
             .iter()
@@ -1405,11 +1426,11 @@ pub fn require_next_step_builds(
     joins: &crate::join::Joins,
     s: &Value,
 ) -> Result<()> {
-    // A resample is last and reads the output so far, and a join, a gas's properties or an LNG
-    // energy only add columns, so none breaks an earlier step: what fails is its own.
+    // A resample is last and reads the output so far, and a join, a gas's properties, an LNG energy
+    // or a boil-off only add columns, so none breaks an earlier step: what fails is its own.
     if matches!(
         s["kind"].as_str(),
-        Some("resample" | "join" | "gas_properties" | "lng_energy")
+        Some("resample" | "join" | "gas_properties" | "lng_energy" | "boil_off")
     ) {
         let mut all = steps.to_vec();
         all.push(next_step_of(steps, s));
@@ -1479,6 +1500,9 @@ pub fn validate(step: &Value, stages: &Stages, conventions: &Value) -> Result<()
         Some("lng_energy") => {
             crate::lng_step::plan(step, &stages.working)?;
             crate::step_conventions::require(step, conventions)?;
+        }
+        Some("boil_off") => {
+            crate::boil_off_step::plan(step, &stages.working)?;
         }
         // A join is checked against its other dataset, which the engine holds (join.rs).
         Some("join") => {
@@ -1618,6 +1642,7 @@ pub fn describe(step: &Value, stages: &Stages) -> Text {
         Some("local_time") => crate::localtime::describe(step, cols),
         Some("gas_properties") => crate::gas_step::describe(step, cols),
         Some("lng_energy") => crate::lng_step::describe(step, cols),
+        Some("boil_off") => crate::boil_off_step::describe(step, cols),
         _ => {
             let names: Vec<String> = step["columnIds"]
                 .as_array()

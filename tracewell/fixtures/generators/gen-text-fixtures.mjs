@@ -1738,6 +1738,157 @@ function lngShoreRegisterCsv() {
   return { name: 'csv_lng_shore_register.csv', bytes: utf8(text) };
 }
 
+/** What the LNG carrier of lngNoonReportsCsv can hold, in m³ at 100 %. */
+const CARRIER_CAPACITY = 174_000;
+
+/**
+ * The legs of lngNoonReportsCsv: the voyage, whether it was laden, the boil-off that the charter party
+ * guarantees in % of the capacity per day, when it left (its offset from UTC then in hours) and the LNG
+ * on board then in m³. Then its reports, each with the hours since the one before, those by which the
+ * clocks were moved, the LNG that boiled off meanwhile in m³, the fuel oil burned in t, and what else
+ * happened: LNG discharged in m³, or hours off hire.
+ * @type {{ voyage: string; leg: string; guaranteed: string; left: string; offset: number; aboard: number;
+ *   reports: [kind: string, hours: number, clocks: number, boilOff: number, fuel: number,
+ *     other?: { discharged?: number; offHire?: number }][] }[]}
+ */
+const LNG_LEGS = [
+  {
+    voyage: '031',
+    leg: 'Laden',
+    guaranteed: '0.1',
+    left: '2026-02-03T15:00:00Z',
+    offset: 3,
+    aboard: 170_312,
+    reports: [
+      ['Noon', 18, 0, 122, 2.2],
+      ['Noon', 24, 0, 168, 2.9],
+      ['Noon', 23, 1, 158, 2.7],
+      ['Noon', 24, 0, 171, 3.1],
+      ['Noon', 23, 1, 160, 2.8],
+      ['Noon', 24, 0, 166, 3],
+      ['Noon', 23, 1, 163, 2.6],
+      ['Noon', 24, 0, 174, 2.8],
+      ['Noon', 23, 1, 161, 2.9],
+      ['Noon', 24, 0, 170, 3.2],
+      ['Noon', 23, 1, 225, 4.1],
+      ['Noon', 24, 0, 231, 4.4],
+      ['Noon', 23, 1, 172, 3],
+      ['Arrival', 18, 0, 127, 2.3],
+      ['Departure', 38, 0, 246, 5.6, { discharged: 96_240 }],
+      ['Noon', 16, 0, 97, 1.9],
+      ['Arrival', 20, 0, 118, 2.5],
+    ],
+  },
+  {
+    voyage: '031',
+    leg: 'Ballast',
+    guaranteed: '0.06',
+    left: '2026-02-21T13:00:00Z',
+    offset: 9,
+    aboard: 4118,
+    reports: [
+      ['Noon', 14, 0, 53, 8.1],
+      ['Noon', 25, -1, 96, 14.6],
+      ['Noon', 24, 0, 92, 13.9],
+      ['Noon', 25, -1, 97, 14.8],
+      ['Noon', 24, 0, 90, 14.1],
+      ['Noon', 25, -1, 94, 14.5],
+      ['Noon', 24, 0, 91, 13.8],
+      ['Noon', 25, -1, 95, 14.9],
+      ['Noon', 24, 0, 118, 6.2, { offHire: 14 }],
+      ['Noon', 25, -1, 121, 12.4],
+      ['Noon', 24, 0, 93, 14],
+      ['Noon', 25, -1, 96, 14.7],
+      ['Noon', 24, 0, 90, 13.7],
+      ['Noon', 24, 0, 89, 14.2],
+      ['Arrival', 17, 0, 64, 9.8],
+    ],
+  },
+  {
+    voyage: '032',
+    leg: 'Laden',
+    guaranteed: '0.1',
+    left: '2026-03-10T07:00:00Z',
+    offset: 3,
+    aboard: 170_447,
+    reports: [
+      ['Noon', 26, 0, 181, 3.3],
+      ['Noon', 23, 1, 160, 2.8],
+      ['Noon', 24, 0, 167, 3],
+      ['Noon', 23, 1, 159, 2.7],
+    ],
+  },
+];
+
+/**
+ * A charterer's log of what an LNG carrier reported from the noon of one day to that of the next, under
+ * two title rows: the ship's own time, UTC and the hours since the report before, the LNG on board in
+ * whole m³, what was discharged, the hours off hire, the ship's own boil-off rate, the rate its charter
+ * party guarantees, and the fuel oil on board. It sails east laden, where its clocks go forward and a
+ * day has 23 hours, and back in ballast, where a day has 25. The ship takes the boil-off from noon to
+ * noon for that of a day, whatever its length. Five slips are planted, as such logs have them: the noon
+ * of 7 February stands after that of the 8th; the LNG on board is n/a on 10 February, so the rate that
+ * the ship states a day later is that of two days; two digits of 13 February are exchanged, so that
+ * there is more LNG than the day before; the departure from the first port, with what was discharged
+ * there, was sent twice; and the noon of 27 February is missing.
+ */
+function lngNoonReportsCsv() {
+  let fuel = 1482.6;
+  let ms = Number.NaN;
+  const rows = LNG_LEGS.flatMap(({ voyage, leg, guaranteed, left, reports, ...at }) => {
+    let { offset, aboard } = at;
+    const before = ms;
+    ms = Date.parse(left);
+    /** @param {string} kind @param {string} hours @param {string} discharged @param {number} offHire @param {string} rate */
+    const row = (kind, hours, discharged, offHire, rate) => [
+      ...[voyage, leg, kind, new Date(ms + offset * 3_600_000).toISOString().slice(0, 16).replace('T', ' ')],
+      ...[`${new Date(ms).toISOString().slice(0, 16)}Z`, hours, String(aboard), discharged, String(offHire)],
+      ...[rate, guaranteed, fixed(fuel, 1)],
+    ];
+    const inPort = Number.isNaN(before) ? '' : String((ms - before) / 3_600_000);
+    return [
+      row('Departure', inPort, '', 0, ''),
+      ...reports.map(([kind, hours, clocks, boilOff, used, { discharged = 0, offHire = 0 } = {}]) => {
+        ms += hours * 3_600_000;
+        offset += clocks;
+        aboard -= boilOff + discharged;
+        fuel -= used;
+        const rate = kind === 'Departure' ? '' : fixed((boilOff / CARRIER_CAPACITY) * 100, 3);
+        return row(kind, String(hours), discharged === 0 ? '' : String(discharged), offHire, rate);
+      }),
+    ];
+  });
+  /** @param {string} ship */
+  const of = (ship) => {
+    const i = rows.findIndex((r) => r[3]?.startsWith(ship));
+    if (i < 0) throw new Error(`The ship did not report at ${ship}.`);
+    return i;
+  };
+  /** @param {string} ship @param {number} column @param {(text: string) => string} change */
+  const slip = (ship, column, change) => {
+    const cells = /** @type {string[]} */ (rows[of(ship)]);
+    const [was = '', is] = [cells[column], change(cells[column] ?? '')];
+    if (was === is) throw new Error(`Nothing to change in "${was}" of ${ship}.`);
+    cells[column] = is;
+  };
+  slip('2026-02-10 12', 6, () => 'n/a');
+  slip('2026-02-10 12', 9, () => '');
+  slip('2026-02-11 12', 9, () => fixed(((163 + 174) / CARRIER_CAPACITY) * 100, 3));
+  slip('2026-02-13 12', 6, (text) => text.replace(/^(\d{3})(\d)(\d)/, '$1$3$2'));
+  rows.splice(of('2026-02-18 20'), 0, rows[of('2026-02-18 20')] ?? []);
+  rows.splice(of('2026-02-07 12'), 2, rows[of('2026-02-08 12')] ?? [], rows[of('2026-02-07 12')] ?? []);
+  rows.splice(of('2026-02-27 12'), 1);
+  const header = [
+    ...['Voyage', 'Leg', 'Report', 'Ship time', 'UTC', 'Since last report (h)', 'LNG on board (m³)'],
+    ...['LNG discharged (m³)', 'Off-hire (h)', 'BOR (%/day)', 'Guaranteed (%/day)', 'VLSFO on board (t)'],
+  ];
+  const preamble = [
+    'Reports of the LNG carrier Dunlin, voyages 031 and 032',
+    'Capacity of the tanks 174 000 m³; boil-off guaranteed in % of the capacity per day',
+  ];
+  return { name: 'csv_lng_noon_reports.csv', bytes: utf8(delimited([header, ...rows], { preamble })) };
+}
+
 /** Units written inside the cells, mixed within a column, and a numeric column with no unit at all. */
 function mixedUnitsCsv() {
   const rows = [
@@ -3219,6 +3370,7 @@ export function buildTextFixtures() {
     gasChromatographHoursCsv(),
     lngCargoRegisterCsv(),
     lngShoreRegisterCsv(),
+    lngNoonReportsCsv(),
     wellsWgs84(),
     legacyCrs27700(),
     invalidGeometries(),

@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { expect, test } from './fixtures';
 
-const FILE = readFileSync(new URL('../../src/engine/methods-2026.12.json', import.meta.url));
+const FILE = readFileSync(new URL('../../src/engine/methods-2026.13.json', import.meta.url));
 const SHA256 = createHash('sha256').update(FILE).digest('hex');
 
 test('Help › Calculation methods shows the register by category, each method with its sources and reference cases', async ({
@@ -17,7 +17,7 @@ test('Help › Calculation methods shows the register by category, each method w
   await app.open();
   await app.menu('Help', 'Calculation methods…');
   const dialog = page.getByRole('dialog', { name: 'Calculation methods' });
-  await expect(dialog.getByTestId('tw-methods-version')).toHaveText(`Register 2026.12, SHA-256 ${SHA256}`);
+  await expect(dialog.getByTestId('tw-methods-version')).toHaveText(`Register 2026.13, SHA-256 ${SHA256}`);
   await expect(dialog.getByRole('heading', { level: 3 })).toHaveText([
     'Units',
     'Coordinates',
@@ -31,7 +31,7 @@ test('Help › Calculation methods shows the register by category, each method w
     'Reports',
     'Methane',
   ]);
-  await expect(dialog.locator('details.tw-calc-method')).toHaveCount(31);
+  await expect(dialog.locator('details.tw-calc-method')).toHaveCount(32);
 
   // Closed until asked for; opened, the method states its formula, range, sources and uses.
   const method = dialog.getByTestId('tw-method-unit-conversion');
@@ -40,9 +40,9 @@ test('Help › Calculation methods shows the register by category, each method w
   await method.getByText('Unit conversion through SI').click();
   await expect(method.getByText('FR-PRC-01')).toBeVisible();
   await expect(method.locator('dt')).toHaveText(['Formula', 'Range and accuracy', 'Sources', 'Used by']);
-  await expect(method.getByText(/^Tracewell unit registry 2026\.3: each unit's factor and offset to SI/)).toBeVisible();
+  await expect(method.getByText(/^Tracewell unit registry 2026\.4: each unit's factor and offset to SI/)).toBeVisible();
   await expect(method.getByRole('listitem')).toHaveText([
-    /^Tracewell unit registry 2026\.3/,
+    /^Tracewell unit registry 2026\.4/,
     'Data › Convert units…',
     'Methane › Reconcile, which reads rates in kg/h and amounts in kg',
   ]);
@@ -102,6 +102,23 @@ test('Help › Calculation methods shows the register by category, each method w
       .getByRole('cell')
       .nth(1),
   ).toHaveText(/^Calculated density in kg\/m3: \d+\.\d+(, empty){6}$/);
+
+  // The boil-off of a passage partly off hire, by a charter's own rule.
+  const boilOff = dialog.getByTestId('tw-method-boil-off');
+  await boilOff.getByText('Boil-off of LNG between two readings of its tanks').click();
+  await expect(boilOff.getByText(/^Time charter party of the LNG carrier Golar Winter/).first()).toBeVisible();
+  const offHire = boilOff.getByRole('row', {
+    name: /A passage of ten days, on hire throughout, off hire for two days/,
+  });
+  await expect(offHire.getByRole('cell').nth(1).locator('div')).toHaveText([
+    'Boil-off in m3: 2500, 2500, 2500, 1800',
+    'Boil-off per day in m3/d: 250, 250, 250, 180',
+    'Guaranteed boil-off in m3: 2000, 1600, 0, 1600',
+    'Excess in m3: 500, 400, 0, -160',
+  ]);
+  await expect(boilOff.getByRole('row', { name: /A guaranteed share per day is refused/ })).toContainText(
+    'Refused with INVALID_INPUT',
+  );
 
   // A report's figures, and its settings beside the file it is made of.
   const report = dialog.getByTestId('tw-method-daily-monthly-report');

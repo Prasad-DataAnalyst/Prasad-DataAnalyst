@@ -3,6 +3,7 @@
  * (SAD section 4.2). Steps never change the original data; they build views over it.
  */
 import type { AuditSeq, BBox, ColumnId, DatasetId, StepId } from './ids';
+import type { BoilOffBase, BoilOffGuarantee, BoilOffOutput, BoilOffReadings } from './boil-off';
 import type { GasProperty, GasShareUnit } from './gas';
 import type { LngEnergyUnit, LngOutput, LngQuality, LngStated, LngTransfer, LngVapour, LngVolume } from './lng';
 import type { DateCell, DateTimeCell } from './values';
@@ -122,6 +123,28 @@ export type StepInput =
       energyUnit: LngEnergyUnit;
       /** The columns to add, in order: what each holds and its name. */
       columns: { output: LngOutput; name: string }[];
+    }
+  /**
+   * Adds columns of the boil-off between readings of a stock of LNG, or over the passage in each row
+   * (SAD decision D-56): the quantity before less the quantity after, more what was put in and less
+   * what was taken out meanwhile; per day, as a share of a base per day and against a guaranteed
+   * boil-off, whose excess counts in proportion to the time that counts. A working step, as a
+   * calculation is, that reads across rows: a row without a usable quantity is no reading, and what
+   * was put in and taken out in it counts at the next. Values are added up as they are, savings too.
+   */
+  | {
+      kind: 'boil_off';
+      readings: BoilOffReadings;
+      /** The time since the reading before, or of the passage, as a column states it, in place of the times. */
+      duration?: ColumnId;
+      /** What was put in and taken out otherwise than by boil-off since the reading before; an empty cell is none. */
+      added?: ColumnId;
+      removed?: ColumnId;
+      /** What the rate is a share of; no rate is calculated without. */
+      base?: BoilOffBase;
+      guarantee?: BoilOffGuarantee;
+      /** The columns to add, in order: what each holds and its name. */
+      columns: { output: BoilOffOutput; name: string }[];
     }
   | { kind: 'filter'; predicate: Predicate; label?: string }
   | { kind: 'select_columns'; columnIds: ColumnId[] }

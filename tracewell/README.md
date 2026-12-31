@@ -389,6 +389,18 @@ the density method, gets no energy, and the form says which and why. It is an in
 a custody-transfer system. ISO 6578 was read only in its public previews and in what the handbook and
 the method's own report quote, and an LNG metering expert has not reviewed the method yet.
 
+Data › Boil-off… works out how much LNG a ship or a storage tank loses, from one reading of its
+tanks to the next or over each passage (SAD decision D-56): in all, per day, and per day as a share
+of the tanks' capacity or of the cargo. The form proposes the columns that the headers of a noon
+report name. It asks what the rate is a share of, because charters differ. It compares the boil-off
+with what is guaranteed, in proportion to the time on hire, and adds it up from the first reading of
+each voyage. The time is the one that passed, by UTC or by the hours that a report states, since a
+ship's clocks are moved as it sails. No missing reading is filled in. Rows that look like a slip are
+named: more LNG than before with nothing put in, a report sent twice, or one that is missing.
+Volumes are not corrected for the temperature of the LNG, which takes about 0.3 % more room for each
+degree that it warms. It is an independent check, not a custody-transfer system, and an LNG metering
+expert has not reviewed the method yet.
+
 Data › Join columns… adds columns of another dataset's output by key columns (SAD decision D-22),
 such as each well's operator from a well list beside daily production. Each row takes the values
 of the one row there whose keys equal its own, or none, and the preview counts the rows that find

@@ -22,9 +22,12 @@
 mod attribution;
 mod audit;
 mod bi;
+mod boil_off;
+mod boil_off_step;
 mod calculate;
 mod canonical;
 mod checks;
+mod columns;
 mod compare;
 mod compared_basis;
 mod compared_groups;
@@ -201,6 +204,8 @@ fn open(args: &Args) -> Result<Engine> {
     gas::register(&conn)?;
     // The energy of an LNG cargo is calculated from its row by this.
     lng_cargo::register(&conn)?;
+    // A boil-off is calculated from the rows of a series at once by this.
+    boil_off::register(&conn)?;
     let limit = if args.memory_limit == 0 {
         half_of_ram()
     } else {

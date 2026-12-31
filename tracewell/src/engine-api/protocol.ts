@@ -70,7 +70,7 @@ import type {
 } from '@tw/model';
 
 /** Semantic version of this protocol; a major mismatch between UI and engine is refused (SAD section 4.2). */
-export const PROTOCOL_VERSION = '0.53.0';
+export const PROTOCOL_VERSION = '0.54.0';
 
 /** What an engine is and can do; the UI adapts to the capabilities rather than assuming them. */
 export interface EngineInfo {
@@ -185,13 +185,14 @@ export interface EngineApi {
   /**
    * The `resample` step kind is protocol 0.14, `calculate` 0.15, `join` with the preview's
    * `unmatched` 0.16, `local_time` with the preview's `localTime` 0.41, `gas_properties` with the
-   * preview's `gas` 0.51, and `lng_energy` with the preview's `lng` 0.52.
+   * preview's `gas` 0.51, `lng_energy` with the preview's `lng` 0.52, and `boil_off` with the
+   * preview's `boilOff` 0.54.
    */
   previewStep(datasetId: DatasetId, s: StepInput): Promise<StepPreview>;
   /**
    * Result: StepResult. The `resample` step kind is protocol 0.14, `calculate` 0.15, `join` 0.16,
    * `local_time` with the result's `localTime` 0.41, `gas_properties` with the result's `gas` 0.51,
-   * and `lng_energy` with the result's `lng` 0.52.
+   * `lng_energy` with the result's `lng` 0.52, and `boil_off` with the result's `boilOff` 0.54.
    */
   applyStep(datasetId: DatasetId, s: StepInput, reason: string): Promise<JobHandle>;
   removeStep(datasetId: DatasetId, stepId: StepId, reason: string): Promise<AuditEntry>;

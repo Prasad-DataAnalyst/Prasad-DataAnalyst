@@ -337,6 +337,9 @@ const unitConsistent: CheckFn = (rule, pack, columns, ctx) =>
 // ---------------------------------------------------------------------------------------------
 // Time
 
+/** What a time was compared with: the rows of the same identifier, or the whole dataset without one. */
+const withinSeries = (s: SeriesColumns): Msg => (s.id === null ? tx`in the dataset` : tx`for the same ${s.id.name}`);
+
 const tsDuplicate: CheckFn = (rule, pack, _columns, ctx) => {
   const s = seriesColumns(ctx.view);
   if (s === null) return [];
@@ -347,7 +350,7 @@ const tsDuplicate: CheckFn = (rule, pack, _columns, ctx) => {
       columns: s.id === null ? [s.time] : [s.id, s.time],
       scope: 'rows',
       rows,
-      vars: { detail: s.id === null ? '' : tx`for the same ${s.id.name}` },
+      vars: { detail: withinSeries(s) },
     }),
   ];
 };
@@ -359,7 +362,7 @@ function seriesDraft(rule: RuleDef, pack: RulePack, ctx: RuleContext, s: SeriesC
       columns: s.id === null ? [s.time] : [s.id, s.time],
       scope: 'rows',
       rows,
-      vars: { detail: s.id === null ? '' : tx`for the same ${s.id.name}` },
+      vars: { detail: withinSeries(s) },
     }),
   ];
 }

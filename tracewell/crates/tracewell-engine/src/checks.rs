@@ -175,9 +175,12 @@ impl Series<'_> {
             .collect()
     }
 
+    /// What a time was compared with (withinSeries): the rows of the same identifier, or the whole
+    /// dataset without one.
     fn detail(&self) -> Var {
-        self.id.map_or(Var::Text(String::new()), |c| {
-            Var::Part(tx!("for the same {}", c.name))
+        Var::Part(match self.id {
+            Some(c) => tx!("for the same {}", c.name),
+            None => tx!("in the dataset"),
         })
     }
 }

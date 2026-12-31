@@ -90,11 +90,25 @@ import {
 } from '@tw/model';
 import { parsePolicy } from '@tw/rules';
 import { columnDigest } from '@tw/table';
+import { allUnits } from '@tw/units';
 import { parquetWriteBuffer } from 'hyparquet-writer';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { opensBefore050, savedNowAndBefore050 } from './earlier-numbers';
 import { opensAsBeforeD54, savedBeforeD54 } from './earlier-totals';
 import { opensAsBeforeD53, savedBeforeD53 } from './earlier-units';
+import {
+  BOIL_OFF_ODDITIES,
+  NOON_REPORTS,
+  PASSAGES as LNG_PASSAGES,
+  TANK_BY_MASS,
+  drawnBoilOff,
+  noonLogStep,
+  noonReportStep,
+  passageStep,
+  refusedBoilOffSteps,
+  statedHoursStep,
+  tankStep,
+} from './boil-off-cases';
 import { GAS_LOG, GAS_ODDITIES, drawnGas, gasLogStep, refusedGasSteps } from './gas-cases';
 import {
   LNG_LOG,
@@ -2877,7 +2891,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
           cases++;
         }
       }
-      expect(cases).toBe(75);
+      expect(cases).toBe(83);
     } finally {
       stopNative(nat);
       lite.close();
@@ -8384,6 +8398,360 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
     }
   }, 120_000);
 
+  it('calculates boil-off as the TypeScript engine does: values, edits, checks, recipes and project files', async () => {
+    const { nat, lite, both, importing, columns, decide, close } = await sideBySide();
+    const load = (what: string, lines: readonly string[]) => importing(what, `${what}.csv`, `${lines.join('\n')}\n`);
+    const preview = (what: string, datasetId: string, s: unknown) =>
+      both(what, (e) => e.previewStep(datasetId, s as StepInput));
+    const apply = (what: string, datasetId: string, s: unknown) =>
+      both(what, async (e) => {
+        const r = await e.awaitJob<StepResult>(await e.applyStep(datasetId, s as StepInput, 'For the charter account'));
+        return { ...r, audit: content(r.audit) };
+      });
+    const rows = (what: string, datasetId: string, stage: 'working' | 'output' = 'working') =>
+      both(what, (e) => e.getRows({ datasetId, stage, offset: 0, limit: 1000 }));
+    try {
+      for (const e of [nat, lite]) await e.newProject({ name: 'Voyages', profile: { ...PROFILE } });
+      const ds = await load('noon', NOON_REPORTS);
+      const next = await load('next', [NOON_REPORTS[0], ...NOON_REPORTS.slice(3)] as string[]);
+      const schema = await lite.getSchema(ds.id);
+      const id = await columns(ds.id);
+      const step = noonReportStep(schema);
+      const { base: _base, guarantee: _guarantee, ...bare } = step;
+      const some = (...outputs: string[]) => ({ columns: outputs.map((output) => ({ output, name: `N ${output}` })) });
+      const total = some('per_day', 'mean_per_day', 'total_boil_off', 'last_reading');
+      await preview('no base and no guarantee', ds.id, { ...bare, ...total });
+      await preview('all rows as one series', ds.id, { ...bare, ...total, readings: { ...step.readings, by: [] } });
+      await preview('a series for each capacity and guarantee', ds.id, {
+        ...bare,
+        ...total,
+        readings: { ...step.readings, by: [id('Capacity'), id('Guaranteed'), id('Voyage')] },
+      });
+      for (const limit of [{ share: 0 }, { share: 0.15 }, { amount: 0 }, { amount: 207.37425 }]) {
+        for (const base of [{ value: 138_249.5 }, { reading: 'first' }, { column: id('Capacity') }]) {
+          await preview(`${JSON.stringify(limit)} of ${JSON.stringify(base)}`, ds.id, {
+            ...step,
+            base,
+            guarantee: { limit },
+          });
+        }
+      }
+      const applied = await apply('applied', ds.id, step);
+      expect(applied.boilOff).toMatchObject({ rows: 13, calculated: 8, series: 2, noTotals: 1 });
+      const second = await apply('by the stated hours, applied', ds.id, statedHoursStep(schema));
+      expect(second.boilOff).toMatchObject({ clock: 'stated', statedTime: { row: 4 } });
+      for (const stage of ['working', 'output'] as const) {
+        await both(`${stage} schema`, (e) => e.getSchema(ds.id, stage));
+        await rows(`${stage} rows`, ds.id, stage);
+      }
+      const passages = await load('passages', LNG_PASSAGES);
+      await apply('passages applied', passages.id, passageStep(await lite.getSchema(passages.id)));
+      await rows('rows of passages', passages.id);
+      const tank = await load('tank', TANK_BY_MASS);
+      await apply('a tank by mass applied', tank.id, tankStep(await lite.getSchema(tank.id)));
+      await rows('rows of a tank by mass', tank.id);
+      const noon = 'csv_lng_noon_reports.csv';
+      const log = await importing('log', noon, new TextDecoder().decode(fixtureBytes(noon)));
+      for (const clock of ['utc', 'stated'] as const) {
+        await apply(`a log by ${clock}`, log.id, noonLogStep(await lite.getSchema(log.id), clock));
+      }
+      await rows('rows of a log', log.id);
+      await both('the log', async (e) => (await e.listAudit({ action: ['step.apply'] })).items.map(content));
+      const perDay = `${id('On board')}~boil_Per_day`;
+      const last = `${id('On board')}~boil_Last`;
+      await both('statistics', (e) => e.getColumnStats(ds.id, perDay));
+      await both('statistics of the last readings', (e) => e.getColumnStats(ds.id, last));
+      await both('lineage', async (e) => {
+        const l = await e.explainCell(ds.id, 6, perDay);
+        return { ...l, history: l.history.map(({ at: _at, ...h }) => h) };
+      });
+      await both('checks', async (e) => (await e.awaitJob<CheckSummary>(await e.runChecks(ds.id))).issues);
+
+      // Edited and excluded rows are read as they then stand; later steps read the new columns.
+      const edit = (rowId: number, name: string, text: string): Decision => ({
+        kind: 'edit_cell',
+        datasetId: ds.id,
+        rowId,
+        columnId: id(name),
+        value: { text },
+        reason: 'Read from the log of the ship',
+      });
+      await decide('an edit that puts digits right', edit(9, 'On board', '2790'));
+      await decide('an edit that takes a reading away', edit(4, 'On board', ''));
+      await decide('an edit that moves a reading to another voyage', edit(8, 'Voyage', '12L'));
+      await decide('an edit past the largest number', edit(10, 'Loaded', '1e308'));
+      await rows('rows after the edits', ds.id);
+      await decide('an exclusion', { kind: 'exclude_rows', datasetId: ds.id, rows: [2, 3], reason: 'Sent twice' });
+      await rows('rows after the exclusion', ds.id);
+      await decide('a passage excluded', {
+        kind: 'exclude_rows',
+        datasetId: passages.id,
+        rows: [0, 4],
+        reason: 'Not a passage',
+      });
+      await rows('passages after an exclusion', passages.id);
+      await preview('previewed with rows excluded', ds.id, { ...step, ...some('rate', 'total_excess') });
+      await preview('passages previewed with rows excluded', passages.id, {
+        ...passageStep(await lite.getSchema(passages.id)),
+        ...some('excess'),
+      });
+      await apply('a calculation on them', ds.id, {
+        kind: 'calculate',
+        name: 'Half',
+        expression: { op: 'divide', left: { column: perDay }, right: { value: 2 } },
+      });
+      await apply('a conversion of them', ds.id, {
+        kind: 'convert_unit',
+        columnId: perDay,
+        toUnit: 'bbl/d',
+        mode: 'add_column',
+      });
+      // A step that reads a column which another one makes: the boil-off of the boil-off's own totals.
+      await apply('a step on a step', ds.id, {
+        kind: 'boil_off',
+        readings: { quantity: `${id('On board')}~boil_Total`, time: id('Reported'), by: [id('Voyage')] },
+        columns: [{ output: 'per_day', name: 'Of the totals' }],
+      });
+      await rows('rows of a step on a step', ds.id);
+      await apply('a filter on them', ds.id, { kind: 'filter', predicate: { column: last, op: 'eq', value: true } });
+      await rows('the rows left', ds.id, 'output');
+      await both('refuses to remove the step', (e) => e.removeStep(ds.id, applied.step.id, 'Not needed'));
+      await both('an export', async (e) => {
+        const r = await e.awaitJob<ExportResult>(await e.exportData({ datasetId: ds.id, profile: 'csv' }));
+        return { csv: readZip(r.bytes as Uint8Array).readText('data.csv'), dataset: r.manifest.dataset };
+      });
+
+      // The recipe reads the next voyage's file the same way; its plan names what would refuse it.
+      const options = { name: 'Boil-off', export: null };
+      const recipes = [
+        await nat.saveRecipe({ datasetId: ds.id, ...options }),
+        await lite.saveRecipe({ datasetId: ds.id, ...options }),
+      ];
+      expect({ ...recipes[0]?.recipe, savedAt: '' }).toEqual({ ...recipes[1]?.recipe, savedAt: '' });
+      const file = (e: EngineClient) => {
+        const r = recipes[e === lite ? 1 : 0];
+        return { kind: 'bytes' as const, bytes: r?.bytes as Uint8Array, name: r?.fileName ?? '' };
+      };
+      const planned = (what: string, datasetId: string) =>
+        both(what, async (e) => ({ ...(await e.planRecipe(datasetId, file(e))), recipe: null }));
+      expect((await planned('the plan', next.id)).problems).toEqual([]);
+      await both('the recipe', async (e) =>
+        e.awaitJob<RecipeRun>(await e.applyRecipe(next.id, file(e), 'The next voyage')),
+      );
+      await rows('the recipe rows', next.id, 'output');
+      const single = await load('single', [
+        NOON_REPORTS[0],
+        NOON_REPORTS[1]?.replace(',,,,,', ',0,0,24,0,'),
+      ] as string[]);
+      expect((await planned('the plan of one report', single.id)).problems).toHaveLength(1);
+
+      // Each engine opens the other's project file, with every digest matching.
+      const [byNative, byLite] = [
+        await nat.awaitJob<SaveResult>(await nat.saveProject()),
+        await lite.awaitJob<SaveResult>(await lite.saveProject()),
+      ];
+      const opener = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+      const own = await openNatively(byNative.bytes as Uint8Array);
+      const theirs = await openNatively(byLite.bytes as Uint8Array);
+      try {
+        const report = await opener.awaitJob<ProjectOpenReport>(
+          await opener.openProject({ kind: 'bytes', bytes: byNative.bytes as Uint8Array, name: 'boil-off.twp' }),
+        );
+        for (const r of [report, own.report, theirs.report]) expect(r.checks.filter((c) => !c.ok)).toEqual([]);
+        for (const datasetId of [ds.id, passages.id, tank.id]) {
+          const request = { datasetId, stage: 'working' as const, offset: 0, limit: 1000 };
+          const want = await lite.getRows(request);
+          for (const e of [opener, own.opened.client, theirs.opened.client])
+            expect(await e.getRows(request)).toEqual(want);
+        }
+      } finally {
+        stopNative(own.opened);
+        stopNative(theirs.opened);
+        opener.close();
+      }
+    } finally {
+      close();
+    }
+  }, 120_000);
+
+  it('refuses boil-off steps as the TypeScript engine does', async () => {
+    const { nat, lite, both, importing, columns, step, decide, close } = await sideBySide();
+    try {
+      for (const e of [nat, lite]) await e.newProject({ name: 'Refusals', profile: { ...PROFILE } });
+      const ds = await importing('oddities', 'oddities.csv', `${BOIL_OFF_ODDITIES.join('\n')}\n`);
+      const schema = await lite.getSchema(ds.id);
+      const id = await columns(ds.id);
+      const refused = async (what: string, s: unknown) => {
+        const said = await both(what, async (e) => {
+          await e.awaitJob(await e.applyStep(ds.id, s as StepInput, 'Refused'));
+          return 'no refusal';
+        });
+        expect(said, what).not.toBe('no refusal');
+        await both(`${what}, previewed`, (e) => e.previewStep(ds.id, s as StepInput));
+      };
+      for (const r of refusedBoilOffSteps(schema)) await refused(r.what, r.step);
+      // What JSON can hold besides: members of other types, lists of other things, and nothing.
+      const readings = { quantity: id('On board'), time: id('Reported'), by: [id('Voyage')] };
+      const passage = { before: id('On board'), after: id('Later') };
+      const good = {
+        kind: 'boil_off',
+        readings,
+        base: { value: 1000 },
+        guarantee: { limit: { share: 0.15 }, uncounted: id('Since') },
+        columns: [{ output: 'per_day', name: 'Per day' }],
+      };
+      expect(await both('the step itself', (e) => e.previewStep(ds.id, good as StepInput))).toMatchObject({ ok: true });
+      const each = (what: string, given: unknown[], put: (v: unknown) => object): [string, unknown][] =>
+        given.map((v, i) => [`${what} ${i}`, { ...good, ...put(v) }]);
+      const anything = [null, true, 7, 'x', [], {}, [null], { of: 'x' }];
+      const odd: [string, unknown][] = [
+        ['nothing but a kind', { kind: 'boil_off' }],
+        ...each('readings', [...anything, { ...readings, quantity: 5 }, { ...readings, before: null }], (v) => ({
+          readings: v,
+        })),
+        ...each('series', [null, true, 7, 'x', {}, [null], ['x', 5], [[]]], (by) => ({
+          readings: { ...readings, by },
+        })),
+        ...each('a time', [...anything, id('On board')], (time) => ({ readings: { ...readings, time } })),
+        ...each('an end', [...anything, id('On board')], (end) => ({
+          readings: { ...passage, start: id('Reported'), end },
+        })),
+        ...each('a time that is stated', [...anything, id('Later')], (duration) => ({ duration })),
+        ...each('put in', [...anything, id('Weighed')], (added) => ({ added })),
+        ...each('taken out', [...anything, id('Weighed')], (removed) => ({ removed })),
+        ...each(
+          'base',
+          [
+            ...anything,
+            { value: null },
+            { value: -1e-9 },
+            { value: 1, column: 5 },
+            { column: null },
+            { reading: null },
+          ],
+          (base) => ({ base }),
+        ),
+        ...each('base column', [id('Weighed'), id('Level'), id('Voyage'), 'x'], (column) => ({ base: { column } })),
+        ...each(
+          'guarantee',
+          [...anything, { limit: null }, { limit: [] }, { limit: { amount: '5' } }],
+          (guarantee) => ({
+            guarantee,
+          }),
+        ),
+        ...each(
+          'limit',
+          [{ share: null }, { share: -1e-9 }, { share: [] }, { amount: {} }, { amount: true }, { column: 5 }],
+          (limit) => ({ guarantee: { limit } }),
+        ),
+        ...each('limit column', [id('Since'), id('Level'), id('Voyage'), 'x'], (column) => ({
+          guarantee: { limit: { column } },
+        })),
+        ...each('not counted', [...anything, id('Later'), id('Reported')], (uncounted) => ({
+          guarantee: { limit: { amount: 5 }, uncounted },
+        })),
+        ...each('new columns', [...anything, [{ output: 5, name: 'E' }], [{ output: 'days', name: null }]], (of) => ({
+          columns: of,
+        })),
+        ['a name of other white space', { ...good, columns: [{ output: 'days', name: '\u00a0\u2003\ufeff' }] }],
+        [
+          'a name with an emoji twice',
+          {
+            ...good,
+            columns: [
+              { output: 'days', name: 'x😀' },
+              { output: 'per_day', name: 'x__' },
+            ],
+          },
+        ],
+      ];
+      for (const [what, s] of odd) await refused(what, s);
+
+      // Of several reasons that a log gives, the one of the most rows is named, and the first of equals.
+      const several = await importing(
+        'several reasons',
+        'several.csv',
+        'A (m3),B (m3),Took (h),Off (h)\n,1,24,\n9,-1,24,\n9,8,,\n9,-8,24,\n9,8,24,30\n9,8,0,\n9,8,24,36\n',
+      );
+      const of = await columns(several.id);
+      const passages = {
+        kind: 'boil_off',
+        readings: { before: of('A'), after: of('B') },
+        duration: of('Took'),
+        guarantee: { limit: { amount: 1 }, uncounted: of('Off') },
+        columns: [{ output: 'excess', name: 'Excess' }],
+      };
+      const exclude = (what: string, out: number[]) =>
+        decide(what, { kind: 'exclude_rows', datasetId: several.id, rows: out, reason: 'Not a passage' });
+      const why = async (what: string) =>
+        (await both(what, (e) => e.previewStep(several.id, passages as StepInput))).error?.message;
+      const NONE = 'No row has all the values the step calculates: ';
+      expect(await why('two of each')).toBe(`${NONE}row 1 has no value in A.`);
+      await exclude('one of the missing', [0]);
+      expect(await why('fewer missing')).toBe(`${NONE}row 2 has -1 in B, which cannot be.`);
+      await exclude('one of the impossible', [1]);
+      expect(await why('fewer impossible')).toBe(
+        `${NONE}up to row 5, 1.25 days in Off do not count, which is longer than the time there was.`,
+      );
+      await exclude('one of the too long', [4]);
+      expect(await why('one of each')).toBe(`${NONE}row 3 has no value in Took.`);
+      await exclude('all but no time', [2, 3, 6]);
+      expect(await why('no time')).toBe(`${NONE}the passage in row 6 took no time.`);
+      // An empty dataset has nothing to refuse and nothing to calculate.
+      await exclude('no row left', [5]);
+      expect(await both('no rows, previewed', (e) => e.previewStep(several.id, passages as StepInput))).toMatchObject({
+        ok: true,
+        boilOff: { rows: 0, calculated: 0, series: null, total: null, gaps: [] },
+      });
+      await step('no rows, applied', several.id, passages as StepInput);
+    } finally {
+      close();
+    }
+  }, 120_000);
+
+  it('calculates the boil-off of generated readings and passages as the TypeScript engine does', async () => {
+    const { nat, lite, both, importing, columns, step, decide, close } = await sideBySide();
+    const seen = new Map<string, number>();
+    const count = (what: string, n = 1) => seen.set(what, (seen.get(what) ?? 0) + n);
+    try {
+      for (const e of [nat, lite]) await e.newProject({ name: 'Generated', profile: { ...PROFILE } });
+      for (let seed = 1; seed <= 150; seed++) {
+        const drawn = drawnBoilOff(draws(seed));
+        const ds = await importing(`${seed}: import`, `boil-off-${seed}.csv`, drawn.text);
+        if (drawn.excluded.length > 0) {
+          const reason = 'Not a reading';
+          await decide(`${seed}: exclusion`, { kind: 'exclude_rows', datasetId: ds.id, rows: drawn.excluded, reason });
+          count('excluded', drawn.excluded.length);
+        }
+        const s = drawn.step(await columns(ds.id));
+        const { boilOff, error } = await both(`${seed}: preview`, (e) => e.previewStep(ds.id, s));
+        if (boilOff === undefined) {
+          count('refused');
+          expect(error?.message, `seed ${seed}`).toMatch(/^No (row has all the values|reading has one before it)/);
+          continue;
+        }
+        count(boilOff.clock);
+        count(boilOff.unit);
+        count(boilOff.series === null ? 'passages' : 'readings');
+        count('calculated', boilOff.calculated);
+        count('noTotals', boilOff.noTotals);
+        for (const g of boilOff.gaps) count(g.reason, g.rows);
+        if (boilOff.rises !== null) count('rises', boilOff.rises.rows);
+        if (boilOff.statedTime !== null) count('statedTime');
+        if (boilOff.guarantee !== null) count('above', boilOff.guarantee.above);
+        await step(`${seed}: apply`, ds.id, s);
+        await both(`${seed}: rows`, (e) => e.getRows({ datasetId: ds.id, stage: 'working', offset: 0, limit: 1000 }));
+      }
+      // The drawing reaches every kind of row and of time.
+      const reasons = ['missing', 'impossible', 'backwards', 'uncounted', 'no_time'];
+      const clocks = ['stated', 'instants', 'local', 'dates'];
+      const kinds = [...reasons, ...clocks, 'm3', 't', 'passages', 'readings', 'calculated', 'noTotals', 'rises'];
+      expect([...kinds, 'statedTime', 'above', 'excluded'].filter((k) => (seen.get(k) ?? 0) < 3)).toEqual([]);
+    } finally {
+      close();
+    }
+  }, 120_000);
+
   it('says where a difference comes from as the TypeScript engine does', async () => {
     const { nat, lite, both, importing, columns, step, decide, close } = await sideBySide();
     const comparing = (what: string, req: unknown) =>
@@ -10976,6 +11344,10 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
         ['a system rule', signed({ ...PACK, rules: [{ ...rule, check: { kind: 'system' } }] })],
         ['an empty selector', signed({ ...PACK, rules: [{ ...rule, appliesTo: {} }] })],
         [
+          'a quantity no unit measures',
+          signed({ ...PACK, rules: [{ ...rule, appliesTo: { quantities: ['pressure_abs', 'viscosity'] } }] }),
+        ],
+        [
           'a window that is not whole',
           signed({ ...PACK, rules: [{ ...rule, check: { kind: 'spike', window: 1.5, k: 3 } }] }),
         ],
@@ -11046,6 +11418,20 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       const newer = signed({ ...PACK, version: '1.1.0', rules: [{ ...rule, severity: 'warning' }] });
       await both('installs a newer version', async (e) => (await install(e, newer, 'MR-7 revision 2')).map(content));
       await both('checks with the newer version', (e) => checked(e, ds.id));
+      // A rule can apply to every quantity the units measure, of the latest unit release too.
+      const quantities = [...new Set(allUnits().map((u) => u.quantity))];
+      expect(quantities).toEqual(expect.arrayContaining(['calorific_mass', 'molar_mass', 'fraction_rate']));
+      const wide = signed({
+        ...PACK,
+        id: 'acme.units',
+        rules: [{ ...rule, id: 'ACME-002', appliesTo: { quantities } }],
+      });
+      const [units] = await both('installs a pack for every quantity', async (e) =>
+        (await install(e, wide)).map(content),
+      );
+      expect(units[0]).toMatchObject({ action: 'rulepack.install' });
+      const [all] = await both('checks with a rule for every quantity', (e) => checked(e, ds.id));
+      expect(all.issues.some((i) => i.ruleId === 'ACME-002')).toBe(true);
 
       // The native engine reads its policy file at each install: a policy that no longer trusts
       // the publisher refuses the next file, and one that is not a policy says so.
@@ -11070,7 +11456,13 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
         expect(
           manifest.rulePacks.map((r) => `${r.id} ${r.version}`),
           from,
-        ).toEqual(['tracewell.generic-dq 0.3.0', 'tracewell.system 0.2.0', 'acme.methane 1.0.0', 'acme.methane 1.1.0']);
+        ).toEqual([
+          'tracewell.generic-dq 0.3.0',
+          'tracewell.system 0.2.0',
+          'acme.methane 1.0.0',
+          'acme.methane 1.1.0',
+          'acme.units 1.0.0',
+        ]);
         const opener = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
         const { report, opened } = await openNatively(bytes);
         try {

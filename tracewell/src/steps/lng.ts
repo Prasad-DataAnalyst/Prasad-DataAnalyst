@@ -19,28 +19,26 @@ import {
   lngOutputUnit,
   referenceTemperatureText,
   tx,
-  typeWord,
   userDetection,
   type AuditSeq,
   type CellValue,
   type ColumnId,
   type ColumnRole,
   type ColumnSchema,
-  type ConversionMethod,
   type LngGap,
   type LngGapReason,
   type LngOutput,
   type LngSummary,
   type LogicalType,
   type Msg,
-  type QuantityKind,
   type StepId,
   type StepInput,
   type TableSchema,
 } from '@tw/model';
 import { GAS_DATA, LNG_COMPONENTS, LNG_DATA, LngCalculator, LngVapourCalculator, type Lng } from '@tw/gas';
 import type { DerivedColumn, View } from '@tw/table';
-import { allUnits, applyConversion, conversionMethod, getUnit, quantityText } from '@tw/units';
+import { applyConversion, conversionMethod, getUnit } from '@tw/units';
+import { NumberColumns, holdsText, use, type Source } from './columns';
 import {
   checkAdded,
   compositionColumns,
@@ -62,21 +60,6 @@ type Composed = Extract<Quality, { components: unknown }>;
 type Vapour = NonNullable<LngStep['vapour']>;
 type VapourState = Extract<Vapour, { temperature: unknown }>;
 
-/** What a column is read for: how a message names it, its quantity, the unit it is taken to, and one it may be in. */
-interface Use {
-  what: Msg;
-  quantity: QuantityKind;
-  unit: string;
-  example: string;
-}
-
-const use = (what: Msg, quantity: QuantityKind, unit: string, example: string): Use => ({
-  what,
-  quantity,
-  unit,
-  example,
-});
-
 const USES = {
   transferred: use(tx`the volume transferred`, 'volume', 'm3', 'm3'),
   before: use(tx`the volume before the transfer`, 'volume', 'm3', 'm3'),
@@ -94,12 +77,6 @@ const USES = {
   statedEnergy: use(tx`the stated energy`, 'energy', 'MJ', 'MMBtu'),
 } as const;
 type UseName = keyof typeof USES;
-
-/** A column the step reads, and the conversion of its values to the unit they are calculated in. */
-interface Source {
-  column: ColumnSchema;
-  method: ConversionMethod;
-}
 
 /** What one row gives: every value that can be calculated from what it has, and why it has no energy delivered. */
 export interface LngValues {
@@ -188,10 +165,6 @@ export function mapLngColumns(s: LngStep, f: (c: ColumnId) => ColumnId): LngStep
   };
 }
 
-/** Whether a setting has text, as a column ID is, in each of `keys`, and nothing in any of `others`. */
-const holdsText = (v: unknown, keys: readonly string[], others: readonly string[] = []): boolean =>
-  isObject(v) && keys.every((k) => typeof v[k] === 'string') && !others.some((k) => k in v);
-
 const SURVEYED = ['before', 'after'];
 const STATED = ['density', 'grossMass'];
 
@@ -249,15 +222,10 @@ function requireSettings(s: LngStep): void {
   }
 }
 
-/** Reads the columns of a step one after another, each checked against what it is read for. */
-class Columns {
-  private readonly named = new Map<ColumnId, Msg>();
-
-  constructor(private readonly schema: TableSchema) {}
-
+/** The columns of an LNG step, each checked against what it is read for. */
+class Columns extends NumberColumns {
   read(id: ColumnId, name: UseName): Source {
-    const column = this.number(id, USES[name].what);
-    return this.inUnitOf(column, USES[name]);
+    return this.source(id, USES[name]);
   }
 
   /** The pressure of the displaced gas: absolute, or gauge with the column of the atmospheric pressure. */
@@ -283,41 +251,6 @@ class Columns {
       pressure: { column, method: conversionMethod(unit, 'kPag') },
       atmosphere: this.read(atmosphere, 'atmosphere'),
     };
-  }
-
-  /** A column of numbers, which the step reads for one thing only. */
-  private number(id: ColumnId, what: Msg): ColumnSchema {
-    const c = findColumn(this.schema, id);
-    if (c.type.value !== 'number' && c.type.value !== 'integer') {
-      throw invalid(
-        tx`${c.name} holds ${typeWord(c.type.value)} values, and ${what} is a number.`,
-        tx`Choose a number column, or change the column type first.`,
-      );
-    }
-    const other = this.named.get(c.id);
-    if (other !== undefined) {
-      throw invalid(tx`${c.name} is chosen for ${other} and for ${what}.`, tx`Choose another column for one of them.`);
-    }
-    this.named.set(c.id, what);
-    return c;
-  }
-
-  private inUnitOf(column: ColumnSchema, { what, quantity, unit, example }: Use): Source {
-    const from = column.unit.value;
-    if (from === null) {
-      throw invalid(
-        tx`${column.name} has no unit, and ${what} needs one.`,
-        tx`Set the column unit first, such as ${example}.`,
-      );
-    }
-    if (getUnit(from)?.quantity !== quantity) {
-      const units = allUnits().filter((u) => u.quantity === quantity);
-      throw invalid(
-        tx`${column.name} is in ${from}, which is not a unit of ${quantityText(quantity)}.`,
-        tx`Choose a column in ${units.map((u) => u.code).join(', ')}, or correct its unit first.`,
-      );
-    }
-    return { column, method: conversionMethod(from, unit) };
   }
 }
 

@@ -39,6 +39,7 @@ export const LIBRARY_CSV_NAMES = [
   'csv_gas_chromatograph_hours.csv',
   'csv_lng_cargo_register.csv',
   'csv_lng_shore_register.csv',
+  'csv_lng_noon_reports.csv',
 ] as const;
 
 /** The parts of a library expectation this module is responsible for. */

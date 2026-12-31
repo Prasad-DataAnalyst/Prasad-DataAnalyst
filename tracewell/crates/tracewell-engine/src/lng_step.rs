@@ -7,7 +7,7 @@
 //! same order with the same messages; the rows are calculated by lng_cargo.rs.
 
 use crate::canonical::canonical_number;
-use crate::checks::type_text;
+use crate::columns::{NumberColumns, holds_text, in_unit_of};
 use crate::conventions::reference_temperature_text;
 use crate::error::{EngineError, Result, Text, chain_texts};
 use crate::gas_step::{
@@ -20,9 +20,9 @@ use crate::lng_cargo::{
     Cargo, ENERGY_UNITS, Gap, OUTPUTS, REASONS, Read, Role, Settings, Vapour, place_of,
 };
 use crate::resample::js_json;
-use crate::steps::{Derived, StageColumn, derived_id, double};
+use crate::steps::{Below, Derived, StageColumn, derived_id, double};
 use crate::tx;
-use crate::units::{self, all_units, get_unit, js_trim, quantity_text};
+use crate::units::{self, get_unit, js_trim};
 use duckdb::Connection;
 use serde_json::{Map, Value, json};
 
@@ -101,14 +101,6 @@ pub fn first_of(step: &Value) -> (String, String) {
     let name = outputs(step).first().map_or("", |(_, name)| name);
     let id = column_id(&first, name);
     (first, id)
-}
-
-/// Whether a setting has text, as a column ID is, in each of `keys`, and nothing in any of `others`
-/// (holdsText).
-fn holds_text(v: &Value, keys: &[&str], others: &[&str]) -> bool {
-    v.is_object()
-        && keys.iter().all(|k| v[*k].is_string())
-        && !others.iter().any(|k| v.get(*k).is_some())
 }
 
 const SURVEYED: [&str; 2] = ["before", "after"];
@@ -201,28 +193,26 @@ fn require_settings(step: &Value) -> Result<()> {
     Ok(())
 }
 
-/// The column of an ID at this step (findColumn).
-fn column_of<'a>(cols: &'a [StageColumn], id: &str) -> Result<&'a StageColumn> {
-    cols.iter().find(|c| c.id() == id).ok_or_else(|| {
-        EngineError::not_found(
-            tx!("There is no column {} at this step.", id),
-            tx!("Choose a listed column."),
-        )
-    })
-}
-
 /// Reads the columns of a step one after another, each checked against what it is read for
 /// (Columns).
 struct Columns<'a> {
     step: &'a Value,
-    cols: &'a [StageColumn],
+    named: NumberColumns<'a>,
     sources: Vec<(StageColumn, Read)>,
 }
 
-impl Columns<'_> {
+impl<'a> Columns<'a> {
     fn read(&mut self, place: &str, role: Role) -> Result<()> {
         let column = self.number(place, role)?;
-        self.in_unit(column, role)
+        in_unit_of(column, &role.reads())?;
+        self.add(column, role);
+        Ok(())
+    }
+
+    fn number(&mut self, place: &str, role: Role) -> Result<&'a StageColumn> {
+        let id = self.step.pointer(place).and_then(Value::as_str);
+        self.named
+            .number(id.unwrap_or_default(), &role.reads().what)
     }
 
     /// The pressure of the displaced gas: absolute, or gauge with the column of the atmospheric
@@ -232,9 +222,10 @@ impl Columns<'_> {
         let unit = column.schema["unit"]["value"].as_str().unwrap_or_default();
         let gauge = get_unit(unit).is_some_and(|u| u.quantity == "pressure_gauge");
         let atmosphere = self.step["vapour"].get("atmosphere").is_some();
-        let (name, unit) = (column.name().to_string(), unit.to_string());
+        let name = column.name();
         if !gauge {
-            self.in_unit(column, Role::VapourPressure)?;
+            in_unit_of(column, &Role::VapourPressure.reads())?;
+            self.add(column, Role::VapourPressure);
             if !atmosphere {
                 return Ok(());
             }
@@ -260,89 +251,19 @@ impl Columns<'_> {
                 tx!("Choose the column of the atmospheric pressure too, which is then added."),
             ));
         }
-        self.add(column, Role::VapourPressure, &unit);
+        self.add(column, Role::VapourPressure);
         self.read("/vapour/atmosphere", Role::Atmosphere)
     }
 
-    /// A column of numbers, which the step reads for one thing only.
-    fn number(&self, place: &str, role: Role) -> Result<StageColumn> {
-        let id = self.step.pointer(place).and_then(Value::as_str);
-        let c = column_of(self.cols, id.unwrap_or_default())?;
-        let what = role.reads().what;
-        if c.typ() != "number" && c.typ() != "integer" {
-            return Err(invalid(
-                tx!(
-                    "{} holds {} values, and {} is a number.",
-                    c.name(),
-                    type_text(c.typ()),
-                    what
-                ),
-                tx!("Choose a number column, or change the column type first."),
-            ));
-        }
-        // The columns of a composition are read as shares, which nothing else is.
-        let other = self
-            .sources
-            .iter()
-            .find(|(x, r)| x.id() == c.id() && r.role != Role::Component);
-        if let Some((_, other)) = other {
-            return Err(invalid(
-                tx!(
-                    "{} is chosen for {} and for {}.",
-                    c.name(),
-                    other.role.reads().what,
-                    what
-                ),
-                tx!("Choose another column for one of them."),
-            ));
-        }
-        Ok(c.clone())
-    }
-
-    fn in_unit(&mut self, column: StageColumn, role: Role) -> Result<()> {
-        let reads = role.reads();
-        let Some(from) = column.schema["unit"]["value"].as_str().map(String::from) else {
-            return Err(invalid(
-                tx!(
-                    "{} has no unit, and {} needs one.",
-                    column.name(),
-                    reads.what
-                ),
-                tx!("Set the column unit first, such as {}.", reads.example),
-            ));
+    /// Keeps a column whose unit the registry has, with what it is read for.
+    fn add(&mut self, column: &StageColumn, role: Role) {
+        let unit = column.schema["unit"]["value"].as_str();
+        let read = Read {
+            role,
+            unit: unit.and_then(units::place_of).unwrap_or_default(),
+            component: 0,
         };
-        if get_unit(&from).is_none_or(|u| u.quantity != reads.quantity) {
-            let units: Vec<&str> = all_units()
-                .filter(|u| u.quantity == reads.quantity)
-                .map(|u| u.code.as_str())
-                .collect();
-            return Err(invalid(
-                tx!(
-                    "{} is in {}, which is not a unit of {}.",
-                    column.name(),
-                    from,
-                    quantity_text(reads.quantity)
-                ),
-                tx!(
-                    "Choose a column in {}, or correct its unit first.",
-                    units.join(", ")
-                ),
-            ));
-        }
-        self.add(column, role, &from);
-        Ok(())
-    }
-
-    fn add(&mut self, column: StageColumn, role: Role, unit: &str) {
-        let unit = units::place_of(unit).unwrap_or_default();
-        self.sources.push((
-            column,
-            Read {
-                role,
-                unit,
-                component: 0,
-            },
-        ));
+        self.sources.push((column.clone(), read));
     }
 }
 
@@ -386,7 +307,7 @@ pub fn plan(step: &Value, cols: &[StageColumn]) -> Result<Plan> {
     require_settings(step)?;
     let mut columns = Columns {
         step,
-        cols,
+        named: NumberColumns::new(cols),
         sources: Vec::new(),
     };
     if step["volume"]["transferred"].is_string() {
@@ -840,8 +761,14 @@ pub fn derived(step: &Value, plan: &Plan) -> Vec<(StageColumn, Derived)> {
                     source: first.id().to_string(),
                     reads: reads.clone(),
                     sql: format!("{}[{}]", quote_ident(&all), place_of(output) + 1),
-                    local_time: None,
-                    together: (i == 0).then(|| (all.clone(), asked(plan))),
+                    below: if i == 0 {
+                        Below::Together {
+                            all: all.clone(),
+                            sql: asked(plan),
+                        }
+                    } else {
+                        Below::Nothing
+                    },
                 },
             )
         })

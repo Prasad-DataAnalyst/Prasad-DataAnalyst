@@ -9,7 +9,7 @@ use crate::canonical::{array_index, canonical_json, sha256_hex, stringify};
 use crate::error::{EngineError, Result};
 use crate::rules::{PackSet, base64_decode, ogmp_pack, releases};
 use crate::tx;
-use crate::units::is_js_space;
+use crate::units::{is_js_space, is_quantity};
 use ed25519_dalek::{Signature, VerifyingKey};
 use regex::Regex;
 use serde_json::{Map, Value, json};
@@ -42,29 +42,6 @@ const COLUMN_ROLES: [&str; 11] = [
 ];
 const LOGICAL_TYPES: [&str; 7] = [
     "string", "integer", "number", "boolean", "date", "datetime", "geometry",
-];
-const QUANTITY_KINDS: [&str; 21] = [
-    "length",
-    "area",
-    "volume",
-    "std_volume",
-    "mass",
-    "time",
-    "temperature",
-    "temperature_diff",
-    "pressure_abs",
-    "pressure_gauge",
-    "pressure_diff",
-    "energy",
-    "power",
-    "density",
-    "mass_rate",
-    "volume_rate",
-    "std_volume_rate",
-    "energy_rate",
-    "fraction",
-    "velocity",
-    "dimensionless",
 ];
 const SEVERITIES: [&str; 3] = ["error", "warning", "note"];
 const RULE_CATEGORIES: [&str; 10] = [
@@ -323,17 +300,17 @@ fn selector_ok(v: &Value) -> bool {
     if exactly(o, &["dataset"], &[]) {
         return o["dataset"] == json!(true);
     }
-    let list = |key: &str, choices: &[&str]| {
+    let list = |key: &str, known: &dyn Fn(&str) -> bool| {
         o.get(key).is_none_or(|v| {
             v.as_array()
-                .is_some_and(|a| !a.is_empty() && a.iter().all(|x| one_of(Some(x), choices)))
+                .is_some_and(|a| !a.is_empty() && a.iter().all(|x| x.as_str().is_some_and(known)))
         })
     };
     !o.is_empty()
         && exactly(o, &[], &["roles", "types", "quantities", "all"])
-        && list("roles", &COLUMN_ROLES)
-        && list("types", &LOGICAL_TYPES)
-        && list("quantities", &QUANTITY_KINDS)
+        && list("roles", &|r| COLUMN_ROLES.contains(&r))
+        && list("types", &|t| LOGICAL_TYPES.contains(&t))
+        && list("quantities", &is_quantity)
         && o.get("all").is_none_or(|a| *a == json!(true))
 }
 

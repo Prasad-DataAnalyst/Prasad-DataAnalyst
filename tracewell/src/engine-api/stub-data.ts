@@ -23,7 +23,7 @@ import {
 
 export const STUB_ENGINE_NAME = 'tracewell-stub';
 export const STUB_ENGINE_VERSION = '0.1.0';
-export const STUB_REGISTRY_VERSION = '2026.3';
+export const STUB_REGISTRY_VERSION = '2026.4';
 export const STUB_MEMORY_BUDGET = 1_500_000_000;
 
 /** Every stub timestamp counts whole seconds from this instant, so runs are reproducible. */
@@ -253,7 +253,7 @@ export const STUB_RULE_PACK_REF = {
   sha256: stubHex('rule-pack:tracewell.generic-dq@0.1.0'),
 };
 
-export const STUB_REGISTRY_REF = { version: STUB_REGISTRY_VERSION, sha256: stubHex('unit-registry:2026.3') };
+export const STUB_REGISTRY_REF = { version: STUB_REGISTRY_VERSION, sha256: stubHex('unit-registry:2026.4') };
 
 /** An excerpt of the time-zone registry: three zones and two other names, enough for its dialog. */
 export const STUB_TIME_ZONES: TimeZoneList = {

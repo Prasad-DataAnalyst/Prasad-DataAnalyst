@@ -14,8 +14,9 @@ import {
 import { lookupKey, normalizeUnitText } from './names';
 import { loadRegistry } from './registry';
 
-const FILE_NAME = 'registry-2026.3.json';
-const FILE_URL = new URL('./registry-2026.3.json', import.meta.url);
+const FILE_NAME = 'registry-2026.4.json';
+const FILE_URL = new URL('./registry-2026.4.json', import.meta.url);
+const THIRD_URL = new URL('./registry-2026.3.json', import.meta.url);
 const SECOND_URL = new URL('./registry-2026.2.json', import.meta.url);
 const FIRST_URL = new URL('./registry-2026.1.json', import.meta.url);
 
@@ -148,6 +149,7 @@ const DEFINITIONS: Record<string, number | [number, number]> = {
   fraction: 1,
   '%': 0.01,
   ppm: 1e-6,
+  '%/d': 0.01 / DAY,
   'm/s': 1,
   'ft/s': FT,
 };
@@ -186,8 +188,8 @@ describe('registry file', () => {
     expect(REGISTRY_JSON).not.toContain('\r');
   });
 
-  it('has version 2026.3, matching its file name', () => {
-    expect(REGISTRY_VERSION).toBe('2026.3');
+  it('has version 2026.4, matching its file name', () => {
+    expect(REGISTRY_VERSION).toBe('2026.4');
     expect(FILE_NAME).toBe(`registry-${REGISTRY_VERSION}.json`);
     expect((JSON.parse(REGISTRY_JSON) as { version: string }).version).toBe(REGISTRY_VERSION);
   });
@@ -200,6 +202,7 @@ describe('registry file', () => {
   it.each([
     ['2026.1', FIRST_URL],
     ['2026.2', SECOND_URL],
+    ['2026.3', THIRD_URL],
   ])('changes no unit of release %s: a later release adds units and names only (D-53)', (version, url) => {
     const earlier = loadRegistry(readFileSync(url, 'utf8'));
     expect(earlier.version).toBe(version);
@@ -316,11 +319,12 @@ describe('rateParts', () => {
       expect(parts, u.code).not.toBeNull();
       // The rate's factor is its amount's over its time's, as the registry states it.
       const { amount, perMs } = parts as NonNullable<typeof parts>;
-      expect(u.toSI.factor, u.code).toBeCloseTo((amount.toSI.factor / perMs) * 1000, 12);
+      expect(closeTo(u.toSI.factor, (amount.toSI.factor / perMs) * 1000), u.code).toBe(true);
     }
     expect(rateParts('bbl/d')).toEqual({ amount: getUnit('bbl'), perMs: DAY * 1000 });
     expect(rateParts('kg/s')).toEqual({ amount: getUnit('kg'), perMs: 1000 });
     expect(rateParts('Nm3/h')).toEqual({ amount: getUnit('Nm3'), perMs: 3_600_000 });
+    expect(rateParts('%/d')).toEqual({ amount: getUnit('%'), perMs: DAY * 1000 });
   });
 
   it('is null for a unit that is not a rate', () => {
@@ -449,9 +453,16 @@ describe('findUnit', () => {
     ['TJ', 'TJ'],
     ['cbm', 'm3'],
     ['t/m³', 'g/cm3'],
+    // Release 2026.4 has a share per day, for boil-off rates (D-56).
+    ['%/d', '%/d'],
+    ['%/day', '%/d'],
+    ['% per day', '%/d'],
+    ['percent per day', '%/d'],
+    ['pct/day', '%/d'],
+    ['vol% per day', '%/d'],
   ])('knows %j only since a later release than the first: %s', (text, code) => {
     expect(findUnit(text)?.code).toBe(code);
-    expect(findUnit(text, REGISTRY_VERSION as '2026.3')?.code).toBe(code);
+    expect(findUnit(text, REGISTRY_VERSION as '2026.4')?.code).toBe(code);
     expect(findUnit(text, FIRST_UNIT_NAMES)).toBeUndefined();
   });
 

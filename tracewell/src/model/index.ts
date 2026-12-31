@@ -9,6 +9,7 @@ export type * from './units';
 export type * from './conventions';
 export type * from './gas';
 export type * from './lng';
+export type * from './boil-off';
 export type * from './rules';
 export type * from './issues';
 export type * from './audit';
@@ -30,6 +31,7 @@ export { MAX_REPORT_LISTED, MAX_REPORT_NOTES, MAX_REPORT_SERIES, MAX_REPORT_VALU
 export { COVERAGE_KINDS, isCoverageKind } from './rules';
 export { GAS_PROPERTIES, GAS_SHARE_UNITS, MAX_GAS_TOLERANCE, gasPropertyUnit, statedBasis } from './gas';
 export { LNG_ENERGY_UNITS, LNG_OUTPUTS, LNG_TRANSFERS, LNG_VAPOUR_GASES, lngCalculates, lngOutputUnit } from './lng';
+export { BOIL_OFF_OUTPUTS, boilOffCalculates, boilOffOutputUnit } from './boil-off';
 export { MAX_CALCULATION_OPS, MAX_JOIN_ROWS, MAX_RESAMPLE_ROWS } from './steps';
 export type { Operation, SignOff, SignOffStatus } from './review';
 export {
