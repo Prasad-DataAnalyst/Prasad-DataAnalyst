@@ -164,7 +164,8 @@ function floatingPoint(buf: Uint8Array, rowBytes: number, stride: number, bytes:
   const tmp = new Uint8Array(rowBytes);
   const count = Math.floor(rowBytes / bytes);
   for (let row = 0; row + rowBytes <= buf.length; row += rowBytes) {
-    for (let i = row + stride; i < row + rowBytes; i++) buf[i] = ((buf[i] as number) + (buf[i - stride] as number)) & 0xff;
+    for (let i = row + stride; i < row + rowBytes; i++)
+      buf[i] = ((buf[i] as number) + (buf[i - stride] as number)) & 0xff;
     tmp.set(buf.subarray(row, row + rowBytes));
     for (let k = 0; k < count; k++) {
       for (let b = 0; b < bytes; b++) buf[row + k * bytes + b] = tmp[b * count + k] as number;

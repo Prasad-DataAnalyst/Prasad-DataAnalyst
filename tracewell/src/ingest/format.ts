@@ -161,7 +161,12 @@ export function detectFormat(head: Uint8Array, fileName: string): Detection<Sour
   }
 
   if (TIFF_MAGIC.some((m) => startsWith(head, m))) {
-    return detection('geotiff', 'high', 'tiff-header', 'The file starts with a TIFF header, so it is read as a GeoTIFF.');
+    return detection(
+      'geotiff',
+      'high',
+      'tiff-header',
+      'The file starts with a TIFF header, so it is read as a GeoTIFF.',
+    );
   }
   if (BIGTIFF_MAGIC.some((m) => startsWith(head, m))) {
     return detection(

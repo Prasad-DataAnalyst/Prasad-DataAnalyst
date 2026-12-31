@@ -450,7 +450,8 @@ async function imageOf(ifd: Ifd, index: number): Promise<TiffImage | string> {
 
 /** Why an image cannot be decoded, as the end of a sentence, or null when it can be. */
 export async function unreadable(image: TiffImage): Promise<string | null> {
-  if (!READABLE_COMPRESSION.has(image.compression)) return `it is compressed with ${compressionName(image.compression)}`;
+  if (!READABLE_COMPRESSION.has(image.compression))
+    return `it is compressed with ${compressionName(image.compression)}`;
   const p = image.predictor;
   if (p === 2 && (image.kind === 'float' || image.bits < 8)) {
     return `it uses the horizontal predictor on ${image.bits}-bit ${image.kind === 'float' ? 'floating-point ' : ''}samples`;
@@ -477,8 +478,10 @@ async function georeferencingOf(ifd: Ifd): Promise<Georeferencing> {
       number,
       number,
     ];
-    if (!m.every(Number.isFinite)) return { kind: 'invalid', why: 'its model transformation holds a value that is not a finite number' };
-    if (m[0] * m[4] - m[1] * m[3] === 0) return { kind: 'invalid', why: 'its model transformation maps every cell to one line' };
+    if (!m.every(Number.isFinite))
+      return { kind: 'invalid', why: 'its model transformation holds a value that is not a finite number' };
+    if (m[0] * m[4] - m[1] * m[3] === 0)
+      return { kind: 'invalid', why: 'its model transformation maps every cell to one line' };
     return { kind: 'matrix', matrix: m };
   }
   const ties = await ifd.numbers(TAG.ModelTiepoint);
@@ -488,11 +491,14 @@ async function georeferencingOf(ifd: Ifd): Promise<Georeferencing> {
   }
   if (scale === null) {
     const count = Math.floor(ties.length / 6);
-    return count > 1 ? { kind: 'control-points', count } : { kind: 'invalid', why: 'it gives a tie point but no pixel scale' };
+    return count > 1
+      ? { kind: 'control-points', count }
+      : { kind: 'invalid', why: 'it gives a tie point but no pixel scale' };
   }
   const [i = 0, j = 0, , x = 0, y = 0] = ties;
   const [sx = 0, sy = 0] = scale;
-  if (![i, j, x, y, sx, sy].every(Number.isFinite)) return { kind: 'invalid', why: 'its tie point or pixel scale holds a value that is not a finite number' };
+  if (![i, j, x, y, sx, sy].every(Number.isFinite))
+    return { kind: 'invalid', why: 'its tie point or pixel scale holds a value that is not a finite number' };
   if (sx === 0 || sy === 0) return { kind: 'invalid', why: 'its pixel scale is zero' };
   return { kind: 'scale', tiepoint: [i, j, x, y], scale: [sx, sy] };
 }
@@ -510,7 +516,14 @@ const KEY = {
 async function geoKeysOf(ifd: Ifd): Promise<GeoKeys | null> {
   const dir = await ifd.wholes(TAG.GeoKeyDirectory);
   if (dir === null) return null;
-  const damaged: GeoKeys = { model: null, raster: null, geographic: null, projected: null, citation: null, damaged: true };
+  const damaged: GeoKeys = {
+    model: null,
+    raster: null,
+    geographic: null,
+    projected: null,
+    citation: null,
+    damaged: true,
+  };
   const n = dir[3] ?? 0;
   if (dir.length < 4 || dir[0] !== 1 || dir.length < 4 + 4 * n) return damaged;
   const ascii = (await ifd.text(TAG.GeoAsciiParams)) ?? '';
@@ -549,7 +562,7 @@ export async function openTiff(src: ByteSource): Promise<TiffFile> {
   const { le, big, first } = await header(src);
   const ifds: Ifd[] = [];
   const seen = new Set<number>();
-  for (let at = first; at !== 0 && ifds.length < MAX_IFDS; ) {
+  for (let at = first; at !== 0 && ifds.length < MAX_IFDS;) {
     if (seen.has(at)) fail(`its directories loop back to byte ${at}`);
     seen.add(at);
     const ifd = await Ifd.read(src, at, le, big);

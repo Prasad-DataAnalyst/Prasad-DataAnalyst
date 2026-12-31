@@ -47,7 +47,10 @@ describe('the methane technology library', () => {
     expect(entry).toMatchObject({ action: 'project.technology', target: {}, old: LIDAR, new: edited });
     const [added] = await engine.decide(set('drone-tdlas', DRONE, 'New survey provider'));
     // Texts are kept trimmed.
-    expect(added?.new).toMatchObject({ name: 'Drone, laser absorption', references: ['Provider test report TR-12 (2026), controlled releases'] });
+    expect(added?.new).toMatchObject({
+      name: 'Drone, laser absorption',
+      references: ['Provider test report TR-12 (2026), controlled releases'],
+    });
     await engine.decide(set('satellite-multispectral', null, 'Not used by this operator'));
     const { methane } = await engine.getProject();
     expect(ids(methane.technologies)).toEqual([
@@ -123,12 +126,14 @@ describe('the methane technology library', () => {
   it('reverts to what an entry replaced, unless a later change replaced it, and survives saving and opening', async () => {
     const engine = await withProject();
     const [first] = await engine.decide(set('aerial-lidar', { ...LIDAR, quantificationUncertainty: 50 }));
-    const [second] = await engine.decide(set('aerial-lidar', { ...LIDAR, quantificationUncertainty: 60 }, 'Later report'));
-    await expect(
-      engine.decide({ kind: 'revert', seq: first?.seq ?? 0, reason: 'Wrong report' }),
-    ).rejects.toMatchObject({
-      message: `A later change replaced technology aerial-lidar as entry ${first?.seq} set it.`,
-    });
+    const [second] = await engine.decide(
+      set('aerial-lidar', { ...LIDAR, quantificationUncertainty: 60 }, 'Later report'),
+    );
+    await expect(engine.decide({ kind: 'revert', seq: first?.seq ?? 0, reason: 'Wrong report' })).rejects.toMatchObject(
+      {
+        message: `A later change replaced technology aerial-lidar as entry ${first?.seq} set it.`,
+      },
+    );
     await engine.decide({ kind: 'revert', seq: second?.seq ?? 0, reason: 'Report withdrawn' });
     expect((await engine.getProject()).methane.technologies[1]?.quantificationUncertainty).toBe(50);
     const [added] = await engine.decide(set('drone-tdlas', DRONE, 'New provider'));

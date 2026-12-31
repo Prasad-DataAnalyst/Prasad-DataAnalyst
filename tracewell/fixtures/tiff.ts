@@ -36,7 +36,21 @@ export interface FileSpec {
   big?: boolean;
 }
 
-const TYPE_SIZE: Record<number, number> = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8, 16: 8 };
+const TYPE_SIZE: Record<number, number> = {
+  1: 1,
+  2: 1,
+  3: 2,
+  4: 4,
+  5: 8,
+  6: 1,
+  7: 1,
+  8: 2,
+  9: 4,
+  10: 8,
+  11: 4,
+  12: 8,
+  16: 8,
+};
 
 // ---------------------------------------------------------------------------------------------
 // Encoders
@@ -134,7 +148,14 @@ function compress(compression: number, data: Uint8Array): Uint8Array {
 // ---------------------------------------------------------------------------------------------
 // Chunks
 
-function putSample(view: DataView, at: number, kind: TiffSampleKind, bits: number, v: number | bigint, le: boolean): void {
+function putSample(
+  view: DataView,
+  at: number,
+  kind: TiffSampleKind,
+  bits: number,
+  v: number | bigint,
+  le: boolean,
+): void {
   if (kind === 'float') {
     if (bits === 32) view.setFloat32(at, Number(v), le);
     else view.setFloat64(at, Number(v), le);
@@ -155,7 +176,14 @@ function putSample(view: DataView, at: number, kind: TiffSampleKind, bits: numbe
   }
 }
 
-function encodePredictor(predictor: number, buf: Uint8Array, rowBytes: number, stride: number, bits: number, le: boolean): void {
+function encodePredictor(
+  predictor: number,
+  buf: Uint8Array,
+  rowBytes: number,
+  stride: number,
+  bits: number,
+  le: boolean,
+): void {
   const bytes = bits / 8;
   const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
   for (let row = 0; row + rowBytes <= buf.length; row += rowBytes) {
@@ -228,7 +256,8 @@ function encodeImage(s: ImageSpec, le: boolean): Encoded {
               const sample = cc * perChunk + k;
               if (bits < 8) {
                 const bit = rr * rowBytes * 8 + sample * bits;
-                buf[bit >>> 3] = (buf[bit >>> 3] as number) | ((Number(v) & ((1 << bits) - 1)) << (8 - bits - (bit & 7)));
+                buf[bit >>> 3] =
+                  (buf[bit >>> 3] as number) | ((Number(v) & ((1 << bits) - 1)) << (8 - bits - (bit & 7)));
               } else putSample(view, rr * rowBytes + sample * (bits / 8), kind, bits, v, le);
             }
           }
@@ -322,7 +351,9 @@ export function writeTiff(images: ImageSpec[], f: FileSpec = {}): Uint8Array {
   }
   out.push(head);
   const encoded = images.map((s) => encodeImage(s, le));
-  const placed = encoded.map((e) => e.chunks.map((c) => (c === null ? { at: 0, n: 0 } : { at: out.push(c), n: c.length })));
+  const placed = encoded.map((e) =>
+    e.chunks.map((c) => (c === null ? { at: 0, n: 0 } : { at: out.push(c), n: c.length })),
+  );
   const offsetType = big ? 16 : 4;
   let patch: { buf: DataView; at: number } | null = null;
   images.forEach((s, i) => {
@@ -339,7 +370,10 @@ export function writeTiff(images: ImageSpec[], f: FileSpec = {}): Uint8Array {
     tags.set(284, { type: 3, values: [s.planar ?? 1] });
     if ((s.predictor ?? 1) !== 1) tags.set(317, { type: 3, values: [s.predictor ?? 1] });
     const kind = s.kind ?? 'uint';
-    tags.set(339, { type: 3, values: Array.from({ length: bands }, () => (kind === 'float' ? 3 : kind === 'int' ? 2 : 1)) });
+    tags.set(339, {
+      type: 3,
+      values: Array.from({ length: bands }, () => (kind === 'float' ? 3 : kind === 'int' ? 2 : 1)),
+    });
     const offsets = (placed[i] as { at: number; n: number }[]).map((p) => p.at);
     const counts = (placed[i] as { at: number; n: number }[]).map((p) => p.n);
     if (e.tiled) {
@@ -374,7 +408,9 @@ export function writeTiff(images: ImageSpec[], f: FileSpec = {}): Uint8Array {
       const at = countSize + k * entrySize;
       const type = typeof v === 'string' ? 2 : v.type;
       const bytes =
-        typeof v === 'string' ? Uint8Array.from([...v].map((ch) => ch.charCodeAt(0)).concat(0)) : tagBytes(v.type, v.values, le);
+        typeof v === 'string'
+          ? Uint8Array.from([...v].map((ch) => ch.charCodeAt(0)).concat(0))
+          : tagBytes(v.type, v.values, le);
       const count = typeof v === 'string' ? bytes.length : v.values.length;
       bv.setUint16(at, tag, le);
       bv.setUint16(at + 2, type, le);
@@ -423,7 +459,14 @@ export function geoKeys(o: {
 }
 
 /** ModelPixelScale and ModelTiepoint tags: raster point (i, j) at model (x, y), cells sx by sy. */
-export function tiePoint(i: number, j: number, x: number, y: number, sx: number, sy: number): Record<number, { type: number; values: number[] }> {
+export function tiePoint(
+  i: number,
+  j: number,
+  x: number,
+  y: number,
+  sx: number,
+  sy: number,
+): Record<number, { type: number; values: number[] }> {
   return {
     33550: { type: 12, values: [sx, sy, 0] },
     33922: { type: 12, values: [i, j, 0, x, y, 0] },
