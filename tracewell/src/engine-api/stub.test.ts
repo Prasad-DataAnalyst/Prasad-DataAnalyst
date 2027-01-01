@@ -252,6 +252,11 @@ const SHAPES: Record<keyof EngineApi, (c: EngineClient) => Promise<void>> = {
       message: 'The stub engine makes no daily or monthly reports.',
     });
   },
+  emissionStatements: async (c) => {
+    await expect(c.emissionStatements({ datasetId: 'ds_1', settings: {} } as never)).rejects.toMatchObject({
+      message: 'The stub engine makes no emissions statements.',
+    });
+  },
   setProfile: async (c) => {
     await c.setProfile({ id: 'u_jane', name: ' Jane ', role: 'Reviewer' });
     expect((await c.getProject()).user).toEqual({ id: 'u_jane', name: 'Jane', role: 'Reviewer' });
@@ -340,6 +345,12 @@ const SHAPES: Record<keyof EngineApi, (c: EngineClient) => Promise<void>> = {
     expect(list.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(new Set(list.components.map((x) => x.id)).size).toBe(list.components.length);
     for (const x of list.components) expect(Object.keys(x).sort()).toEqual(['aliases', 'formula', 'id', 'name']);
+  },
+  listEmissionFactors: async (c) => {
+    const list = await c.listEmissionFactors();
+    expect(list.sha256).toMatch(/^[0-9a-f]{64}$/);
+    for (const t of list.tables) expect(Object.keys(t.factors)).toEqual(list.fuels.map((f) => f.id));
+    for (const p of list.potentials) expect(p.ch4).toBeGreaterThan(1);
   },
   listCrs: async (c) => {
     const list = await c.listCrs();
@@ -960,7 +971,7 @@ describe('createStubEngine: steps', () => {
       method: { from: 'psia', to: 'kPa' },
       outputRows: 10,
     });
-    expect(result.audit.method).toMatchObject({ from: 'psia', to: 'kPa', registryVersion: '2026.4' });
+    expect(result.audit.method).toMatchObject({ from: 'psia', to: 'kPa', registryVersion: '2027.1' });
     expect((await c.getSchema('d1')).columns.map((col) => col.id)).toEqual(['c0', 'c1', 'c2', 'c3~kPa', 'c4']);
     expect((await issueOf(c, 'TW-DQ-001')).counts.open).toBe(2);
     const l = await c.explainCell('d1', 0, 'c3~kPa');

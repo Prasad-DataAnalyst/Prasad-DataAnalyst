@@ -1,5 +1,5 @@
 //! Units, read from the same files as the TypeScript engine (src/units): the cited registry
-//! (registry-2026.4.json) and the quantity table (quantities-2026.3.json). Lookup and the
+//! (registry-2027.1.json) and the quantity table (quantities-2027.1.json). Lookup and the
 //! value-then-unit split are ports of names.ts, registry.ts and header.ts, so a text names the
 //! same unit in both engines.
 
@@ -8,8 +8,8 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 use unicode_normalization::UnicodeNormalization;
 
-pub const REGISTRY_JSON: &str = include_str!("../../../src/units/registry-2026.4.json");
-pub const QUANTITIES_JSON: &str = include_str!("../../../src/units/quantities-2026.3.json");
+pub const REGISTRY_JSON: &str = include_str!("../../../src/units/registry-2027.1.json");
+pub const QUANTITIES_JSON: &str = include_str!("../../../src/units/quantities-2027.1.json");
 const FIRST_REGISTRY_JSON: &str = include_str!("../../../src/units/registry-2026.1.json");
 
 /// A release of the registry whose unit names a text is read by (UnitNames, SAD decision D-53). A
@@ -981,6 +981,11 @@ mod tests {
             ("MMBTU/kg", "MMBtu/kg"),
             ("cbm", "m3"),
             ("% per day", "%/d"),
+            ("t CO₂-eq", "tCO2e"),
+            ("kg CO2e / mmBtu", "kgCO2e/MMBtu"),
+            ("gCO2eq/MJ", "gCO2e/MJ"),
+            ("kgCH4/MMBtu", "kg/MMBtu"),
+            ("tonnes CO2", "t"),
         ] {
             let code_by = |names| find_unit(text, names).map(|u| u.code.as_str());
             assert_eq!(code_by(UnitNames::Current), Some(code), "{text}");

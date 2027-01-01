@@ -12,6 +12,7 @@ import {
   type Conventions,
   type DatasetId,
   type BoilOffSummary,
+  type EmissionSummary,
   type EngineErrorData,
   type GasSummary,
   type LngSummary,
@@ -51,6 +52,16 @@ import {
   requireBoilOff,
   type BoilOffStep,
 } from './boil-off';
+import {
+  describeEmissions,
+  emissionColumnId,
+  emissionColumns,
+  emissionDerived,
+  emissionPlanFor,
+  emissionSummary,
+  requireEmissionsCalculated,
+  type EmissionStep,
+} from './emissions';
 import {
   describeLng,
   lngColumnId,
@@ -127,7 +138,8 @@ type CrsStep = Extract<StepInput, { kind: 'transform_crs' }>;
 /** Steps that read and change the working view: every column, before any filter or selection. */
 export function isWorkingStep(
   s: StepInput,
-): s is ConvertStep | CrsStep | CalculateStep | JoinStep | LocalTimeStep | GasStep | LngStep | BoilOffStep {
+): s is
+  ConvertStep | CrsStep | CalculateStep | JoinStep | LocalTimeStep | GasStep | LngStep | BoilOffStep | EmissionStep {
   return (
     s.kind === 'convert_unit' ||
     s.kind === 'transform_crs' ||
@@ -136,7 +148,8 @@ export function isWorkingStep(
     s.kind === 'local_time' ||
     s.kind === 'gas_properties' ||
     s.kind === 'lng_energy' ||
-    s.kind === 'boil_off'
+    s.kind === 'boil_off' ||
+    s.kind === 'cargo_emissions'
   );
 }
 
@@ -280,6 +293,9 @@ export function validateStep(
         break;
       case 'boil_off':
         boilOffPlanFor(s, schema);
+        break;
+      case 'cargo_emissions':
+        emissionPlanFor(s, schema);
         break;
       case 'convert_unit': {
         conversionFor(s, schema);
@@ -495,6 +511,13 @@ function buildWorking(ds: Dataset, st: StepState): Built {
       // After the last column it reads, in the order the step lists them.
       const at = Math.max(...plan.reads.map((c) => order.indexOf(c.id)));
       order = [...order.slice(0, at + 1), ...added.map((d) => d.schema.id), ...order.slice(at + 1)];
+    } else if (step.kind === 'cargo_emissions') {
+      const plan = emissionPlanFor(step, current.schema);
+      const added = emissionDerived(step, plan);
+      derived.push(...added);
+      // After the last column it reads, in the order the step lists them.
+      const at = Math.max(...plan.reads.map((c) => order.indexOf(c.id)));
+      order = [...order.slice(0, at + 1), ...added.map((d) => d.schema.id), ...order.slice(at + 1)];
     } else if (step.kind === 'local_time') {
       // Its column of instants replaces the column of local times, in place.
       const d = localTimeDerived(step, localTimePlanFor(step, current.schema), current);
@@ -648,6 +671,8 @@ export function describeStep(s: StepInput, schema: TableSchema, st?: Pick<StepSt
       return describeLng(s, schema);
     case 'boil_off':
       return describeBoilOff(s, schema);
+    case 'cargo_emissions':
+      return describeEmissions(s, schema);
     case 'filter':
       return s.label === undefined ? tx`Keep rows where ${describePredicate(s.predicate, schema)}` : verbatim(s.label);
     case 'select_columns':
@@ -668,14 +693,16 @@ function nextStepOf(st: StepState, s: StepInput): Step {
  * leave that step without its column.
  */
 export function requireNextStepBuilds(ds: Dataset, st: StepState, s: StepInput): void {
-  // A resample is last and reads the output so far, and a join, a gas's properties, an LNG energy
-  // or a boil-off only add columns, so none breaks an earlier step: what fails is its own.
+  // A resample is last and reads the output so far, and a join, a gas's properties, an LNG energy,
+  // a boil-off or a cargo's emissions only add columns, so none breaks an earlier step: what fails is
+  // its own.
   if (
     s.kind === 'resample' ||
     s.kind === 'join' ||
     s.kind === 'gas_properties' ||
     s.kind === 'lng_energy' ||
-    s.kind === 'boil_off'
+    s.kind === 'boil_off' ||
+    s.kind === 'cargo_emissions'
   ) {
     // Times a resample's zone cannot place in a day are refused before its size (D-44).
     if (s.kind === 'resample') requireResampleTimes(buildOutputView(ds, st), s);
@@ -745,15 +772,37 @@ export function boilOffOf(ds: Dataset, st: StepState, s: BoilOffStep): BoilOffSu
   return reading.summary;
 }
 
+/**
+ * What a step would make of the emissions of the cargoes in the rows of the working view so far.
+ * Throws when the step does not fit that view, or when it would give no cargo all its values.
+ */
+export function emissionsOf(ds: Dataset, st: StepState, s: EmissionStep): EmissionSummary {
+  const before = buildWorkingView(ds, st);
+  const emissions = emissionSummary(before, emissionPlanFor(s, before.schema));
+  requireEmissionsCalculated(emissions);
+  return emissions;
+}
+
 /** The first column a step reads that adds several, and the first it adds. */
-function firstColumns(s: GasStep | LngStep | BoilOffStep): [ColumnId, ColumnId] {
+function firstColumns(s: GasStep | LngStep | BoilOffStep | EmissionStep): [ColumnId, ColumnId] {
   const name = (s.columns[0]?.name ?? '').trim();
-  if (s.kind === 'gas_properties') {
-    const first = s.components[0]?.column as ColumnId;
-    return [first, gasColumnId(first, name)];
+  const of = (reads: ColumnId[], idOf: (first: ColumnId, name: string) => ColumnId): [ColumnId, ColumnId] => {
+    const first = reads[0] as ColumnId;
+    return [first, idOf(first, name)];
+  };
+  switch (s.kind) {
+    case 'gas_properties':
+      return of(
+        s.components.map((c) => c.column),
+        gasColumnId,
+      );
+    case 'lng_energy':
+      return of(lngColumns(s), lngColumnId);
+    case 'boil_off':
+      return of(boilOffColumns(s), boilOffColumnId);
+    case 'cargo_emissions':
+      return of(emissionColumns(s), emissionColumnId);
   }
-  const first = (s.kind === 'lng_energy' ? lngColumns(s) : boilOffColumns(s))[0] as ColumnId;
-  return [first, s.kind === 'lng_energy' ? lngColumnId(first, name) : boilOffColumnId(first, name)];
 }
 
 export function previewStep(ds: Dataset, st: StepState, s: StepInput, sampleSize = 20): StepPreview {
@@ -832,12 +881,13 @@ export function previewStep(ds: Dataset, st: StepState, s: StepInput, sampleSize
     }
     return { ok: true, ...description, sample, resultingRows: after.rowCount, localTime };
   }
-  if (s.kind === 'gas_properties' || s.kind === 'lng_energy' || s.kind === 'boil_off') {
-    let made: Pick<StepPreview, 'gas' | 'lng' | 'boilOff'>;
+  if (s.kind === 'gas_properties' || s.kind === 'lng_energy' || s.kind === 'boil_off' || s.kind === 'cargo_emissions') {
+    let made: Pick<StepPreview, 'gas' | 'lng' | 'boilOff' | 'emissions'>;
     try {
       if (s.kind === 'gas_properties') made = { gas: gasOf(ds, st, s) };
       else if (s.kind === 'lng_energy') made = { lng: lngOf(ds, st, s) };
-      else made = { boilOff: boilOffOf(ds, st, s) };
+      else if (s.kind === 'boil_off') made = { boilOff: boilOffOf(ds, st, s) };
+      else made = { emissions: emissionsOf(ds, st, s) };
     } catch (e) {
       return { ok: false, error: toErrorData(e), ...description, sample: [] };
     }

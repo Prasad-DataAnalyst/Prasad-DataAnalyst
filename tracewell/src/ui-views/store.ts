@@ -1,9 +1,9 @@
 /**
  * State the views share that is not project state: the dialog a command asked for, a pending
  * "go to row", files waiting in the import preview, the latest export job per destination, each
- * dataset's daily or monthly report, the comparison in the Compare tab, the latest reconciliation and
- * the site whose rows it shows, the latest attribution and the measurement picked in it, and the
- * changes Redo can make again.
+ * dataset's daily or monthly report and emissions statements, the comparison in the Compare tab, the
+ * latest reconciliation and the site whose rows it shows, the latest attribution and the measurement
+ * picked in it, and the changes Redo can make again.
  * A small external store read with useSyncExternalStore, so this module depends on React alone.
  */
 import { useSyncExternalStore } from 'react';
@@ -12,6 +12,7 @@ import type {
   CompareRequest,
   Comparison,
   DatasetId,
+  EmissionStatements,
   EngineErrorData,
   ExportProfileId,
   ImportPreview,
@@ -24,10 +25,12 @@ import type {
   ProjectSummary,
   ReportSettings,
   RowId,
+  StatementSettings,
 } from '@tw/model';
 import type { CompareChoices } from './compare-form';
 import type { RedoStack } from './redo';
 import type { ReportForm } from './report-form';
+import type { StatementForm } from './statement-form';
 
 export type DialogRequest =
   | { kind: 'convert'; datasetId: DatasetId; columnId?: ColumnId }
@@ -40,6 +43,7 @@ export type DialogRequest =
   | { kind: 'gasProperties'; datasetId: DatasetId }
   | { kind: 'lngEnergy'; datasetId: DatasetId }
   | { kind: 'boilOff'; datasetId: DatasetId }
+  | { kind: 'emissions'; datasetId: DatasetId }
   | { kind: 'join'; datasetId: DatasetId }
   | { kind: 'override'; datasetId: DatasetId; columnId?: ColumnId }
   | { kind: 'area' }
@@ -73,6 +77,21 @@ export interface KeptReport {
   error: EngineErrorData | null;
 }
 
+/** The emissions statements of a dataset's cargoes, kept while the session lasts (SAD decision D-57). */
+export interface KeptStatements {
+  /** The form as the analyst left it; null while it is the one proposed. */
+  form: StatementForm | null;
+  /** Whether they are being worked out, and their job once they have one. */
+  busy: boolean;
+  job: JobHandle | null;
+  /** The latest ones, the settings they were asked for with and the head of the log they were made at. */
+  made: { statements: EmissionStatements; asked: StatementSettings; at: ProjectSummary['auditHead'] } | null;
+  /** Why the last ones asked for could not be made. */
+  error: EngineErrorData | null;
+  /** The row of the cargo whose statement is shown in full; null for the first that has one. */
+  shown: RowId | null;
+}
+
 /** What the Compare tab of a project holds, kept while the tab is open (SAD decision D-55). */
 export interface KeptComparison {
   /** What the analyst chose; null while it is what the tab opened with. */
@@ -90,6 +109,8 @@ export interface ViewsState {
   exports: Record<string, JobHandle>;
   /** Each dataset's daily or monthly report, by `datasetKey`. */
   reports: Record<string, KeptReport>;
+  /** The emissions statements of each dataset's cargoes, by `datasetKey`. */
+  statements: Record<string, KeptStatements>;
   /** What the Compare tab holds, by project. */
   comparisons: Record<ProjectId, KeptComparison>;
   /** Moves on when Edit › Edit cell asks the grid to edit its active cell. */
@@ -142,6 +163,7 @@ export const views = createStore<ViewsState>({
   goto: null,
   exports: {},
   reports: {},
+  statements: {},
   comparisons: {},
   editNonce: 0,
   redo: null,
@@ -171,7 +193,7 @@ export function gotoRow(datasetId: DatasetId, rowId: RowId, columnId?: ColumnId)
   views.set({ goto: { datasetId, rowId, ...(columnId === undefined ? {} : { columnId }), nonce: ++gotoNonce } });
 }
 
-/** What a dataset's exports and report are kept under: every project has a dataset d1, so its own ID is not enough. */
+/** What a dataset's exports, report and statements are kept under: every project has a dataset d1, so its own ID is not enough. */
 export function datasetKey(projectId: ProjectId | undefined, datasetId: DatasetId): string {
   return `${projectId ?? ''}:${datasetId}`;
 }

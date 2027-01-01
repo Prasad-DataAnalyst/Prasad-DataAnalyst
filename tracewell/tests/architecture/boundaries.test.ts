@@ -52,6 +52,7 @@ export type ModuleName =
   | 'project'
   | 'methane'
   | 'gas'
+  | 'emissions'
   | 'ui-views'
   | 'engine'
   | 'app'
@@ -98,7 +99,7 @@ export const ALLOWED: Record<ModuleName, ModuleName[]> = {
     'formats-shapefile',
   ],
   rules: ['model', 'io', 'table', 'units', 'geo'],
-  steps: ['model', 'table', 'units', 'geo', 'gas'],
+  steps: ['model', 'table', 'units', 'geo', 'gas', 'emissions'],
   export: [
     'model',
     'io',
@@ -117,6 +118,7 @@ export const ALLOWED: Record<ModuleName, ModuleName[]> = {
   project: ['model', 'io'],
   methane: ['model', 'io', 'units', 'geo'],
   gas: ['model', 'io'],
+  emissions: ['model', 'io'],
   'ui-views': ['model', 'engine-api', 'ui-shell'],
   engine: [
     'model',
@@ -133,6 +135,7 @@ export const ALLOWED: Record<ModuleName, ModuleName[]> = {
     'project',
     'methane',
     'gas',
+    'emissions',
   ],
   app: ['model', 'engine-api', 'ui-shell', 'ui-views', 'engine'],
   conformance: ['model', 'io', 'engine-api', 'engine', 'export', 'fixtures'],
@@ -181,6 +184,7 @@ export const ALLOWED_NPM: Record<ModuleName, string[]> = {
   project: [],
   methane: [],
   gas: [],
+  emissions: [],
   'ui-views': ['react', '@tanstack/react-virtual', 'maplibre-gl', 'pmtiles'],
   engine: [],
   app: ['react', 'react-dom'],
@@ -220,6 +224,7 @@ const ENGINE_SIDE: ModuleName[] = [
   'project',
   'methane',
   'gas',
+  'emissions',
   'audit',
 ];
 
@@ -467,7 +472,7 @@ describe('boundary checker', () => {
       },
       {
         path: 'src/units/index.ts',
-        source: "import registryText from './registry-2026.4.json?raw';\nexport * from './convert';\n",
+        source: "import registryText from './registry-2027.1.json?raw';\nexport * from './convert';\n",
       },
       {
         path: 'src/app/main.tsx',

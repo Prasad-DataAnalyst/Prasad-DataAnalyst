@@ -27,7 +27,8 @@
           ["Rows", "12,345"],
           ["Conventions", "standard conditions 15 °C and 101.325 kPa, energy in GJ"],
           ["Data digest", "00000000000000000000000000000000000000000000009b851eb7fbebb848c5"],
-          ["Characters the fonts lack", "CO₂, Δp and 北海"]
+          ["Characters spelled out", "CO₂ and C₁₀H₂₂"],
+          ["Characters the fonts lack", "Δp and 北海"]
         ],
         "empty": "Nothing."
       }

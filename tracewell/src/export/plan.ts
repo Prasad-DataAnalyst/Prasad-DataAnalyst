@@ -15,6 +15,7 @@ import {
   type ExportProfileStatus,
   type LogicalType,
   type Msg,
+  type Step,
   type Substitution,
 } from '@tw/model';
 import { esriWkt } from '@tw/geo';
@@ -39,7 +40,18 @@ import { textOf } from './values';
 export { geometrySource } from './source';
 
 export type DataKind =
-  'csv' | 'bi' | 'xlsx' | 'report' | 'parquet' | 'geojson' | 'shapefile' | 'kml' | 'flatgeobuf' | 'geopackage' | 'pdf';
+  | 'csv'
+  | 'bi'
+  | 'xlsx'
+  | 'report'
+  | 'statements'
+  | 'parquet'
+  | 'geojson'
+  | 'shapefile'
+  | 'kml'
+  | 'flatgeobuf'
+  | 'geopackage'
+  | 'pdf';
 
 /** Format limits; only tests lower them, to reach a substitution without gigabytes of data. */
 export interface ExportLimits {
@@ -144,6 +156,29 @@ function reportPlan(view: View, file: string): ExportPlan {
     };
   }
   return { ...base, available: true, dataFiles: [{ path: file, kind: 'report', columns: [] }] };
+}
+
+/** Emissions statements need the step that works out what was emitted for each row, and rows that are still cargoes (D-57). */
+function statementPlan(steps: readonly Step[], file: string): ExportPlan {
+  const base = { profile: 'emissions-statement' as const, substitutions: [], dataFiles: [] };
+  if (!steps.some((s) => s.kind === 'cargo_emissions')) {
+    return {
+      ...base,
+      available: false,
+      reason: tx`An emissions statement needs a step that adds up what was emitted for each cargo.`,
+      fix: tx`Add the step with Data › Emissions of LNG cargoes.`,
+    };
+  }
+  const resample = steps.find((s) => s.kind === 'resample');
+  if (resample !== undefined) {
+    return {
+      ...base,
+      available: false,
+      reason: tx`The output is resampled, so its rows are no longer cargoes.`,
+      fix: tx`Remove step ${resample.id} to state the emissions of the cargoes.`,
+    };
+  }
+  return { ...base, available: true, dataFiles: [{ path: file, kind: 'statements', columns: [] }] };
 }
 
 function geojsonPlan(view: View, crs: Detection<CrsRef> | null): ExportPlan {
@@ -463,19 +498,29 @@ function kmlPlan(view: View, crs: Detection<CrsRef> | null): ExportPlan {
   };
 }
 
-/** What a profile makes of a view; `reportFile` names a daily or monthly report's workbook, once its day is known. */
+/** What a plan may need besides the view. */
+export interface PlanOptions {
+  limits?: ExportLimits;
+  /** The dataset's steps, one of which an emissions statement follows. */
+  steps?: readonly Step[];
+  /** The name of a report's workbook or of the first statement, once it is known what they are of. */
+  file?: string;
+}
+
+/** What a profile makes of a view. */
 export function planExport(
   view: View,
   profile: ExportProfileId,
   crs: Detection<CrsRef> | null,
-  limits: ExportLimits = DEFAULT_LIMITS,
-  reportFile = 'report.xlsx',
+  { limits = DEFAULT_LIMITS, steps = [], file }: PlanOptions = {},
 ): ExportPlan {
   switch (profile) {
     case 'excel':
       return excelPlan(view);
     case 'production-report':
-      return reportPlan(view, reportFile);
+      return reportPlan(view, file ?? 'report.xlsx');
+    case 'emissions-statement':
+      return statementPlan(steps, file ?? 'statement.pdf');
     case 'csv':
       return {
         profile,
@@ -523,9 +568,14 @@ export function planExport(
   }
 }
 
-export function profileStatuses(view: View, crs: Detection<CrsRef> | null): ExportProfileStatus[] {
+/** What each profile makes of a view that the dataset's `steps` made. */
+export function profileStatuses(
+  view: View,
+  crs: Detection<CrsRef> | null,
+  steps: readonly Step[] = [],
+): ExportProfileStatus[] {
   return EXPORT_PROFILES.map((profile) => {
-    const plan = planExport(view, profile.id, crs);
+    const plan = planExport(view, profile.id, crs, { steps });
     return {
       profile,
       available: plan.available,

@@ -21,38 +21,42 @@ use std::collections::HashSet;
 /// The most factors a difference is split by (MAX_SPLIT_FACTORS).
 const MAX_SPLIT_FACTORS: usize = 4;
 
-/// The powers of length, mass, time and volume at standard conditions in a quantity (products.ts);
-/// None for one that does not multiply: read from a zero of its own, a fraction, or per mole.
-fn powers(quantity: &str) -> Option<[i32; 4]> {
+/// The powers of length, mass, time, volume at standard conditions and CO₂ equivalent in a quantity
+/// (products.ts); None for one that does not multiply: read from a zero of its own, a fraction, or
+/// per mole.
+fn powers(quantity: &str) -> Option<[i32; 5]> {
     Some(match quantity {
-        "length" => [1, 0, 0, 0],
-        "area" => [2, 0, 0, 0],
-        "volume" => [3, 0, 0, 0],
-        "std_volume" => [0, 0, 0, 1],
-        "mass" => [0, 1, 0, 0],
-        "time" => [0, 0, 1, 0],
-        "energy" => [2, 1, -2, 0],
-        "calorific_mass" => [2, 0, -2, 0],
-        "calorific_volume" => [-1, 1, -2, 0],
-        "calorific_std_volume" => [2, 1, -2, -1],
-        "power" => [2, 1, -3, 0],
-        "density" => [-3, 1, 0, 0],
-        "std_density" => [0, 1, 0, -1],
-        "mass_rate" => [0, 1, -1, 0],
-        "volume_rate" => [3, 0, -1, 0],
-        "std_volume_rate" => [0, 0, -1, 1],
-        "energy_rate" => [2, 1, -3, 0],
-        "velocity" => [1, 0, -1, 0],
+        "length" => [1, 0, 0, 0, 0],
+        "area" => [2, 0, 0, 0, 0],
+        "volume" => [3, 0, 0, 0, 0],
+        "std_volume" => [0, 0, 0, 1, 0],
+        "mass" => [0, 1, 0, 0, 0],
+        "mass_co2e" => [0, 0, 0, 0, 1],
+        "time" => [0, 0, 1, 0, 0],
+        "energy" => [2, 1, -2, 0, 0],
+        "calorific_mass" => [2, 0, -2, 0, 0],
+        "calorific_volume" => [-1, 1, -2, 0, 0],
+        "calorific_std_volume" => [2, 1, -2, -1, 0],
+        "mass_per_energy" => [-2, 0, 2, 0, 0],
+        "co2e_per_energy" => [-2, -1, 2, 0, 1],
+        "power" => [2, 1, -3, 0, 0],
+        "density" => [-3, 1, 0, 0, 0],
+        "std_density" => [0, 1, 0, -1, 0],
+        "mass_rate" => [0, 1, -1, 0, 0],
+        "volume_rate" => [3, 0, -1, 0, 0],
+        "std_volume_rate" => [0, 0, -1, 1, 0],
+        "energy_rate" => [2, 1, -3, 0, 0],
+        "velocity" => [1, 0, -1, 0, 0],
         _ => return None,
     })
 }
 
 /// Whether values of the quantities `by` multiply to one of the quantity `of` (isProduct).
 fn is_product(of: &str, by: &[&str]) -> bool {
-    let factors: Option<Vec<[i32; 4]>> = by.iter().map(|q| powers(q)).collect();
+    let factors: Option<Vec<[i32; 5]>> = by.iter().map(|q| powers(q)).collect();
     match (powers(of), factors) {
         (Some(whole), Some(factors)) => {
-            (0..4).all(|i| factors.iter().map(|p| p[i]).sum::<i32>() == whole[i])
+            (0..5).all(|i| factors.iter().map(|p| p[i]).sum::<i32>() == whole[i])
         }
         _ => false,
     }
@@ -562,11 +566,15 @@ mod tests {
             ("energy_rate", &["mass_rate", "calorific_mass"]),
             ("volume_rate", &["area", "velocity"]),
             ("volume", &["area", "length"]),
+            ("mass_co2e", &["energy", "co2e_per_energy"]),
+            ("mass", &["energy", "mass_per_energy"]),
         ] {
             assert!(is_product(of, by), "{of} of {by:?}");
         }
         assert!(!is_product("energy", &["volume", "density"]));
         assert!(!is_product("volume", &["std_volume"]));
+        assert!(!is_product("mass", &["energy", "co2e_per_energy"]));
+        assert!(!is_product("mass_co2e", &["mass"]));
         assert!(!is_product("temperature", &["temperature", "fraction"]));
         assert!(!is_product("volume", &["volume", "fraction"]));
     }

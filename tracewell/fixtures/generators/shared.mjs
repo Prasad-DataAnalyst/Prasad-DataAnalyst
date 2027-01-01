@@ -34,6 +34,7 @@ export const ALL_FIXTURES = Object.freeze([
   'csv_lng_cargo_register.csv',
   'csv_lng_shore_register.csv',
   'csv_lng_noon_reports.csv',
+  'csv_lng_emissions_register.csv',
   'xlsx_merged_two_row_header_units.xlsx',
   'xlsx_text_and_serial_dates.xlsx',
   'xlsx_two_tables_one_sheet.xlsx',

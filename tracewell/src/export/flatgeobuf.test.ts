@@ -216,7 +216,7 @@ describe('Shapefile over its 2 GB limit (FR-EXP-03)', () => {
   it('is delivered as FlatGeobuf, and the substitution says so', async () => {
     const view = viewOf(datasetOf());
     const limits = { shapefileMaxBytes: 300 };
-    const plan = planExport(view, 'shapefile', view.schema.crs, limits);
+    const plan = planExport(view, 'shapefile', view.schema.crs, { limits });
     expect(plan).toMatchObject({
       profile: 'shapefile',
       available: true,

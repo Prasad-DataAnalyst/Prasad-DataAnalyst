@@ -44,14 +44,22 @@ import { readZip, sha256Hex, writeZip } from '@tw/io';
 import { openWorkbook } from '@tw/formats-xlsx';
 import { readPdf } from '@tw/formats-pdf';
 import {
+  EMISSION_GASES,
+  EMISSION_OUTPUTS,
+  EMISSION_PLACES,
+  EMISSION_TABLES,
   GAS_PROPERTIES,
   LNG_ENERGY_UNITS,
+  MARINE_FUELS,
   NO_CONVENTIONS,
+  WARMING_POTENTIAL_SETS,
   canonicalJson,
   type AuditEntry,
   type CellValue,
   type CheckSummary,
   type Conventions,
+  type EmissionStatements,
+  type ExportRequest,
   type ExportResult,
   type DatasetSummary,
   type FormatOptions,
@@ -86,6 +94,7 @@ import {
   type ExportRecord,
   type ProductionReport,
   type ReportSettings,
+  type StatementSettings,
   schemas,
 } from '@tw/model';
 import { parsePolicy } from '@tw/rules';
@@ -109,6 +118,16 @@ import {
   statedHoursStep,
   tankStep,
 } from './boil-off-cases';
+import {
+  EMISSION_CARGOES,
+  EMISSION_ODDITIES,
+  VOYAGE_REPORTS,
+  cargoStep,
+  drawnEmissions,
+  refusedEmissionSteps,
+  soundEmissionStep,
+  voyageStep,
+} from './emission-cases';
 import { GAS_LOG, GAS_ODDITIES, drawnGas, gasLogStep, refusedGasSteps } from './gas-cases';
 import {
   LNG_LOG,
@@ -124,6 +143,7 @@ import { PACK, publisherKey, signPack } from './rulepack-signing';
 import { beforeD47 } from './releases';
 import { checkDatasetCase, runDatasetCase } from './methods';
 import { basisDrawn, DRAWN_SERIES, draws, drawnDays, refusedOfTanks, TANKS } from './report-cases';
+import { STATED_CARGOES, refusedStatements, statementOf } from './statement-cases';
 import {
   SHIP_CARGOES,
   SHORE_CARGOES,
@@ -342,7 +362,7 @@ function sameShapefile(a: Uint8Array, b: Uint8Array, what: string): void {
 }
 
 /**
- * A package's README without what the engines may write differently: the time of their clocks, the
+ * A package's README without what the engines may write differently: the times of their clocks, the
  * export's ID, and the size and hash of the data files each engine writes in bytes of its own.
  */
 function readmeText(r: ExportResult, ownBytes: readonly string[] = []): string {
@@ -350,6 +370,7 @@ function readmeText(r: ExportResult, ownBytes: readonly string[] = []): string {
     .readText('README.txt')
     .replace(`Export ID: ${r.exportId}`, 'Export ID: <ID>')
     .replace(`Created: ${r.manifest.createdAt} by`, 'Created: <time> by')
+    .replace(r.manifest.signOff?.at ?? 'no sign-off', '<time>')
     .split('\n');
   return lines
     .map((line) => {
@@ -359,21 +380,29 @@ function readmeText(r: ExportResult, ownBytes: readonly string[] = []): string {
     .join('\n');
 }
 
-/**
- * Two packages of a daily or monthly report say and hold the same: every part of the workbook but
- * its log byte for byte, apart from the times each engine's own clock gave.
- */
-function sameReport(a: ExportResult, b: ExportResult, what: string): void {
-  expect([a.ok, a.packageName], what).toEqual([true, b.packageName]);
+/** Two packages say the same in their checks, manifests and READMEs, apart from the times each engine's own clock gave; their data files. */
+function samePackage(a: ExportResult, b: ExportResult, what: string): string[] {
+  const failed = a.validation.checks.filter((c) => !c.ok);
+  expect([failed, a.ok, a.packageName], what).toEqual([[], true, b.packageName]);
   expect(a.validation, `${what}: read-back checks`).toEqual(b.validation);
-  const facts = ({ createdAt: _at, auditHead, files, ...rest }: ExportResult['manifest']) => ({
+  const facts = ({ createdAt: _at, auditHead, files, signOff, ...rest }: ExportResult['manifest']) => ({
     ...rest,
+    signOff: signOff && { ...signOff, at: '<time>' },
     entries: auditHead.seq,
     files: files.map((f) => [f.path, f.role]),
   });
   expect(facts(a.manifest), `${what}: manifest`).toEqual(facts(b.manifest));
-  const file = b.manifest.files[0]?.path ?? '';
-  expect(readmeText(a, [file]), `${what}: README`).toBe(readmeText(b, [file]));
+  const files = b.manifest.files.filter((f) => f.role === 'data').map((f) => f.path);
+  expect(readmeText(a, files), `${what}: README`).toBe(readmeText(b, files));
+  return files;
+}
+
+/**
+ * Two packages of a daily or monthly report say and hold the same: every part of the workbook but
+ * its log byte for byte.
+ */
+function sameReport(a: ExportResult, b: ExportResult, what: string): void {
+  const [file = ''] = samePackage(a, b, what);
   const [x, y] = [a, b].map((r) => readZip(r.bytes as Uint8Array).read(file)) as [Uint8Array, Uint8Array];
   const [p, q] = [readZip(x), readZip(y)];
   expect(p.paths(), `${what}: parts`).toEqual(q.paths());
@@ -385,6 +414,27 @@ function sameReport(a: ExportResult, b: ExportResult, what: string): void {
     );
   }
   expect(workbookSheet(x, 'Log'), `${what}: Log sheet`).toEqual(workbookSheet(y, 'Log'));
+}
+
+/** Two packages of emissions statements say and hold the same: each line of each in the same font, size and place. */
+function sameStatements(a: ExportResult, b: ExportResult, what: string): void {
+  const files = samePackage(a, b, what);
+  const clock = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z/g;
+  const [x, y] = [a, b].map((r) => readZip(r.bytes as Uint8Array)) as [
+    ReturnType<typeof readZip>,
+    ReturnType<typeof readZip>,
+  ];
+  for (const file of files) {
+    const [p, q] = [x, y].map((zip) => {
+      const { info, pages } = readPdf(zip.read(file));
+      return {
+        info: { ...info, CreationDate: '<time>', ModDate: '<time>' },
+        pages: pages.map((page) => page.texts.map((t) => ({ ...t, text: t.text.replace(clock, '<time>') }))),
+      };
+    });
+    expect(p, `${what}: ${file}`).toEqual(q);
+    expect(x.read(file).length, `${what}: ${file}`).toBe(y.read(file).length);
+  }
 }
 
 const cell = (ref: string, inner: string, attrs = '') => `<c r="${ref}"${attrs}>${inner}</c>`;
@@ -1458,6 +1508,12 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
           'lat_lng.csv',
           `VOYAGE,site_lat,site_lng,LNG volume (m3)\n${[1, 2, 3, 4, 5].map((i) => `10${i},51.${i},-1.${i},14${i}000`).join('\n')}\n`,
         ],
+        // A ship's IMO number is one too, though it repeats; what an IMO rule gives is not.
+        [
+          'imo.csv',
+          `IMO no.,Ship IMO,CO2 by IMO factors,IMO\n${[1, 2, 1, 2, 1].map((i) => `900000${i},"900000${i}",${i}6230000,${i === 2 ? 90000 : 9000001}`).join('\n')}\n`,
+        ],
+        ['imo_words.csv', 'name,IMO,vessel_imo\nA,0900001,\nB,0900002,9000002\nC,,x9000002\n'],
         ['empty.csv', ''],
       ];
       for (const [name, body] of files) {
@@ -2891,7 +2947,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
           cases++;
         }
       }
-      expect(cases).toBe(83);
+      expect(cases).toBe(91);
     } finally {
       stopNative(nat);
       lite.close();
@@ -7291,6 +7347,20 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       expect([...found]).toEqual([]);
       return y as T;
     };
+    const trying = (what: string, datasetId: string, step: StepInput) =>
+      both(what, async (e) => {
+        const r = await e.awaitJob<StepResult>(await e.applyStep(datasetId, step, 'For the report'));
+        return [r.description, r.outputRows] as const;
+      });
+    /** A package from both engines, whose `same` compares them, or the refusal both gave. */
+    const packaging = async (what: string, request: ExportRequest, same: typeof sameReport): Promise<ExportResult> => {
+      const [a, b] = (await Promise.all(
+        [nat.client, lite].map((e) => settled(async () => e.awaitJob<ExportResult>(await e.exportData(request)))),
+      )) as [ExportResult, ExportResult];
+      if (a.validation === undefined || b.validation === undefined) expect(a, what).toEqual(b);
+      else same(a, b, what);
+      return b;
+    };
     return {
       nat: nat.client,
       lite,
@@ -7306,26 +7376,43 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
         const { columns } = await lite.getSchema(datasetId, 'output');
         return (name: string) => columns.find((c) => c.name === name)?.id ?? `no column ${name}`;
       },
-      step: (what: string, datasetId: string, step: StepInput) =>
-        both(what, async (e) => {
-          const r = await e.awaitJob<StepResult>(await e.applyStep(datasetId, step, 'For the report'));
-          return [r.description, r.outputRows];
-        }),
+      /** A step that was drawn, which the data may not allow: both take it, or both refuse it alike. */
+      trying,
+      /** A step that is taken. A refusal that both give alike would leave what follows untested. */
+      step: async (what: string, datasetId: string, step: StepInput) => {
+        const said = await trying(what, datasetId, step);
+        expect(said, what).toEqual([expect.any(String), expect.any(Number)]);
+        return said;
+      },
       decide: (what: string, decision: Decision) => both(what, async (e) => (await e.decide(decision)).map(content)),
       report: (what: string, datasetId: string, settings: unknown) =>
         both(what, async (e) =>
           e.awaitJob<ProductionReport>(await e.productionReport({ datasetId, settings: settings as ReportSettings })),
         ),
-      /** The report's package from both engines, or the refusal both gave. */
-      exporting: async (what: string, datasetId: string, settings: unknown) => {
-        const request = { datasetId, profile: 'production-report' as const, report: settings as ReportSettings };
-        const [a, b] = (await Promise.all(
-          [nat.client, lite].map((e) => settled(async () => e.awaitJob<ExportResult>(await e.exportData(request)))),
-        )) as [ExportResult, ExportResult];
-        if (a.validation === undefined || b.validation === undefined) expect(a, what).toEqual(b);
-        else sameReport(a, b, what);
-        return b;
-      },
+      exporting: (what: string, datasetId: string, settings: unknown) =>
+        packaging(what, { datasetId, profile: 'production-report', report: settings as ReportSettings }, sameReport),
+      statements: (what: string, datasetId: string, settings: unknown) =>
+        both(what, async (e) =>
+          e.awaitJob<EmissionStatements>(
+            await e.emissionStatements({ datasetId, settings: settings as StatementSettings }),
+          ),
+        ),
+      stating: (what: string, datasetId: string, settings: unknown, more: Partial<ExportRequest> = {}) =>
+        packaging(
+          what,
+          { datasetId, profile: 'emissions-statement', statement: settings as StatementSettings, ...more },
+          sameStatements,
+        ),
+      /** The log's entries, without the times each engine's own clock gave and what is made with them. */
+      log: () =>
+        both('the log', async (e) =>
+          (await e.listAudit({ offset: 0, limit: 500 })).items.map(content).map((entry) => {
+            const { record } = (entry.payload ?? {}) as { record?: ExportRecord };
+            if (record === undefined) return entry;
+            const { createdAt: _at, packageSha256: _hash, ...rest } = record;
+            return { ...entry, payload: rest };
+          }),
+        ),
       close: () => {
         stopNative(nat);
         lite.close();
@@ -7334,7 +7421,7 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
   };
 
   it('makes daily and monthly reports as the TypeScript engine does: figures, notes, workbooks and refusals', async () => {
-    const { nat, lite, both, importing, columns, step, decide, report, exporting, close } = await sideBySide();
+    const { nat, lite, both, importing, columns, step, decide, report, exporting, log, close } = await sideBySide();
     const fixture = (name: FixtureName) =>
       both(name, async (e) =>
         e.awaitJob<DatasetSummary>(await e.importFile({ kind: 'path', path: fixturePath(name) })),
@@ -7553,22 +7640,14 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       expect(await exporting('early, exported', early.id, oil)).toMatchObject({ code: expect.any(String) });
 
       // Every export is in the log of both engines; the reports on the screen are in neither.
-      const entries = await both('the log', async (e) =>
-        (await e.listAudit({ offset: 0, limit: 500 })).items.map(content).map((entry) => {
-          const { record } = (entry.payload ?? {}) as { record?: ExportRecord };
-          if (record === undefined) return entry;
-          const { createdAt: _at, packageSha256: _hash, ...rest } = record;
-          return { ...entry, payload: rest };
-        }),
-      );
-      expect(entries.filter((e) => e.action === 'export.create')).toHaveLength(18);
+      expect((await log()).filter((e) => e.action === 'export.create')).toHaveLength(18);
     } finally {
       close();
     }
   }, 120_000);
 
   it('makes the reports of generated datasets as the TypeScript engine does', async () => {
-    const { nat, lite, importing, columns, step, decide, report, exporting, close } = await sideBySide();
+    const { nat, lite, importing, columns, trying, decide, report, exporting, close } = await sideBySide();
     const seen = new Map<string, number>();
     const count = (what: string) => seen.set(what, (seen.get(what) ?? 0) + 1);
     try {
@@ -7591,12 +7670,12 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
         if (d.chance(0.4)) await edit(d.pick(['oil', 'rate', 'well', 'press']), '12.5');
         if (d.chance(0.3)) {
           const expression = { op: 'multiply' as const, left: { column: own('oil') }, right: { value: 2 } };
-          await step(`${seed}: calculate`, ds.id, { kind: 'calculate', name: 'twice', expression });
+          await trying(`${seed}: calculate`, ds.id, { kind: 'calculate', name: 'twice', expression });
         }
         const timed = drawn.dated !== 'date';
         if (drawn.dated === 'clock') {
           const zone = d.pick(['UTC', 'Europe/London', 'America/Chicago']);
-          await step(`${seed}: zone`, ds.id, { kind: 'local_time', columnId: own('when'), zone, by: [] });
+          await trying(`${seed}: zone`, ds.id, { kind: 'local_time', columnId: own('when'), zone, by: [] });
         }
         // The zone's step gives the instants in a column of its own.
         const when = (await columns(ds.id))('when');
@@ -7609,12 +7688,12 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
           });
         }
         if (d.chance(0.2)) {
-          await step(`${seed}: filter`, ds.id, { kind: 'filter', predicate: { op: 'not_null', column: own('oil') } });
+          await trying(`${seed}: filter`, ds.id, { kind: 'filter', predicate: { op: 'not_null', column: own('oil') } });
         }
         const by = names.filter(() => d.chance(0.6));
         if (d.chance(timed ? 0.7 : 0.3)) {
           const interval = d.pick(['day', 'day', 'day', 'day', 'month']);
-          await step(`${seed}: resample`, ds.id, {
+          await trying(`${seed}: resample`, ds.id, {
             kind: 'resample',
             time: when,
             interval,
@@ -8747,6 +8826,656 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
       const clocks = ['stated', 'instants', 'local', 'dates'];
       const kinds = [...reasons, ...clocks, 'm3', 't', 'passages', 'readings', 'calculated', 'noTotals', 'rises'];
       expect([...kinds, 'statedTime', 'above', 'excluded'].filter((k) => (seen.get(k) ?? 0) < 3)).toEqual([]);
+    } finally {
+      close();
+    }
+  }, 120_000);
+
+  it('calculates emissions as the TypeScript engine does: values, edits, checks, recipes and project files', async () => {
+    const { nat, lite, both, importing, columns, decide, close } = await sideBySide();
+    const load = (what: string, lines: readonly string[]) => importing(what, `${what}.csv`, `${lines.join('\n')}\n`);
+    const preview = (what: string, datasetId: string, s: unknown) =>
+      both(what, (e) => e.previewStep(datasetId, s as StepInput));
+    const apply = (what: string, datasetId: string, s: unknown) =>
+      both(what, async (e) => {
+        const r = await e.awaitJob<StepResult>(await e.applyStep(datasetId, s as StepInput, 'For the statement'));
+        return { ...r, audit: content(r.audit) };
+      });
+    const rows = (what: string, datasetId: string, stage: 'working' | 'output' = 'working') =>
+      both(what, (e) => e.getRows({ datasetId, stage, offset: 0, limit: 1000 }));
+    try {
+      expect(await both('the list', (e) => e.listEmissionFactors())).toMatchObject({ version: '2027.1' });
+      for (const e of [nat, lite]) await e.newProject({ name: 'Cargoes', profile: { ...PROFILE } });
+      const ds = await load('cargoes', EMISSION_CARGOES);
+      const next = await load('next', [EMISSION_CARGOES[0], ...EMISSION_CARGOES.slice(2)] as string[]);
+      const schema = await lite.getSchema(ds.id);
+      const id = await columns(ds.id);
+      const step = cargoStep(schema);
+      const some = (...outputs: string[]) => ({ columns: outputs.map((output) => ({ output, name: `N ${output}` })) });
+      const totals = some('total_co2e', 'total_ch4', 'shipping_n2o');
+      for (const factors of ['eu-mrv-2023', 'imo-lca-2024']) {
+        for (const potentials of [
+          ...['ar5-100', 'ar6-100', 'ar4-100', 'ar5-20'].map((set) => ({ set })),
+          { ch4: 82.5, n2o: 273 },
+          { ch4: 1, n2o: 0.5 },
+        ]) {
+          await preview(`${factors} ${JSON.stringify(potentials)}`, ds.id, { ...step, ...totals, factors, potentials });
+        }
+      }
+      const applied = await apply('applied', ds.id, step);
+      expect(applied.emissions).toMatchObject({ rows: 6, calculated: 3, blanks: 2, gained: { rows: 1 } });
+      const voyages = await load('voyages', VOYAGE_REPORTS);
+      const whole = await apply('voyages applied', voyages.id, voyageStep(await lite.getSchema(voyages.id)));
+      expect(whole.emissions).toMatchObject({ rows: 3, calculated: 2, gaps: [{ reason: 'missing' }] });
+      await rows('rows of voyages', voyages.id);
+      for (const stage of ['working', 'output'] as const) {
+        await both(`${stage} schema`, (e) => e.getSchema(ds.id, stage));
+        await rows(`${stage} rows`, ds.id, stage);
+      }
+      await both('the log', async (e) => (await e.listAudit({ action: ['step.apply'] })).items.map(content));
+      const added = (name: string) => `${id('Delivered')}~emissions___${name}`;
+      const intensity = added('total_intensity');
+      await both('statistics', (e) => e.getColumnStats(ds.id, intensity));
+      await both('lineage', async (e) => {
+        const l = await e.explainCell(ds.id, 1, intensity);
+        return { ...l, history: l.history.map(({ at: _at, ...h }) => h) };
+      });
+      await both('checks', async (e) => (await e.awaitJob<CheckSummary>(await e.runChecks(ds.id))).issues);
+
+      // Edited and excluded rows are read as they then stand; later steps read the new columns.
+      const edit = (rowId: number, name: string, text: string): Decision => ({
+        kind: 'edit_cell',
+        datasetId: ds.id,
+        rowId,
+        columnId: id(name),
+        value: { text },
+        reason: 'Read from the papers of the cargo',
+      });
+      await decide('an edit that fills a gap', edit(2, 'Gas laden', '1302'));
+      await decide('an edit that puts a factor right', edit(3, 'Plant factor', '1.09'));
+      await decide('an edit that takes an energy away', edit(0, 'Delivered', ''));
+      await decide('an edit that takes the mass away', edit(1, 'LNG', ''));
+      await decide('an edit past the largest number', edit(4, 'Plant', '1e308'));
+      await rows('rows after the edits', ds.id);
+      await preview('previewed after the edits', ds.id, { ...step, ...totals });
+      await decide('an exclusion', { kind: 'exclude_rows', datasetId: ds.id, rows: [0, 4], reason: 'In dispute' });
+      await preview('previewed with rows excluded', ds.id, { ...step, ...totals });
+      await apply('a calculation on them', ds.id, {
+        kind: 'calculate',
+        name: 'Half',
+        expression: { op: 'divide', left: { column: intensity }, right: { value: 2 } },
+      });
+      await apply('a conversion of them', ds.id, {
+        kind: 'convert_unit',
+        columnId: intensity,
+        toUnit: 'gCO2e/MJ',
+        mode: 'add_column',
+      });
+      // A step that reads a column which another one makes: a second statement on the first one's total.
+      await apply('a step on a step', ds.id, {
+        kind: 'cargo_emissions',
+        delivered: { energy: id('Delivered') },
+        sources: [{ place: 'before_loading', gas: 'co2e', from: { column: added('total_co2e') }, data: 'secondary' }],
+        columns: [{ output: 'total_intensity', name: 'Of the total' }],
+      });
+      await rows('rows of a step on a step', ds.id);
+      await apply('a filter on them', ds.id, {
+        kind: 'filter',
+        predicate: { column: intensity, op: 'lt', value: 12.35 },
+      });
+      await rows('the rows left', ds.id, 'output');
+      await both('refuses to remove the step', (e) => e.removeStep(ds.id, applied.step.id, 'Not needed'));
+      await both('an export', async (e) => {
+        const r = await e.awaitJob<ExportResult>(await e.exportData({ datasetId: ds.id, profile: 'csv' }));
+        return { csv: readZip(r.bytes as Uint8Array).readText('data.csv'), dataset: r.manifest.dataset };
+      });
+
+      // The recipe reads the next month's cargoes the same way; its plan names what would refuse them.
+      const options = { name: 'Emissions', export: null };
+      const recipes = [
+        await nat.saveRecipe({ datasetId: ds.id, ...options }),
+        await lite.saveRecipe({ datasetId: ds.id, ...options }),
+      ];
+      expect({ ...recipes[0]?.recipe, savedAt: '' }).toEqual({ ...recipes[1]?.recipe, savedAt: '' });
+      const file = (e: EngineClient) => {
+        const r = recipes[e === lite ? 1 : 0];
+        return { kind: 'bytes' as const, bytes: r?.bytes as Uint8Array, name: r?.fileName ?? '' };
+      };
+      const planned = (what: string, datasetId: string) =>
+        both(what, async (e) => ({ ...(await e.planRecipe(datasetId, file(e))), recipe: null }));
+      expect((await planned('the plan', next.id)).problems).toEqual([]);
+      await both('the recipe', async (e) =>
+        e.awaitJob<RecipeRun>(await e.applyRecipe(next.id, file(e), 'The next month')),
+      );
+      await rows('the recipe rows', next.id, 'output');
+      const shares = await load(
+        'shares',
+        EMISSION_CARGOES.map((l) => l.replace(',1.02,1.09,', ',0.98,0.92,').replace(',1.02,0.92,', ',0.98,0.92,')),
+      );
+      expect((await planned('the plan of shares that are left', shares.id)).problems).toHaveLength(1);
+
+      // Each engine opens the other's project file, with every digest matching.
+      const [byNative, byLite] = [
+        await nat.awaitJob<SaveResult>(await nat.saveProject()),
+        await lite.awaitJob<SaveResult>(await lite.saveProject()),
+      ];
+      const opener = await (ENGINE_FACTORIES['tracewell-ts'] as () => Promise<EngineClient>)();
+      const own = await openNatively(byNative.bytes as Uint8Array);
+      const theirs = await openNatively(byLite.bytes as Uint8Array);
+      try {
+        const report = await opener.awaitJob<ProjectOpenReport>(
+          await opener.openProject({ kind: 'bytes', bytes: byNative.bytes as Uint8Array, name: 'emissions.twp' }),
+        );
+        for (const r of [report, own.report, theirs.report]) expect(r.checks.filter((c) => !c.ok)).toEqual([]);
+        for (const datasetId of [ds.id, voyages.id, next.id]) {
+          const request = { datasetId, stage: 'working' as const, offset: 0, limit: 1000 };
+          const want = await lite.getRows(request);
+          for (const e of [opener, own.opened.client, theirs.opened.client])
+            expect(await e.getRows(request)).toEqual(want);
+        }
+      } finally {
+        stopNative(own.opened);
+        stopNative(theirs.opened);
+        opener.close();
+      }
+    } finally {
+      close();
+    }
+  }, 120_000);
+
+  it('refuses emissions steps as the TypeScript engine does', async () => {
+    const { nat, lite, both, importing, columns, step, decide, close } = await sideBySide();
+    try {
+      for (const e of [nat, lite]) await e.newProject({ name: 'Refusals', profile: { ...PROFILE } });
+      const ds = await importing('oddities', 'oddities.csv', `${EMISSION_ODDITIES.join('\n')}\n`);
+      const schema = await lite.getSchema(ds.id);
+      const id = await columns(ds.id);
+      const refused = async (what: string, s: unknown) => {
+        const said = await both(what, async (e) => {
+          await e.awaitJob(await e.applyStep(ds.id, s as StepInput, 'Refused'));
+          return 'no refusal';
+        });
+        expect(said, what).not.toBe('no refusal');
+        await both(`${what}, previewed`, (e) => e.previewStep(ds.id, s as StepInput));
+      };
+      for (const r of refusedEmissionSteps(schema)) await refused(r.what, r.step);
+      // What JSON can hold besides: members of other types, lists of other things, and nothing.
+      const good = soundEmissionStep(schema);
+      const [fuel, stage] = good.sources as [object, object];
+      for (const [what, s] of [
+        ['the step itself', good],
+        ['no stage with a factor', { ...good, shrinkage: {} }],
+      ] as const)
+        expect(await both(what, (e) => e.previewStep(ds.id, s))).toMatchObject({ ok: true });
+      const each = (what: string, given: unknown[], put: (v: unknown) => object): [string, unknown][] =>
+        given.map((v, i) => [`${what} ${i}`, { ...good, ...put(v) }]);
+      const anything = [null, true, 7, 'x', [], {}, [null], { of: 'x' }];
+      const first = (change: object) => ({ sources: [{ ...fuel, ...change }, stage] });
+      const second = (change: object) => ({ sources: [fuel, { ...stage, ...change }] });
+      const odd: [string, unknown][] = [
+        ['nothing but a kind', { kind: 'cargo_emissions' }],
+        ...each(
+          'delivered',
+          [...anything, { energy: 5 }, { energy: id('LNG') }, { energy: id('Delivered'), mass: null }],
+          (delivered) => ({ delivered }),
+        ),
+        ...each('loaded', [...anything, id('LNG'), id('Delivered')], (loaded) => ({ loaded })),
+        ...each(
+          'sources',
+          [...anything, [fuel, null], [fuel, 'x'], [fuel, []], Array.from({ length: 41 }, () => fuel)],
+          (sources) => ({ sources }),
+        ),
+        ...each('a place', [...anything, 'ship', 'shipping'], (place) => first({ place })),
+        ...each('a fuel', [...anything, 'HFO', 'coal', 'lng_otto'], (of) => first({ fuel: of })),
+        ...each('a gas', [...anything, 'CO2', 'sf6', 'ch4_of_co2e'], (gas) => second({ gas })),
+        ...each('a fuel and a gas', ['co2', null, 7], (gas) => first({ gas })),
+        ...each('the energy of a figure', [...anything, 'loaded'], (per) => second({ per })),
+        ...each('the energy of a fuel', [...anything, 'leaving', 'delivered'], (per) => first({ per })),
+        ...each(
+          'an amount',
+          [
+            ...anything,
+            { column: null },
+            { column: 'x' },
+            { column: id('Oil'), value: 5 },
+            { column: id('Oil'), unit: 't' },
+            { value: 5 },
+            { value: '5', unit: 't' },
+            { value: 5, unit: null },
+            { value: 5, unit: 'x' },
+            { value: 5, unit: 'kWh' },
+            { value: -1e-9, unit: 't' },
+            { value: 1e308, unit: 't', of: 1 },
+          ],
+          (from) => first({ from }),
+        ),
+        ...each('data', [...anything, 'Primary'], (data) => first({ data })),
+        ...each('a note', [null, true, 7, [], {}, '', ' \u2003', 'x'.repeat(201)], (note) => first({ note })),
+        ...each('an empty cell', [...anything, 'zero'], (blank) => first({ blank })),
+        ...each('a slip', [...anything, 0, 3.1, -1, 101], (slip) => first({ slip })),
+        ...each('CO₂ of a fuel', [...anything.filter((x) => x !== 7), 0, -1, 3.68, '3'], (co2) => first({ co2 })),
+        ...each('a slip of a gas', [null, 3.1], (slip) => second({ slip })),
+        ...each('CO₂ of a gas', [null, 2.75], (co2) => second({ co2 })),
+        ...each('shrinkage', [null, true, 7, 'x', [], [null], { transmission: null }], (shrinkage) => ({ shrinkage })),
+        ...each(
+          'a factor',
+          [...anything, { value: 0.99 }, { value: '1.08' }, { column: id('Share left') }, { column: id('Oil') }],
+          (liquefaction) => ({ ...second({ place: 'transmission' }), shrinkage: { liquefaction } }),
+        ),
+        ...each('a table', [...anything, 'eu-mrv', 'EU-MRV-2023'], (factors) => ({ factors })),
+        ...each(
+          'potentials',
+          [
+            ...anything,
+            { set: null },
+            { set: 'ar7' },
+            { set: 'ar5-100', ch4: 28 },
+            { ch4: 28 },
+            { n2o: 265 },
+            { ch4: '28', n2o: 265 },
+            { ch4: -0.5, n2o: 265 },
+            { ch4: 28, n2o: -1 },
+          ],
+          (potentials) => ({ potentials }),
+        ),
+        ...each(
+          'new columns',
+          [
+            ...anything,
+            [{ output: 5, name: 'E' }],
+            [{ output: 'total_co2e', name: null }],
+            [{ output: 'total', name: 'E' }],
+          ],
+          (of) => ({ columns: of }),
+        ),
+        ['a name of other white space', { ...good, columns: [{ output: 'total_co2e', name: '\u00a0\u2003\ufeff' }] }],
+        [
+          'a name with an emoji twice',
+          {
+            ...good,
+            columns: [
+              { output: 'total_co2e', name: 'x😀' },
+              { output: 'total_intensity', name: 'x__' },
+            ],
+          },
+        ],
+      ];
+      for (const [what, s] of odd) await refused(what, s);
+
+      // Of two reasons, the one of the most rows is named, and the first of equals.
+      const several = await importing(
+        'several reasons',
+        'several.csv',
+        'Delivered (MMBtu),Oil (t),Plant (tCO2e)\n,10,5\n100,-1,5\n0,10,5\n100,10,\n',
+      );
+      const of = await columns(several.id);
+      const cargoes = {
+        kind: 'cargo_emissions',
+        delivered: { energy: of('Delivered') },
+        sources: [
+          { place: 'laden', fuel: 'hfo', from: { column: of('Oil') }, data: 'primary' },
+          { place: 'liquefaction', gas: 'co2e', from: { column: of('Plant') }, data: 'primary' },
+        ],
+        factors: 'eu-mrv-2023',
+        potentials: { set: 'ar5-100' },
+        columns: [{ output: 'total_co2e', name: 'Emissions' }],
+      };
+      const exclude = (what: string, out: number[]) =>
+        decide(what, { kind: 'exclude_rows', datasetId: several.id, rows: out, reason: 'Not a cargo' });
+      const why = async (what: string) =>
+        (await both(what, (e) => e.previewStep(several.id, cargoes as StepInput))).error?.message;
+      const NONE = 'No cargo has all the values the step needs: ';
+      expect(await why('two of each')).toBe(`${NONE}row 1 has no value in Delivered.`);
+      await exclude('one of the missing', [0]);
+      expect(await why('fewer missing')).toBe(`${NONE}row 2 has -1 in Oil, which cannot be.`);
+      await exclude('one of the impossible', [1]);
+      expect(await why('one of each')).toBe(`${NONE}row 4 has no value in Plant.`);
+      await exclude('the last that lacks a value', [3]);
+      expect(await why('an energy of nothing')).toBe(`${NONE}row 3 has 0 in Delivered, which cannot be.`);
+      // An empty dataset has nothing to refuse and nothing to calculate.
+      await exclude('no row left', [2]);
+      expect(await both('no rows, previewed', (e) => e.previewStep(several.id, cargoes as StepInput))).toMatchObject({
+        ok: true,
+        emissions: { rows: 0, calculated: 0, total: null, lowest: null, highest: null, gaps: [] },
+      });
+      await step('no rows, applied', several.id, cargoes as StepInput);
+    } finally {
+      close();
+    }
+  }, 120_000);
+
+  it('calculates and states the emissions of generated cargoes as the TypeScript engine does', async () => {
+    const { nat, lite, both, importing, columns, step, decide, statements, stating, close } = await sideBySide();
+    const seen = new Map<string, number>();
+    const count = (what: string, n = 1) => seen.set(what, (seen.get(what) ?? 0) + n);
+    try {
+      for (const e of [nat, lite]) await e.newProject({ name: 'Generated', profile: { ...PROFILE } });
+      for (let seed = 1; seed <= 150; seed++) {
+        const drawn = drawnEmissions(draws(seed));
+        const ds = await importing(`${seed}: import`, `emissions-${seed}.csv`, drawn.text);
+        if (drawn.excluded.length > 0) {
+          const reason = 'Not a cargo';
+          await decide(`${seed}: exclusion`, { kind: 'exclude_rows', datasetId: ds.id, rows: drawn.excluded, reason });
+          count('excluded', drawn.excluded.length);
+        }
+        const s = drawn.step(await columns(ds.id));
+        // A project is opened by the schema, which has to take every step that an engine takes.
+        expect(schemas.stepInput.parse(s)).toEqual(s);
+        const { emissions, error } = await both(`${seed}: preview`, (e) => e.previewStep(ds.id, s));
+        if (emissions === undefined) {
+          count('refused');
+          expect(error?.message, `seed ${seed}`).toMatch(/^No cargo has all the values/);
+          continue;
+        }
+        count('calculated', emissions.calculated);
+        count('blanks', emissions.blanks);
+        for (const g of emissions.gaps) count(g.reason, g.rows);
+        if (emissions.gained !== null) count('gained', emissions.gained.rows);
+        for (const x of s.sources) {
+          count(x.place);
+          count('fuel' in x ? x.fuel : x.gas);
+          count('column' in x.from ? 'column' : 'typed');
+          if ('gas' in x && x.per !== undefined) count(x.per);
+        }
+        for (const c of s.columns) count(c.output);
+        if (s.factors !== undefined) count(s.factors);
+        if (s.potentials !== undefined) count('set' in s.potentials ? s.potentials.set : 'typed potentials');
+        await step(`${seed}: apply`, ds.id, s);
+        await both(`${seed}: rows`, (e) => e.getRows({ datasetId: ds.id, stage: 'working', offset: 0, limit: 1000 }));
+        const { datasets } = await lite.getProject();
+        const settings = {
+          step: datasets.find((x) => x.id === ds.id)?.steps.at(-1)?.id,
+          reporter: 'Example Terminal Ltd',
+          cargo: (await columns(ds.id))('Cargo'),
+          details: {},
+          rows: null,
+        };
+        const { cargoes } = await statements(`${seed}: statements`, ds.id, settings);
+        const stated = cargoes.filter((c) => c.figures !== null);
+        expect(stated.length, `seed ${seed}`).toBe(emissions.calculated);
+        count('stated', stated.length);
+        if (seed % 10 === 0) {
+          const rows = stated.slice(0, 1 + (seed % 3)).map((c) => c.row);
+          const made = await stating(`${seed}: export`, ds.id, { ...settings, rows });
+          expect(made.ok, `seed ${seed}`).toBe(true);
+          count(rows.length === 1 ? 'one exported' : 'several exported');
+        }
+      }
+      // The drawing reaches every place, fuel, gas and value, and every kind of row.
+      const kinds = [
+        ...EMISSION_PLACES,
+        ...EMISSION_GASES,
+        ...MARINE_FUELS,
+        ...EMISSION_OUTPUTS,
+        ...EMISSION_TABLES,
+        ...WARMING_POTENTIAL_SETS,
+        ...['typed potentials', 'column', 'typed', 'leaving', 'delivered'],
+        ...['missing', 'impossible', 'calculated', 'blanks', 'gained', 'excluded'],
+        ...['stated', 'one exported', 'several exported'],
+      ];
+      expect(kinds.filter((k) => (seen.get(k) ?? 0) < 3)).toEqual([]);
+    } finally {
+      close();
+    }
+  }, 120_000);
+
+  it('states the emissions of cargoes as the TypeScript engine does: figures, changes, documents and refusals', async () => {
+    const { nat, lite, both, importing, columns, step, decide, statements, stating, log, close } = await sideBySide();
+    const load = (what: string, lines: readonly string[]) => importing(what, `${what}.csv`, `${lines.join('\n')}\n`);
+    const edit = (datasetId: string, rowId: number, columnId: string, text: string, reason: string) =>
+      decide(`edit ${columnId} of row ${rowId}`, {
+        kind: 'edit_cell',
+        datasetId,
+        rowId,
+        columnId,
+        value: { text },
+        reason,
+      });
+    const profiles = (what: string, datasetId: string) => both(what, (e) => e.listExportProfiles(datasetId));
+    const lastStep = async (datasetId: string) => {
+      const { datasets } = await lite.getProject();
+      return datasets.find((d) => d.id === datasetId)?.steps.at(-1)?.id ?? 'no step';
+    };
+    try {
+      for (const e of [nat, lite]) await e.newProject({ name: 'Cargoes', profile: { ...PROFILE } });
+      const ds = await load('cargoes', STATED_CARGOES);
+      const schema = await lite.getSchema(ds.id);
+      const id = await columns(ds.id);
+      const all = statementOf(schema);
+      expect(await stating('before the step', ds.id, all)).toMatchObject({ code: 'EXPORT_REFUSED' });
+      await profiles('the profiles before the step', ds.id);
+      await step('the step', ds.id, cargoStep(schema));
+      await profiles('the profiles after the step', ds.id);
+      expect((await statements('every cargo', ds.id, all)).cargoes).toHaveLength(6);
+      const lacking = (what: string, rows: number[] | null) => stating(what, ds.id, { ...all, rows });
+      expect(await lacking('a cargo that lacks a value', null)).toMatchObject({ code: 'INVALID_INPUT' });
+      expect(await lacking('a cargo with a value that cannot be', [5])).toMatchObject({ code: 'INVALID_INPUT' });
+      expect(await stating('without settings', ds.id, undefined)).toMatchObject({ code: 'INVALID_INPUT' });
+
+      // Values changed by hand, twice and in two columns, one of them a detail's.
+      await edit(ds.id, 2, id('Vessel'), 'Example Ship Two', 'Named so in the bill of lading');
+      await edit(ds.id, 2, id('Gas laden'), '1300', 'Read from the noon reports');
+      await edit(ds.id, 0, id('Delivered'), '3640500', 'Certificate of quantity: “corrected”');
+      await edit(ds.id, 2, id('Gas laden'), '1302', 'Added up again');
+      await edit(ds.id, 1, id('Load port'), 'Puerto Ángel → Ölhafen ≥ 北', 'As the port writes it');
+      const changed = await statements('with changes', ds.id, all);
+      expect(changed.cargoes.map((c) => c.changes.length)).toEqual([1, 1, 2, 0, 0, 0]);
+      await statements('without details', ds.id, { ...all, details: {}, rows: [4, 2] });
+      const some = await stating('four cargoes', ds.id, { ...all, rows: [4, 2, 0, 1] });
+      expect([some.ok, some.manifest.statement?.cargoes.length]).toEqual([true, 4]);
+      const one = await stating('one cargo', ds.id, { ...all, reporter: ' Énergie & Cie (Ω) ', rows: [1] });
+      expect(one.packageName).toMatch(/^Emissions statement L-102-/);
+      const named = await stating(
+        'a package named by hand',
+        ds.id,
+        { ...all, rows: [0] },
+        { baseName: ' For the buyer ' },
+      );
+      expect(named.packageName).toMatch(/^For the buyer-/);
+
+      // Checked, signed off and with conventions of its own.
+      await both('checks', async (e) => {
+        const { durationMs: _d, ...run } = await e.awaitJob<CheckSummary>(await e.runChecks(ds.id));
+        return run;
+      });
+      for (const e of [nat, lite]) await e.setProfile({ id: 'u_rev', name: 'Reviewer', role: 'Reviewer' });
+      await statements('to a reviewer', ds.id, all);
+      expect(await stating('by a reviewer', ds.id, { ...all, rows: [0] })).toMatchObject({ code: 'ROLE_NOT_ALLOWED' });
+      await decide('sign off', {
+        kind: 'sign_off',
+        datasetId: ds.id,
+        status: 'changes_requested',
+        reason: 'The papers of L-104 are missing',
+      });
+      for (const e of [nat, lite]) await e.setProfile({ ...PROFILE });
+      await decide('conventions', {
+        kind: 'set_conventions',
+        conventions: { ...NO_CONVENTIONS, energyUnit: 'MMBtu', combustionTemperature: 15 },
+        reason: 'As in the contract',
+      });
+      await stating('signed off', ds.id, { ...all, rows: [1, 4] });
+
+      // Later steps change units and leave cargoes out; the figures stay those of the step.
+      const convert = (name: string, toUnit: string) =>
+        step(`${name} in ${toUnit}`, ds.id, { kind: 'convert_unit', columnId: id(name), toUnit, mode: 'replace' });
+      await convert('Delivered', 'GJ');
+      await convert('Gas laden', 'kg');
+      await convert('LNG', 'kg');
+      await step('a filter', ds.id, { kind: 'filter', predicate: { column: id('Cargo'), op: 'ne', value: 'L-104' } });
+      await decide('an exclusion', { kind: 'exclude_rows', datasetId: ds.id, rows: [4], reason: 'In dispute' });
+      const later = await statements('after later steps', ds.id, all);
+      expect(later.cargoes.map((c) => [c.cargo, c.figures?.co2e])).toEqual(
+        [0, 1, 2, 5].map((r) => [changed.cargoes[r]?.cargo, changed.cargoes[r]?.figures?.co2e]),
+      );
+      await stating('after later steps, exported', ds.id, { ...all, rows: [1, 2] });
+
+      // Cells of every kind behind the details, and columns that steps made, of several steps each.
+      const other = await load('made', [
+        'Name,Energy (GJ),Loss (%),Fuel (t),Nr,Sailed,Firm,Note',
+        'A,3800000,2,1500,7,2026-12-01T05:40:00+02:00,yes,\u00a0 two  words\u00a0',
+        'B/1,3750000,2.5,1600,8,2026-12-02T00:00:00Z,no, ',
+        'b?1,3900000,2,1400,9.5,,yes,ß → œ',
+        ',3900000,2,1400,-0.25,2026-12-04T23:59:59Z,,x',
+        `${'长名'.repeat(50)} (1),3900000,2,1400,1e21,2026-12-05T12:00:00Z,yes,x`,
+      ]);
+      const made = await columns(other.id);
+      const times = (name: string, column: string, value: number) =>
+        step(name, other.id, {
+          kind: 'calculate',
+          name,
+          expression: { op: 'multiply', left: { column }, right: { value } },
+        });
+      await times('Delivered', made('Energy'), 0.98);
+      await step('the loss in ppm', other.id, {
+        kind: 'convert_unit',
+        columnId: made('Loss'),
+        toUnit: 'ppm',
+        mode: 'replace',
+      });
+      await times('Burned', made('Fuel'), 0.5);
+      await step('the energy in MMBtu', other.id, {
+        kind: 'convert_unit',
+        columnId: (await columns(other.id))('Delivered'),
+        toUnit: 'MMBtu',
+        mode: 'add_column',
+      });
+      const then = (await lite.getSchema(other.id)).columns;
+      const delivered = then.find((c) => c.unit.value === 'MMBtu')?.id ?? 'none';
+      await step('the emissions of them', other.id, {
+        kind: 'cargo_emissions',
+        delivered: { energy: delivered },
+        sources: [
+          {
+            place: 'laden',
+            fuel: 'lng_diesel_slow',
+            from: { column: (await columns(other.id))('Burned') },
+            data: 'primary',
+            slip: 0.4,
+          },
+          { place: 'laden', fuel: 'mdo', from: { value: 12.5, unit: 't' }, data: 'primary', co2: 3.19 },
+          {
+            place: 'liquefaction',
+            gas: 'co2e',
+            per: 'delivered',
+            from: { value: 5.5, unit: 'gCO2e/MJ' },
+            data: 'secondary',
+            note: 'Ökobilanz 2025 – Δ ±10 %',
+          },
+        ],
+        factors: 'imo-lca-2024',
+        potentials: { set: 'ar6-100' },
+        columns: [{ output: 'total_intensity', name: 'Intensity' }],
+      } as StepInput);
+      const emitted = await lastStep(other.id);
+      await edit(other.id, 1, made('Energy'), '3760000', 'Certificate of quantity');
+      await edit(other.id, 1, made('Loss'), '3', 'Not behind the statement');
+      const about = {
+        step: emitted,
+        reporter: 'Seller',
+        cargo: made('Name'),
+        details: {
+          vessel: made('Note'),
+          imo_number: made('Nr'),
+          load_port: made('Firm'),
+          loaded_on: made('Sailed'),
+          delivered_on: (await columns(other.id))('Intensity'),
+        },
+        rows: null,
+      };
+      const kinds = await statements('details of every kind', other.id, about);
+      expect(kinds.cargoes.map((c) => c.details.loaded_on)).toEqual([
+        '2026-12-01 03:40:00 UTC',
+        '2026-12-02 00:00:00 UTC',
+        null,
+        '2026-12-04 23:59:59 UTC',
+        '2026-12-05 12:00:00 UTC',
+      ]);
+      expect(kinds.cargoes[3]?.gap).toEqual({ reason: 'missing', column: 'Name' });
+      // B/1 and b?1 would be one file for some file systems.
+      const alike = await stating('names that are alike', other.id, { ...about, rows: [4, 2, 1] });
+      expect(alike.manifest.statement?.cargoes.map((c) => c.file)).toEqual([
+        'Emissions statement B_1 (row 2).pdf',
+        'Emissions statement b_1 (row 3).pdf',
+        `Emissions statement ${'长名'.repeat(30)} (row 5).pdf`,
+      ]);
+      expect((await stating('a long name', other.id, { ...about, rows: [4] })).ok).toBe(true);
+      expect(await stating('a cargo without a name', other.id, about)).toMatchObject({ code: 'INVALID_INPUT' });
+
+      // Whole voyages by gas, with typed potentials and one figure for everything before the loading.
+      const voyages = await load('voyages', VOYAGE_REPORTS);
+      await step('the voyages', voyages.id, voyageStep(await lite.getSchema(voyages.id)));
+      const voyage = {
+        step: await lastStep(voyages.id),
+        reporter: 'Operator',
+        cargo: (await columns(voyages.id))('Voyage'),
+        details: {},
+        rows: null,
+      };
+      await statements('the voyages', voyages.id, voyage);
+      expect((await stating('two voyages', voyages.id, { ...voyage, rows: [0, 1] })).ok).toBe(true);
+
+      // Rows that are months are no cargoes, and an output without rows has none.
+      await step('months', ds.id, {
+        kind: 'resample',
+        time: id('Loaded on'),
+        interval: 'month',
+        by: [],
+        aggregations: [{ column: (await columns(ds.id))('Delivered'), method: 'sum' }],
+        gaps: 'omit',
+      });
+      expect(await statements('of months', ds.id, all)).toMatchObject({ code: 'INVALID_INPUT' });
+      expect(await stating('of months, exported', ds.id, all)).toMatchObject({ code: 'EXPORT_REFUSED' });
+      await profiles('the profiles of months', ds.id);
+      const months = await lastStep(ds.id);
+      await both('without the months', async (e) => content(await e.removeStep(ds.id, months, 'Not needed')));
+      await step('no rows', ds.id, { kind: 'filter', predicate: { column: id('Cargo'), op: 'eq', value: 'L-999' } });
+      expect(await statements('of no rows', ds.id, all)).toMatchObject({ code: 'INVALID_INPUT' });
+      expect(await stating('of no rows, exported', ds.id, all)).toMatchObject({ code: 'INVALID_INPUT' });
+      // Every export is in the log of both engines; the statements on the screen are in neither.
+      expect((await log()).filter((e) => e.action === 'export.create')).toHaveLength(8);
+    } finally {
+      close();
+    }
+  }, 120_000);
+
+  it('refuses statements as the TypeScript engine does', async () => {
+    const { nat, lite, importing, step, statements, stating, close } = await sideBySide();
+    try {
+      for (const e of [nat, lite]) await e.newProject({ name: 'Cargoes', profile: { ...PROFILE } });
+      const ds = await importing('cargoes', 'cargoes.csv', `${STATED_CARGOES.join('\n')}\n`);
+      const schema = await lite.getSchema(ds.id);
+      const settings = statementOf(schema);
+      await step('the step', ds.id, cargoStep(schema));
+      await step('a filter', ds.id, {
+        kind: 'filter',
+        predicate: { column: settings.cargo, op: 'ne', value: 'L-104' },
+      });
+      for (const r of refusedStatements(schema)) {
+        const said = { code: r.code ?? 'INVALID_INPUT', message: r.message, fix: r.fix };
+        const asked = { ...settings, ...r.settings };
+        expect(await statements(r.what, ds.id, asked), r.what).toMatchObject(said);
+        expect(await stating(`${r.what}, exported`, ds.id, asked), r.what).toMatchObject(said);
+      }
+      for (const [what, asked] of [
+        ['nothing', undefined],
+        ['null', null],
+        ['a text', 's1'],
+        ['a list', [settings]],
+        ['no rows member', { ...settings, rows: undefined }],
+        ['a detail of an empty ID', { ...settings, details: { vessel: '' } }],
+        ['a detail twice as a list', { ...settings, details: [] }],
+        ['rows of text', { ...settings, rows: ['0'] }],
+        ['rows past the safe numbers', { ...settings, rows: [2 ** 53] }],
+        ['the last safe row', { ...settings, rows: [2 ** 53 - 1] }],
+        ['a step of a number', { ...settings, step: 1 }],
+        ['a step of no name', { ...settings, step: '' }],
+      ] as const) {
+        expect(await statements(what, ds.id, asked), what).toMatchObject({ code: expect.any(String) });
+        if (asked != null) {
+          expect(await stating(`${what}, exported`, ds.id, asked), what).toMatchObject({ code: expect.any(String) });
+        }
+      }
+      expect(await statements('a dataset that is not there', 'd9', settings)).toMatchObject({ code: 'NOT_FOUND' });
     } finally {
       close();
     }
@@ -12765,6 +13494,11 @@ describe.skipIf(!nativeBuilt)('native engine parity (tracewell-native over a rea
           e.productionReport({
             datasetId: 'd1',
             settings: { period: 'day', of: null, date: 'c1', series: ['c0'], values: [{ column: 'c2', as: 'total' }] },
+          }),
+        emissionStatements: (e) =>
+          e.emissionStatements({
+            datasetId: 'd1',
+            settings: { step: 's1', reporter: 'Terminal', cargo: 'c0', details: {}, rows: null },
           }),
         reconcile: (e) => e.reconcile(),
         attribute: (e) => e.attribute(),

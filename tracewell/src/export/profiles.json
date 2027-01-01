@@ -15,6 +15,13 @@
       "description": "A workbook to send on: a day of each well or meter with its month to date, or a month, with totals, means, the days missing and the values changed by hand. Numbers stored as numbers, units in the headers, ready to filter and to print, with Report and Log sheets."
     },
     {
+      "id": "emissions-statement",
+      "label": "Emissions statement of each LNG cargo (PDF)",
+      "destinations": ["LNG buyers and sellers", "Verifiers", "Any PDF reader"],
+      "dataExtension": ".pdf",
+      "description": "A PDF for each cargo to send on by itself: what was emitted until it was delivered, by stage of the chain, by source and for each MMBtu, where each figure comes from, the emission factors and warming potentials followed, what is left out and the values changed by hand. It holds nothing of the other cargoes."
+    },
+    {
       "id": "csv",
       "label": "Databases, Python, R (CSV)",
       "destinations": ["Python (pandas)", "R", "SQL databases"],

@@ -6,7 +6,7 @@
  * Value resolution order is overlay, then derived, then base. A derived column whose ID equals a
  * base column's replaces it in place (a step in 'replace' mode).
  */
-import type { CellValue, ColumnId, ColumnSchema, RowId, TableSchema } from '@tw/model';
+import type { CellValue, ColumnId, ColumnSchema, RowId, StepId, TableSchema } from '@tw/model';
 import type { Dataset } from './dataset';
 import { invalidArgument, notFound } from './errors';
 import type { Overlay } from './overlay';
@@ -134,15 +134,24 @@ export class View {
 
   /** The dataset's own columns that a column's values come from: itself, or all that its steps read. */
   sources(c: ColumnId): ColumnId[] {
-    const found = new Set<ColumnId>();
+    return this.origins(c).columns;
+  }
+
+  /** What a column's values come from: the dataset's own columns, and the steps that worked it out of them. */
+  origins(c: ColumnId): { columns: ColumnId[]; steps: StepId[] } {
+    const columns = new Set<ColumnId>();
+    const steps = new Set<StepId>();
     const walk = (id: ColumnId, limit: number) => {
       const at = latestBefore(this.derivedAt.get(id), limit);
-      if (at >= 0) for (const read of (this.spec.derived[at] as DerivedColumn).reads) walk(read, at);
-      else if (this.hasBase(id)) found.add(id);
+      if (at >= 0) {
+        const { schema, reads } = this.spec.derived[at] as DerivedColumn;
+        if (schema.derivedFrom !== undefined) steps.add(schema.derivedFrom.step);
+        for (const read of reads) walk(read, at);
+      } else if (this.hasBase(id)) columns.add(id);
       else throw this.unknownColumn(id);
     };
     walk(c, this.spec.derived.length);
-    return [...found];
+    return { columns: [...columns], steps: [...steps] };
   }
 
   /** A page of visible rows; `values[i][j]` is row i's value in column `cols[j]`. */

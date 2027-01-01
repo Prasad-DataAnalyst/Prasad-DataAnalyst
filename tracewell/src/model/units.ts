@@ -11,7 +11,7 @@ export type UnitConvention =
  * name one of the later release's. Work recorded before release 2026.2 is therefore read again by the
  * names of 2026.1, and a project gives the values and issues it gave when it was saved.
  */
-export type UnitNames = '2026.1' | '2026.4';
+export type UnitNames = '2026.1' | '2027.1';
 
 export interface UnitDef {
   code: string;

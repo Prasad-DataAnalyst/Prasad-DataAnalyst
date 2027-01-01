@@ -401,6 +401,21 @@ Volumes are not corrected for the temperature of the LNG, which takes about 0.3 
 degree that it warms. It is an independent check, not a custody-transfer system, and an LNG metering
 expert has not reviewed the method yet.
 
+Data › Emissions of LNG cargoes… adds up what was emitted for each cargo until it was delivered (SAD
+decision D-57): in the fields, in the pipeline, in the plant, and by the ship on its way to fetch the
+cargo and to deliver it, in t of CO₂ equivalent and for each MMBtu delivered. What the ship burned is
+counted by the factors of Regulation (EU) 2015/757 or of the IMO's guidelines of 2024, with the share
+of the LNG that leaves its engines unburned. What the stages before it emitted is read as they state
+it. A figure for the energy that left a stage is carried to the energy delivered, because such
+figures do not simply add up. The form asks for what no header says, such as the kind of engine and
+the warming potentials to go by. A cargo that lacks a value gets no total, and the form says why.
+
+Reports › Emissions statements of LNG cargoes… makes a PDF for each cargo, to send to its buyer: it
+holds nothing of the other cargoes. It says what was emitted stage by stage and source by source,
+where each figure comes from, which factors it follows, what is not included, and which values were
+changed by hand. It states what the figures given to it come to. That is not a verification, and no
+expert in LNG emissions has reviewed the method yet.
+
 Data › Join columns… adds columns of another dataset's output by key columns (SAD decision D-22),
 such as each well's operator from a well list beside daily production. Each row takes the values
 of the one row there whose keys equal its own, or none, and the preview counts the rows that find

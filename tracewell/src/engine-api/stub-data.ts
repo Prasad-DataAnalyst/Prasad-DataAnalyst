@@ -11,6 +11,7 @@ import {
   type CsvOptions,
   type ExportProfile,
   type FormatOptions,
+  type EmissionFactorList,
   type GasComponentList,
   type MethodRegister,
   type TimeZoneList,
@@ -23,7 +24,7 @@ import {
 
 export const STUB_ENGINE_NAME = 'tracewell-stub';
 export const STUB_ENGINE_VERSION = '0.1.0';
-export const STUB_REGISTRY_VERSION = '2026.4';
+export const STUB_REGISTRY_VERSION = '2027.1';
 export const STUB_MEMORY_BUDGET = 1_500_000_000;
 
 /** Every stub timestamp counts whole seconds from this instant, so runs are reproducible. */
@@ -253,7 +254,7 @@ export const STUB_RULE_PACK_REF = {
   sha256: stubHex('rule-pack:tracewell.generic-dq@0.1.0'),
 };
 
-export const STUB_REGISTRY_REF = { version: STUB_REGISTRY_VERSION, sha256: stubHex('unit-registry:2026.4') };
+export const STUB_REGISTRY_REF = { version: STUB_REGISTRY_VERSION, sha256: stubHex('unit-registry:2027.1') };
 
 /** An excerpt of the time-zone registry: three zones and two other names, enough for its dialog. */
 export const STUB_TIME_ZONES: TimeZoneList = {
@@ -329,6 +330,54 @@ export const STUB_GAS_COMPONENTS: GasComponentList = {
       molarMass: { from: 16, to: 25 },
     },
   },
+};
+
+const stubFuel = (co2: number, ch4: number, n2o: number, slip: number) => ({ co2, ch4, n2o, slip });
+
+/** One table of emission factors and one set of warming potentials, enough for the dialog that names them. */
+export const STUB_EMISSION_FACTORS: EmissionFactorList = {
+  version: '2027.1',
+  sha256: stubHex('emission-factors:2027.1'),
+  basis: 'What a tonne of fuel gives off (stub excerpt).',
+  sources: ['Regulation (EU) 2015/757, Annex I.'],
+  fuels: [
+    { id: 'hfo', name: 'heavy fuel oil', about: 'ISO 8217 grades RME to RMK', slips: false },
+    { id: 'lfo', name: 'light fuel oil', about: 'ISO 8217 grades RMA to RMD', slips: false },
+    { id: 'mdo', name: 'marine diesel or gas oil', about: 'ISO 8217 grades DMX to DMB', slips: false },
+    { id: 'lng_otto_medium', name: 'LNG in medium-speed Otto engines', about: 'Low pressure', slips: true },
+    { id: 'lng_otto_slow', name: 'LNG in slow-speed Otto engines', about: 'Low pressure', slips: true },
+    { id: 'lng_diesel_slow', name: 'LNG in slow-speed Diesel engines', about: 'High pressure', slips: true },
+    { id: 'lng_lean_burn', name: 'LNG in lean-burn spark-ignited engines', about: 'Gas only', slips: true },
+    { id: 'lng_boiler', name: 'LNG in boilers and steam turbines', about: 'Boilers', slips: true },
+  ],
+  tables: [
+    {
+      id: 'eu-mrv-2023',
+      name: 'Regulation (EU) 2015/757 (EU MRV) as amended in 2023',
+      note: 'Stub excerpt.',
+      source: 'Regulation (EU) 2015/757, Annex I, part A.',
+      factors: {
+        hfo: stubFuel(3.114, 0.00005, 0.00018, 0),
+        lfo: stubFuel(3.151, 0.00005, 0.00018, 0),
+        mdo: stubFuel(3.206, 0.00005, 0.00018, 0),
+        lng_otto_medium: stubFuel(2.75, 0, 0.00011, 3.1),
+        lng_otto_slow: stubFuel(2.75, 0, 0.00011, 1.7),
+        lng_diesel_slow: stubFuel(2.75, 0, 0.00011, 0.2),
+        lng_lean_burn: stubFuel(2.75, 0, 0.00011, 2.6),
+        lng_boiler: stubFuel(2.75, 0, 0.00011, 0),
+      },
+    },
+  ],
+  potentials: [
+    {
+      id: 'ar5-100',
+      name: 'IPCC fifth assessment report, over 100 years',
+      note: 'Stub excerpt.',
+      source: 'IPCC AR5 (2013), Working Group I, table 8.7.',
+      ch4: 28,
+      n2o: 265,
+    },
+  ],
 };
 
 /** An excerpt of the register of calculation methods: one method and one case, enough for its dialog. */

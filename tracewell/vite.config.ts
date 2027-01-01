@@ -38,6 +38,7 @@ export const TW_MODULE_DIRS: Readonly<Record<string, string>> = {
   project: 'src/project',
   methane: 'src/methane',
   gas: 'src/gas',
+  emissions: 'src/emissions',
   engine: 'src/engine',
   'ui-shell': 'src/ui-shell',
   'ui-views': 'src/ui-views',

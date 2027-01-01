@@ -11,6 +11,7 @@ import type { MethaneRoleKind, RunCondition } from './methane';
 import type { ReconciliationDataset, ReconciliationSettings, RowNote, SkipReason } from './reconciliation';
 import type { ExportedReport, ReportSettings } from './report';
 import type { SignOff } from './review';
+import type { ExportedStatements, StatementSettings } from './statement';
 import type { RulePackRef } from './rules';
 import type { Step } from './steps';
 import type { LogicalType } from './values';
@@ -18,6 +19,7 @@ import type { LogicalType } from './values';
 export type ExportProfileId =
   | 'excel'
   | 'production-report'
+  | 'emissions-statement'
   | 'csv'
   | 'bi'
   | 'parquet'
@@ -62,6 +64,8 @@ export interface ExportRequest {
   neutralizeFormulas?: boolean;
   /** What the daily or monthly report covers; that profile needs it and no other uses it (protocol 0.50). */
   report?: ReportSettings;
+  /** What the emissions statements state and of which cargoes; that profile needs it and no other uses it (protocol 0.55). */
+  statement?: StatementSettings;
 }
 
 /** Settings that change how values are written, recorded in the manifest. */
@@ -165,6 +169,8 @@ export interface ExportManifest {
   options?: ExportOptions;
   /** What a daily or monthly report covers, for that profile (SAD decision D-52). */
   report?: ExportedReport;
+  /** What the emissions statements state of each cargo, for that profile (SAD decision D-57). */
+  statement?: ExportedStatements;
   /** The project's conventions, when at least one is set (FR-CNV-02). */
   conventions?: Conventions;
   /** The dataset's latest sign-off, when it has one (FR-AUD-04). */

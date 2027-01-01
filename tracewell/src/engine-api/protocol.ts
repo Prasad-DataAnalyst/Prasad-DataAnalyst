@@ -10,6 +10,7 @@ import type {
   AuditQuery,
   CellLineage,
   CrsInfo,
+  EmissionFactorList,
   GasComponentList,
   MethodRegister,
   TimeZoneList,
@@ -44,6 +45,7 @@ import type {
   RecipePlan,
   RecoveryInfo,
   ReportRequest,
+  StatementRequest,
   QuantityKind,
   RowId,
   RowWindow,
@@ -70,7 +72,7 @@ import type {
 } from '@tw/model';
 
 /** Semantic version of this protocol; a major mismatch between UI and engine is refused (SAD section 4.2). */
-export const PROTOCOL_VERSION = '0.54.0';
+export const PROTOCOL_VERSION = '0.55.0';
 
 /** What an engine is and can do; the UI adapts to the capabilities rather than assuming them. */
 export interface EngineInfo {
@@ -185,14 +187,15 @@ export interface EngineApi {
   /**
    * The `resample` step kind is protocol 0.14, `calculate` 0.15, `join` with the preview's
    * `unmatched` 0.16, `local_time` with the preview's `localTime` 0.41, `gas_properties` with the
-   * preview's `gas` 0.51, `lng_energy` with the preview's `lng` 0.52, and `boil_off` with the
-   * preview's `boilOff` 0.54.
+   * preview's `gas` 0.51, `lng_energy` with the preview's `lng` 0.52, `boil_off` with the preview's
+   * `boilOff` 0.54, and `cargo_emissions` with the preview's `emissions` 0.55.
    */
   previewStep(datasetId: DatasetId, s: StepInput): Promise<StepPreview>;
   /**
    * Result: StepResult. The `resample` step kind is protocol 0.14, `calculate` 0.15, `join` 0.16,
    * `local_time` with the result's `localTime` 0.41, `gas_properties` with the result's `gas` 0.51,
-   * `lng_energy` with the result's `lng` 0.52, and `boil_off` with the result's `boilOff` 0.54.
+   * `lng_energy` with the result's `lng` 0.52, `boil_off` with the result's `boilOff` 0.54, and
+   * `cargo_emissions` with the result's `emissions` 0.55.
    */
   applyStep(datasetId: DatasetId, s: StepInput, reason: string): Promise<JobHandle>;
   removeStep(datasetId: DatasetId, stepId: StepId, reason: string): Promise<AuditEntry>;
@@ -221,6 +224,12 @@ export interface EngineApi {
    */
   listGasComponents(): Promise<GasComponentList>;
   /**
+   * The fuels, the tables of emission factors and the global warming potentials that a step which
+   * adds up the emissions of cargoes may name (SAD decision D-57), each with its source, and the
+   * release and SHA-256 of the data's file. Protocol 0.55.
+   */
+  listEmissionFactors(): Promise<EmissionFactorList>;
+  /**
    * Compares two datasets, two stages of one or two periods (FR-AUD-05); nothing is recorded.
    * Result: Comparison. Protocol 0.13. `split`, which says where one value's difference comes from
    * (D-55), is protocol 0.53.
@@ -231,6 +240,12 @@ export interface EngineApi {
    * recorded. exportData writes the same report as a workbook. Result: ProductionReport. Protocol 0.50.
    */
   productionReport(req: ReportRequest): Promise<JobHandle>;
+  /**
+   * What is stated of each LNG cargo by an emissions step of a dataset (SAD decision D-57); nothing
+   * is recorded. exportData writes the same statements, a PDF for each cargo. Result:
+   * EmissionStatements. Protocol 0.55.
+   */
+  emissionStatements(req: StatementRequest): Promise<JobHandle>;
   listExportProfiles(datasetId: DatasetId): Promise<ExportProfileStatus[]>;
   /** Result: ExportResult. */
   exportData(req: ExportRequest): Promise<JobHandle>;
@@ -370,8 +385,10 @@ export const ENGINE_METHODS = [
   'listMethods',
   'listTimeZones',
   'listGasComponents',
+  'listEmissionFactors',
   'compareDatasets',
   'productionReport',
+  'emissionStatements',
   'listExportProfiles',
   'exportData',
   'exportMethane',
@@ -415,6 +432,7 @@ export const HELD_WHILE_PAUSED = [
   'removeStep',
   'compareDatasets',
   'productionReport',
+  'emissionStatements',
   'reconcile',
   'attribute',
   'exportData',

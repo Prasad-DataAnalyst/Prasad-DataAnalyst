@@ -11,6 +11,7 @@ import {
   type StepPreview,
   type TableSchema,
 } from '@tw/model';
+import { Fragment } from 'react';
 import { engineText, formatCell, msg, useT } from '@tw/ui-shell';
 import { lacksUnit, shareColumns, type CompositionForm } from './gas-form';
 import { withUnit } from './report-format';
@@ -130,6 +131,20 @@ export interface NewColumn<K extends string> {
   name: string;
 }
 
+/** A unit that a narrow column may break after a slash, which a browser does not by itself. */
+function unitParts(unit: string): React.ReactNode {
+  return unit.split('/').map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 && (
+        <>
+          /<wbr />
+        </>
+      )}
+      {part}
+    </Fragment>
+  ));
+}
+
 /** The values a step can calculate: which it does, the unit of each and the name of its column. */
 export function NewColumnsTable<K extends string>(p: {
   heading: string;
@@ -162,7 +177,7 @@ export function NewColumnsTable<K extends string>(p: {
                 {c.label}
               </label>
             </td>
-            <td>{c.unit ?? ''}</td>
+            <td>{unitParts(c.unit ?? '')}</td>
             <td>
               <input
                 data-testid={p.testIds.name(c.key)}

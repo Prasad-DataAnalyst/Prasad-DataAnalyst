@@ -5,7 +5,7 @@
  * it and how it was worked out. It describes the reconciliation and does not hold the rows. The
  * native engine builds the same document (crates/tracewell-engine/src/methane_export.rs).
  */
-import { CONTENT_WIDTH, type PdfColumn, type PdfReportDoc, type PdfSection } from '@tw/formats-pdf';
+import type { PdfReportDoc } from '@tw/formats-pdf';
 import {
   canonicalJson,
   canonicalNumber,
@@ -37,6 +37,7 @@ import {
 import { sha256Hex } from '@tw/io';
 import { decimalText } from './decimal';
 import type { MethaneRowsInput } from './methane-rows';
+import { checksum, column, itemTable, table } from './pdf-parts';
 
 /** What a methane output is made from: the reconciliation worked out again, and the project around it. */
 export interface MethaneExportInput {
@@ -255,23 +256,6 @@ export function methaneReportChecksums(input: MethaneExportInput, facts: Methane
   ];
 }
 
-const column = (title: string, width: number, font: PdfColumn['font'] = 'regular'): PdfColumn => ({
-  title,
-  width,
-  font,
-});
-
-function table(
-  heading: string,
-  columns: PdfColumn[],
-  rows: string[][],
-  empty: string,
-  paragraphs?: string[],
-): PdfSection {
-  const t = { columns, header: true, rows, empty };
-  return paragraphs === undefined ? { heading, table: t } : { heading, paragraphs, table: t };
-}
-
 export function methaneReportDoc(input: MethaneExportInput, facts: MethaneFacts): PdfReportDoc {
   const r = input.reconciliation;
   const s = r.settings;
@@ -339,7 +323,6 @@ export function methaneReportDoc(input: MethaneExportInput, facts: MethaneFacts)
     ['Built-in library', input.library.version],
     ['Built-in library SHA-256', input.library.sha256],
   ];
-  const checksum = (title: string) => column(title, 276_000, 'mono');
   const used = new Set(input.datasets.map((d) => d.technology).filter((t): t is string => t !== null));
   const coverageRows: string[][] = r.coverage.checks.flatMap((c) => {
     if (c.findings.length === 0) return [[c.ruleId, c.severity, '', `${c.title}: nothing found.`]];
@@ -361,15 +344,7 @@ export function methaneReportDoc(input: MethaneExportInput, facts: MethaneFacts)
     exactText: "manifest.json and audit.jsonl in the package, and the datasets' rows,",
     footer: `Tracewell export ${input.exportId}`,
     sections: [
-      {
-        heading: 'Summary',
-        table: {
-          columns: [column('Item', 130_000, 'bold'), column('Value', CONTENT_WIDTH - 130_000)],
-          header: false,
-          rows: summary,
-          empty: '',
-        },
-      },
+      itemTable('Summary', summary),
       table(
         'Sites',
         [

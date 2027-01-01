@@ -4,6 +4,7 @@
  */
 import type { AuditSeq, BBox, ColumnId, DatasetId, StepId } from './ids';
 import type { BoilOffBase, BoilOffGuarantee, BoilOffOutput, BoilOffReadings } from './boil-off';
+import type { EmissionOutput, EmissionSettings } from './emissions';
 import type { GasProperty, GasShareUnit } from './gas';
 import type { LngEnergyUnit, LngOutput, LngQuality, LngStated, LngTransfer, LngVapour, LngVolume } from './lng';
 import type { DateCell, DateTimeCell } from './values';
@@ -146,6 +147,18 @@ export type StepInput =
       /** The columns to add, in order: what each holds and its name. */
       columns: { output: BoilOffOutput; name: string }[];
     }
+  /**
+   * Adds columns of what the chain and the voyage of the LNG cargo in each row emitted (SAD decision
+   * D-57): the sources it names added up, each a fuel the ship burned, turned into gases by a
+   * regulation's factors, or what a stage emitted as its source states it, by stage, by voyage and for
+   * each MMBtu delivered. A working step, as a calculation is. A cargo that lacks a cell has none of
+   * the values that need it, unless the step says that an empty cell means none.
+   */
+  | ({
+      kind: 'cargo_emissions';
+      /** The columns to add, in order: what each holds and its name. */
+      columns: { output: EmissionOutput; name: string }[];
+    } & EmissionSettings)
   | { kind: 'filter'; predicate: Predicate; label?: string }
   | { kind: 'select_columns'; columnIds: ColumnId[] }
   /**

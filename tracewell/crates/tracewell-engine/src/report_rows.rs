@@ -16,7 +16,7 @@ use crate::import::quote_ident;
 use crate::parse::Kind;
 use crate::reconcile::day_number;
 use crate::resample::{Periods, add_days, interval_word, time_weighted};
-use crate::steps::{Derived, Resampled, StageColumn, Stages};
+use crate::steps::{Origins, Resampled, StageColumn, Stages};
 use crate::stream::each_batch;
 use crate::time::{MS_PER_DAY, civil_from_days, date_text, days_from_civil, iso_from_millis};
 use crate::tx;
@@ -248,7 +248,7 @@ pub struct Columns {
     pub values: Vec<ValueColumn>,
 }
 
-fn no_column(d: &Dataset, id: &str) -> EngineError {
+pub(crate) fn no_column(d: &Dataset, id: &str) -> EngineError {
     EngineError::not_found(
         tx!("Dataset {} has no column {} at this stage.", d.id, id),
         tx!("Choose a listed column."),
@@ -501,22 +501,6 @@ impl Series {
     }
 }
 
-/// The dataset's own columns that a column's values come from: itself, or all that its steps read
-/// (View.sources).
-fn sources(derived: &[Derived], id: &str) -> HashSet<String> {
-    let mut found = HashSet::new();
-    let mut open = vec![(id.to_string(), derived.len())];
-    while let Some((id, limit)) = open.pop() {
-        match derived[..limit].iter().rposition(|d| d.id == id) {
-            Some(at) => open.extend(derived[at].reads.iter().map(|read| (read.clone(), at))),
-            None => {
-                found.insert(id);
-            }
-        }
-    }
-    found
-}
-
 /// The text that tells one group of cells from another.
 fn key_of<'a>(cells: impl Iterator<Item = &'a Cell>) -> String {
     let mut key = String::new();
@@ -628,7 +612,7 @@ pub fn read_rows(
     let mut edited: HashMap<u64, Vec<(usize, u64)>> = HashMap::new();
     if resample.is_none() && !d.edits.is_empty() {
         for (place, c) in cols.iter().enumerate() {
-            let behind = sources(&stages.derived, c.id());
+            let behind = Origins::of(&stages.derived, c.id()).own;
             for ((column, row), (_, seq)) in &d.edits {
                 if behind.contains(column) {
                     edited.entry(*row).or_default().push((place, *seq));
@@ -850,7 +834,7 @@ fn changed_readings(
         let source = from["column"]
             .as_str()
             .filter(|_| from["step"] == step["id"]);
-        sources(&stages.derived, source.unwrap_or_else(|| c.id()))
+        Origins::of(&stages.derived, source.unwrap_or_else(|| c.id())).own
     };
     let of_columns: Vec<HashSet<String>> = std::iter::once(&columns.date)
         .chain(&columns.series)
@@ -929,7 +913,6 @@ fn changed_readings(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::steps::Below;
 
     fn settings(monthly: bool, of: Option<&str>) -> Settings {
         Settings {
@@ -1002,31 +985,6 @@ mod tests {
         assert_eq!(period(false, None).1[0], "2026-03-01");
         assert_eq!(period(true, None).0, "2026-03");
         assert_eq!(period(true, None).1[1], "2026-03-31");
-    }
-
-    #[test]
-    fn a_columns_sources_are_the_datasets_own_columns_its_steps_read() {
-        let step = |id: &str, reads: &[&str]| Derived {
-            id: id.into(),
-            source: String::new(),
-            reads: reads.iter().map(|r| r.to_string()).collect(),
-            sql: String::new(),
-            below: Below::Nothing,
-        };
-        // c1 is converted in place, then doubled beside it with c2, and converted once more.
-        let steps = [
-            step("c1", &["c1"]),
-            step("twice", &["c1", "c2"]),
-            step("c1", &["c1", "c3"]),
-        ];
-        let of = |id: &str| {
-            let mut found: Vec<String> = sources(&steps, id).into_iter().collect();
-            found.sort();
-            found
-        };
-        assert_eq!(of("c0"), ["c0"]);
-        assert_eq!(of("c1"), ["c1", "c3"]);
-        assert_eq!(of("twice"), ["c1", "c2"]);
     }
 
     #[test]

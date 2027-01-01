@@ -136,7 +136,7 @@ export class TallyOf {
 }
 
 /** The quantities whose values are amounts, which a comparison totals; it takes the mean of any other. */
-const AMOUNTS: ReadonlySet<QuantityKind> = new Set(['volume', 'std_volume', 'mass', 'energy', 'time']);
+const AMOUNTS: ReadonlySet<QuantityKind> = new Set(['volume', 'std_volume', 'mass', 'mass_co2e', 'energy', 'time']);
 /** Lengths and areas add up too, when the request asks for totals. */
 export const ADDABLE: ReadonlySet<QuantityKind> = new Set([...AMOUNTS, 'length', 'area']);
 

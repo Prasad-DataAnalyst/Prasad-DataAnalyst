@@ -157,6 +157,7 @@ function stepLabel(s: ProjectSummary['datasets'][number]['steps'][number], t: Tr
     case 'gas_properties':
     case 'lng_energy':
     case 'boil_off':
+    case 'cargo_emissions':
       return t('Calculate {columns}', { columns: s.columns.map((c) => c.name).join(', ') });
   }
 }

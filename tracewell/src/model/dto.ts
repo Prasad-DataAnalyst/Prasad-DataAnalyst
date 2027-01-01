@@ -9,6 +9,7 @@ import type { FormatOptions, SniffResult } from './formats';
 import type { GasSummary } from './gas';
 import type { AuditSeq, ColumnId, DatasetId, FileId, IsoUtc, JobId, JsonValue, RowId } from './ids';
 import type { BoilOffSummary } from './boil-off';
+import type { EmissionSummary } from './emissions';
 import type { LngSummary } from './lng';
 import type { RulePackRef, Severity } from './rules';
 import type { ColumnPlan, ColumnRole, CrsRef, DateFormat, TimezoneMode } from './schema';
@@ -347,6 +348,8 @@ export interface StepPreview {
   lng?: LngSummary;
   /** For a boil-off step (protocol 0.54). */
   boilOff?: BoilOffSummary;
+  /** For a step that adds up the emissions of cargoes (protocol 0.55). */
+  emissions?: EmissionSummary;
 }
 
 export interface StepResult {
@@ -366,6 +369,8 @@ export interface StepResult {
   lng?: LngSummary;
   /** For a boil-off step (protocol 0.54). */
   boilOff?: BoilOffSummary;
+  /** For a step that adds up the emissions of cargoes (protocol 0.55). */
+  emissions?: EmissionSummary;
   outputRows: number;
 }
 

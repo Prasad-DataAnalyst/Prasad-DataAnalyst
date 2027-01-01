@@ -36,6 +36,17 @@ export async function chooseFile(page: Page, shortcut: string, path: string): Pr
   throw new Error(`No file chooser opened after pressing ${shortcut} three times.`);
 }
 
+/**
+ * The number in a cell of the grid, or null when it holds none. Every change to the data has the grid
+ * read its rows again, and until then a cell has no title, which is not to be taken for an empty one.
+ */
+export async function numberOf(cell: Locator): Promise<number | null> {
+  let title: string | null = null;
+  await expect.poll(async () => (title = await cell.getAttribute('title')), 'the cell is read').not.toBeNull();
+  const number = /^n:(\S+)/.exec(title ?? '')?.[1];
+  return number === undefined ? null : Number(number);
+}
+
 export type ExportProfileId =
   'excel' | 'csv' | 'bi' | 'geojson' | 'shapefile' | 'kml' | 'flatgeobuf' | 'geopackage' | 'pdf';
 

@@ -38,6 +38,8 @@ import {
   buildWorkingView,
   calculationColumns,
   describeStep,
+  emissionColumns,
+  emissionsOf,
   gasOf,
   isWorkingStep,
   lngColumns,
@@ -45,6 +47,7 @@ import {
   localTimeOf,
   mapBoilOffColumns,
   mapCalculation,
+  mapEmissionColumns,
   mapLngColumns,
   type JoinSource,
   requireNextStepBuilds,
@@ -96,6 +99,8 @@ function stepColumns(s: StepInput): ColumnId[] {
       return lngColumns(s);
     case 'boil_off':
       return boilOffColumns(s);
+    case 'cargo_emissions':
+      return emissionColumns(s);
     case 'filter':
       return predicateColumns(s.predicate);
     case 'select_columns':
@@ -133,6 +138,8 @@ export function mapStepColumns(s: StepInput, f: (c: ColumnId) => ColumnId): Step
       return mapLngColumns(s, f);
     case 'boil_off':
       return mapBoilOffColumns(s, f);
+    case 'cargo_emissions':
+      return mapEmissionColumns(s, f);
     case 'filter':
       return { ...s, predicate: mapPredicate(s.predicate, f) };
     case 'select_columns':
@@ -330,11 +337,12 @@ export function planRecipe(
         requireNextStepBuilds(ds.dataset, st, input);
         // Times the zone's clocks skipped, or outside the years it can read, would refuse the
         // reading when it is applied, so the plan names them first; as it does a composition that
-        // adds up to 100 % in no row, and an energy or a boil-off that no row has.
+        // adds up to 100 % in no row, and an energy, a boil-off or emissions that no row has.
         if (input.kind === 'local_time') localTimeOf(ds.dataset, st, input);
         if (input.kind === 'gas_properties') gasOf(ds.dataset, st, input);
         if (input.kind === 'lng_energy') lngOf(ds.dataset, st, input);
         if (input.kind === 'boil_off') boilOffOf(ds.dataset, st, input);
+        if (input.kind === 'cargo_emissions') emissionsOf(ds.dataset, st, input);
       } catch (e) {
         problems.push(tx`Step ${i + 1} cannot be applied: ${messageOf(EngineError.from(e))}`);
         break;

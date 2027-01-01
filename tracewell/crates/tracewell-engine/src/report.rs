@@ -5,7 +5,8 @@
 
 use crate::canonical::{sha256_hex, stringify};
 use crate::export::{ExportInput, check, registry_version, text};
-use crate::pdf::{CONTENT_WIDTH, Column, Doc, Font, Info, Item, Layout, ReadText, Section, Table};
+use crate::pdf::{Doc, Info, Item, Layout, ReadText, Section};
+use crate::pdf_parts::{checksum, column, item_table, row, table};
 use crate::units::REGISTRY_JSON;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -34,27 +35,6 @@ fn int(v: &Value) -> String {
     }
 }
 
-fn column(title: &str, width: i64, font: Font) -> Column {
-    Column {
-        title: title.into(),
-        width,
-        font,
-    }
-}
-
-fn table(heading: &str, columns: Vec<Column>, rows: Vec<Vec<String>>, empty: &str) -> Section {
-    Section {
-        heading: heading.into(),
-        paragraphs: Vec::new(),
-        table: Some(Table {
-            columns,
-            header: true,
-            rows,
-            empty: empty.into(),
-        }),
-    }
-}
-
 /// The report's document (reportDoc), with `exported` the digest of each output column's values.
 pub fn report_doc(input: &ExportInput, exported: &[String], view_digest: &str) -> Doc {
     let (mut errors, mut warnings, mut notes) = (0, 0, 0);
@@ -66,36 +46,31 @@ pub fn report_doc(input: &ExportInput, exported: &[String], view_digest: &str) -
         }
     }
     let mut summary = vec![
-        vec![
-            "Dataset".into(),
+        row(
+            "Dataset",
             format!("{} ({})", input.dataset_name, input.dataset_id),
-        ],
-        vec!["Rows".into(), input.row_count.to_string()],
-        vec!["Columns".into(), input.columns.len().to_string()],
-        vec!["Excluded rows".into(), input.excluded_rows.to_string()],
-        vec![
-            "Open issues".into(),
+        ),
+        row("Rows", input.row_count.to_string()),
+        row("Columns", input.columns.len().to_string()),
+        row("Excluded rows", input.excluded_rows.to_string()),
+        row(
+            "Open issues",
             format!("errors {errors}, warnings {warnings}, notes {notes}"),
-        ],
+        ),
     ];
     if let Some(c) = crate::conventions::text(&input.conventions) {
-        summary.push(vec!["Conventions".into(), c]);
+        summary.push(row("Conventions", c));
     }
     if !input.sign_off.is_null() {
-        summary.push(vec![
-            "Sign-off".into(),
-            crate::roles::sign_off_text(&input.sign_off),
-        ]);
+        let sign_off = crate::roles::sign_off_text(&input.sign_off);
+        summary.push(row("Sign-off", sign_off));
     }
-    summary.push(vec![
-        "Unit registry".into(),
-        format!(
-            "{}, SHA-256 {}",
-            registry_version(),
-            sha256_hex(REGISTRY_JSON.as_bytes())
-        ),
-    ]);
-    summary.push(vec!["Data digest".into(), view_digest.into()]);
+    let registry = sha256_hex(REGISTRY_JSON.as_bytes());
+    summary.push(row(
+        "Unit registry",
+        format!("{}, SHA-256 {registry}", registry_version()),
+    ));
+    summary.push(row("Data digest", view_digest));
     let name_of = |id: Option<&str>| match id {
         None => "dataset".to_string(),
         Some(id) => input
@@ -104,8 +79,6 @@ pub fn report_doc(input: &ExportInput, exported: &[String], view_digest: &str) -
             .find(|c| c.id == id)
             .map_or_else(|| id.to_string(), |c| c.name.clone()),
     };
-    let checksum = |title: &str| column(title, 276_000, Font::Mono);
-    let regular = |title: &str, width: i64| column(title, width, Font::Regular);
     let project = format!(
         "Project {} ({})",
         text(&input.project["name"]),
@@ -124,24 +97,12 @@ pub fn report_doc(input: &ExportInput, exported: &[String], view_digest: &str) -
         exact_text: None,
         footer: format!("Tracewell export {}", input.export_id),
         sections: vec![
-            Section {
-                heading: "Summary".into(),
-                paragraphs: Vec::new(),
-                table: Some(Table {
-                    columns: vec![
-                        column("Item", 130_000, Font::Bold),
-                        regular("Value", CONTENT_WIDTH - 130_000),
-                    ],
-                    header: false,
-                    rows: summary,
-                    empty: String::new(),
-                }),
-            },
+            item_table("Summary", summary),
             table(
                 "Sources",
                 vec![
-                    regular("File", 173_276),
-                    regular("Size (bytes)", 50_000),
+                    column("File", 173_276),
+                    column("Size (bytes)", 50_000),
                     checksum("SHA-256"),
                 ],
                 input
@@ -150,12 +111,13 @@ pub fn report_doc(input: &ExportInput, exported: &[String], view_digest: &str) -
                     .map(|s| vec![text(&s["name"]), int(&s["size"]), text(&s["fileId"])])
                     .collect(),
                 "No source files.",
+                Vec::new(),
             ),
             table(
                 "Rule packs",
                 vec![
-                    regular("Rule pack", 153_276),
-                    regular("Version", 70_000),
+                    column("Rule pack", 153_276),
+                    column("Version", 70_000),
                     checksum("SHA-256"),
                 ],
                 input
@@ -164,10 +126,11 @@ pub fn report_doc(input: &ExportInput, exported: &[String], view_digest: &str) -
                     .map(|r| vec![text(&r["id"]), text(&r["version"]), text(&r["sha256"])])
                     .collect(),
                 "No rule packs.",
+                Vec::new(),
             ),
             table(
                 "Steps",
-                vec![regular("No.", 30_000), regular("Step", 469_276)],
+                vec![column("No.", 30_000), column("Step", 469_276)],
                 input
                     .step_descriptions
                     .iter()
@@ -175,14 +138,15 @@ pub fn report_doc(input: &ExportInput, exported: &[String], view_digest: &str) -
                     .map(|(i, d)| vec![(i + 1).to_string(), d.clone()])
                     .collect(),
                 "No steps: the output is the data as imported and reviewed.",
+                Vec::new(),
             ),
             table(
                 "Assumptions",
                 vec![
-                    regular("Column", 120_000),
-                    regular("Assumed", 150_000),
-                    regular("Confidence", 60_000),
-                    regular("Evidence", 169_276),
+                    column("Column", 120_000),
+                    column("Assumed", 150_000),
+                    column("Confidence", 60_000),
+                    column("Evidence", 169_276),
                 ],
                 input
                     .assumptions
@@ -197,12 +161,13 @@ pub fn report_doc(input: &ExportInput, exported: &[String], view_digest: &str) -
                     })
                     .collect(),
                 "No assumptions.",
+                Vec::new(),
             ),
             table(
                 "Columns",
                 vec![
-                    regular("Column", 163_276),
-                    regular("Type", 60_000),
+                    column("Column", 163_276),
+                    column("Type", 60_000),
                     checksum("SHA-256 of the values"),
                 ],
                 input
@@ -212,15 +177,16 @@ pub fn report_doc(input: &ExportInput, exported: &[String], view_digest: &str) -
                     .map(|(c, d)| vec![c.header(), c.typ.clone(), d.clone()])
                     .collect(),
                 "No columns.",
+                Vec::new(),
             ),
             table(
                 "Issues",
                 vec![
-                    regular("Severity", 50_000),
-                    regular("Rule", 80_000),
-                    regular("Issue", 249_276),
-                    regular("Open", 60_000),
-                    regular("Status", 60_000),
+                    column("Severity", 50_000),
+                    column("Rule", 80_000),
+                    column("Issue", 249_276),
+                    column("Open", 60_000),
+                    column("Status", 60_000),
                 ],
                 input
                     .issues
@@ -240,15 +206,16 @@ pub fn report_doc(input: &ExportInput, exported: &[String], view_digest: &str) -
                     })
                     .collect(),
                 "No issues: the checks found nothing to report.",
+                Vec::new(),
             ),
             table(
                 "Decisions",
                 vec![
-                    regular("No.", 30_000),
-                    regular("Time (UTC)", 84_000),
-                    regular("By", 105_000),
-                    regular("Action", 91_000),
-                    regular("Reason", 189_276),
+                    column("No.", 30_000),
+                    column("Time (UTC)", 84_000),
+                    column("By", 105_000),
+                    column("Action", 91_000),
+                    column("Reason", 189_276),
                 ],
                 input
                     .audit
@@ -271,6 +238,7 @@ pub fn report_doc(input: &ExportInput, exported: &[String], view_digest: &str) -
                     })
                     .collect(),
                 "No entries.",
+                Vec::new(),
             ),
             Section {
                 heading: "About this report".into(),

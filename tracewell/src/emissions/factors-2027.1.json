@@ -1,0 +1,208 @@
+{
+  "format": "tracewell-emission-factors",
+  "version": "2027.1",
+  "basis": "What a tonne of fuel gives off in a ship's engines and boilers, as each regulation states it, and the share of the LNG that leaves them unburned. The factors count for the fuel that burns, and all of the share that does not burn counts as methane. They hold what leaves the ship, and not what it took to make the fuel. A share measured on the ship itself, or a factor from the analysis of its boil-off gas, says more: give it in place of the one below.",
+  "sources": [
+    "Regulation (EU) 2015/757 on the monitoring, reporting and verification of greenhouse gas emissions from maritime transport, Annex I, part A, as Commission Delegated Regulation (EU) 2023/2776 amended it: the factors, the shares and the formulas.",
+    "IMO resolution MEPC.391(81), 2024 Guidelines on life cycle GHG intensity of marine fuels (2024 LCA Guidelines), part II and appendix 2: the same formulas, and its factors and shares.",
+    "European Sustainable Shipping Forum, subgroup on Sustainable Alternative Power for Shipping, workstream 1, FuelEU calculation methodologies, working draft of May 2025: worked examples of the formulas, which Tracewell is tested against."
+  ],
+  "fuels": [
+    {
+      "id": "hfo",
+      "name": "heavy fuel oil",
+      "about": "HFO: ISO 8217 grades RME to RMK",
+      "slips": false
+    },
+    {
+      "id": "lfo",
+      "name": "light fuel oil",
+      "about": "LFO: ISO 8217 grades RMA to RMD",
+      "slips": false
+    },
+    {
+      "id": "mdo",
+      "name": "marine diesel or gas oil",
+      "about": "MDO and MGO: ISO 8217 grades DMX to DMB",
+      "slips": false
+    },
+    {
+      "id": "lng_otto_medium",
+      "name": "LNG in medium-speed Otto engines",
+      "about": "Dual fuel engines that burn a premixed gas at low pressure, such as those of a diesel-electric ship and most generators",
+      "slips": true
+    },
+    {
+      "id": "lng_otto_slow",
+      "name": "LNG in slow-speed Otto engines",
+      "about": "Two-stroke dual fuel engines that take the gas in at low pressure",
+      "slips": true
+    },
+    {
+      "id": "lng_diesel_slow",
+      "name": "LNG in slow-speed Diesel engines",
+      "about": "Two-stroke dual fuel engines that inject the gas at high pressure",
+      "slips": true
+    },
+    {
+      "id": "lng_lean_burn",
+      "name": "LNG in lean-burn spark-ignited engines",
+      "about": "Engines that burn gas only",
+      "slips": true
+    },
+    {
+      "id": "lng_boiler",
+      "name": "LNG in boilers and steam turbines",
+      "about": "Neither table names a gas combustion unit: take it as a boiler, or give its own share",
+      "slips": true
+    }
+  ],
+  "tables": [
+    {
+      "id": "eu-mrv-2023",
+      "name": "Regulation (EU) 2015/757 (EU MRV) as amended in 2023",
+      "note": "Its shares of unburned LNG are those at half of the full engine load. It names none for boilers, where its guidance takes zero.",
+      "source": "Regulation (EU) 2015/757, Annex I, part A, table, as Delegated Regulation (EU) 2023/2776 amended it. Boilers: EU ETS and MRV guidance document no. 1, as the expert group's working draft of May 2025 cites it.",
+      "factors": {
+        "hfo": {
+          "co2": 3.114,
+          "ch4": 5e-5,
+          "n2o": 0.00018,
+          "slip": 0
+        },
+        "lfo": {
+          "co2": 3.151,
+          "ch4": 5e-5,
+          "n2o": 0.00018,
+          "slip": 0
+        },
+        "mdo": {
+          "co2": 3.206,
+          "ch4": 5e-5,
+          "n2o": 0.00018,
+          "slip": 0
+        },
+        "lng_otto_medium": {
+          "co2": 2.75,
+          "ch4": 0,
+          "n2o": 0.00011,
+          "slip": 3.1
+        },
+        "lng_otto_slow": {
+          "co2": 2.75,
+          "ch4": 0,
+          "n2o": 0.00011,
+          "slip": 1.7
+        },
+        "lng_diesel_slow": {
+          "co2": 2.75,
+          "ch4": 0,
+          "n2o": 0.00011,
+          "slip": 0.2
+        },
+        "lng_lean_burn": {
+          "co2": 2.75,
+          "ch4": 0,
+          "n2o": 0.00011,
+          "slip": 2.6
+        },
+        "lng_boiler": {
+          "co2": 2.75,
+          "ch4": 0,
+          "n2o": 0.00011,
+          "slip": 0
+        }
+      }
+    },
+    {
+      "id": "imo-lca-2024",
+      "name": "IMO resolution MEPC.391(81) (LCA guidelines of 2024)",
+      "note": "The same factors as the EU for the fuel that burns, and other shares of unburned LNG for three uses.",
+      "source": "IMO resolution MEPC.391(81), appendix 2, default emission factors: fuels 1, 3, 5 and 31.",
+      "factors": {
+        "hfo": {
+          "co2": 3.114,
+          "ch4": 5e-5,
+          "n2o": 0.00018,
+          "slip": 0
+        },
+        "lfo": {
+          "co2": 3.151,
+          "ch4": 5e-5,
+          "n2o": 0.00018,
+          "slip": 0
+        },
+        "mdo": {
+          "co2": 3.206,
+          "ch4": 5e-5,
+          "n2o": 0.00018,
+          "slip": 0
+        },
+        "lng_otto_medium": {
+          "co2": 2.75,
+          "ch4": 0,
+          "n2o": 0.00011,
+          "slip": 3.5
+        },
+        "lng_otto_slow": {
+          "co2": 2.75,
+          "ch4": 0,
+          "n2o": 0.00011,
+          "slip": 1.7
+        },
+        "lng_diesel_slow": {
+          "co2": 2.75,
+          "ch4": 0,
+          "n2o": 0.00011,
+          "slip": 0.15
+        },
+        "lng_lean_burn": {
+          "co2": 2.75,
+          "ch4": 0,
+          "n2o": 0.00011,
+          "slip": 2.6
+        },
+        "lng_boiler": {
+          "co2": 2.75,
+          "ch4": 0,
+          "n2o": 0.00011,
+          "slip": 0.01
+        }
+      }
+    }
+  ],
+  "potentials": [
+    {
+      "id": "ar5-100",
+      "name": "IPCC fifth assessment report, over 100 years",
+      "ch4": 28,
+      "n2o": 265,
+      "note": "Those of the EU regulation on shipping emissions, of the IMO guidelines and of the SGE methodology for LNG cargoes.",
+      "source": "IPCC AR5 (2013), Working Group I, tables 8.7 and 8.A.1; Delegated Regulation (EU) 2020/1044, Annex I"
+    },
+    {
+      "id": "ar6-100",
+      "name": "IPCC sixth assessment report, over 100 years",
+      "ch4": 29.8,
+      "n2o": 273,
+      "note": "For methane of fossil origin whose carbon is not counted as CO₂ as well, as is so here.",
+      "source": "IPCC AR6 (2021), Working Group I, as the GHG Protocol lists its values (August 2024)"
+    },
+    {
+      "id": "ar4-100",
+      "name": "IPCC fourth assessment report, over 100 years",
+      "ch4": 25,
+      "n2o": 298,
+      "note": "Those of FuelEU Maritime.",
+      "source": "Regulation (EU) 2023/1805, Annex I, by way of Directive (EU) 2018/2001, Annex V"
+    },
+    {
+      "id": "ar5-20",
+      "name": "IPCC fifth assessment report, over 20 years",
+      "ch4": 84,
+      "n2o": 264,
+      "note": "Shows what methane does soon after it is emitted. No regulation named here uses it.",
+      "source": "IPCC AR5 (2013), Working Group I, tables 8.7 and 8.A.1"
+    }
+  ]
+}

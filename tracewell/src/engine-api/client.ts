@@ -12,6 +12,7 @@ import {
   type SeriesRequest,
   type SeriesWindow,
   type CrsInfo,
+  type EmissionFactorList,
   type GasComponentList,
   type MethodRegister,
   type TimeZoneList,
@@ -49,6 +50,7 @@ import {
   type RecipePlan,
   type RecoveryInfo,
   type ReportRequest,
+  type StatementRequest,
   type RowId,
   type RowWindow,
   type RowWindowRequest,
@@ -242,12 +244,20 @@ export class EngineClient implements EngineApi {
     return this.invoke('listGasComponents');
   }
 
+  listEmissionFactors(): Promise<EmissionFactorList> {
+    return this.invoke('listEmissionFactors');
+  }
+
   compareDatasets(req: CompareRequest): Promise<JobHandle> {
     return this.invoke('compareDatasets', req);
   }
 
   productionReport(req: ReportRequest): Promise<JobHandle> {
     return this.invoke('productionReport', req);
+  }
+
+  emissionStatements(req: StatementRequest): Promise<JobHandle> {
+    return this.invoke('emissionStatements', req);
   }
 
   listExportProfiles(datasetId: DatasetId): Promise<ExportProfileStatus[]> {

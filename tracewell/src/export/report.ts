@@ -4,19 +4,10 @@
  * entry of the audit log, from the same input as the package's other files. It describes the data
  * and does not hold it. The native engine builds the same document (crates/tracewell-engine/src/pdf.rs).
  */
-import { CONTENT_WIDTH, type PdfColumn, type PdfReportDoc, type PdfSection } from '@tw/formats-pdf';
+import type { PdfReportDoc } from '@tw/formats-pdf';
 import { conventionsText, signOffText, type ExportColumn } from '@tw/model';
 import type { ExportInput } from './build';
-
-const column = (title: string, width: number, font: PdfColumn['font'] = 'regular'): PdfColumn => ({
-  title,
-  width,
-  font,
-});
-
-function table(heading: string, columns: PdfColumn[], rows: string[][], empty: string): PdfSection {
-  return { heading, table: { columns, header: true, rows, empty } };
-}
+import { checksum, column, itemTable, table } from './pdf-parts';
 
 /** The checksums the report must name, each on a line of its own (RB-PDF-CONTENT). */
 export function reportChecksums(input: ExportInput, columns: ExportColumn[], viewDigest: string): string[] {
@@ -46,7 +37,6 @@ export function reportDoc(input: ExportInput, columns: ExportColumn[], viewDiges
   ];
   const nameOf = (id: string | null | undefined): string =>
     id === null || id === undefined ? 'dataset' : (schema.columns.find((c) => c.id === id)?.name ?? id);
-  const checksum = (title: string) => column(title, 276_000, 'mono');
   return {
     title: `Data report: ${schema.name}`,
     subtitle: [
@@ -56,15 +46,7 @@ export function reportDoc(input: ExportInput, columns: ExportColumn[], viewDiges
     notes: [],
     footer: `Tracewell export ${input.exportId}`,
     sections: [
-      {
-        heading: 'Summary',
-        table: {
-          columns: [column('Item', 130_000, 'bold'), column('Value', CONTENT_WIDTH - 130_000)],
-          header: false,
-          rows: summary,
-          empty: '',
-        },
-      },
+      itemTable('Summary', summary),
       table(
         'Sources',
         [column('File', 173_276), column('Size (bytes)', 50_000), checksum('SHA-256')],

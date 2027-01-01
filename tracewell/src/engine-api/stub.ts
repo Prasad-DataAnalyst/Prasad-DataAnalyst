@@ -27,6 +27,7 @@ import {
   type CompareRequest,
   type DatasetHealth,
   type MethaneHierarchy,
+  type EmissionFactorList,
   type GasComponentList,
   type MethodRegister,
   type TimeZoneList,
@@ -63,6 +64,7 @@ import {
   type RecipeRun,
   type RecoveryInfo,
   type ReportRequest,
+  type StatementRequest,
   type RowId,
   type RowWindow,
   type RowWindowRequest,
@@ -88,6 +90,7 @@ import {
   STUB_MEMORY_BUDGET,
   STUB_METHODS,
   STUB_PROFILES,
+  STUB_EMISSION_FACTORS,
   STUB_GAS_COMPONENTS,
   STUB_TIME_ZONES,
   stubHex,
@@ -557,6 +560,10 @@ class StubEngine implements EngineImpl {
     return structuredClone(STUB_GAS_COMPONENTS);
   }
 
+  async listEmissionFactors(): Promise<EmissionFactorList> {
+    return structuredClone(STUB_EMISSION_FACTORS);
+  }
+
   /** The stub draws no charts. */
   async getSeries(_q: SeriesRequest): Promise<SeriesWindow> {
     throw new EngineError(
@@ -583,6 +590,16 @@ class StubEngine implements EngineImpl {
       'INVALID_INPUT',
       tx`The stub engine makes no daily or monthly reports.`,
       tx`Use the Lite or the desktop engine to make a report.`,
+    );
+  }
+
+  /** The stub states no emissions. */
+  async emissionStatements(_req: StatementRequest): Promise<JobHandle> {
+    this.notWhilePaused();
+    throw new EngineError(
+      'INVALID_INPUT',
+      tx`The stub engine makes no emissions statements.`,
+      tx`Use the Lite or the desktop engine to make the statements.`,
     );
   }
 

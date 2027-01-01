@@ -820,6 +820,8 @@
 .tw-kv dd {
   margin: 0;
   min-width: 0;
+  /* A package's file name is one word, and longer than a narrow view. */
+  overflow-wrap: anywhere;
 }
 .tw-history,
 .tw-steps,
@@ -881,6 +883,12 @@
 /* A field whose options are long, such as a time zone with its offsets. */
 .tw-form-grid .tw-field-wide {
   grid-column: span 2;
+}
+/* A narrow dialog has one column, which such a field must not widen to two. */
+@media (max-width: 500px) {
+  .tw-form-grid .tw-field-wide {
+    grid-column: 1 / -1;
+  }
 }
 /* Choices side by side, apart enough to tell whose label is whose. */
 .tw-choice-row {
@@ -1344,6 +1352,29 @@ fieldset.tw-field {
   cursor: pointer;
   min-height: 24px;
 }
+/* A source of emissions: below its fields what is seldom changed, in one line until it is opened. */
+.tw-source {
+  margin: 0 0 8px;
+  min-width: 0;
+}
+.tw-source-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 20px;
+  margin-top: 6px;
+}
+.tw-source-more > button {
+  margin-inline-start: auto;
+}
+.tw-source-more > details[open] {
+  flex: 1 0 100%;
+  order: 1;
+}
+.tw-source-more summary {
+  cursor: pointer;
+  line-height: 24px;
+}
 /* A value's check box, unit and name in one line, though a name's field is taller. */
 .tw-new-columns td {
   vertical-align: middle;
@@ -1645,6 +1676,41 @@ li.tw-health-poor strong {
 .tw-report-title {
   margin: 10px 0 2px;
   font-size: 14px;
+}
+/* Emissions statements (SAD decision D-57): the two parts of the settings one below the other, so that
+   the seven columns take two rows; then how many cargoes have a statement, and which are chosen. */
+.tw-statement-form {
+  grid-template-columns: minmax(0, 1fr);
+}
+/* In a view narrower than a field the field is as narrow. */
+.tw-statement-form .tw-form-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr));
+}
+.tw-statement-summary {
+  margin: 4px 0;
+  padding-inline-start: 18px;
+}
+.tw-statement-choice {
+  display: flex;
+  gap: 6px;
+  margin: 6px 0;
+}
+.tw-statement-cargoes tbody > tr > * {
+  vertical-align: middle;
+}
+.tw-statement-gap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+}
+/* A label takes half of a narrow view at most, so that the value beside it can be read. */
+.tw-statement-totals {
+  grid-template-columns: fit-content(50%) minmax(0, 1fr);
+  margin: 6px 0;
+}
+.tw-statement-sum > * {
+  font-weight: 600;
 }
 .tw-report-result th,
 .tw-report-result td {

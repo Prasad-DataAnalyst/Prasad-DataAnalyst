@@ -18,6 +18,18 @@ import {
   type TonneEnergyUnit,
 } from './conventions';
 import { BOIL_OFF_OUTPUTS } from './boil-off';
+import {
+  EMISSION_GASES,
+  EMISSION_OUTPUTS,
+  EMISSION_PLACES,
+  EMISSION_STAGES,
+  EMISSION_TABLES,
+  MARINE_FUELS,
+  MAX_EMISSION_NOTE,
+  MAX_EMISSION_SOURCES,
+  MOST_CO2_PER_FUEL,
+  WARMING_POTENTIAL_SETS,
+} from './emissions';
 import { GAS_PROPERTIES, GAS_SHARE_UNITS, MAX_GAS_TOLERANCE } from './gas';
 import type { AttributionSettings } from './attribution';
 import type { Confidence } from './detection';
@@ -67,6 +79,7 @@ import type { AggregationMethod, Calculation, CalculationOp, Predicate, Resample
 import type { Recipe } from './recipes';
 import type { ReportBasis } from './report';
 import { ROLES, SIGN_OFF_STATUSES } from './review';
+import { CARGO_DETAILS } from './statement';
 import type { MappingTemplate } from './templates';
 import type { UnitConvention, UnitDef } from './units';
 import { isDateText, isDateTimeText, type Geometry, type LogicalType } from './values';
@@ -126,6 +139,7 @@ const QUANTITY_KINDS = members<QuantityKind>()([
   'volume',
   'std_volume',
   'mass',
+  'mass_co2e',
   'time',
   'temperature',
   'temperature_diff',
@@ -137,6 +151,8 @@ const QUANTITY_KINDS = members<QuantityKind>()([
   'calorific_volume',
   'calorific_std_volume',
   'calorific_molar',
+  'mass_per_energy',
+  'co2e_per_energy',
   'power',
   'density',
   'std_density',
@@ -272,6 +288,7 @@ const OVERRIDABLE_PROPERTIES = members<OverridableProperty>()([
 const EXPORT_PROFILE_IDS = members<ExportProfileId>()([
   'excel',
   'production-report',
+  'emissions-statement',
   'csv',
   'bi',
   'parquet',
@@ -819,6 +836,61 @@ const boilOffStep = z.strictObject({
     .refine((cs) => duplicates(cs.map((c) => c.output)).length === 0, 'Each value can be calculated only once.'),
 });
 
+/** What a source of emissions says besides its place and what it is. */
+const emissionSourceParts = {
+  from: z.union([
+    z.strictObject({ column: columnId }),
+    z.strictObject({ value: z.number().finite().min(0), unit: nonEmpty }),
+  ]),
+  data: z.enum(['primary', 'secondary']),
+  blank: z.literal('none').exactOptional(),
+  note: nonEmpty
+    .refine((t) => [...t].length <= MAX_EMISSION_NOTE, `A note is at most ${MAX_EMISSION_NOTE} characters.`)
+    .exactOptional(),
+};
+const shrinkageFactor = z
+  .union([z.strictObject({ value: z.number().finite().min(1) }), z.strictObject({ column: columnId })])
+  .exactOptional();
+const warmingPotential = z.number().finite().positive();
+
+const cargoEmissionsStep = z.strictObject({
+  kind: z.literal('cargo_emissions'),
+  delivered: z.strictObject({ energy: columnId, mass: columnId.exactOptional() }),
+  loaded: columnId.exactOptional(),
+  sources: z
+    .array(
+      z.union([
+        z.strictObject({
+          place: z.enum(['ballast', 'laden', 'voyage']),
+          fuel: z.enum(MARINE_FUELS),
+          slip: z.number().min(0).max(100).exactOptional(),
+          co2: z.number().positive().max(MOST_CO2_PER_FUEL).exactOptional(),
+          ...emissionSourceParts,
+        }),
+        z.strictObject({
+          place: z.enum(EMISSION_PLACES),
+          gas: z.enum(EMISSION_GASES),
+          per: z.enum(['leaving', 'delivered']).exactOptional(),
+          ...emissionSourceParts,
+        }),
+      ]),
+    )
+    .min(1)
+    .max(MAX_EMISSION_SOURCES),
+  shrinkage: z.strictObject({ transmission: shrinkageFactor, liquefaction: shrinkageFactor }).exactOptional(),
+  factors: z.enum(EMISSION_TABLES).exactOptional(),
+  potentials: z
+    .union([
+      z.strictObject({ set: z.enum(WARMING_POTENTIAL_SETS) }),
+      z.strictObject({ ch4: warmingPotential, n2o: warmingPotential }),
+    ])
+    .exactOptional(),
+  columns: z
+    .array(z.strictObject({ output: z.enum(EMISSION_OUTPUTS), name: nonEmpty }))
+    .min(1)
+    .refine((cs) => duplicates(cs.map((c) => c.output)).length === 0, 'Each value can be calculated only once.'),
+});
+
 const resampleStep = z.strictObject({
   kind: z.literal('resample'),
   time: columnId,
@@ -840,6 +912,7 @@ const stepInput = z.discriminatedUnion('kind', [
   gasPropertiesStep,
   lngEnergyStep,
   boilOffStep,
+  cargoEmissionsStep,
   filterStep,
   selectColumnsStep,
   resampleStep,
@@ -855,6 +928,7 @@ const step = z.discriminatedUnion('kind', [
   gasPropertiesStep.extend(stepIdentity),
   lngEnergyStep.extend(stepIdentity),
   boilOffStep.extend(stepIdentity),
+  cargoEmissionsStep.extend(stepIdentity),
   filterStep.extend(stepIdentity),
   selectColumnsStep.extend(stepIdentity),
   resampleStep.extend(stepIdentity),
@@ -1086,6 +1160,60 @@ const exportedReport = z.strictObject({
   notes: count,
 });
 
+/** Figures a statement gives of a cargo, none below zero. */
+const atLeastZero = z.number().min(0);
+const stagedFigures = {
+  co2e: atLeastZero,
+  intensity: atLeastZero,
+  ch4: atLeastZero.nullable(),
+  secondary: atLeastZero.nullable(),
+};
+
+/** What emissions statements state of each cargo, as their export's manifest records it (SAD decision D-57). */
+const exportedStatements = z.strictObject({
+  settings: z.strictObject({
+    step: stepId,
+    reporter: nonEmpty,
+    cargo: columnId,
+    details: z.partialRecord(z.enum(CARGO_DETAILS), columnId),
+    rows: z.array(rowId).nullable(),
+  }),
+  factors: registryRef,
+  cargoes: z
+    .array(
+      z.strictObject({
+        file: packagePath,
+        row: rowId,
+        cargo: nonEmpty,
+        figures: z.strictObject({
+          energy: positive,
+          mass: positive.nullable(),
+          loaded: positive.nullable(),
+          gained: z.boolean(),
+          shrinkage: z.strictObject({ transmission: positive.nullable(), liquefaction: positive.nullable() }),
+          ...stagedFigures,
+          ch4Intensity: atLeastZero.nullable(),
+          ch4Share: atLeastZero.nullable(),
+          stages: z.array(z.strictObject({ stage: z.enum(EMISSION_STAGES), ...stagedFigures })).min(1),
+          sources: z
+            .array(
+              z.strictObject({
+                amount: atLeastZero,
+                energy: positive.nullable(),
+                co2: atLeastZero.nullable(),
+                ch4: atLeastZero.nullable(),
+                n2o: atLeastZero.nullable(),
+                co2e: atLeastZero.nullable(),
+                blank: z.boolean(),
+              }),
+            )
+            .min(1),
+        }),
+      }),
+    )
+    .min(1),
+});
+
 const exportManifest = z
   .strictObject({
     format: z.literal('tracewell-export'),
@@ -1114,6 +1242,7 @@ const exportManifest = z
     substitutions: z.array(substitution),
     options: z.strictObject({ neutralizeFormulas: z.boolean() }).exactOptional(),
     report: exportedReport.exactOptional(),
+    statement: exportedStatements.exactOptional(),
     conventions: conventions.exactOptional(),
     signOff: signOff.exactOptional(),
     files: z.array(z.strictObject({ path: packagePath, size: count, sha256, role: z.enum(EXPORT_FILE_ROLES) })),

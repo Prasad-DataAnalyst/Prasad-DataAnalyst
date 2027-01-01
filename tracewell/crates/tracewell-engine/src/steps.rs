@@ -1051,6 +1051,35 @@ impl Derived {
     }
 }
 
+/// What the values of a column come from (View.origins).
+#[derive(Debug, Default)]
+pub struct Origins {
+    /// The dataset's own columns: the column itself, or all that the steps behind it read.
+    pub own: HashSet<String>,
+    /// The derived columns the values went through, the column itself among them.
+    pub derived: HashSet<String>,
+}
+
+impl Origins {
+    /// The origins of a column of a view with the columns `derived`, in the order they are made.
+    pub fn of(derived: &[Derived], id: &str) -> Origins {
+        let mut found = Origins::default();
+        let mut open = vec![(id.to_string(), derived.len())];
+        while let Some((id, limit)) = open.pop() {
+            match derived[..limit].iter().rposition(|d| d.id == id) {
+                Some(at) => {
+                    open.extend(derived[at].reads.iter().map(|read| (read.clone(), at)));
+                    found.derived.insert(id);
+                }
+                None => {
+                    found.own.insert(id);
+                }
+            }
+        }
+        found
+    }
+}
+
 /// Where a view's places are (the schema's `crs` and `geometryColumn`): as the import found them or
 /// the user set them, until a coordinate transformation gives the view a new CRS.
 #[derive(Clone, Debug)]
@@ -1132,6 +1161,7 @@ pub fn is_working_step(step: &Value) -> bool {
                 | "gas_properties"
                 | "lng_energy"
                 | "boil_off"
+                | "cargo_emissions"
         )
     )
 }
@@ -1256,6 +1286,11 @@ pub fn build(
                 let plan = crate::boil_off_step::plan(step, &working)?;
                 let added = crate::boil_off_step::derived(step, &plan);
                 Some((crate::boil_off_step::columns(step), added))
+            }
+            Some("cargo_emissions") => {
+                let plan = crate::emissions_step::plan(step, &working)?;
+                let added = crate::emissions_step::derived(step, &plan);
+                Some((crate::emissions_step::columns(step), added))
             }
             _ => None,
         };
@@ -1426,11 +1461,14 @@ pub fn require_next_step_builds(
     joins: &crate::join::Joins,
     s: &Value,
 ) -> Result<()> {
-    // A resample is last and reads the output so far, and a join, a gas's properties, an LNG energy
-    // or a boil-off only add columns, so none breaks an earlier step: what fails is its own.
+    // A resample is last and reads the output so far, and a join, a gas's properties, an LNG energy,
+    // a boil-off or a cargo's emissions only add columns, so none breaks an earlier step: what fails
+    // is its own.
     if matches!(
         s["kind"].as_str(),
-        Some("resample" | "join" | "gas_properties" | "lng_energy" | "boil_off")
+        Some(
+            "resample" | "join" | "gas_properties" | "lng_energy" | "boil_off" | "cargo_emissions"
+        )
     ) {
         let mut all = steps.to_vec();
         all.push(next_step_of(steps, s));
@@ -1503,6 +1541,9 @@ pub fn validate(step: &Value, stages: &Stages, conventions: &Value) -> Result<()
         }
         Some("boil_off") => {
             crate::boil_off_step::plan(step, &stages.working)?;
+        }
+        Some("cargo_emissions") => {
+            crate::emissions_step::plan(step, &stages.working)?;
         }
         // A join is checked against its other dataset, which the engine holds (join.rs).
         Some("join") => {
@@ -1643,6 +1684,7 @@ pub fn describe(step: &Value, stages: &Stages) -> Text {
         Some("gas_properties") => crate::gas_step::describe(step, cols),
         Some("lng_energy") => crate::lng_step::describe(step, cols),
         Some("boil_off") => crate::boil_off_step::describe(step, cols),
+        Some("cargo_emissions") => crate::emissions_step::describe(step, cols),
         _ => {
             let names: Vec<String> = step["columnIds"]
                 .as_array()
@@ -1663,6 +1705,34 @@ pub fn describe(step: &Value, stages: &Stages) -> Text {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_columns_origins_are_the_datasets_own_columns_and_the_derived_ones_between() {
+        let step = |id: &str, reads: &[&str]| Derived {
+            id: id.into(),
+            source: String::new(),
+            reads: reads.iter().map(|r| r.to_string()).collect(),
+            sql: String::new(),
+            below: Below::Nothing,
+        };
+        // c1 is converted in place, then doubled beside it with c2, and converted once more.
+        let steps = [
+            step("c1", &["c1"]),
+            step("twice", &["c1", "c2"]),
+            step("c1", &["c1", "c3"]),
+        ];
+        let of = |id: &str| {
+            let Origins { own, derived } = Origins::of(&steps, id);
+            [own, derived].map(|found| {
+                let mut ids: Vec<String> = found.into_iter().collect();
+                ids.sort();
+                ids.join(" ")
+            })
+        };
+        assert_eq!(of("c0"), ["c0", ""]);
+        assert_eq!(of("c1"), ["c1 c3", "c1"]);
+        assert_eq!(of("twice"), ["c1 c2", "c1 twice"]);
+    }
 
     #[test]
     fn conversions_follow_the_registry_and_refuse_what_needs_more_data() {

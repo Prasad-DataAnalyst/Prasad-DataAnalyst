@@ -151,6 +151,12 @@ describe('stageStates', () => {
         readings: { quantity: 'c1', time: 'c0', by: [] },
         columns: [{ output: 'per_day', name: 'Boil-off per day' }],
       },
+      cargo_emissions: {
+        kind: 'cargo_emissions',
+        delivered: { energy: 'c1' },
+        sources: [{ place: 'before_loading', gas: 'co2e', from: { column: 'c2' }, data: 'secondary' }],
+        columns: [{ output: 'total_co2e', name: 'Emissions' }],
+      },
       filter: { kind: 'filter', predicate: { column: 'c0', op: 'not_null' } },
       select_columns: { kind: 'select_columns', columnIds: ['c0'] },
       resample: { kind: 'resample', time: 'c0', interval: 'day', by: [], aggregations: [], gaps: 'mark' },

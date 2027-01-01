@@ -67,6 +67,7 @@ fn step_columns(s: &Value) -> Vec<String> {
         Some("gas_properties") => out.extend(crate::gas_step::columns(s)),
         Some("lng_energy") => out.extend(crate::lng_step::columns(s)),
         Some("boil_off") => out.extend(crate::boil_off_step::columns(s)),
+        Some("cargo_emissions") => out.extend(crate::emissions_step::columns(s)),
         Some("resample") => {
             out.extend(s["time"].as_str().map(String::from));
             out.extend(
@@ -142,6 +143,7 @@ pub fn map_step_columns(s: &Value, f: &dyn Fn(&str) -> String) -> Value {
         }
         Some("lng_energy") => out = crate::lng_step::map_columns(s, f),
         Some("boil_off") => out = crate::boil_off_step::map_columns(s, f),
+        Some("cargo_emissions") => out = crate::emissions_step::map_columns(s, f),
         Some("gas_properties") => {
             out["components"] = s["components"]
                 .as_array()
@@ -577,6 +579,39 @@ fn step_in_order(s: Value) -> Value {
             let s = part(s, "guarantee", &|g| in_order(g, &["limit", "uncounted"]));
             list(s, "columns", &["output", "name"])
         }
+        "cargo_emissions" => {
+            const MEMBERS: &[&str] = &[
+                "kind",
+                "delivered",
+                "loaded",
+                "sources",
+                "shrinkage",
+                "factors",
+                "potentials",
+                "columns",
+            ];
+            // A source has a fuel, its slip and its CO₂ factor, or a gas and for which energy it is.
+            const SOURCE: &[&str] = &[
+                "place", "fuel", "slip", "co2", "gas", "per", "from", "data", "blank", "note",
+            ];
+            const PARTS: [(&str, &[&str]); 3] = [
+                ("delivered", &["energy", "mass"]),
+                ("shrinkage", &["transmission", "liquefaction"]),
+                ("potentials", &["set", "ch4", "n2o"]),
+            ];
+            let mut s = list(in_order(s, MEMBERS), "sources", SOURCE);
+            for (name, members) in PARTS {
+                s = part(s, name, &|p| in_order(p, members));
+            }
+            let s = part(s, "sources", &|sources| {
+                each(sources, &|x| {
+                    part(x, "from", &|from| {
+                        in_order(from, &["column", "value", "unit"])
+                    })
+                })
+            });
+            list(s, "columns", &["output", "name"])
+        }
         "filter" => part(
             in_order(s, &["kind", "predicate", "label"]),
             "predicate",
@@ -765,11 +800,17 @@ pub fn plan(
                 .and_then(|stages| {
                     // Times the zone's clocks skipped, or outside the years it can read, would
                     // refuse the reading when it is applied, so the plan names them first; as it
-                    // does a composition that adds up to 100 % in no row, and an energy or a
-                    // boil-off that no row has.
+                    // does a composition that adds up to 100 % in no row, and an energy, a boil-off
+                    // or emissions that no row has.
                     if matches!(
                         input["kind"].as_str(),
-                        Some("local_time" | "gas_properties" | "lng_energy" | "boil_off")
+                        Some(
+                            "local_time"
+                                | "gas_properties"
+                                | "lng_energy"
+                                | "boil_off"
+                                | "cargo_emissions"
+                        )
                     ) {
                         (checks.rows)(&so_far, &joins, &input)?;
                     }
@@ -1019,6 +1060,34 @@ mod tests {
                     r#""duration":"c3","added":"c4","removed":"c5","base":{"reading":"first"},"#,
                     r#""guarantee":{"limit":{"share":0.15},"uncounted":"c6"},"#,
                     r#""columns":[{"output":"boil_off","name":"Boil-off"}]}"#
+                ),
+            ),
+            (
+                json!({
+                    "columns": [{ "name": "Emissions", "output": "total_co2e" }],
+                    "potentials": { "n2o": 273, "ch4": 29.8 }, "factors": "eu-mrv-2023",
+                    "shrinkage": { "liquefaction": { "value": 1.12 }, "transmission": { "column": "c6" } },
+                    "sources": [
+                        {
+                            "note": "From the plant", "data": "secondary", "per": "leaving",
+                            "from": { "unit": "kgCO2e/MMBtu", "value": 2 }, "gas": "co2e", "place": "production"
+                        },
+                        {
+                            "blank": "none", "data": "primary", "from": { "column": "c5" },
+                            "co2": 2.74, "slip": 7.9, "fuel": "lng_otto_medium", "place": "laden"
+                        }
+                    ],
+                    "loaded": "c3", "delivered": { "mass": "c2", "energy": "c1" }, "kind": "cargo_emissions"
+                }),
+                concat!(
+                    r#"{"kind":"cargo_emissions","delivered":{"energy":"c1","mass":"c2"},"loaded":"c3","#,
+                    r#""sources":[{"place":"production","gas":"co2e","per":"leaving","#,
+                    r#""from":{"value":2,"unit":"kgCO2e/MMBtu"},"data":"secondary","note":"From the plant"},"#,
+                    r#"{"place":"laden","fuel":"lng_otto_medium","slip":7.9,"co2":2.74,"#,
+                    r#""from":{"column":"c5"},"data":"primary","blank":"none"}],"#,
+                    r#""shrinkage":{"transmission":{"column":"c6"},"liquefaction":{"value":1.12}},"#,
+                    r#""factors":"eu-mrv-2023","potentials":{"ch4":29.8,"n2o":273},"#,
+                    r#""columns":[{"output":"total_co2e","name":"Emissions"}]}"#
                 ),
             ),
             (

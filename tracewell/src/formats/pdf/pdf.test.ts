@@ -46,7 +46,7 @@ export function sampleDoc(): PdfReportDoc {
       {
         heading: 'About this report',
         paragraphs: [
-          'A paragraph long enough to be broken into several lines when it is set at nine points across the width of an A4 page between its margins, with a symbol or two: ≤ 5 → 4 − 1, and CO₂ which the fonts lack.',
+          'A paragraph long enough to be broken into several lines when it is set at nine points across the width of an A4 page between its margins, with a symbol or two: ≤ 5 → 4 − 1, and Δ which the fonts lack.',
         ],
       },
       {
@@ -97,7 +97,8 @@ describe('text in the standard fonts', () => {
     expect(pdfText('  a\t\nb  c d  ')).toEqual({ text: 'a b c d', lost: 0 });
     expect(pdfText('Café soft­hyphen')).toEqual({ text: 'Café softhyphen', lost: 0 });
     expect(pdfText('x ≤ 5 → y − 1 ≠ z ≥ 0')).toEqual({ text: 'x <= 5 -> y - 1 != z >= 0', lost: 0 });
-    expect(pdfText('CO₂ in Δ°C, Ωmega, 北海')).toEqual({ text: 'CO? in ?°C, ?mega, ??', lost: 5 });
+    expect(pdfText('CO₂ and C₁₀H₂₂')).toEqual({ text: 'CO2 and C10H22', lost: 0 });
+    expect(pdfText('CO² in Δ°C, Ωmega, 北海')).toEqual({ text: 'CO² in ?°C, ?mega, ??', lost: 4 });
     expect(pdfText('')).toEqual({ text: '', lost: 0 });
   });
 

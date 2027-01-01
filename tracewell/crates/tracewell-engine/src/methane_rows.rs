@@ -75,6 +75,7 @@ impl RowsFile {
             digests: self.digests.clone(),
             report: None,
             workbook: None,
+            statements: &[],
         };
         read_back_csv(
             at,

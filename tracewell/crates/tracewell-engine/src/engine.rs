@@ -35,7 +35,7 @@ use std::time::Instant;
 
 pub const ENGINE_NAME: &str = "tracewell-native";
 /// The protocol this engine speaks (engine-api/protocol.ts); the parity suite holds the two equal.
-pub const PROTOCOL_VERSION: &str = "0.54.0";
+pub const PROTOCOL_VERSION: &str = "0.55.0";
 
 /// The most features one answer to getPlaces gives, and how many it gives when not asked.
 const PLACES_MAX: u64 = 100_000;
@@ -150,7 +150,7 @@ impl Dataset {
     }
 
     /// The columns the import planned, with how each is stored.
-    fn base_columns(&self) -> Vec<StageColumn> {
+    pub(crate) fn base_columns(&self) -> Vec<StageColumn> {
         self.spec["columns"]
             .as_array()
             .into_iter()
@@ -2174,12 +2174,15 @@ impl Engine {
     pub fn list_export_profiles(&self, dataset: &Value) -> Result<Value> {
         let d = self.dataset(dataset)?;
         let stages = d.stages()?;
+        let output = crate::export::Output {
+            view: &quote_ident(&d.out_view()),
+            columns: &out_columns(&stages.output),
+            rows: d.output_rows,
+            spatial: &stages.output_places().spatial(),
+            steps: &d.steps,
+        };
         Ok(json!(crate::export::profile_statuses_for(
-            &self.conn,
-            &quote_ident(&d.out_view()),
-            &out_columns(&stages.output),
-            d.output_rows,
-            &stages.output_places().spatial(),
+            &self.conn, &output
         )?))
     }
 
@@ -2425,14 +2428,15 @@ fn working_before(d: &Dataset, stages: &Stages) -> Result<String> {
 }
 
 /// What a step finds in the rows it reads, as its preview, its result and its entry state it: a
-/// reading of local times (localTimeOf), a gas's properties (gasOf), the energy of LNG (lngOf) or
-/// its boil-off (boilOffOf); nothing for another step.
+/// reading of local times (localTimeOf), a gas's properties (gasOf), the energy of LNG (lngOf), its
+/// boil-off (boilOffOf) or the emissions of cargoes (emissionsOf); nothing for another step.
 #[derive(Default)]
 struct Found {
     local_time: Option<Value>,
     gas: Option<Value>,
     lng: Option<Value>,
     boil_off: Option<Value>,
+    emissions: Option<Value>,
 }
 
 impl Found {
@@ -2443,6 +2447,7 @@ impl Found {
             ("gas", &self.gas),
             ("lng", &self.lng),
             ("boilOff", &self.boil_off),
+            ("emissions", &self.emissions),
         ]
         .into_iter()
         .filter_map(|(name, found)| Some((name, found.as_ref()?)))
@@ -2451,7 +2456,8 @@ impl Found {
 
 /// What a new step would find in the rows of `view`, a relation of the working view so far with
 /// the columns `cols`. Refuses times the zone's clocks skipped or outside the years it can read,
-/// a composition that adds up to 100 % in no row, and an energy or a boil-off that no row has.
+/// a composition that adds up to 100 % in no row, and an energy, a boil-off or emissions that no row
+/// has.
 fn found_in(conn: &Connection, view: &str, s: &Value, cols: &[StageColumn]) -> Result<Found> {
     let mut found = Found::default();
     match s["kind"].as_str() {
@@ -2466,6 +2472,9 @@ fn found_in(conn: &Connection, view: &str, s: &Value, cols: &[StageColumn]) -> R
         }
         Some("boil_off") => {
             found.boil_off = Some(crate::boil_off_step::summary_of(conn, view, s, cols)?);
+        }
+        Some("cargo_emissions") => {
+            found.emissions = Some(crate::emissions_step::summary_of(conn, view, s, cols)?);
         }
         _ => {}
     }
@@ -5436,7 +5445,7 @@ fn require_role_columns(d: &Dataset, steps: &[Value], what: &str) -> Result<()> 
     Ok(())
 }
 
-const STEP_KINDS: [&str; 11] = [
+const STEP_KINDS: [&str; 12] = [
     "convert_unit",
     "transform_crs",
     "calculate",
@@ -5445,6 +5454,7 @@ const STEP_KINDS: [&str; 11] = [
     "gas_properties",
     "lng_energy",
     "boil_off",
+    "cargo_emissions",
     "filter",
     "select_columns",
     "resample",
@@ -5462,7 +5472,7 @@ fn require_step_kind(s: &Value) -> Result<()> {
                 .map_or_else(|| "undefined".to_string(), String::from)
         ),
         tx!(
-            "Choose a unit conversion, a coordinate transformation, a calculated column, a join, a reading of local times, a gas's properties, the energy of LNG, the boil-off of LNG, a filter, a column selection or a resample."
+            "Choose a unit conversion, a coordinate transformation, a calculated column, a join, a reading of local times, a gas's properties, the energy of LNG, the boil-off of LNG, the emissions of LNG cargoes, a filter, a column selection or a resample."
         ),
     ))
 }
@@ -5811,6 +5821,10 @@ impl Engine {
                 let (first, id) = crate::boil_off_step::first_of(s);
                 (None, first, id)
             }
+            Some("cargo_emissions") => {
+                let (first, id) = crate::emissions_step::first_of(s);
+                (None, first, id)
+            }
             Some("transform_crs") => {
                 let plan = crate::steps::crs_plan(s, &stages.working, &stages.places)?;
                 let source = match (plan.geometry, plan.pair) {
@@ -5949,6 +5963,12 @@ impl Engine {
     /// The components a gas-properties and an LNG step may name (listGasComponents, D-53, D-54).
     pub fn list_gas_components(&self) -> Value {
         crate::gas::list_components()
+    }
+
+    /// The fuels, emission factors and warming potentials an emissions step may name
+    /// (listEmissionFactors, D-57).
+    pub fn list_emission_factors(&self) -> Value {
+        crate::emission_data::list()
     }
 
     /// The register of calculation methods (listMethods, FR-PRC-05).
@@ -6939,9 +6959,10 @@ fn commit_step(
     }
     // The audit log stays English: its entries are evidence, not interface text. It records what a
     // step found, and the releases of the data it was worked out with (dataBehind): the time-zone
-    // registry for local times and for a resample whose days are counted in a zone (D-43, D-44), and
-    // the data of ISO 6976 and of the density method for a gas's properties and the energy of LNG
-    // (D-53, D-54).
+    // registry for local times and for a resample whose days are counted in a zone (D-43, D-44), the
+    // data of ISO 6976 and of the density method for a gas's properties and the energy of LNG (D-53,
+    // D-54), and the emission factors and warming potentials that a cargo's emissions take from a
+    // list (D-57).
     let mut payload = json!({ "description": description.text });
     if let Some(t) = transformation {
         payload["transformation"] = t;
@@ -6956,6 +6977,11 @@ fn commit_step(
     }
     if has(&found.lng, "density") {
         payload["lngData"] = crate::lng::data_release();
+    }
+    if input["kind"] == "cargo_emissions"
+        && (input.get("factors").is_some() || input["potentials"].get("set").is_some())
+    {
+        payload["emissionFactors"] = crate::emission_data::data_release();
     }
     if found.local_time.is_some() || (input["kind"] == "resample" && input.get("zone").is_some()) {
         payload["zoneRegistry"] = json!({
@@ -7605,6 +7631,34 @@ pub fn production_report(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
     Ok(json!({ "jobId": job, "kind": "report" }))
 }
 
+/// Works out what is stated of each LNG cargo by an emissions step as a job (emissionStatements,
+/// SAD decision D-57): read-only, for every role. Result: EmissionStatements. Protocol 0.55.
+pub fn emission_statements(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
+    let mut engine = shared
+        .engine
+        .lock()
+        .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))?;
+    engine.project()?;
+    let (job, cancel) = engine.start_job("report");
+    drop(engine);
+    let shared = shared.clone();
+    let req = req.clone();
+    let job_id = job.clone();
+    std::thread::spawn(move || {
+        let outcome = shared
+            .engine
+            .lock()
+            .map_err(|_| EngineError::internal(tx!("The engine lock is poisoned.")))
+            .and_then(|engine| {
+                let (dataset, settings) = (&req["datasetId"], &req["settings"]);
+                crate::statement::work_out(&engine, dataset, settings, &cancel)
+            })
+            .map(|statements| statements.json());
+        finish_job(&shared, &job_id, outcome, &[], "");
+    });
+    Ok(json!({ "jobId": job, "kind": "report" }))
+}
+
 /// Reconciles the project's methane inventory with its measurements as a job (reconcile,
 /// FR-MET-04 to FR-MET-07, SAD decision D-36): read-only, for every role. The rows are read while
 /// the job holds the engine; the draws are made without it, so a cancel gets through. Result:
@@ -7917,32 +7971,43 @@ pub fn export_data(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
             tx!("Make the report with Reports › Daily or monthly report, and export it there."),
         ));
     }
+    let states = profile == "emissions-statement";
+    if states && req["statement"].is_null() {
+        return Err(EngineError::invalid(
+            tx!(
+                "An emissions statement needs the step it follows, who states it and the column that names each cargo."
+            ),
+            tx!(
+                "Make the statements with Reports › Emissions statements of LNG cargoes, and export them there."
+            ),
+        ));
+    }
     let stages = d.stages()?;
-    let columns = out_columns(&stages.output);
-    let spatial = stages.output_places().spatial();
-    if let Some((reason, fix)) = crate::export::refusal(&columns, &spatial, &profile) {
+    let output = crate::export::Output {
+        view: &quote_ident(&d.out_view()),
+        columns: &out_columns(&stages.output),
+        rows: d.output_rows,
+        spatial: &stages.output_places().spatial(),
+        steps: &d.steps,
+    };
+    if let Some((reason, fix)) = crate::export::refusal(&output, &profile) {
         return Err(EngineError::new("EXPORT_REFUSED", reason, fix));
     }
     // What only the data can say (a Shapefile's kinds of geometry, its size) is refused here too,
     // before an export ID is drawn, as the TypeScript engine refuses it.
     if profile == "shapefile"
-        && let Some((reason, fix)) = crate::export::plan_refusal(
-            &engine.conn,
-            &quote_ident(&d.out_view()),
-            &columns,
-            d.output_rows,
-            &profile,
-            &spatial,
-        )?
+        && let Some((reason, fix)) = crate::export::plan_refusal(&engine.conn, &output, &profile)?
     {
         return Err(EngineError::new("EXPORT_REFUSED", reason, fix));
     }
     let dataset_id = d.id.clone();
-    // A daily or monthly report is worked out first, in the job, which then takes the rest with it.
-    let taken = if reports {
+    // A daily or monthly report and the statements of cargoes are worked out first, in the job,
+    // which then takes the rest with them.
+    let taken = if reports || states {
         None
     } else {
-        Some(export_input(&mut engine, req, target.clone(), None)?)
+        let made = Made::default();
+        Some(export_input(&mut engine, req, target.clone(), made)?)
     };
     let conn = engine.conn.try_clone()?;
     let (job, cancel) = engine.start_job("export");
@@ -7990,13 +8055,29 @@ pub fn export_data(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
             let input = match taken {
                 Some(input) => input,
                 None => {
-                    progress(&tx!("Working out the report"), 0);
+                    let phase = if reports {
+                        tx!("Working out the report")
+                    } else {
+                        tx!("Working out the statements")
+                    };
+                    progress(&phase, 0);
                     let mut engine = lock()?;
                     still_open(&engine)?;
-                    let (dataset, settings) = (&req["datasetId"], &req["report"]);
-                    let report =
-                        crate::production_report::work_out(&engine, dataset, settings, &cancel)?;
-                    export_input(&mut engine, &req, target.clone(), Some(report))?
+                    let dataset = &req["datasetId"];
+                    let mut made = Made::default();
+                    if reports {
+                        let settings = &req["report"];
+                        made.report = Some(crate::production_report::work_out(
+                            &engine, dataset, settings, &cancel,
+                        )?);
+                    } else {
+                        let settings = &req["statement"];
+                        let statements =
+                            crate::statement::work_out(&engine, dataset, settings, &cancel)?;
+                        statements.require_stated()?;
+                        made.statements = Some(statements);
+                    }
+                    export_input(&mut engine, &req, target.clone(), made)?
                 }
             };
             let out = crate::export::build_export(&conn, &input, &cancel, &mut progress)?;
@@ -8005,11 +8086,19 @@ pub fn export_data(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
                 still_open(&engine)?;
                 // The figures were read before the columns' digests, which would be of other rows.
                 let (seq, hash) = engine.project()?.log.head();
-                if reports && json!({ "seq": seq, "hash": hash }) != input.audit_head {
+                let changed = json!({ "seq": seq, "hash": hash }) != input.audit_head;
+                if reports && changed {
                     return Err(EngineError::new(
                         "CANCELLED",
                         tx!("The project changed while the report was being exported."),
                         tx!("Export the report again."),
+                    ));
+                }
+                if states && changed {
+                    return Err(EngineError::new(
+                        "CANCELLED",
+                        tx!("The project changed while the statements were being exported."),
+                        tx!("Export the statements again."),
                     ));
                 }
                 let mut entry = draft("export.create", json!({ "datasetId": input.dataset_id }));
@@ -8045,14 +8134,21 @@ pub fn export_data(shared: &Arc<Shared>, req: &Value) -> Result<Value> {
     Ok(json!({ "jobId": job, "kind": "export" }))
 }
 
-/// What an export is made from (exportInput), with its ID and time drawn; `report` is worked out
-/// for a daily or monthly report before either is drawn, as in the TypeScript engine, so seeded
-/// runs give the same.
+/// What an export's job works out before it takes the rest: a daily or monthly report, or the
+/// emissions statements of cargoes.
+#[derive(Default)]
+struct Made {
+    report: Option<crate::production_report::ReportData>,
+    statements: Option<crate::statement::StatementData>,
+}
+
+/// What an export is made from (exportInput), with its ID and time drawn; what its job works out
+/// was `made` before either is drawn, as in the TypeScript engine, so seeded runs give the same.
 fn export_input(
     engine: &mut Engine,
     req: &Value,
     target: Option<PathBuf>,
-    report: Option<crate::production_report::ReportData>,
+    made: Made,
 ) -> Result<crate::export::ExportInput> {
     let d = engine.dataset(&req["datasetId"])?;
     let stages = d.stages()?;
@@ -8075,9 +8171,13 @@ fn export_input(
         .filter(|s| !s.is_empty())
         .map(String::from)
         .or_else(|| {
-            report
-                .as_ref()
-                .map(|r| crate::export::report_base(&r.name, r.settings.monthly, &r.period.of))
+            let r = made.report.as_ref()?;
+            let (monthly, of) = (r.settings.monthly, &r.period.of);
+            Some(crate::export::report_base(&r.name, monthly, of))
+        })
+        .or_else(|| {
+            let statements = made.statements.as_ref()?;
+            Some(crate::statement_export::statement_base(statements))
         })
         .unwrap_or_else(|| d.name.clone());
     let sources: Vec<Value> = p
@@ -8125,7 +8225,8 @@ fn export_input(
         ordered: d.out_ordered(),
         neutralize: req["neutralizeFormulas"] == true,
         spatial: stages.output_places().spatial(),
-        production_report: report,
+        production_report: made.report,
+        statements: made.statements,
     };
     input.export_id = engine.ids.new_export_id();
     input.at = engine.clock.now_iso();

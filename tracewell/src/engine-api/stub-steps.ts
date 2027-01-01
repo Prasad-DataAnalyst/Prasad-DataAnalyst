@@ -108,6 +108,7 @@ export function describeStep(ds: StubDataset, s: StepInput): string {
     case 'gas_properties':
     case 'lng_energy':
     case 'boil_off':
+    case 'cargo_emissions':
       return `Calculate ${s.columns.map((c) => c.name).join(', ')}`;
     case 'filter':
       return s.label ?? `Keep rows where ${describePredicate(s.predicate, view)}`;

@@ -100,6 +100,20 @@ describe('detectRole rules', () => {
     expect(detectRole('Cargo size', 'integer', [145000, 173400, 174000, 210100, 266000], null).value).toBe('measure');
   });
 
+  it("takes ships' IMO numbers for identifiers, though they repeat, and no other figure that an IMO rule gives", () => {
+    const ships = [9000001, 9000002, null, 9000001, 9000001];
+    expect(detectRole('IMO no.', 'integer', ships, null)).toMatchObject({
+      value: 'id',
+      assumed: false,
+      method: 'imo-number',
+    });
+    expect(detectRole('vessel_imo', 'string', ['9000001', '9000001'], null).value).toBe('id');
+    expect(detectRole('CO2 by IMO factors', 'integer', [5120, 6230000, 4711], null).value).toBe('measure');
+    expect(detectRole('IMO', 'integer', [900000, 9000001], null).value).toBe('measure');
+    expect(detectRole('IMO', 'string', ['0900001'], null).value).toBe('text');
+    expect(detectRole('IMO', 'string', [null], null).value).toBe('text');
+  });
+
   it('finds unit columns', () => {
     expect(detectRole('UOM', 'string', ['psia'], null).value).toBe('unit');
   });

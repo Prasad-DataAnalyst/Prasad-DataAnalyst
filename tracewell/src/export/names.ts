@@ -13,8 +13,33 @@ const MAX_BASE = 80;
  */
 export function reportBaseName(report: { name: string; settings: { period: 'day' | 'month'; of: string } }): string {
   const { period, of } = report.settings;
-  const what = ` ${period === 'day' ? 'daily' : 'monthly'} report ${of}`;
-  return `${cut(safeBase(report.name), MAX_BASE - what.length)}${what}`;
+  return namedBase('', report.name, ` ${period === 'day' ? 'daily' : 'monthly'} report ${of}`);
+}
+
+/** A name between two texts, cut to leave room for them in a package's base name. */
+function namedBase(before: string, name: string, after: string): string {
+  return `${before}${cut(safeBase(name), MAX_BASE - before.length - after.length)}${after}`;
+}
+
+/** What the statement of a cargo is called: a name of at most 200 bytes, which leaves room for the rest in a file's. */
+const statementName = (cargo: string) => namedBase('Emissions statement ', cargo, '');
+
+/** The base name of a package of emissions statements: of its one cargo, or of its dataset for several. */
+export function statementBaseName(s: { name: string; cargoes: readonly { cargo: string }[] }): string {
+  const [first, ...others] = s.cargoes;
+  return first !== undefined && others.length === 0
+    ? statementName(first.cargo)
+    : namedBase('', s.name, ' emissions statements');
+}
+
+/**
+ * The names of the statements' files in the package, by cargo. Where two would be alike, which some
+ * file systems take for one file, each name holds its cargo's row.
+ */
+export function statementFileNames(cargoes: readonly { cargo: string; row: number }[]): string[] {
+  const names = cargoes.map((c) => statementName(c.cargo));
+  const alike = new Set(names.map((n) => n.normalize('NFC').toLowerCase())).size < names.length;
+  return cargoes.map((c, i) => `${names[i] as string}${alike ? ` (row ${c.row + 1})` : ''}.pdf`);
 }
 
 /** At most `units` UTF-16 units of a text, and never half a character. */

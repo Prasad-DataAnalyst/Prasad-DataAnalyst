@@ -142,6 +142,31 @@ function withIds(step: Step, id: (name: JsonValue | undefined) => string): StepI
         columns,
       } as unknown as StepInput;
     }
+    case 'cargo_emissions': {
+      // What a source emitted and a shrinkage factor are of a column, or typed for every cargo.
+      const { delivered, loaded, sources, shrinkage, ...rest } = step;
+      const { energy, mass } = asStep(delivered, 'What was delivered');
+      const given = (v: JsonValue | undefined, what: string): Step => {
+        const o = asStep(v, what);
+        return 'column' in o ? { ...o, column: id(o['column']) } : o;
+      };
+      return {
+        ...rest,
+        delivered: { energy: id(energy), ...(mass === undefined ? {} : { mass: id(mass) }) },
+        ...(loaded === undefined ? {} : { loaded: id(loaded) }),
+        sources: asList(sources, 'The sources').map((s) => {
+          const o = asStep(s, 'A source');
+          return { ...o, from: given(o['from'], 'What a source is read from') };
+        }),
+        ...(shrinkage === undefined
+          ? {}
+          : {
+              shrinkage: Object.fromEntries(
+                Object.entries(asStep(shrinkage, 'The shrinkage factors')).map(([k, v]) => [k, given(v, k)]),
+              ),
+            }),
+      } as unknown as StepInput;
+    }
     default:
       throw new Error(`The cases do not name the columns of a ${String(step['kind'])} step.`);
   }

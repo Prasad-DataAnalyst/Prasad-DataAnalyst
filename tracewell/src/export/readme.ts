@@ -1,6 +1,7 @@
 /** README.txt and issues.csv inside an export package (SAD section 10.4). */
 import { writeCsv } from '@tw/formats-csv';
 import { conventionsText, signOffText, type ExportManifest, type ExportedReport, type Issue } from '@tw/model';
+import { statementReadme } from './statement';
 
 /** How to open the Power BI and Tableau profile's files in each tool (decision D-41). */
 const BI_README: readonly string[] = [
@@ -99,6 +100,7 @@ export function renderReadme(m: ExportManifest, stepDescriptions: string[]): str
     '',
     ...(m.profile === 'bi' ? BI_README : []),
     ...(m.report === undefined ? [] : reportReadme(m.report)),
+    ...(m.statement === undefined ? [] : statementReadme(m.statement)),
     'VALIDATION',
     `  ${m.validation.ok ? 'Passed' : 'FAILED'}: ${passed} of ${m.validation.checks.length} read-back checks passed before the package was assembled.`,
     ...m.validation.checks.map(

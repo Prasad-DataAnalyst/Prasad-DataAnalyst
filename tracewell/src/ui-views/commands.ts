@@ -9,6 +9,7 @@ import { startAttribute } from './AttributionView';
 import { startReconcile } from './ReconciliationView';
 import { openComparison } from './compare-job';
 import { openReport } from './report-job';
+import { openStatements } from './statement-job';
 import { addPendingImport, openDialog, views } from './store';
 
 const ACCEPT =
@@ -241,7 +242,7 @@ export function defaultCommands(): Command[] {
       },
     },
 
-    // Reports (FR-EXP-02, SAD decision D-52)
+    // Reports (FR-EXP-02, SAD decisions D-52 and D-57)
     {
       id: 'reports.production',
       label: msg('Daily or monthly report…'),
@@ -250,6 +251,16 @@ export function defaultCommands(): Command[] {
       run: async (ctx) => {
         const id = activeDataset(ctx.store);
         if (id !== null) await openReport(ctx.engine, id, t);
+      },
+    },
+    {
+      id: 'reports.statements',
+      label: msg('Emissions statements of LNG cargoes…'),
+      menu: 'reports',
+      enabled: anyData,
+      run: (ctx) => {
+        const id = activeDataset(ctx.store);
+        if (id !== null) openStatements(id, t);
       },
     },
 
@@ -584,6 +595,16 @@ export function defaultCommands(): Command[] {
       run: (ctx) => {
         const id = activeDataset(ctx.store);
         if (id !== null) openDialog({ kind: 'boilOff', datasetId: id });
+      },
+    },
+    {
+      id: 'data.emissions',
+      label: msg('Emissions of LNG cargoes…'),
+      menu: 'data',
+      enabled: hasData,
+      run: (ctx) => {
+        const id = activeDataset(ctx.store);
+        if (id !== null) openDialog({ kind: 'emissions', datasetId: id });
       },
     },
     {

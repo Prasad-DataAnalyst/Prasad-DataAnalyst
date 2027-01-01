@@ -13,9 +13,11 @@ import {
   planExport,
   profileStatuses,
   reportBaseName,
+  statementBaseName,
   type ExportInput,
   type MethaneExportInput,
   type ReportData,
+  type StatementData,
 } from '@tw/export';
 import { applyTemplate, creditTemplate, importSource, matchTemplate, previewSource, templateColumns } from '@tw/ingest';
 import { blobSource, bytesSource, sha256Hex } from '@tw/io';
@@ -43,6 +45,7 @@ import {
   type SeriesRequest,
   type SeriesWindow,
   type CrsInfo,
+  type EmissionFactorList,
   type GasComponentList,
   type MethodRegister,
   type TimeZoneList,
@@ -99,6 +102,7 @@ import {
   type RecipeRun,
   type RecoveryInfo,
   type ReportRequest,
+  type StatementRequest,
   type RowId,
   type RowWindow,
   type RowWindowRequest,
@@ -133,6 +137,7 @@ import {
   conversionFor,
   crsTransformationOf,
   describeStep,
+  emissionsOf,
   isWorkingStep,
   gasOf,
   lngOf,
@@ -144,6 +149,7 @@ import {
   requireNothingAfterResample,
   validateStep,
 } from '@tw/steps';
+import { EMISSION_FACTORS_RELEASE, listEmissionFactors } from '@tw/emissions';
 import { GAS_DATA_RELEASE, LNG_DATA_RELEASE, listGasComponents } from '@tw/gas';
 import { REGISTRY_JSON, REGISTRY_VERSION, ZONES_JSON, zoneRegistry } from '@tw/units';
 import {
@@ -187,6 +193,7 @@ import {
 import { compareDatasets } from './compare';
 import { workOutReport } from './report';
 import { seriesWindow } from './series';
+import { requireStated, workOutStatements } from './statement';
 import { emptyProject, type DatasetState, type ProjectState } from './state';
 import { methaneHierarchyOf } from './methane';
 import { RowLog, noSettingsError, reconcile, reconcileForExport, reconciliationSite, runSignalOf } from './reconcile';
@@ -280,17 +287,22 @@ function asJson(value: unknown): JsonValue {
 }
 
 /** What a step found in the rows it reads across or calculates from, by its member of the result. */
-type StepFindings = Pick<StepResult, 'localTime' | 'gas' | 'lng' | 'boilOff'>;
+type StepFindings = Pick<StepResult, 'localTime' | 'gas' | 'lng' | 'boilOff' | 'emissions'>;
 
 /**
  * The releases of the data a step was worked out with, as the audit log records them: the time-zone
- * registry for local times and for a resample whose days are counted in a zone (D-43, D-44), and the
- * data of ISO 6976 and of the density method for a gas's properties and the energy of LNG (D-53,
- * D-54).
+ * registry for local times and for a resample whose days are counted in a zone (D-43, D-44), the data
+ * of ISO 6976 and of the density method for a gas's properties and the energy of LNG (D-53, D-54),
+ * and the emission factors and warming potentials that a cargo's emissions take from a list (D-57).
  */
 function dataBehind(input: StepInput, { gas, lng }: StepFindings): object {
   if (input.kind === 'local_time' || (input.kind === 'resample' && input.zone !== undefined)) {
     return { zoneRegistry: { version: zoneRegistry().version, sha256: sha256Hex(ZONES_JSON) } };
+  }
+  if (input.kind === 'cargo_emissions') {
+    const { factors, potentials } = input;
+    const listed = factors !== undefined || (potentials !== undefined && 'set' in potentials);
+    return listed ? { emissionFactors: { ...EMISSION_FACTORS_RELEASE } } : {};
   }
   const calorific = gas !== undefined || (lng !== undefined && lng.calorific !== null);
   return {
@@ -1356,6 +1368,10 @@ export class LocalEngine implements EngineImpl {
     return listGasComponents();
   }
 
+  async listEmissionFactors(): Promise<EmissionFactorList> {
+    return listEmissionFactors();
+  }
+
   async listRulePacks(): Promise<RulePack[]> {
     return structuredClone(this.state === null ? LATEST_RELEASES.map((r) => r.pack) : checkPacksOf(this.state));
   }
@@ -1397,10 +1413,27 @@ export class LocalEngine implements EngineImpl {
     );
   }
 
+  /**
+   * Works out what is stated of each LNG cargo by an emissions step (SAD decision D-57): read-only,
+   * for every role. Result: EmissionStatements. Protocol 0.55.
+   */
+  async emissionStatements(req: StatementRequest): Promise<JobHandle> {
+    this.notWhilePaused();
+    this.project();
+    return this.jobs.start('report', (ctx) =>
+      this.exclusive(async () => {
+        ctx.progress({ ...phaseFields(tx`Working out the statements`), done: 0, total: 1, unit: 'items' });
+        const { statements } = workOutStatements(this.project(), req, ctx);
+        ctx.progress({ ...phaseFields(tx`Working out the statements`), done: 1, total: 1, unit: 'items' });
+        return statements;
+      }),
+    );
+  }
+
   async listExportProfiles(datasetId: DatasetId): Promise<ExportProfileStatus[]> {
     const ds = this.dataset(datasetId);
     const view = outputView(ds);
-    return structuredClone(profileStatuses(view, view.schema.crs));
+    return structuredClone(profileStatuses(view, view.schema.crs, ds.steps));
   }
 
   async exportData(req: ExportRequest): Promise<JobHandle> {
@@ -1420,8 +1453,14 @@ export class LocalEngine implements EngineImpl {
         tx`Make the report with Reports › Daily or monthly report, and export it there.`,
       );
     }
+    if (req.profile === 'emissions-statement' && req.statement === undefined) {
+      throw invalid(
+        tx`An emissions statement needs the step it follows, who states it and the column that names each cargo.`,
+        tx`Make the statements with Reports › Emissions statements of LNG cargoes, and export them there.`,
+      );
+    }
     const out = outputView(ds);
-    const plan = planExport(out, req.profile, out.schema.crs);
+    const plan = planExport(out, req.profile, out.schema.crs, { steps: ds.steps });
     if (!plan.available) {
       throw new EngineError(
         'EXPORT_REFUSED',
@@ -1436,13 +1475,19 @@ export class LocalEngine implements EngineImpl {
       this.exclusive(async () => {
         const state = this.writable();
         const current = datasetOf(state, req.datasetId);
-        let report: ReportData | undefined;
+        const made: { report?: ReportData; statements?: StatementData } = {};
         if (req.profile === 'production-report' && req.report !== undefined) {
           ctx.progress({ ...phaseFields(tx`Working out the report`), done: 0, total: 4, unit: 'items' });
           await ctx.pausePoint();
-          report = workOutReport(state, { datasetId: req.datasetId, settings: req.report }, ctx);
+          made.report = workOutReport(state, { datasetId: req.datasetId, settings: req.report }, ctx);
         }
-        const input = this.exportInput(state, current, req, report);
+        if (req.profile === 'emissions-statement' && req.statement !== undefined) {
+          ctx.progress({ ...phaseFields(tx`Working out the statements`), done: 0, total: 4, unit: 'items' });
+          await ctx.pausePoint();
+          made.statements = workOutStatements(state, { datasetId: req.datasetId, settings: req.statement }, ctx);
+          requireStated(made.statements);
+        }
+        const input = this.exportInput(state, current, req, made);
         const result: ExportResult = await buildExport(input, {
           signal: ctx.signal,
           onProgress: (p) => ctx.progress(p),
@@ -1749,13 +1794,14 @@ export class LocalEngine implements EngineImpl {
       kind !== 'gas_properties' &&
       kind !== 'lng_energy' &&
       kind !== 'boil_off' &&
+      kind !== 'cargo_emissions' &&
       kind !== 'filter' &&
       kind !== 'select_columns' &&
       kind !== 'resample'
     ) {
       throw invalid(
         tx`The step kind ${String(kind)} does not exist.`,
-        tx`Choose a unit conversion, a coordinate transformation, a calculated column, a join, a reading of local times, a gas's properties, the energy of LNG, the boil-off of LNG, a filter, a column selection or a resample.`,
+        tx`Choose a unit conversion, a coordinate transformation, a calculated column, a join, a reading of local times, a gas's properties, the energy of LNG, the boil-off of LNG, the emissions of LNG cargoes, a filter, a column selection or a resample.`,
       );
     }
     requireNothingAfterResample(ds.steps);
@@ -1771,10 +1817,11 @@ export class LocalEngine implements EngineImpl {
     // Local times the zone's clocks skipped, or outside the years it can read, are refused.
     if (input.kind === 'local_time') found.localTime = localTimeOf(ds.dataset, st, input);
     // So is a composition that adds up to 100 % in no row, an LNG step that would give no row an
-    // energy, and a boil-off step that would give none all its values.
+    // energy, and a boil-off or an emissions step that would give none all its values.
     if (input.kind === 'gas_properties') found.gas = gasOf(ds.dataset, st, input);
     if (input.kind === 'lng_energy') found.lng = lngOf(ds.dataset, st, input);
     if (input.kind === 'boil_off') found.boilOff = boilOffOf(ds.dataset, st, input);
+    if (input.kind === 'cargo_emissions') found.emissions = emissionsOf(ds.dataset, st, input);
     return { input, schema, found };
   }
 
@@ -1782,14 +1829,21 @@ export class LocalEngine implements EngineImpl {
     state: ProjectState,
     ds: DatasetState,
     req: ExportRequest,
-    report: ReportData | undefined,
+    made: { report?: ReportData; statements?: StatementData },
   ): ExportInput {
     const view = outputView(ds);
     const original = state.originals.get(ds.fileId);
     const signOff = signOffsOf(state.log.entries()).get(ds.id)?.at(-1);
+    const { report, statements } = made;
+    const name =
+      report !== undefined
+        ? reportBaseName(report.report)
+        : statements !== undefined
+          ? statementBaseName(statements.statements)
+          : ds.dataset.schema.name;
     return {
       exportId: this.o.ids.newExportId(),
-      baseName: req.baseName?.trim() || (report === undefined ? ds.dataset.schema.name : reportBaseName(report.report)),
+      baseName: req.baseName?.trim() || name,
       neutralizeFormulas: req.neutralizeFormulas === true,
       profile: req.profile,
       at: this.o.clock.now().toISOString(),
@@ -1803,7 +1857,7 @@ export class LocalEngine implements EngineImpl {
       unitRegistry: { version: REGISTRY_VERSION, sha256: sha256Hex(REGISTRY_JSON) },
       conventions: structuredClone(conventionsOf(state, ds)),
       ...(signOff === undefined ? {} : { signOff }),
-      ...(report === undefined ? {} : { report }),
+      ...made,
       steps: ds.steps,
       stepDescriptions: this.stepDescriptions(state, ds),
       excludedRows: ds.excluded.size,

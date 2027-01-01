@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { fixturePath } from './files';
-import { expect, test } from './fixtures';
+import { expect, numberOf, test } from './fixtures';
 
 const PSI_IN_PA = 6894.757293168361; // NIST SP 811 (2008) Appendix B.8: 1 psi = 4.4482216152605 N / (0.0254 m)²
 
@@ -22,7 +22,7 @@ test('psia to kPa uses the cited factor, refuses psig, and a filter reduces the 
   const firstLine = readFileSync(fixturePath('csv_well_daily_golden.csv'), 'utf8').split(/\r?\n/)[1] as string;
   const psia = Number(firstLine.split(',')[4]);
   const cell = page.getByTestId(`tw-cell-0-${id}~kPa`);
-  const stored = Number(((await cell.getAttribute('title')) ?? '').replace(/^n:/, ''));
+  const stored = (await numberOf(cell)) ?? NaN;
   expect(Math.abs(stored - (psia * PSI_IN_PA) / 1000) / ((psia * PSI_IN_PA) / 1000)).toBeLessThan(1e-12);
 
   await page.getByRole('tab', { name: 'Log' }).click();

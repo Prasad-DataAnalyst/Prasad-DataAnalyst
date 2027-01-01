@@ -22,6 +22,7 @@ export type OracleScript =
   | 'check_pdf.py'
   | 'check_methane.py'
   | 'check_report.py'
+  | 'check_statement.py'
   | 'check_package.py'
   | 'canonical.py';
 

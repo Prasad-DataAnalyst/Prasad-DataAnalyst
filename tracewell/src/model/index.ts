@@ -10,6 +10,7 @@ export type * from './conventions';
 export type * from './gas';
 export type * from './lng';
 export type * from './boil-off';
+export type * from './emissions';
 export type * from './rules';
 export type * from './issues';
 export type * from './audit';
@@ -22,16 +23,35 @@ export type * from './templates';
 export type * from './recipes';
 export type * from './compare';
 export type * from './report';
+export type * from './statement';
 export type * from './methane';
 export type * from './reconciliation';
 export type * from './attribution';
 export { MAX_COMPARED_GROUPS, MAX_COMPARE_ROWS, MAX_DIFFERENCES, ROW_COUNT_COLUMN } from './compare';
 export { MAX_SPLIT_FACTORS, isProduct } from './products';
 export { MAX_REPORT_LISTED, MAX_REPORT_NOTES, MAX_REPORT_SERIES, MAX_REPORT_VALUES } from './report';
+export { CARGO_DETAILS, MAX_STATEMENTS, MAX_STATEMENT_REPORTER, listedStages } from './statement';
 export { COVERAGE_KINDS, isCoverageKind } from './rules';
 export { GAS_PROPERTIES, GAS_SHARE_UNITS, MAX_GAS_TOLERANCE, gasPropertyUnit, statedBasis } from './gas';
 export { LNG_ENERGY_UNITS, LNG_OUTPUTS, LNG_TRANSFERS, LNG_VAPOUR_GASES, lngCalculates, lngOutputUnit } from './lng';
 export { BOIL_OFF_OUTPUTS, boilOffCalculates, boilOffOutputUnit } from './boil-off';
+export {
+  EMISSION_GASES,
+  EMISSION_OUTPUTS,
+  EMISSION_PLACES,
+  EMISSION_STAGES,
+  EMISSION_TABLES,
+  MARINE_FUELS,
+  MAX_EMISSION_NOTE,
+  MAX_EMISSION_SOURCES,
+  MOST_CO2_PER_FUEL,
+  WARMING_POTENTIAL_SETS,
+  emissionCalculates,
+  emissionGives,
+  emissionOutputUnit,
+  emissionStage,
+  emissionsStateMethane,
+} from './emissions';
 export { MAX_CALCULATION_OPS, MAX_JOIN_ROWS, MAX_RESAMPLE_ROWS } from './steps';
 export type { Operation, SignOff, SignOffStatus } from './review';
 export {

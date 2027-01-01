@@ -25,6 +25,7 @@ import { TID } from './testids';
 const PROFILES: Readonly<Record<ExportProfileId, string>> = {
   excel: 'Excel',
   'production-report': msg('Daily or monthly report (Excel)'),
+  'emissions-statement': msg('Emissions statement of each LNG cargo (PDF)'),
   csv: 'CSV',
   bi: 'Power BI / Tableau',
   parquet: 'Parquet',

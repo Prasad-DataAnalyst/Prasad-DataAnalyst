@@ -61,7 +61,12 @@ describe('the interface messages', () => {
 
   it('include the quantities’ names, which the engines’ unit messages hold as parts', () => {
     const tables = readdirSync(`${ROOT}src/units`).filter((f) => /^quantities-.*\.json$/.test(f));
-    expect(tables).toEqual(['quantities-2026.1.json', 'quantities-2026.2.json', 'quantities-2026.3.json']);
+    expect(tables).toEqual([
+      'quantities-2026.1.json',
+      'quantities-2026.2.json',
+      'quantities-2026.3.json',
+      'quantities-2027.1.json',
+    ]);
     for (const file of tables) {
       const table = JSON.parse(readFileSync(`${ROOT}src/units/${file}`, 'utf8')) as {
         quantities: Record<string, { label: string }>;
@@ -71,7 +76,8 @@ describe('the interface messages', () => {
     }
     expect(messages.get('standard volume flow rate')).toEqual(tables.map((f) => `src/units/${f}`));
     expect(messages.get('calorific value by mass')).toEqual(tables.slice(1).map((f) => `src/units/${f}`));
-    expect(messages.get('fraction per unit of time')).toEqual(['src/units/quantities-2026.3.json']);
+    expect(messages.get('fraction per unit of time')).toEqual(tables.slice(2).map((f) => `src/units/${f}`));
+    expect(messages.get('mass of CO₂ equivalent')).toEqual(['src/units/quantities-2027.1.json']);
   });
 
   it('include the names and notes of the built-in methane technology library, which the dialog shows', () => {
@@ -100,6 +106,24 @@ describe('the interface messages', () => {
     expect(messages.get('Hydrogen sulfide')).toEqual(['src/gas/components-2026.1.json']);
     // Sources are citations, kept as published; formulas and the names headers use are not shown as text.
     expect(data.sources.filter((s) => messages.has(s))).toEqual([]);
+  });
+
+  it('include the names and notes of the emission factors, which the dialog and the engines show', () => {
+    const files = readdirSync(`${ROOT}src/emissions`).filter((f) => /^factors-.*\.json$/.test(f));
+    expect(files).toEqual(['factors-2027.1.json']);
+    const data = JSON.parse(readFileSync(`${ROOT}src/emissions/factors-2027.1.json`, 'utf8')) as {
+      basis: string;
+      sources: string[];
+      fuels: { name: string; about: string }[];
+      tables: { name: string; note: string; source: string }[];
+      potentials: { name: string; note: string; source: string }[];
+    };
+    const listed = [...data.tables, ...data.potentials];
+    const texts = [data.basis, ...data.fuels.flatMap((f) => [f.name, f.about])];
+    expect([...texts, ...listed.flatMap((x) => [x.name, x.note])].filter((t) => !messages.has(t))).toEqual([]);
+    expect(messages.get('heavy fuel oil')).toEqual(['src/emissions/factors-2027.1.json']);
+    // Sources are citations, kept as published.
+    expect([...data.sources, ...listed.map((x) => x.source)].filter((s) => messages.has(s))).toEqual([]);
   });
 
   it('include every menu and command name, translated where the menus and the palette show them', () => {

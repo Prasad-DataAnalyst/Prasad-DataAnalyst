@@ -203,7 +203,14 @@ impl ColumnPair {
 
 /// The quantities whose values are amounts, which a comparison totals; it takes the mean of any
 /// other.
-const AMOUNTS: [&str; 5] = ["volume", "std_volume", "mass", "energy", "time"];
+const AMOUNTS: [&str; 6] = [
+    "volume",
+    "std_volume",
+    "mass",
+    "mass_co2e",
+    "energy",
+    "time",
+];
 /// Lengths and areas add up too, when the request asks for totals (ADDABLE).
 pub const ADDABLE: [&str; 7] = [
     "volume",

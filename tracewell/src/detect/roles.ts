@@ -98,10 +98,23 @@ function distinctShare(values: CellValue[]): { count: number; share: number } {
   return { count: present.length, share: present.length === 0 ? 0 : new Set(present).size / present.length };
 }
 
+/** Whether a value has the seven digits of a ship's IMO number. */
+function isImoNumber(v: CellValue): boolean {
+  return (typeof v === 'number' || typeof v === 'string') && /^[1-9]\d{6}$/.test(String(v));
+}
+
 function idRole(tokens: string[], type: LogicalType, values: CellValue[]): Detection<ColumnRole> | null {
   if (type !== 'string' && type !== 'integer') return null;
   if (tokens.some((t) => ID_WORDS.has(t)))
     return detection<ColumnRole>('id', 'high', 'name', 'The name marks an identifier.');
+  const present = values.filter((v) => v !== null);
+  if (tokens.includes('imo') && present.length > 0 && present.every(isImoNumber))
+    return detection<ColumnRole>(
+      'id',
+      'high',
+      'imo-number',
+      "The name says IMO and every value has the seven digits of a ship's IMO number.",
+    );
   if (!tokens.some((t) => ID_LIKE_WORDS.has(t)) && !ID_LIKE_NAMES.has(tokens.join(' '))) return null;
   const { count, share } = distinctShare(values);
   if (count < CARDINALITY_MIN_VALUES || share < CARDINALITY_SHARE) return null;
@@ -188,9 +201,9 @@ function fallbackRole(type: LogicalType, unit: string | null): Detection<ColumnR
 /**
  * The role of a column. Order matters: geometry and time follow from the type; a quality from the
  * name and every value; latitude, longitude, easting and northing from the name (checked against
- * the values); identifiers from
- * the name, or an id-like name with mostly distinct values; other numbers are measures and the
- * rest text. `besideLatitude` says that a column of the table is named latitude.
+ * the values); identifiers from the name, or an id-like name with mostly distinct values, or as the
+ * IMO numbers of ships, which repeat; other numbers are measures and the rest text. `besideLatitude`
+ * says that a column of the table is named latitude.
  */
 export function detectRole(
   name: string,

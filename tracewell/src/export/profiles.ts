@@ -5,6 +5,7 @@ import profilesText from './profiles.json?raw';
 const PROFILE_IDS: readonly ExportProfileId[] = [
   'excel',
   'production-report',
+  'emissions-statement',
   'csv',
   'bi',
   'parquet',

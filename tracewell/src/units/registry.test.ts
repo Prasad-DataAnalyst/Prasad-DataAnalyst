@@ -14,8 +14,9 @@ import {
 import { lookupKey, normalizeUnitText } from './names';
 import { loadRegistry } from './registry';
 
-const FILE_NAME = 'registry-2026.4.json';
-const FILE_URL = new URL('./registry-2026.4.json', import.meta.url);
+const FILE_NAME = 'registry-2027.1.json';
+const FILE_URL = new URL('./registry-2027.1.json', import.meta.url);
+const FOURTH_URL = new URL('./registry-2026.4.json', import.meta.url);
 const THIRD_URL = new URL('./registry-2026.3.json', import.meta.url);
 const SECOND_URL = new URL('./registry-2026.2.json', import.meta.url);
 const FIRST_URL = new URL('./registry-2026.1.json', import.meta.url);
@@ -57,6 +58,8 @@ const DEFINITIONS: Record<string, number | [number, number]> = {
   kg: 1,
   t: 1e3,
   lb: LB,
+  tCO2e: 1e3,
+  kgCO2e: 1,
   s: 1,
   min: 60,
   h: HOUR,
@@ -104,6 +107,24 @@ const DEFINITIONS: Record<string, number | [number, number]> = {
   // 2326 J/kg exactly: the definition of the International Table Btu.
   'Btu/lb': 2326,
   'kcal/kg': 1e3 * CAL,
+  'kg/MMBtu': 1 / (1e6 * BTU),
+  't/MMBtu': 1e3 / (1e6 * BTU),
+  'g/MMBtu': 1e-3 / (1e6 * BTU),
+  'lb/MMBtu': LB / (1e6 * BTU),
+  'g/MJ': 1e-9,
+  'kg/GJ': 1e-9,
+  'kg/TJ': 1e-12,
+  't/TJ': 1e-9,
+  'g/kWh': 1e-3 / (1e3 * HOUR),
+  'kg/MWh': 1 / (1e6 * HOUR),
+  'kgCO2e/MMBtu': 1 / (1e6 * BTU),
+  'tCO2e/MMBtu': 1e3 / (1e6 * BTU),
+  'lbCO2e/MMBtu': LB / (1e6 * BTU),
+  'gCO2e/MJ': 1e-9,
+  'kgCO2e/GJ': 1e-9,
+  'tCO2e/TJ': 1e-9,
+  'gCO2e/kWh': 1e-3 / (1e3 * HOUR),
+  'kgCO2e/MWh': 1 / (1e6 * HOUR),
   'MJ/m3': 1e6,
   'kJ/m3': 1e3,
   'kWh/m3': 1e3 * HOUR,
@@ -188,21 +209,22 @@ describe('registry file', () => {
     expect(REGISTRY_JSON).not.toContain('\r');
   });
 
-  it('has version 2026.4, matching its file name', () => {
-    expect(REGISTRY_VERSION).toBe('2026.4');
+  it('has version 2027.1, matching its file name', () => {
+    expect(REGISTRY_VERSION).toBe('2027.1');
     expect(FILE_NAME).toBe(`registry-${REGISTRY_VERSION}.json`);
     expect((JSON.parse(REGISTRY_JSON) as { version: string }).version).toBe(REGISTRY_VERSION);
   });
 
-  it('holds about 100 units (between 95 and 120)', () => {
-    expect(allUnits().length).toBeGreaterThanOrEqual(95);
-    expect(allUnits().length).toBeLessThanOrEqual(120);
+  it('holds about 140 units (between 120 and 160)', () => {
+    expect(allUnits().length).toBeGreaterThanOrEqual(120);
+    expect(allUnits().length).toBeLessThanOrEqual(160);
   });
 
   it.each([
     ['2026.1', FIRST_URL],
     ['2026.2', SECOND_URL],
     ['2026.3', THIRD_URL],
+    ['2026.4', FOURTH_URL],
   ])('changes no unit of release %s: a later release adds units and names only (D-53)', (version, url) => {
     const earlier = loadRegistry(readFileSync(url, 'utf8'));
     expect(earlier.version).toBe(version);
@@ -460,9 +482,29 @@ describe('findUnit', () => {
     ['percent per day', '%/d'],
     ['pct/day', '%/d'],
     ['vol% per day', '%/d'],
+    // Release 2027.1 has what emissions statements are written in (D-57).
+    ['tCO2e', 'tCO2e'],
+    ['t CO₂e', 'tCO2e'],
+    ['tonnes CO2-eq', 'tCO2e'],
+    ['Tonnes CO2 equivalent', 'tCO2e'],
+    ['metric tons CO2e', 'tCO2e'],
+    ['kg CO2eq', 'kgCO2e'],
+    ['kgCO2e/mmBtu', 'kgCO2e/MMBtu'],
+    ['kg CO2-e per MMBtu', 'kgCO2e/MMBtu'],
+    ['tCO2e/mmBtu', 'tCO2e/MMBtu'],
+    ['g CO2eq / MJ', 'gCO2e/MJ'],
+    ['lb CO2e/MMBtu', 'lbCO2e/MMBtu'],
+    ['kg CO₂e/GJ', 'kgCO2e/GJ'],
+    // The gas a mass is of leaves it a mass; CO₂ equivalent, a mass only with its global warming potentials, does not.
+    ['tCO2', 't'],
+    ['tonnes CH4', 't'],
+    ['kg N2O', 'kg'],
+    ['kg CH4/mmBtu', 'kg/MMBtu'],
+    ['gCO2/MJ', 'g/MJ'],
+    ['lb/MMBtu', 'lb/MMBtu'],
   ])('knows %j only since a later release than the first: %s', (text, code) => {
     expect(findUnit(text)?.code).toBe(code);
-    expect(findUnit(text, REGISTRY_VERSION as '2026.4')?.code).toBe(code);
+    expect(findUnit(text, REGISTRY_VERSION as '2027.1')?.code).toBe(code);
     expect(findUnit(text, FIRST_UNIT_NAMES)).toBeUndefined();
   });
 

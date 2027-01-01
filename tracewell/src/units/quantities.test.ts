@@ -10,6 +10,7 @@ const QUANTITIES: QuantityKind[] = [
   'volume',
   'std_volume',
   'mass',
+  'mass_co2e',
   'time',
   'temperature',
   'temperature_diff',
@@ -21,6 +22,8 @@ const QUANTITIES: QuantityKind[] = [
   'calorific_volume',
   'calorific_std_volume',
   'calorific_molar',
+  'mass_per_energy',
+  'co2e_per_energy',
   'power',
   'density',
   'std_density',
@@ -86,6 +89,10 @@ describe('physicalBounds', () => {
     expect(physicalBounds('velocity', 'm/s')).toBeNull();
     // A stock that grows has lost a negative share of itself.
     expect(physicalBounds('fraction_rate', '%/d')).toBeNull();
+    // A credit, such as for carbon that a plant captured, counts as an emission below zero.
+    expect(physicalBounds('mass_co2e', 'tCO2e')).toBeNull();
+    expect(physicalBounds('co2e_per_energy', 'kgCO2e/MMBtu')).toBeNull();
+    expect(physicalBounds('mass_per_energy', 'kg/MMBtu')).toBeNull();
   });
 
   it('accepts a unit of the same dimension, and nothing else', () => {
@@ -126,7 +133,15 @@ describe('defaultTargetUnit', () => {
   });
 
   it('gives null where the unit system does not matter', () => {
-    for (const q of ['time', 'fraction', 'fraction_rate', 'dimensionless'] as const) {
+    for (const q of [
+      'time',
+      'fraction',
+      'fraction_rate',
+      'mass_co2e',
+      'mass_per_energy',
+      'co2e_per_energy',
+      'dimensionless',
+    ] as const) {
       expect(defaultTargetUnit(q, 'SI')).toBeNull();
       expect(defaultTargetUnit(q, 'Oilfield')).toBeNull();
     }
@@ -152,16 +167,17 @@ describe('defaultTargetUnit', () => {
 });
 
 describe('loadQuantities', () => {
-  const text = readFileSync(new URL('./quantities-2026.3.json', import.meta.url), 'utf8');
+  const text = readFileSync(new URL('./quantities-2027.1.json', import.meta.url), 'utf8');
 
   it.each([
     ['2026.1', new URL('./quantities-2026.1.json', import.meta.url)],
     ['2026.2', new URL('./quantities-2026.2.json', import.meta.url)],
+    ['2026.3', new URL('./quantities-2026.3.json', import.meta.url)],
   ])('changes no quantity of release %s: a later release only adds (D-53)', (version, url) => {
     type Table = { version: string; source: string; quantities: Record<string, unknown> };
     const earlier = JSON.parse(readFileSync(url, 'utf8')) as Table;
     const current = JSON.parse(text) as Table;
-    expect([earlier.version, current.version]).toEqual([version, '2026.3']);
+    expect([earlier.version, current.version]).toEqual([version, '2027.1']);
     for (const [q, spec] of Object.entries(earlier.quantities)) expect(current.quantities[q], q).toEqual(spec);
   });
 

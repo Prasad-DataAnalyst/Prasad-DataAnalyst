@@ -91,6 +91,27 @@ describe('View value resolution', () => {
     expect(() => view.sources('c9')).toThrow(EngineError);
   });
 
+  it('names the steps that worked a column out, each once and those behind it too', () => {
+    const made = (c: DerivedColumn, step: string): DerivedColumn => ({
+      ...c,
+      schema: { ...c.schema, derivedFrom: { column: 'c1', step } },
+    });
+    const sum: DerivedColumn = {
+      schema: columnSchema('c1~sum', 'number'),
+      reads: ['c0', 'c1~kPa'],
+      compute: () => null,
+    };
+    const twice: DerivedColumn = { ...sum, schema: columnSchema('c1~twice', 'number'), reads: ['c1~sum', 'c1~kPa'] };
+    const derived = [made(kpa(), 's2'), made(sum, 's4'), made(twice, 's5')];
+    const view = new View(dataset(), spec({ derived }));
+    expect(view.origins('c0')).toEqual({ columns: ['c0'], steps: [] });
+    expect(view.origins('c1~kPa')).toEqual({ columns: ['c1'], steps: ['s2'] });
+    expect(view.origins('c1~twice')).toEqual({ columns: ['c0', 'c1'], steps: ['s5', 's4', 's2'] });
+    // Converted twice in place: the later step reads what the earlier one made.
+    const again = new View(dataset(), spec({ derived: [made(kpa('c1'), 's1'), made(kpa('c1'), 's3')] }));
+    expect(again.origins('c1')).toEqual({ columns: ['c1'], steps: ['s3', 's1'] });
+  });
+
   it('refuses unknown columns', () => {
     const view = new View(dataset(), spec());
     expect(() => view.value(0, 'c9')).toThrow(EngineError);

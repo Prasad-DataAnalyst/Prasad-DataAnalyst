@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { expectAllChecksPassed, expectOracleAgrees } from './export-shared';
 import { fixturePath } from './files';
-import { expect, test } from './fixtures';
+import { expect, numberOf, test } from './fixtures';
 
 const CHROMATOGRAPH = 'csv_gas_chromatograph_hours.csv';
 
@@ -75,8 +75,7 @@ test("a chromatograph's calorific value checked against ISO 6976, the hours with
   const id = (await app.columnId('GCV 15/15 °C')).replace(/"/g, '');
   const without: number[] = [];
   for (const [row, value] of printed.entries()) {
-    const title = await page.getByTestId(`tw-cell-${row}-${id}`).getAttribute('title');
-    const calculated = title?.startsWith('n:') === true ? Number(title.slice(2)) : null;
+    const calculated = await numberOf(page.getByTestId(`tw-cell-${row}-${id}`));
     if (calculated === null) without.push(row);
     else expect(calculated.toFixed(3), `row ${row + 1}`).toBe(value);
   }
@@ -161,8 +160,7 @@ test('gas properties at the reference temperatures of the conventions, and at no
     ['Relative density 0 °C', '0.62411'],
   ];
   for (const [name, value] of published) {
-    const title = await (await app.cell(1, name)).getAttribute('title');
-    expect(Number(title?.replace(/^n:/, '')).toFixed(5), name).toBe(value);
+    expect((await numberOf(await app.cell(1, name)))?.toFixed(5), name).toBe(value);
   }
 
   // The conventions cannot leave the step behind: it was calculated at the temperatures they had.

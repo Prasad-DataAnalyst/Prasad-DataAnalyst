@@ -1113,6 +1113,12 @@ fn quality_role(
     None
 }
 
+/// Whether a value has the seven digits of a ship's IMO number.
+fn is_imo_number(v: &Value) -> bool {
+    let text = cell_text(v);
+    text.len() == 7 && !text.starts_with('0') && text.bytes().all(|b| b.is_ascii_digit())
+}
+
 fn id_role(tokens: &[String], typ: &str, values: &[Value]) -> Option<Value> {
     const ID_WORDS: [&str; 7] = ["id", "uwi", "api", "guid", "uuid", "key", "ids"];
     const ID_LIKE: [&str; 8] = [
@@ -1136,6 +1142,16 @@ fn id_role(tokens: &[String], typ: &str, values: &[Value]) -> Option<Value> {
             "high",
             "name",
             "The name marks an identifier.",
+            false,
+        ));
+    }
+    let mut present = values.iter().filter(|v| !v.is_null()).peekable();
+    if tokens.iter().any(|t| t == "imo") && present.peek().is_some() && present.all(is_imo_number) {
+        return Some(det(
+            json!("id"),
+            "high",
+            "imo-number",
+            "The name says IMO and every value has the seven digits of a ship's IMO number.",
             false,
         ));
     }

@@ -6,7 +6,7 @@
  */
 import type { Locator, Page } from '@playwright/test';
 import { expectAllChecksPassed, expectOracleAgrees } from './export-shared';
-import { expect, test, type AppDriver } from './fixtures';
+import { expect, numberOf, test, type AppDriver } from './fixtures';
 
 const LOG = 'csv_lng_noon_reports.csv';
 
@@ -30,10 +30,8 @@ async function openedFor(app: AppDriver, page: Page): Promise<{ dialog: Locator;
 }
 
 /** A cell's number, or null for an empty one. */
-async function numberIn(app: AppDriver, row: number, column: string): Promise<number | null> {
-  const title = await (await app.cell(row, column)).getAttribute('title');
-  return title?.startsWith('n:') === true ? Number(title.slice(2)) : null;
-}
+const numberIn = async (app: AppDriver, row: number, column: string): Promise<number | null> =>
+  numberOf(await app.cell(row, column));
 
 test('the boil-off of a ship’s voyages from her noon reports, once the slips in them are put right', async ({
   app,

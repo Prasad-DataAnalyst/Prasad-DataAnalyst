@@ -353,6 +353,12 @@ export function validateStep(ds: StubDataset, s: StepInput): void {
         tx`The stub engine does not calculate boil-off.`,
         tx`Use the Lite or the desktop engine to calculate it.`,
       );
+    case 'cargo_emissions':
+      throw new EngineError(
+        'INVALID_INPUT',
+        tx`The stub engine does not calculate the emissions of cargoes.`,
+        tx`Use the Lite or the desktop engine to calculate them.`,
+      );
     case 'convert_unit': {
       conversionMethod(findColumn(view, s.columnId).schema, s.toUnit);
       const target = derivedId(s.columnId, s.toUnit);
@@ -424,6 +430,7 @@ export function stepColumns(s: StepInput): ColumnId[] {
       return s.components.map((c) => c.column);
     case 'lng_energy':
     case 'boil_off':
+    case 'cargo_emissions':
       // The stub engine applies no such step, so none is ever asked for its columns.
       return [];
     case 'filter':

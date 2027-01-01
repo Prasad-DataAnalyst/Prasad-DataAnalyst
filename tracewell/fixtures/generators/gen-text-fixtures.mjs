@@ -1889,6 +1889,170 @@ function lngNoonReportsCsv() {
   return { name: 'csv_lng_noon_reports.csv', bytes: utf8(delimited([header, ...rows], { preamble })) };
 }
 
+/**
+ * The cargoes of lngEmissionsRegisterCsv: what was loaded of each in MMBtu, the emissions of the plant
+ * in t of CO₂ equivalent and the methane among them in kg, and the plant's shrinkage factor, the gas
+ * that went in for each unit that left. Then what its ship burned in t and vented in kg: on the way to
+ * the plant and with the cargo, the gas of the main engines, that of the generators and the gas oil.
+ * @type {{ cargo: string; ship: string; loaded: string; port: string; delivered: string; energy: number;
+ *   plant: [co2e: number, methane: number, shrinkage: string];
+ *   ballast: [main: number, generators: number, oil: number];
+ *   laden: [main: number, generators: number, oil: number]; vented: number }[]}
+ */
+const PLANT_CARGOES = [
+  {
+    ...{ cargo: '26-101', ship: 'Skua', loaded: '2026-01-06', port: 'Easthaven', delivered: '2026-01-18' },
+    ...{ energy: 3_781_400, plant: [20_431.6, 31_870, '1.0905'] },
+    ...{ ballast: [668, 92, 12.4], laden: [742, 101, 13.1], vented: 410 },
+  },
+  {
+    ...{ cargo: '26-102', ship: 'Petrel', loaded: '2026-01-15', port: 'Port Marrow', delivered: '2026-01-24' },
+    ...{ energy: 3_792_150, plant: [20_512.9, 32_140, '1.0905'] },
+    ...{ ballast: [489, 71, 9.2], laden: [561, 78, 9.8], vented: 0 },
+  },
+  {
+    ...{ cargo: '26-103', ship: 'Gannet', loaded: '2026-01-27', port: 'Salt Quay', delivered: '2026-02-12' },
+    ...{ energy: 3_768_900, plant: [20_398.2, 31_655, '1.0905'] },
+    ...{ ballast: [871, 124, 16.3], laden: [989, 133, 17.5], vented: 655 },
+  },
+  {
+    ...{ cargo: '26-104', ship: 'Skua', loaded: '2026-02-05', port: 'Easthaven', delivered: '2026-02-17' },
+    ...{ energy: 3_785_250, plant: [20_690.7, 33_015, '1.0897'] },
+    ...{ ballast: [655, 94, 12.1], laden: [738, 99, 13.4], vented: 380 },
+  },
+  {
+    ...{ cargo: '26-105', ship: 'Petrel', loaded: '2026-02-14', port: 'Port Marrow', delivered: '2026-02-23' },
+    ...{ energy: 3_779_600, plant: [20_655.3, 32_900, '1.0897'] },
+    ...{ ballast: [496, 69, 0], laden: [554, 80, 9.6], vented: 0 },
+  },
+  {
+    ...{ cargo: '26-106', ship: 'Gannet', loaded: '2026-03-04', port: 'Easthaven', delivered: '2026-03-16' },
+    ...{ energy: 3_790_300, plant: [20_874.5, 34_260, '1.0912'] },
+    ...{ ballast: [866, 121, 16], laden: [745, 103, 13], vented: 1240 },
+  },
+  {
+    ...{ cargo: '26-107', ship: 'Skua', loaded: '2026-03-11', port: 'Salt Quay', delivered: '2026-03-27' },
+    ...{ energy: 3_774_700, plant: [20_791.8, 34_105, '1.0912'] },
+    ...{ ballast: [660, 90, 12.5], laden: [996, 131, 17.2], vented: 505 },
+  },
+  {
+    ...{ cargo: '26-108', ship: 'Petrel', loaded: '2026-03-20', port: 'Easthaven', delivered: '2026-04-01' },
+    ...{ energy: 3_783_050, plant: [20_836.1, 34_180, '1.0912'] },
+    ...{ ballast: [492, 70, 9], laden: [751, 104, 13.3], vented: 290 },
+  },
+  {
+    ...{ cargo: '26-109', ship: 'Gannet', loaded: '2026-04-02', port: 'Port Marrow', delivered: '2026-04-11' },
+    ...{ energy: 3_787_500, plant: [20_204.4, 30_725, '1.0889'] },
+    ...{ ballast: [671, 95, 12.2], laden: [558, 77, 9.9], vented: 175 },
+  },
+  {
+    ...{ cargo: '26-110', ship: 'Skua', loaded: '2026-04-18', port: 'Easthaven', delivered: '2026-04-30' },
+    ...{ energy: 3_776_850, plant: [20_147.9, 30_640, '1.0889'] },
+    ...{ ballast: [874, 123, 16.6], laden: [739, 100, 12.9], vented: 0 },
+  },
+  {
+    ...{ cargo: '26-111', ship: 'Petrel', loaded: '2026-04-26', port: 'Port Marrow', delivered: '2026-05-05' },
+    ...{ energy: 3_794_200, plant: [20_239.3, 30_790, '1.0889'] },
+    ...{ ballast: [663, 91, 12], laden: [566, 79, 9.5], vented: 220 },
+  },
+  {
+    ...{ cargo: '26-112', ship: 'Gannet', loaded: '2026-05-07', port: 'Salt Quay', delivered: '2026-05-23' },
+    ...{ energy: 3_771_300, plant: [20_318.5, 31_240, '1.0901'] },
+    ...{ ballast: [487, 72, 9.4], laden: [984, 134, 17], vented: 610 },
+  },
+  {
+    ...{ cargo: '26-113', ship: 'Skua', loaded: '2026-05-21', port: 'Easthaven', delivered: '2026-06-02' },
+    ...{ energy: 3_780_750, plant: [20_369.9, 31_325, '1.0901'] },
+    ...{ ballast: [669, 93, 12.3], laden: [747, 102, 13.2], vented: 465 },
+  },
+  {
+    ...{ cargo: '26-114', ship: 'Petrel', loaded: '2026-06-03', port: 'Port Marrow', delivered: '2026-06-12' },
+    ...{ energy: 3_788_900, plant: [20_566.2, 32_480, '1.0894'] },
+    ...{ ballast: [494, 68, 9.1], laden: [552, 76, 9.7], vented: 0 },
+  },
+];
+
+/** The three sister ships of PLANT_CARGOES. No ship has these IMO numbers: their check digits are wrong. */
+const PLANT_SHIPS = new Map([
+  ['Skua', '9000001'],
+  ['Petrel', '9000002'],
+  ['Gannet', '9000004'],
+]);
+
+/** What a t of a fuel emits, in t: the gas of slow-speed Otto engines and that of medium-speed ones, of which 1.7 % and 3.1 % leave unburned, and gas oil. */
+const PLANT_FUELS = [
+  { co2: 2.75, ch4: 0, n2o: 0.00011, slip: 0.017 },
+  { co2: 2.75, ch4: 0, n2o: 0.00011, slip: 0.031 },
+  { co2: 3.206, ch4: 0.00005, n2o: 0.00018, slip: 0 },
+];
+
+/** The t of CO₂ equivalent of what a ship burned, by the factors of Regulation (EU) 2015/757 and the potentials of AR5. @param {number[]} burned */
+function plantShipCo2e(burned) {
+  return burned.reduce((sum, t, i) => {
+    const { co2, ch4, n2o, slip } = /** @type {(typeof PLANT_FUELS)[number]} */ (PLANT_FUELS[i]);
+    return sum + t * ((1 - slip) * (co2 + 28 * ch4 + 265 * n2o) + 28 * slip);
+  }, 0);
+}
+
+/**
+ * A liquefaction plant's register of the cargoes that it loaded in the first half of 2026, under three
+ * title rows, with what their chain and their ships emitted: the fields and the pipeline for each MMBtu
+ * that left them, their shrinkage factors, the plant in all, the fuel of both voyages by engine, and
+ * what the plant states for each MMBtu delivered. That is worked out here, apart from the engines: each
+ * figure for the energy that left a stage is carried to the cargo, and all is divided by what was
+ * delivered. Gas oil that was not burned and a mast that vented nothing are left blank. Six slips are
+ * planted, as such registers have them: the gas of the main engines is missing of the laden voyage of
+ * 26-104; the plant's factor of 26-106 is the share that was left, 0.9164, and not what went in for each
+ * unit that left; the energies of 26-108 stand in each other's place; 26-109 was sent twice; the gas of
+ * the generators of 26-111 has a minus sign on the ballast voyage; and the figure stated for 26-112 adds
+ * up what each stage emits for a unit that leaves it, as if nothing were used on the way.
+ */
+function lngEmissionsRegisterCsv() {
+  const rows = PLANT_CARGOES.map((c) => {
+    const { cargo, energy, ballast, laden, vented } = c;
+    const [plantCo2e, plantMethane, plant] = c.plant;
+    const second = c.loaded >= '2026-04';
+    const [fields, pipeline, shrinkage] = second ? ['2.18', '0.71', '1.012'] : ['2.31', '0.74', '1.013'];
+    // What the ship burned of its cargo, and the LNG that it keeps to stay cold, never reach the buyer.
+    const tonnes = Math.round(energy / 52.04 - laden[0] - laden[1] - 1_060);
+    const delivered = Math.round(tonnes * 51.96);
+    const ship = plantShipCo2e(ballast) + plantShipCo2e(laden) + (28 * vented) / 1000;
+    const entered = energy * Number(plant);
+    const before = (Number(fields) * entered * Number(shrinkage) + Number(pipeline) * entered) / 1000 + plantCo2e;
+    const added = Number(fields) + Number(pipeline) + (plantCo2e * 1000) / energy + (ship * 1000) / delivered;
+    const stated = cargo === '26-112' ? added : ((before + ship) * 1000) / delivered;
+    /** @param {number} x @param {number} digits */
+    const some = (x, digits) => (x === 0 ? '' : fixed(x, digits));
+    const swapped = cargo === '26-108';
+    return [
+      ...[cargo, c.ship, PLANT_SHIPS.get(c.ship) ?? '', 'Curlew Point', c.loaded, c.port, c.delivered],
+      ...(swapped ? [delivered, energy] : [energy, delivered]).map(String),
+      ...[String(tonnes), fields, pipeline, shrinkage],
+      ...[cargo === '26-106' ? fixed(1 / Number(plant), 4) : plant, fixed(plantCo2e, 1), String(plantMethane)],
+      ...[String(ballast[0]), `${cargo === '26-111' ? '-' : ''}${ballast[1]}`, some(ballast[2], 1)],
+      ...[cargo === '26-104' ? '' : String(laden[0]), String(laden[1]), some(laden[2], 1), some(vented, 0)],
+      fixed(stated, 2),
+    ];
+  });
+  const twice = rows.findIndex(([cargo]) => cargo === '26-109');
+  rows.splice(twice, 0, rows[twice] ?? []);
+  const header = [
+    ...['Cargo', 'Vessel', 'IMO no.', 'Load port', 'Loaded on', 'Discharge port', 'Delivered on'],
+    ...['Energy loaded (MMBtu)', 'Energy delivered (MMBtu)', 'LNG delivered (t)'],
+    ...['Upstream (kgCO2e/MMBtu)', 'Pipeline (kgCO2e/MMBtu)', 'Pipeline shrinkage', 'Plant shrinkage'],
+    ...['Plant emissions (tCO2e)', 'Plant methane (kg)'],
+    ...['Main engine gas ballast (t)', 'Generator gas ballast (t)', 'MGO ballast (t)'],
+    ...['Main engine gas laden (t)', 'Generator gas laden (t)', 'MGO laden (t)', 'Mast venting laden (kg)'],
+    'Stated (kgCO2e/MMBtu)',
+  ];
+  const preamble = [
+    'Curlew LNG: cargoes loaded from January to June 2026 and their emissions',
+    'Upstream and pipeline for each MMBtu that left them; energies on the gross calorific value',
+    'CO2 equivalents with 28 for methane and 265 for N2O; stated for each MMBtu delivered',
+  ];
+  return { name: 'csv_lng_emissions_register.csv', bytes: utf8(delimited([header, ...rows], { preamble })) };
+}
+
 /** Units written inside the cells, mixed within a column, and a numeric column with no unit at all. */
 function mixedUnitsCsv() {
   const rows = [
@@ -3371,6 +3535,7 @@ export function buildTextFixtures() {
     lngCargoRegisterCsv(),
     lngShoreRegisterCsv(),
     lngNoonReportsCsv(),
+    lngEmissionsRegisterCsv(),
     wellsWgs84(),
     legacyCrs27700(),
     invalidGeometries(),

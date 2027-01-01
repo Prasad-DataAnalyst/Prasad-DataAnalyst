@@ -13,10 +13,20 @@ import type {
   ExportResult,
   ValidationCheck,
 } from '@tw/model';
-import { engineText, msg, useJob, useT, useWorkbench, type CentreViewProps, type Translate } from '@tw/ui-shell';
+import {
+  engineText,
+  formatCount,
+  msg,
+  useJob,
+  useT,
+  useWorkbench,
+  type CentreViewProps,
+  type Translate,
+} from '@tw/ui-shell';
 import { ErrorNote, Progress, downloadBytes, formatBytes } from './common';
 import { attempt, datasetFor, useEngineQuery, useProject } from './hooks';
 import { openReport } from './report-job';
+import { openStatements } from './statement-job';
 import { exportKey, useViews, views } from './store';
 import { TID } from './testids';
 
@@ -34,7 +44,7 @@ const CHECK_LABELS: Record<string, string> = {
   'RB-PARQUET-TYPES': msg('Parquet column types are right (numbers, dates, timestamps)'),
   'RB-PDF-STRUCTURE': msg('A4 pages in the standard fonts, with the document properties'),
   'RB-PDF-TEXT': msg('Every line reads back as laid out'),
-  'RB-PDF-CONTENT': msg('The report names every checksum'),
+  'RB-PDF-CONTENT': msg('The document names every checksum'),
   'RB-JSON-CONTENT': msg('The JSON reads back as written, with its checksum'),
   'RB-BI-FIELDS': msg("The field list gives every column's name, unit and type in each tool"),
   'RB-BI-SCRIPT': msg("The Power Query script loads data.csv with every column's type"),
@@ -192,6 +202,16 @@ function ExportCard(p: {
           >
             {t('Open the report')}
           </button>
+        ) : profile.id === 'emissions-statement' ? (
+          // It asks who states the emissions and for which cargoes, and is exported where they are shown.
+          <button
+            type="button"
+            className="tw-primary"
+            data-testid={TID.exportButton(profile.id)}
+            onClick={() => openStatements(datasetId, t)}
+          >
+            {t('Open the statements')}
+          </button>
         ) : (
           <button
             type="button"
@@ -292,14 +312,16 @@ function ExportOutcome(p: { result: ExportResult; brief: boolean }): React.JSX.E
             <dd>{formatBytes(r.size)}</dd>
             <dt>{t('SHA-256')}</dt>
             <dd className="tw-mono tw-break">{r.packageSha256}</dd>
-            <dt>{t('Rows')}</dt>
+            <dt>{m.statement === undefined ? t('Rows') : t('Statements')}</dt>
             <dd>
-              {m.report === undefined
-                ? t('{rows} ({excluded} excluded)', { rows: m.dataset.rowCount, excluded: m.excludedRows })
-                : t('{rows, plural, one {# row} other {# rows}} of {series, plural, one {# series} other {# series}}', {
-                    rows: m.report.rows,
-                    series: m.report.series,
-                  })}
+              {m.statement !== undefined
+                ? formatCount(m.statement.cargoes.length)
+                : m.report === undefined
+                  ? t('{rows} ({excluded} excluded)', { rows: m.dataset.rowCount, excluded: m.excludedRows })
+                  : t(
+                      '{rows, plural, one {# row} other {# rows}} of {series, plural, one {# series} other {# series}}',
+                      { rows: m.report.rows, series: m.report.series },
+                    )}
             </dd>
             <dt>{t('Open issues')}</dt>
             <dd>

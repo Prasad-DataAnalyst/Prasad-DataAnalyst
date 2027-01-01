@@ -139,9 +139,9 @@ function rawExpectation(name: FixtureName): unknown {
 // The library and its checksums
 
 describe('the messy-file library', () => {
-  it('lists 52 distinct fixtures', () => {
-    expect(new Set(FIXTURE_NAMES).size).toBe(52);
-    expect(DELIMITED).toHaveLength(27);
+  it('lists 53 distinct fixtures', () => {
+    expect(new Set(FIXTURE_NAMES).size).toBe(53);
+    expect(DELIMITED).toHaveLength(28);
     expect(XLSX).toHaveLength(7);
     expect(GEOJSON).toHaveLength(5);
   });

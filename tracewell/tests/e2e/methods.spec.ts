@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { expect, test } from './fixtures';
 
-const FILE = readFileSync(new URL('../../src/engine/methods-2026.13.json', import.meta.url));
+const FILE = readFileSync(new URL('../../src/engine/methods-2027.1.json', import.meta.url));
 const SHA256 = createHash('sha256').update(FILE).digest('hex');
 
 test('Help › Calculation methods shows the register by category, each method with its sources and reference cases', async ({
@@ -17,7 +17,7 @@ test('Help › Calculation methods shows the register by category, each method w
   await app.open();
   await app.menu('Help', 'Calculation methods…');
   const dialog = page.getByRole('dialog', { name: 'Calculation methods' });
-  await expect(dialog.getByTestId('tw-methods-version')).toHaveText(`Register 2026.13, SHA-256 ${SHA256}`);
+  await expect(dialog.getByTestId('tw-methods-version')).toHaveText(`Register 2027.1, SHA-256 ${SHA256}`);
   await expect(dialog.getByRole('heading', { level: 3 })).toHaveText([
     'Units',
     'Coordinates',
@@ -31,7 +31,7 @@ test('Help › Calculation methods shows the register by category, each method w
     'Reports',
     'Methane',
   ]);
-  await expect(dialog.locator('details.tw-calc-method')).toHaveCount(32);
+  await expect(dialog.locator('details.tw-calc-method')).toHaveCount(33);
 
   // Closed until asked for; opened, the method states its formula, range, sources and uses.
   const method = dialog.getByTestId('tw-method-unit-conversion');
@@ -40,9 +40,9 @@ test('Help › Calculation methods shows the register by category, each method w
   await method.getByText('Unit conversion through SI').click();
   await expect(method.getByText('FR-PRC-01')).toBeVisible();
   await expect(method.locator('dt')).toHaveText(['Formula', 'Range and accuracy', 'Sources', 'Used by']);
-  await expect(method.getByText(/^Tracewell unit registry 2026\.4: each unit's factor and offset to SI/)).toBeVisible();
+  await expect(method.getByText(/^Tracewell unit registry 2027\.1: each unit's factor and offset to SI/)).toBeVisible();
   await expect(method.getByRole('listitem')).toHaveText([
-    /^Tracewell unit registry 2026\.4/,
+    /^Tracewell unit registry 2027\.1/,
     'Data › Convert units…',
     'Methane › Reconcile, which reads rates in kg/h and amounts in kg',
   ]);
@@ -119,6 +119,22 @@ test('Help › Calculation methods shows the register by category, each method w
   await expect(boilOff.getByRole('row', { name: /A guaranteed share per day is refused/ })).toContainText(
     'Refused with INVALID_INPUT',
   );
+
+  // The emissions of a cargo by the methodology for statements, whose stages do not simply add up.
+  const emissions = dialog.getByTestId('tw-method-cargo-emissions');
+  await emissions.getByText('Greenhouse gas emissions of an LNG cargo until its delivery').click();
+  await expect(emissions.getByText(/an expert in LNG emissions has not yet reviewed the method/)).toBeVisible();
+  const chain = emissions.getByRole('row', { name: /A chain of four stages emits 10\.02 kg for each MMBtu/ });
+  await expect(chain.getByRole('cell').nth(1).locator('div').first()).toHaveText(
+    'Emissions per MMBtu in kgCO2e/MMBtu: 10.02, 8.71428571428571',
+  );
+  const lacking = emissions.getByRole('row', { name: /^Four cargoes of a plant/ });
+  await expect(lacking.getByRole('cell').nth(1).locator('div').first()).toHaveText(
+    'Emissions in tCO2e: 38486.5639, 38323.8089, empty, empty',
+  );
+  await expect(
+    emissions.getByRole('row', { name: /^A figure for the energy that left a stage is refused/ }),
+  ).toContainText('Refused with INVALID_INPUT');
 
   // A report's figures, and its settings beside the file it is made of.
   const report = dialog.getByTestId('tw-method-daily-monthly-report');

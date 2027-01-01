@@ -7,7 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { expectAllChecksPassed, expectOracleAgrees } from './export-shared';
 import { fixturePath } from './files';
-import { expect, test } from './fixtures';
+import { expect, numberOf, test } from './fixtures';
 
 const REGISTER = 'csv_lng_cargo_register.csv';
 
@@ -77,10 +77,7 @@ test('the energy of LNG cargoes against the one stated for each, those without a
   for (const name of ['Calculated energy', 'Energy deviation', 'Calculated density', 'Calculated GCV by mass 15 °C']) {
     ids.set(name, await app.columnId(name));
   }
-  const value = async (row: number, column: string) => {
-    const title = await page.getByTestId(`tw-cell-${row}-${ids.get(column) ?? ''}`).getAttribute('title');
-    return title?.startsWith('n:') === true ? Number(title.slice(2)) : null;
-  };
+  const value = (row: number, column: string) => numberOf(page.getByTestId(`tw-cell-${row}-${ids.get(column) ?? ''}`));
   const without: number[] = [];
   for (const [i, line] of lines.entries()) {
     const [density = '', gross = '', energy = ''] = line.split(',').slice(-3);
@@ -168,10 +165,9 @@ test('LNG energy from stated values and a gauge pressure, by the conventions of 
   await expect(dialog).toBeHidden();
   // The LNG alone is the handbook's example, 3 701 736.18 GJ; the gas that made room for it is deducted.
   const energies = await Promise.all(
-    ['Calculated LNG energy', 'Calculated gas energy', 'Energy by us'].map(async (name) => {
-      const title = await (await app.cell(0, name)).getAttribute('title');
-      return Number(title?.replace(/^n:/, ''));
-    }),
+    ['Calculated LNG energy', 'Calculated gas energy', 'Energy by us'].map(async (name) =>
+      numberOf(await app.cell(0, name)),
+    ),
   );
   expect(energies[0]?.toFixed(2)).toBe('3701736.18');
   expect((energies[0] ?? 0) - (energies[1] ?? 0)).toBeCloseTo(energies[2] ?? 0, 6);

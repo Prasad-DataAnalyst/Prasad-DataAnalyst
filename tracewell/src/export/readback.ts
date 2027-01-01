@@ -63,6 +63,7 @@ import { parseHeader } from './profiles';
 import type { ExpectedShape } from './shape';
 import { SHAPE, geometryOfRecord } from './shapefile';
 import { ShapefileFormatError, readDbf, readShp, readShx } from './shapefile-reader';
+import { STATEMENT_CHECKSUMS } from './statement';
 import { restoreFormula, retypeText } from './values';
 
 type CheckId = ValidationCheck['id'];
@@ -1540,6 +1541,38 @@ function readPdfFile(bytes: Uint8Array, file: string, o: PdfReadOptions): Valida
   return checks;
 }
 
+/**
+ * Reads the emissions statements back (SAD decision D-57), each as a report's PDF is. What holds for
+ * them all is said once; a check that fails names the statement it failed for.
+ */
+function readStatements(
+  statements: readonly { file: string; bytes: Uint8Array; layout: PdfLayout }[],
+  checksums: string[],
+): ValidationCheck[] {
+  const read = statements.map((s) =>
+    readPdfFile(s.bytes, s.file, { layout: s.layout, checksums, named: STATEMENT_CHECKSUMS }),
+  );
+  const [only] = read;
+  if (only !== undefined && statements.length === 1) return only;
+  const pages = statements.flatMap((s) => s.layout.pages);
+  const lines = pages.reduce((n, p) => n + p.items.filter((i) => i.kind === 'text').length, 0);
+  const passed = [
+    ['RB-OPEN', `Every statement opens as a PDF document; they have ${pages.length} pages in all.`],
+    ['RB-PDF-STRUCTURE', 'Each has A4 pages in the standard fonts and the title of its cargo.'],
+    ['RB-PDF-TEXT', `All ${lines} lines read back as laid out, each in its font, size and place.`],
+    ['RB-PDF-CONTENT', `Each names all ${checksums.length} checksums: ${STATEMENT_CHECKSUMS}.`],
+  ] as const;
+  const joined = passed.map(([id, detail]) => {
+    const failed = read.flatMap((checks) => checks.filter((c) => c.id === id && !c.ok));
+    const [first] = failed;
+    return first === undefined
+      ? check(id, true, detail, `${statements.length} statements`)
+      : check(id, false, `${failed.length} of the statements failed, the first: ${first.detail}`, first.file ?? '');
+  });
+  // Nothing is said of the pages of statements when one of them has none that can be read.
+  return joined[0]?.ok === false ? joined.slice(0, 1) : joined;
+}
+
 export const readBack: {
   csv(bytes: Uint8Array, expected: ExpectedShape, file: string, o?: { neutralized?: boolean }): ValidationCheck[];
   bi(parts: BiParts, expected: ExpectedShape, file: string, o: BiReadOptions): ValidationCheck[];
@@ -1556,6 +1589,10 @@ export const readBack: {
   flatgeobuf(bytes: Uint8Array, expected: ExpectedShape, file: string, o: FlatGeobufReadOptions): ValidationCheck[];
   geopackage(bytes: Uint8Array, expected: ExpectedShape, file: string, o: GeoPackageReadOptions): ValidationCheck[];
   pdf(bytes: Uint8Array, file: string, o: PdfReadOptions): ValidationCheck[];
+  statements(
+    statements: readonly { file: string; bytes: Uint8Array; layout: PdfLayout }[],
+    checksums: string[],
+  ): ValidationCheck[];
   workbook(
     bytes: Uint8Array,
     file: string,
@@ -1576,6 +1613,7 @@ export const readBack: {
   flatgeobuf: readFlatGeobufFile,
   geopackage: readGeoPackageFile,
   pdf: readPdfFile,
+  statements: readStatements,
   workbook: readWorkbookSheets,
   json: readJsonFile,
   package: readPackage,

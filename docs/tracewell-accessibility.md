@@ -4,7 +4,7 @@
 | ---------------------- | --------------------------------------------------------------------------------------- |
 | **Product**            | Tracewell Data Workbench 0.1.0, Lite and Desktop editions (one interface for both)     |
 | **Document**           | Accessibility conformance report against WCAG 2.2, Levels A and AA (UI-05, NFR-12)     |
-| **Date**               | 4 December 2026; last changed 31 December 2026                                          |
+| **Date**               | 4 December 2026; last changed 1 January 2027                                            |
 | **Author and owner**   | Prasad (Prasad-DataAnalyst)                                                             |
 | **Companion documents** | `docs/tracewell-architecture.md` (SAD, decision D-26), `docs/tracewell-product-spec.md` |
 
@@ -15,7 +15,7 @@
   - Pointer targets of at least 24 by 24 CSS pixels in every state, applying the criterion's exceptions (2.5.8).
   - A focus ring of at least 2 pixels and 3:1 contrast at each tab stop, in both themes, whose element is not covered (2.4.7, 1.4.11, 2.4.11).
   - Panels docked and sized without dragging, a map area drawn with two clicks, and a chart's range typed or zoomed (2.5.7).
-  - No sideways scrolling of the page, of the 29 dialogs its menus open on one dataset, of the boil-off form with what its rows come to, or of the comparison's form and answer, at 320 CSS pixels (1.4.10).
+  - No sideways scrolling of the page, of the 30 dialogs its menus open on one dataset, of the boil-off and the emissions form with what their rows come to, of the comparison's form and answer, or of the emissions statements with their export, at 320 CSS pixels (1.4.10).
   - No text cut off with the criterion's text spacing applied (1.4.12).
   - The end of a job, and its pausing and going on, announced in a live region (4.1.3).
   - A keyboard-only import, check, cell edit and export (2.1.1).
@@ -70,7 +70,7 @@ Conformance terms: **Supports** (the criterion is met with no known defect), **P
 | 1.4.3 Contrast (Minimum) | Supports | Text keeps 4.5:1 against every surface in both themes. The light theme's success green was darkened to #1b7548 for this, and axe checks contrast in every state. |
 | 1.4.4 Resize Text | Supports | The layout follows the browser's or webview's zoom to 200 per cent, and dialogs fit the window, scrolling within themselves. |
 | 1.4.5 Images of Text | Supports | No images of text. |
-| 1.4.10 Reflow | Supports | At 320 CSS pixels wide neither the page nor the comparison's form scrolls sideways, and dialogs fit. The data grid, the map, the chart and wide tables, such as a report's by well or a comparison's by cargo, need two dimensions, an exception the criterion makes, and scroll within their panes or in regions of their own that take the focus; View › Panel sizes… gives a pane more room. |
+| 1.4.10 Reflow | Supports | At 320 CSS pixels wide neither the page nor the forms of the comparison and of the emissions statements scroll sideways, and dialogs fit. The data grid, the map, the chart and wide tables, such as a report's by well or an emissions statement's by source, need two dimensions, an exception the criterion makes, and scroll within their panes or in regions of their own that take the focus; View › Panel sizes… gives a pane more room. |
 | 1.4.11 Non-text Contrast | Supports | Field borders and splitter lines keep 3:1 (`--tw-control-border`). The browser's own parts of a field, such as a date's calendar button, are drawn for the theme in use (`color-scheme`). The focus ring keeps 3:1 against what it is drawn on, tested at every tab stop. Map places and the outlines of density cells are in the accent colour, and so are a chart's lines and points. |
 | 1.4.12 Text Spacing | Supports | With the criterion's line, paragraph, letter and word spacing applied, no button, menu item, tab, label, heading or dialog text is cut off. |
 | 1.4.13 Content on Hover or Focus | Supports | Only the browser's own tooltips appear on hover. Menus and the palette open when chosen and close with Escape. |

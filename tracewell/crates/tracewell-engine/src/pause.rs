@@ -14,7 +14,7 @@ use std::sync::{Condvar, Mutex};
 pub const PAUSABLE_JOBS: [&str; 5] = ["import", "check", "export", "save", "open"];
 
 /// The calls refused while a job is paused or asked to pause (engine-api HELD_WHILE_PAUSED).
-pub const HELD_WHILE_PAUSED: [&str; 18] = [
+pub const HELD_WHILE_PAUSED: [&str; 19] = [
     "newProject",
     "setProfile",
     "openProject",
@@ -27,6 +27,7 @@ pub const HELD_WHILE_PAUSED: [&str; 18] = [
     "removeStep",
     "compareDatasets",
     "productionReport",
+    "emissionStatements",
     "reconcile",
     "attribute",
     "exportData",

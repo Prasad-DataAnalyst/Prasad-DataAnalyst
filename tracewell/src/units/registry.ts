@@ -6,7 +6,7 @@
 import { EngineError, schemas, type UnitDef, type UnitInfo, type UnitNames, tx } from '@tw/model';
 import { lookupKey } from './names';
 import firstRegistryText from './registry-2026.1.json?raw';
-import registryText from './registry-2026.4.json?raw';
+import registryText from './registry-2027.1.json?raw';
 
 export interface Registry {
   version: string;
@@ -69,10 +69,10 @@ export function loadRegistry(text: string): Registry {
 
 const REGISTRY = loadRegistry(registryText);
 
-/** Exact text of registry-2026.4.json, as stored in `.twp` files and hashed into manifests. */
+/** Exact text of registry-2027.1.json, as stored in `.twp` files and hashed into manifests. */
 export const REGISTRY_JSON: string = registryText;
 
-/** '2026.4'. */
+/** '2027.1'. */
 export const REGISTRY_VERSION: string = REGISTRY.version;
 
 /** The names of the first release, for what was recorded, or released, before there was a second (D-53). */

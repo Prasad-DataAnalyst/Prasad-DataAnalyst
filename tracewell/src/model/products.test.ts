@@ -24,6 +24,9 @@ describe('what quantities multiply to', () => {
       ['volume', ['area', 'length']],
       ['calorific_volume', ['density', 'calorific_mass']],
       ['calorific_std_volume', ['std_density', 'calorific_mass']],
+      ['mass_co2e', ['energy', 'co2e_per_energy']],
+      ['mass_co2e', ['mass', 'calorific_mass', 'co2e_per_energy']],
+      ['mass', ['energy', 'mass_per_energy']],
     ];
     for (const [of, by] of products) {
       expect(isProduct(of, by), `${of} of ${by.join(' and ')}`).toBe(true);
@@ -32,13 +35,16 @@ describe('what quantities multiply to', () => {
     }
   });
 
-  it('refuses what gives another quantity, and a standard volume for a volume', () => {
+  it('refuses what gives another quantity, and a standard volume or CO₂ equivalent for a plain one', () => {
     expect(isProduct('energy', ['volume', 'density'])).toBe(false);
     expect(isProduct('energy', ['volume', 'calorific_mass'])).toBe(false);
     expect(isProduct('energy', ['volume', 'density', 'calorific_mass', 'time'])).toBe(false);
     expect(isProduct('energy', ['std_volume', 'density', 'calorific_mass'])).toBe(false);
     expect(isProduct('energy', ['volume', 'calorific_std_volume'])).toBe(false);
     expect(isProduct('volume', ['std_volume'])).toBe(false);
+    expect(isProduct('mass', ['mass_co2e'])).toBe(false);
+    expect(isProduct('mass', ['energy', 'co2e_per_energy'])).toBe(false);
+    expect(isProduct('mass_co2e', ['energy', 'mass_per_energy'])).toBe(false);
   });
 
   it('takes no quantity that does not multiply: read from a zero of its own, a fraction or per mole', () => {

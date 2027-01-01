@@ -38,6 +38,9 @@ mod coverage;
 mod csv;
 mod detect;
 mod digest;
+mod emission_data;
+mod emissions;
+mod emissions_step;
 mod encoding;
 mod engine;
 mod error;
@@ -75,6 +78,7 @@ mod parquet;
 mod parse;
 mod pause;
 mod pdf;
+mod pdf_parts;
 mod production_report;
 mod project;
 mod quality;
@@ -93,6 +97,8 @@ mod shapefile;
 mod shapefile_import;
 mod sniff;
 mod sqlite;
+mod statement;
+mod statement_export;
 mod step_conventions;
 mod steps;
 mod stream;
@@ -206,6 +212,8 @@ fn open(args: &Args) -> Result<Engine> {
     lng_cargo::register(&conn)?;
     // A boil-off is calculated from the rows of a series at once by this.
     boil_off::register(&conn)?;
+    // What a cargo emitted is calculated from its row by this.
+    emissions::register(&conn)?;
     let limit = if args.memory_limit == 0 {
         half_of_ram()
     } else {
@@ -372,6 +380,9 @@ fn call(shared: &Arc<Shared>, msg: &Incoming, method: &str, params: &[Value]) ->
     if method == "productionReport" {
         return engine::production_report(shared, param(params, 0));
     }
+    if method == "emissionStatements" {
+        return engine::emission_statements(shared, param(params, 0));
+    }
     if method == "reconcile" {
         return engine::reconcile(shared);
     }
@@ -422,6 +433,7 @@ fn call(shared: &Arc<Shared>, msg: &Incoming, method: &str, params: &[Value]) ->
         "listMethods" => Ok(e.list_methods()),
         "listTimeZones" => Ok(e.list_time_zones()),
         "listGasComponents" => Ok(e.list_gas_components()),
+        "listEmissionFactors" => Ok(e.list_emission_factors()),
         "sniff" => e.sniff(msg, param(params, 0), param(params, 1)),
         "listMappingTemplates" => e.list_mapping_templates(),
         "saveMappingTemplate" => e.save_mapping_template(param(params, 0)),

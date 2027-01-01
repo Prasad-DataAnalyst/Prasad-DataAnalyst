@@ -89,6 +89,8 @@ const SPELLED: ReadonlyMap<number, string> = new Map([
   [0x2264, '<='],
   [0x2265, '>='],
   [0x2260, '!='],
+  // The subscript digits of a formula such as CO₂.
+  ...Array.from({ length: 10 }, (_, digit): [number, string] => [0x2080 + digit, String(digit)]),
 ]);
 
 /** White space, listed rather than taken from either language's definition, so both agree. */

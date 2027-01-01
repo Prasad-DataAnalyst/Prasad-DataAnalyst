@@ -13,7 +13,8 @@ use crate::export::{
 };
 use crate::methane_rows::{COUNTED_AS, RowsFile, RowsInput, write_rows_files};
 use crate::methane_workbook::{METHANE_WORKBOOK_FILE, workbook_sheets, write_workbook};
-use crate::pdf::{CONTENT_WIDTH, Column, Doc, Font, Info, Section, Table};
+use crate::pdf::{Doc, Info, Section};
+use crate::pdf_parts::{checksum, column, item_table, row, table};
 use crate::project::{OriginalSource, hash_source};
 use crate::report::Report;
 use crate::tx;
@@ -371,37 +372,6 @@ fn report_checksums(input: &MethaneInput, facts: &Facts) -> Vec<String> {
     );
     out.extend(sources(&input.datasets).iter().map(|s| text(&s["fileId"])));
     out
-}
-
-fn column(title: &str, width: i64) -> Column {
-    Column {
-        title: title.into(),
-        width,
-        font: Font::Regular,
-    }
-}
-
-fn table(
-    heading: &str,
-    columns: Vec<Column>,
-    rows: Vec<Vec<String>>,
-    empty: &str,
-    paragraphs: Vec<String>,
-) -> Section {
-    Section {
-        heading: heading.into(),
-        paragraphs,
-        table: Some(Table {
-            columns,
-            header: true,
-            rows,
-            empty: empty.into(),
-        }),
-    }
-}
-
-fn row(item: &str, value: impl Into<String>) -> Vec<String> {
-    vec![item.into(), value.into()]
 }
 
 /// A rate added to an inventory, with its uncertainty when it states one.
@@ -830,11 +800,6 @@ fn report_doc(input: &MethaneInput, facts: &Facts) -> Doc {
             ]
         })
         .collect();
-    let checksum = |title: &str| Column {
-        title: title.into(),
-        width: 276_000,
-        font: Font::Mono,
-    };
     let iterations = n(&s["iterations"]);
     let uncertainty = n(&s["inventoryUncertainty"]);
     Doc {
@@ -857,23 +822,7 @@ fn report_doc(input: &MethaneInput, facts: &Facts) -> Doc {
         ),
         footer: format!("Tracewell export {}", input.export_id),
         sections: vec![
-            Section {
-                heading: "Summary".into(),
-                paragraphs: Vec::new(),
-                table: Some(Table {
-                    columns: vec![
-                        Column {
-                            title: "Item".into(),
-                            width: 130_000,
-                            font: Font::Bold,
-                        },
-                        column("Value", CONTENT_WIDTH - 130_000),
-                    ],
-                    header: false,
-                    rows: summary,
-                    empty: String::new(),
-                }),
-            },
+            item_table("Summary", summary),
             table(
                 "Sites",
                 vec![

@@ -119,12 +119,23 @@ const SPECIALS: [(u32, u8); 27] = [
 ];
 
 /// Symbols Tracewell's own texts use, spelled out in characters the fonts have.
-const SPELLED: [(u32, &str); 5] = [
+const SPELLED: [(u32, &str); 15] = [
     (0x2212, "-"),
     (0x2192, "->"),
     (0x2264, "<="),
     (0x2265, ">="),
     (0x2260, "!="),
+    // The subscript digits of a formula such as CO₂.
+    (0x2080, "0"),
+    (0x2081, "1"),
+    (0x2082, "2"),
+    (0x2083, "3"),
+    (0x2084, "4"),
+    (0x2085, "5"),
+    (0x2086, "6"),
+    (0x2087, "7"),
+    (0x2088, "8"),
+    (0x2089, "9"),
 ];
 
 /// White space, listed rather than taken from either language's definition, so both agree.
@@ -1513,9 +1524,10 @@ mod tests {
             t("x ≤ 5 → y − 1 ≠ z ≥ 0"),
             ("x <= 5 -> y - 1 != z >= 0".into(), 0)
         );
+        assert_eq!(t("CO₂ and C₁₀H₂₂"), ("CO2 and C10H22".into(), 0));
         assert_eq!(
-            t("CO₂ in Δ°C, Ωmega, 北海"),
-            ("CO? in ?°C, ?mega, ??".into(), 5)
+            t("CO² in Δ°C, Ωmega, 北海"),
+            ("CO² in ?°C, ?mega, ??".into(), 4)
         );
         assert_eq!(t(""), (String::new(), 0));
     }
@@ -1570,7 +1582,7 @@ mod tests {
         let layout = layout_report(&golden());
         // The note on the characters the fonts lack opens the report, after the title and subtitle.
         let noted = layout.pages[0].items.iter().any(
-            |i| matches!(i, Item::Text { text, .. } if text.starts_with("4 characters are outside")),
+            |i| matches!(i, Item::Text { text, .. } if text.starts_with("3 characters are outside")),
         );
         assert!(noted);
         let read = read_pdf(&write_pdf(&layout)).expect("the file reads");

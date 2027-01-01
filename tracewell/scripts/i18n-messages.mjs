@@ -5,8 +5,8 @@
  * tx (the TypeScript engine's tx`…` and the native engine's tx!(…)), the texts of the built-in
  * rule packs' rules, which the engines give with every issue, the quantities' names, which the
  * engines' unit messages hold as parts, the names and notes of the built-in methane technology
- * library, which the interface shows until a project changes them, and the names of the gas
- * components with what their data are.
+ * library, which the interface shows until a project changes them, the names of the gas components
+ * with what their data are, and the names and notes of the emission factors.
  * `node scripts/i18n-messages.mjs --write`
  * (npm run i18n:template) writes them, sorted, to src/ui-shell/locales/template.json, from which a
  * translation starts; a unit test fails when the template is not current.
@@ -29,6 +29,8 @@ export const UNITS_ROOT = 'src/units';
 export const METHANE_ROOT = 'src/methane';
 /** The gas module's folder, whose component data (components-<version>.json) both engines read. */
 export const GAS_ROOT = 'src/gas';
+/** The emissions module's folder, whose emission factors (factors-<version>.json) both engines read. */
+export const EMISSIONS_ROOT = 'src/emissions';
 /** The TypeScript engine's folder, whose register of calculation methods (methods-<version>.json) both engines read. */
 export const METHODS_ROOT = 'src/engine';
 export const TEMPLATE = 'src/ui-shell/locales/template.json';
@@ -197,6 +199,26 @@ function densityTexts(file) {
 }
 
 /**
+ * The texts of the emission factors that the interface shows translated and the engines' messages hold
+ * as parts: what the data are, and the names and notes of the fuels, the tables and the warming
+ * potentials. Sources are citations, shown as written.
+ * @param {string} file
+ * @returns {string[]}
+ */
+function factorTexts(file) {
+  /**
+   * @type {{ basis: string; fuels: { name: string; about: string }[];
+   *   tables: { name: string; note: string }[]; potentials: { name: string; note: string }[] }}
+   */
+  const data = JSON.parse(readFileSync(file, 'utf8'));
+  return [
+    data.basis,
+    ...data.fuels.flatMap((f) => [f.name, f.about]),
+    ...[...data.tables, ...data.potentials].flatMap((x) => [x.name, x.note]),
+  ];
+}
+
+/**
  * The texts of the register of calculation methods the interface shows translated: its basis, each
  * method's name, description, formula, range and uses, and its cases' titles. Sources are
  * citations, shown as written.
@@ -236,8 +258,8 @@ function packTexts(file) {
 
 /**
  * The engines' messages, written with tx or held in a built-in rule pack, the quantity table, the
- * methane technology library, the gas component data or the register of calculation methods, and the
- * files that hold them.
+ * methane technology library, the gas component data, the emission factors or the register of
+ * calculation methods, and the files that hold them.
  * @param {string} root
  * @returns {Map<string, string[]>}
  */
@@ -287,6 +309,14 @@ export function extractEngineMessages(root) {
         for (const m of componentTexts(join(gas, entry))) add(m, join(gas, entry));
       } else if (/^lng-density-.*\.json$/.test(entry)) {
         for (const m of densityTexts(join(gas, entry))) add(m, join(gas, entry));
+      }
+    }
+  }
+  const emissions = join(root, EMISSIONS_ROOT);
+  if (existsSync(emissions)) {
+    for (const entry of readdirSync(emissions).sort()) {
+      if (/^factors-.*\.json$/.test(entry)) {
+        for (const m of factorTexts(join(emissions, entry))) add(m, join(emissions, entry));
       }
     }
   }

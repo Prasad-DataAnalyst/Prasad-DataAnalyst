@@ -29,10 +29,12 @@ import {
   type SignOff,
   type Step,
   type ValidationCheck,
+  type CargoFigures,
+  type CargoStatement,
   type Conventions,
   tx,
 } from '@tw/model';
-import { layoutReport } from '@tw/formats-pdf';
+import { layoutReport, type PdfLayout } from '@tw/formats-pdf';
 import { esriWkt } from '@tw/geo';
 import { columnDigest, viewDigest, type View } from '@tw/table';
 import {
@@ -45,7 +47,7 @@ import {
   type ExportPlan,
 } from './plan';
 import { BI_FIELDS_HEADER, biColumns, biFieldRows, biRows, powerQuery } from './bi';
-import { safeBase } from './names';
+import { safeBase, statementFileNames } from './names';
 import { headerFor } from './profiles';
 import { readBack, type ShapefileParts } from './readback';
 import { issuesCsv, renderReadme } from './readme';
@@ -53,6 +55,8 @@ import { reportChecksums, reportDoc } from './report';
 import type { ReportData } from './report-data';
 import { reportFacts, reportFileName, reportWords, reportWorkbookSheets, writeReportWorkbook } from './report-workbook';
 import { expectedShape, type ExpectedShape } from './shape';
+import { statementChecksums, statementDoc } from './statement';
+import type { StatementData } from './statement-data';
 import { analyseFgb, expectedFgbGeometries, fgbColumns, fgbCrs, fgbFeatures } from './flatgeobuf';
 import {
   GPKG_TABLE,
@@ -114,6 +118,8 @@ export interface ExportInput {
   signOff?: SignOff;
   /** The daily or monthly report, worked out, for that profile (SAD decision D-52). */
   report?: ReportData;
+  /** The emissions statements, worked out, for that profile (SAD decision D-57). */
+  statements?: StatementData;
   /** Format limits; only tests lower them. */
   limits?: ExportLimits;
 }
@@ -157,6 +163,23 @@ function reportOf(input: ExportInput): ReportData {
   throw new EngineError('INTERNAL', tx`The report to export was not worked out.`, tx`Report this problem.`);
 }
 
+/** The statements to export, each of a cargo that has all its values; the engine works them out before it exports them. */
+function statedOf(input: ExportInput): { data: StatementData; cargoes: StatedCargo[] } {
+  const data = input.statements;
+  const stated = data?.statements.cargoes.flatMap((c) => (c.figures === null ? [] : [c])) ?? [];
+  if (data === undefined || stated.length === 0 || stated.length < data.statements.cargoes.length) {
+    throw new EngineError('INTERNAL', tx`The statements to export were not worked out.`, tx`Report this problem.`);
+  }
+  const names = statementFileNames(stated);
+  return { data, cargoes: stated.map((cargo, i) => ({ file: names[i] as string, cargo })) };
+}
+
+/** A cargo with its figures, and the file its statement is in. */
+interface StatedCargo {
+  file: string;
+  cargo: CargoStatement & { figures: CargoFigures };
+}
+
 interface WrittenFile {
   path: string;
   kind: DataKind;
@@ -164,7 +187,9 @@ interface WrittenFile {
   shape: ExpectedShape;
   /** A daily or monthly report's sheets as they were written. */
   report?: ReturnType<typeof reportWorkbookSheets>;
-  /** The other files of a data file in several parts: a Shapefile's .shx, .dbf and the rest. */
+  /** Each emissions statement as it was laid out. */
+  statements?: { file: string; layout: PdfLayout }[];
+  /** The other files of a data file in several parts: a Shapefile's .shx, .dbf and the rest, or the other statements. */
   companions: { path: string; bytes: Uint8Array }[];
 }
 
@@ -300,6 +325,17 @@ function writeFiles(input: ExportInput, plan: ExportPlan, writers: ExportWriters
         const book = { created: input.at, creator: input.owner, title };
         return { ...one, report, bytes: writeReportWorkbook(report.sheets, book, writers) };
       }
+      case 'statements': {
+        const { data, cargoes } = statedOf(input);
+        const digest = viewDigest(view).sha256;
+        const statements = cargoes.map(({ file, cargo }) => ({
+          file,
+          layout: layoutReport(statementDoc(input, data, cargo, digest)),
+        }));
+        const written = statements.map((s) => ({ path: s.file, bytes: writers.pdf(s.layout) }));
+        const [first, ...companions] = written;
+        return { ...one, statements, bytes: first?.bytes ?? new Uint8Array(0), companions };
+      }
       case 'xlsx': {
         const sheets = [
           ...(f.columns.length > 0 ? [dataSheet(view, f.columns)] : []),
@@ -385,6 +421,14 @@ async function validateFile(
         checksums: reportChecksums(input, columns, digest),
       });
     }
+    case 'statements': {
+      const { data } = statedOf(input);
+      const checksums = statementChecksums(input, data, viewDigest(input.view).sha256);
+      return readBack.statements(
+        (file.statements ?? []).map((s) => ({ ...s, bytes: read(s.file) ?? new Uint8Array(0) })),
+        checksums,
+      );
+    }
     case 'csv':
       return readBack.csv(bytes, file.shape, file.path, { neutralized: input.neutralizeFormulas === true });
     case 'bi':
@@ -426,13 +470,13 @@ export async function buildExport(
   writers: ExportWriters = DEFAULT_WRITERS,
 ): Promise<ExportResult> {
   const reported = input.profile === 'production-report' ? reportOf(input).report : null;
-  const plan = planExport(
-    input.view,
-    input.profile,
-    input.crs,
-    input.limits ?? DEFAULT_LIMITS,
-    ...(reported === null ? [] : [reportFileName(reported.settings)]),
-  );
+  const stated = input.profile === 'emissions-statement' ? statedOf(input) : null;
+  const file = reported === null ? stated?.cargoes[0]?.file : reportFileName(reported.settings);
+  const plan = planExport(input.view, input.profile, input.crs, {
+    limits: input.limits ?? DEFAULT_LIMITS,
+    steps: input.steps,
+    ...(file === undefined ? {} : { file }),
+  });
   if (!plan.available) {
     throw new EngineError(
       'EXPORT_REFUSED',
@@ -509,6 +553,20 @@ export async function buildExport(
             rows: reported.rows,
             undated: reported.undated,
             notes: reported.noteCount,
+          },
+        }),
+    ...(stated === null
+      ? {}
+      : {
+          statement: {
+            settings: structuredClone(stated.data.statements.settings),
+            factors: { ...stated.data.statements.factors },
+            cargoes: stated.cargoes.map(({ file, cargo }) => ({
+              file,
+              row: cargo.row,
+              cargo: cargo.cargo,
+              figures: structuredClone(cargo.figures),
+            })),
           },
         }),
     ...(input.conventions === undefined || conventionsText(input.conventions) === null

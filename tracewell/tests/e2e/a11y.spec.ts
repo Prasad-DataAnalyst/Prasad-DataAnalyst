@@ -8,6 +8,7 @@
  */
 import AxeBuilder from '@axe-core/playwright';
 import type { Locator, Page } from '@playwright/test';
+import { asThePlantStates, EMISSION_REGISTER } from './emission-register';
 import { fixturePath } from './files';
 import { chooseFile, expect, test } from './fixtures';
 
@@ -111,16 +112,19 @@ async function focusProblem(page: Page): Promise<string | null> {
 }
 
 async function expectFocusVisible(page: Page, where: string, stops: number | 'dialog'): Promise<void> {
-  // In a modal dialog, Tab past its last control goes to the browser, so only its own stops count.
+  // In a modal dialog, Tab past its last control goes to the browser, so only its own stops count; what
+  // is in a part that is closed is none of them.
   const count =
     stops === 'dialog'
       ? await page
           .locator('dialog[open]')
           .evaluate(
             (d) =>
-              d.querySelectorAll(
-                'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea, [href]',
-              ).length - 1,
+              [
+                ...d.querySelectorAll(
+                  'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea, summary, [href], [tabindex="0"]',
+                ),
+              ].filter((x) => x.checkVisibility()).length - 1,
           )
       : stops;
   for (let k = 0; k < count; k++) {
@@ -183,6 +187,7 @@ const DIALOGS: [string, string][] = [
   ['Data', 'Gas properties…'],
   ['Data', 'LNG energy…'],
   ['Data', 'Boil-off…'],
+  ['Data', 'Emissions of LNG cargoes…'],
   ['Data', 'Filter…'],
   ['Data', 'Columns…'],
   ['Data', 'Resample…'],
@@ -663,6 +668,97 @@ test('WCAG 2.2 AA: boil-off, with what its rows come to, in both themes and in a
   await expectConformant(page, 'dark, narrow: boil-off of passages');
   await page.setViewportSize({ width: 320, height: 700 });
   await expectNothingSideways(dialog);
+});
+
+test('WCAG 2.2 AA: emissions of LNG cargoes, with what its rows come to, in both themes and in a narrow window', async ({
+  app,
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await app.open();
+  await app.importFixture(EMISSION_REGISTER);
+  await menu(page, 'Data', 'Emissions of LNG cargoes…');
+  const dialog = page.getByTestId('tw-emissions-dialog');
+  const notes = dialog.getByTestId('tw-emissions-notes');
+  const field = (of: string) => dialog.getByTestId(`tw-emissions-${of}`);
+  await expect(notes).toHaveText('Choose for which energy source 1 is.');
+  await expectConformant(page, 'emissions: what each source is still to choose');
+  await asThePlantStates(dialog);
+  await expect(notes).toContainText('Values for 12 of 15 cargoes.');
+  await field('source-5-more').click();
+  await field('data').locator('summary').click();
+  await expectConformant(page, 'emissions: the preview, a source and the emission factors open');
+  await field('source-5-slip').fill('101');
+  await expect(notes.getByRole('alert')).toBeVisible();
+  await expectConformant(page, 'emissions: a share of more than all of the gas refused');
+  await field('source-5-slip').fill('');
+  await expect(notes).toContainText('Values for 12 of 15 cargoes.');
+  await dialog.locator('select').first().focus();
+  await expectFocusVisible(page, 'emissions', 'dialog');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+
+  // In a narrow window nothing of the dialog is lost to the side.
+  await menu(page, 'View', 'Light/Dark theme');
+  await expect(page.locator('.tw-app')).toHaveAttribute('data-theme', 'dark');
+  await page.setViewportSize({ width: 640, height: 700 });
+  await menu(page, 'Data', 'Emissions of LNG cargoes…');
+  await asThePlantStates(dialog);
+  await field('source-5-more').click();
+  await expect(notes).toContainText('Values for 12 of 15 cargoes.');
+  await expectConformant(page, 'dark, narrow: emissions');
+  await expectNothingSideways(dialog);
+  await page.setViewportSize({ width: 320, height: 700 });
+  await expectNothingSideways(dialog);
+});
+
+test('WCAG 2.2 AA: emissions statements, in both themes and in a narrow window', async ({ app, page }) => {
+  test.setTimeout(240_000);
+  await app.open();
+  await app.importFixture(EMISSION_REGISTER);
+  await menu(page, 'Reports', 'Emissions statements of LNG cargoes…');
+  const view = page.getByTestId('tw-statements-view');
+  await expect(view).toContainText('No step adds up what was emitted for each cargo yet.');
+  await expectConformant(page, 'emissions statements: no step to make them from');
+  await view.getByTestId('tw-statements-add-step').click();
+  const dialog = page.getByTestId('tw-emissions-dialog');
+  await asThePlantStates(dialog);
+  await dialog.getByTestId('tw-dialog-apply').click();
+  await app.giveReason('State what each cargo caused');
+  await expect(dialog).toBeHidden();
+  await expectConformant(page, 'emissions statements: who states them still to type');
+  await view.getByTestId('tw-statements-reporter').fill('Curlew LNG');
+  await view.getByTestId('tw-statements-run').click();
+  await expect(view.getByTestId('tw-statements-cargoes').getByRole('button', { name: 'Show the cell' })).toHaveCount(3);
+  // The cargo that delivered more than was loaded, with the note that its statement has of it.
+  await view.getByRole('button', { name: 'Show the figures of 26-108' }).click();
+  await expect(view.getByTestId('tw-statements-shown').getByRole('note')).toBeVisible();
+  await expectConformant(page, 'emissions statements: cargoes with and without one');
+  await view.getByTestId('tw-statements-export').click();
+  await expect(view.getByTestId('tw-export-status')).toHaveAttribute('data-state', 'validated', { timeout: 60_000 });
+  await view.locator('summary').click();
+  await expectConformant(page, 'emissions statements exported, their checks open');
+  await view.locator('summary').click();
+  await view.getByTestId('tw-statements-reporter').fill('Curlew LNG Ltd');
+  await expect(view.getByTestId('tw-statements-stale')).toBeVisible();
+  await menu(page, 'View', 'Light/Dark theme');
+  await expect(page.locator('.tw-app')).toHaveAttribute('data-theme', 'dark');
+  await expectConformant(page, 'dark: emissions statements worked out with other settings');
+
+  // In a narrow window the tables scroll, which the keyboard does too; the view itself does not.
+  await page.setViewportSize({ width: 900, height: 700 });
+  await expectConformant(page, 'dark, narrow: emissions statements');
+  const table = view.getByRole('region', { name: 'Table of the sources' });
+  await table.focus();
+  await page.keyboard.press('ArrowRight');
+  expect(await focusProblem(page), 'dark: the table of the sources').toBeNull();
+  await expect.poll(() => table.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+  for (const width of [900, 320]) {
+    await page.setViewportSize({ width, height: 700 });
+    await expect
+      .poll(() => view.evaluate((el) => el.scrollWidth - el.clientWidth), `the view scrolls sideways at ${width}`)
+      .toBeLessThanOrEqual(0);
+  }
 });
 
 test('WCAG 2.2 AA: a right-to-left language, the frame mirrored', async ({ app, page }) => {
